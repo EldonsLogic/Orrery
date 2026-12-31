@@ -25,8 +25,8 @@ const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?
 export const payCsp = (hosts = []) => CSP_BASE.replace("form-action 'self'", `form-action 'self'${hosts.filter((h) => HOSTNAME.test(h)).map((h) => ` https://${h}`).join('')}`);
 const MAX_BODY = 1024;
 
-/** Reads at most `max` bytes of the body (chunked bodies have no Content-Length); null if larger or unreadable. */
-async function readLimited(request, max) {
+/** Reads at most `max` bytes of the body of a Request or Response (chunked bodies have no Content-Length); null if larger or unreadable. */
+export async function readLimited(request, max) {
   if (!request.body) return '';
   const reader = request.body.getReader();
   const chunks = [];
@@ -61,19 +61,20 @@ const html = (status, body, extra = {}) => new Response(body, { status, headers:
  * store: { hit(key, windowId, windowSeconds), get(key, windowId) }, sync or async (memory default; sharedstore.mjs for a shared one).
  *   A store error, a bad count or no answer within storeTimeoutMs (default 300) fails closed (503) except for unsubscribe.
  * logger.error receives stable event names only (alarm on them on the host): public_pages_client_address_missing,
- *   public_pages_rate_limit_store_error. Each is logged at most once a minute per instance, never with the raw error.
- * port (supplied by the gateway adapter, never by this package):
+ *   public_pages_rate_limit_store_error, public_pages_pay_redirect_refused (the port gave a payment address that is not allowed). Each is logged at most once a minute per instance, never with the raw error.
+ * port (gateway-port.mjs, the signed client of the gateway adapter):
  *   payStart(ref, nonce)    -> { status: 'ok', redirectUrl } | { status: 'used' | 'pending' | 'unknown' }
  *       Must be idempotent until the invoice is paid (same or a fresh provider session for a repeat call, so Back or a double
  *       click does not lock the payer out). 'used' only when the invoice is already paid (409, "already paid"). An unfinished
  *       checkout is resumed with 'ok'; 'pending' only when a submitted payment is still being confirmed and no session can be
  *       started (409 with Retry-After, "being processed, try again shortly"); never 'used' for it.
  *   unsubscribe(ref, nonce) -> { status: 'ok' | 'used' | 'unknown' }   ('used' and 'unknown' are both shown as done: a person who opts out is
- *       never told it failed; the port must log or alert on 'unknown', or a routing bug would say 'unsubscribed' when it is not)
+ *       never told it failed; the port must log or alert on 'unknown' (gateway-port.mjs does), or a routing bug would say 'unsubscribed' when it is not)
  *   acceptDocument(ref)     -> { title, version } | null   (the document this link asks the person to accept, shown on the page; version is an immutable revision id)
- *   accept(ref, nonce, { at, docVersion, locale }) -> { status: 'ok' | 'used' | 'unknown' | 'stale' }
+ *   accept(ref, nonce, { at, docVersion, locale, kid }) -> { status: 'ok' | 'used' | 'unknown' | 'stale' }
  *       docVersion is the immutable revision id shown on the page (a changed text is a new id, never an edit); this package has already
  *       verified a confirmation tying it to (ref, nonce) as issued by the confirm page. The port must still refuse ('stale') if it is no longer current.
+ *       kid is the id of the key that signed the link, recorded so a leak review can list what a leaked key accepted (ADR-0119).
  *   storefront(slug)        -> object | null
  */
 export function createHandler(rawDeps) {
@@ -196,12 +197,12 @@ export function createHandler(rawDeps) {
         const r = await deps.port.payStart(v.ref, v.nonce);
         const target = r.status === 'ok' ? payRedirectTarget(r.redirectUrl, deps.payHosts) : null;
         if (target) return new Response(null, { status: 303, headers: { ...SECURITY, ...csp, location: target } });
-        if (r.status === 'ok') return err(503, 'unavailable');
+        if (r.status === 'ok') { alarm('public_pages_pay_redirect_refused'); return err(503, 'unavailable'); }
         if (r.status === 'used') return err(409, 'payUsed');
         if (r.status === 'pending') return err(409, 'payPending', { 'retry-after': '60' });
         return err(400, 'invalidLink');
       }
-      const r = kind === 'unsubscribe' ? await deps.port.unsubscribe(v.ref, v.nonce) : await deps.port.accept(v.ref, v.nonce, { at: new Date(now()).toISOString(), docVersion, locale });
+      const r = kind === 'unsubscribe' ? await deps.port.unsubscribe(v.ref, v.nonce) : await deps.port.accept(v.ref, v.nonce, { at: new Date(now()).toISOString(), docVersion, locale, kid: v.kid });
       if (r.status === 'ok' || (kind === 'unsubscribe' && (r.status === 'used' || r.status === 'unknown'))) return page(200, donePage(locale, kind, path));
       if (r.status === 'stale') return err(409, 'staleDocument');
       if (r.status === 'used') return err(409, 'alreadyDone');

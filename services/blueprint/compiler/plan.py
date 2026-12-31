@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import modules
 
 def _esc(seg: Any) -> str:
     return str(seg).replace("~", "~0").replace("/", "~1")
@@ -29,6 +30,8 @@ def _dicts(x: Any) -> list[dict]:
 
 def references(step: dict) -> list[str]:
     """Pointers of other Blueprint elements that this step's definition names (sorted, unique)."""
+    if step["kind"].startswith("module."):
+        return modules.references(step)
     d = step["params"].get("definition")
     if not isinstance(d, dict):
         return []

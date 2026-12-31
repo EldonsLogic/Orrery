@@ -3,6 +3,7 @@ that stands on a Blueprint revision, and calls that state the contract version o
 about any other adapter: what each adapter that lists 0.5.0 has to pass goes through the harness."""
 import copy
 import json
+import marshal
 import sys
 from pathlib import Path
 
@@ -14,8 +15,9 @@ from conftest import CheckedHarness, optional
 sys.path += [str(Path(__file__).resolve().parents[1] / "compiler"), str(Path(__file__).resolve().parents[2] / "diff")]
 import module_samples as M  # noqa: E402
 import cmp_helpers as H  # noqa: E402
-from compiler import compile_blueprint  # noqa: E402
+from compiler import compile_blueprint, core  # noqa: E402
 
+REFUSALS = core.refusals
 KEYS = ("crm", "manufacturing", "marketing", "projects")
 
 
@@ -33,13 +35,24 @@ def revision(on, number):
     return bp
 
 
+REGISTRY = H.registry(M.manifests())  # the compiler only reads it
+_made: dict[bytes, bytes] = {}
+
+
 def compiled(target, base=None, mapping=None):
     """The compiler's artifact for a change between two revisions, each with the example mapping as it needs it (or `mapping`, that
-    of the target)."""
-    r = compile_blueprint(target, H.registry(M.manifests()), mapping or M.mapping_for(target), environment="sandbox", base=base,
+    of the target). The compiler gives the same artifact for the same input, so each is compiled once in a run. It is kept as bytes:
+    every caller gets an artifact of its own, and what a case does to it reaches no other case."""
+    mapping, own = mapping or M.mapping_for(target), core.refusals is REFUSALS  # not while a case has changed the compiler
+    asked = marshal.dumps((target, base, mapping), 2)
+    if own and asked in _made:
+        return marshal.loads(_made[asked])
+    r = compile_blueprint(target, REGISTRY, mapping, environment="sandbox", base=base,
                           base_mapping=M.mapping_for(base) if base else None, artifact_schemas=["0.3.0", "0.4.0", "0.5.0"],
                           adapter_features={"splitLinkCycles": True})
     assert r.ok, [str(i) for i in r.errors]
+    if own:
+        _made[asked] = marshal.dumps(r.artifact, 2)
     return r.artifact
 
 

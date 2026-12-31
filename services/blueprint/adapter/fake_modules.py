@@ -3,6 +3,8 @@ A site holds its modules as the Blueprint does, by key; one that is off is kept 
 from __future__ import annotations
 
 import copy
+import json
+from functools import lru_cache
 
 from validator.versions import load_versions
 
@@ -41,7 +43,13 @@ def known(key: str, node: dict) -> bool:
     """What the adapter knows of a module node, at every depth: its own list of settings and the module part of the current
     Blueprint schema."""
     schema = list(load_versions().values())[-1]["$id"]
-    return set(node) <= {*EXPORTED_MODULE, "provenance"} and validator_for(f"{schema}#/$defs/{key}Module").is_valid(node)
+    return set(node) <= {*EXPORTED_MODULE, "provenance"} and _fits(f"{schema}#/$defs/{key}Module", canon(node))
+
+
+@lru_cache(maxsize=500)
+def _fits(ref: str, node: bytes) -> bool:
+    """Whether the schema takes the node with this very text. A plan, a run and its undo each ask again for the same nodes."""
+    return validator_for(ref).is_valid(json.loads(node))
 
 
 def certified_only(key: str, node: dict) -> bool:

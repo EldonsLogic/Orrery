@@ -12,7 +12,8 @@ from __future__ import annotations
 from decimal import Context, Decimal, localcontext
 
 from .errors import ImportFailure
-from .live_check import check_balance_sheet_accounts, check_item_reposts, check_payment_ledger, check_stock_ledger
+from .live_check import (check_balance_sheet_accounts, check_item_reposts, check_payment_ledger, check_stock_ledger,
+                         stock_held_before, whole_unit_fractions)
 from .validation import RATE_PRECISION, at, derived_rate
 
 CONTROL = {"Receivable", "Payable", "Stock"}
@@ -102,6 +103,41 @@ def post_opening(backend, plan, pending):
     if on_temporary:  # #1024 Eldon L2: the offsets account must end at zero (live.py docstring); never a line of its own
         raise ImportFailure("IMP-TEMPORARY-LINE", where={"list": "TrialBalance", "rows": on_temporary, "field": "account"})
     check_balance_sheet_accounts(f, company, posting)
+    stock = pending.get("Stock", [])
+    stock_rows, approved, items = {}, {}, []
+    if stock:
+        # The engine rounds a stock quantity to the field's precision (stock_reconciliation.py:621-624, :979;
+        # Document.precision, document.py:2926-2952: the field's own, else the site's float precision, else 3),
+        # and the stock ledger keeps `cint(float_precision) or 2` (#952 M1, stock_ledger.py:792, :1461). A finer
+        # quantity would post another quantity: refused first (the preview refuses above 2 already, Q-557).
+        qty_places = _qty_places(f.new_doc("Stock Reconciliation Item").precision("qty"),
+                                 f.db.get_default("float_precision"))
+        for index, row in stock:
+            with localcontext(WIDE):
+                places = -_dec(row["qty"]).normalize().as_tuple().exponent
+            if qty_places is None or places > qty_places:
+                raise ImportFailure("IMP-NUMBER", where={"list": "Stock", "rows": [index], "field": "qty"})
+            where = {"list": "Stock", "rows": [index]}
+            warehouse = docname(row["warehouse"], "Warehouse", {**where, "field": "warehouse"})
+            # The engine books stock on the warehouse's account, not on the row: they must be the same account.
+            booked = backend._engine_call({"list": "Stock", "rows": [index]}, lambda: _warehouse_account(f, warehouse))
+            if booked != docname(row["account"], where={**where, "field": "account"}):
+                raise ImportFailure("IMP-RECONCILE", where={"list": "Stock", "rows": [index], "field": "account"})
+            rate = derived_rate(_dec(row["qty"]), _dec(row["amount"]), RATE_PRECISION,
+                                currency_precision=plan["currency_precision"])
+            item = docname(row["item_code"], "Item", {**where, "field": "item_code"})
+            stock_rows[(item, warehouse)] = index
+            approved[(item, warehouse)] = (index, row["qty"], row["amount"])
+            items.append({"item_code": item, "warehouse": warehouse, "qty": str(row["qty"]), "valuation_rate": str(rate)})
+        # F1 and F2 (bench job findings): what the engine's own checks of the stock document would refuse inside the
+        # submit with no row is read in the books first, before any opening document is made.
+        rows = [(index, item, warehouse) for (item, warehouse), index in stock_rows.items()]
+        held = stock_held_before(f, f"{plan['posting_date']} {OPENING_TIME}", rows)
+        if held:
+            raise ImportFailure("IMP-STOCK-HELD", where={"list": "Stock", "rows": held, "field": "warehouse"})
+        fractions = whole_unit_fractions(f, [(index, item, qty) for (item, _), (index, qty, _) in approved.items()])
+        if fractions:
+            raise ImportFailure("IMP-WHOLE-UNIT", where={"list": "Stock", "rows": fractions, "field": "qty"})
 
     def make(values):
         doc = f.get_doc(values)
@@ -126,33 +162,7 @@ def post_opening(backend, plan, pending):
             account = docname(row["account"], where={**where, "field": "account"})
             doc = submit(where, _invoice(kind, company, row, party, account, temporary, cost_center, uom, label))
             invoices.append((kind, index, doc.doctype, doc.name, party_target, party, account, row["amount"]))
-    stock = pending.get("Stock", [])
-    stock_rows, approved = {}, {}
     if stock:
-        items = []
-        # The engine rounds a stock quantity to the field's precision (stock_reconciliation.py:621-624, :979;
-        # Document.precision, document.py:2926-2952: the field's own, else the site's float precision, else 3),
-        # and the stock ledger keeps `cint(float_precision) or 2` (#952 M1, stock_ledger.py:792, :1461). A finer
-        # quantity would post another quantity: refused first (the preview refuses above 2 already, Q-557).
-        qty_places = _qty_places(f.new_doc("Stock Reconciliation Item").precision("qty"),
-                                 f.db.get_default("float_precision"))
-        for index, row in stock:
-            with localcontext(WIDE):
-                places = -_dec(row["qty"]).normalize().as_tuple().exponent
-            if qty_places is None or places > qty_places:
-                raise ImportFailure("IMP-NUMBER", where={"list": "Stock", "rows": [index], "field": "qty"})
-            where = {"list": "Stock", "rows": [index]}
-            warehouse = docname(row["warehouse"], "Warehouse", {**where, "field": "warehouse"})
-            # The engine books stock on the warehouse's account, not on the row: they must be the same account.
-            booked = backend._engine_call({"list": "Stock", "rows": [index]}, lambda: _warehouse_account(f, warehouse))
-            if booked != docname(row["account"], where={**where, "field": "account"}):
-                raise ImportFailure("IMP-RECONCILE", where={"list": "Stock", "rows": [index], "field": "account"})
-            rate = derived_rate(_dec(row["qty"]), _dec(row["amount"]), RATE_PRECISION,
-                                currency_precision=plan["currency_precision"])
-            item = docname(row["item_code"], "Item", {**where, "field": "item_code"})
-            stock_rows[(item, warehouse)] = index
-            approved[(item, warehouse)] = (index, row["qty"], row["amount"])
-            items.append({"item_code": item, "warehouse": warehouse, "qty": str(row["qty"]), "valuation_rate": str(rate)})
         doc = submit({"list": "Stock"}, {"doctype": "Stock Reconciliation", "company": company,
                                          "purpose": "Opening Stock", "posting_date": plan["posting_date"],
                                          "posting_time": OPENING_TIME, "set_posting_time": 1,

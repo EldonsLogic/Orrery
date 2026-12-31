@@ -570,7 +570,8 @@ engine). Capabilities come only from the trusted session; engine roles are never
   document (`stock_reconciliation.py:95`, `transaction_base.py:452-517`: the item's stock unit with
   `must_be_whole_number`), which gave `IMP-WRITE` without a row (finding F2 of the bench job run). The item's unit and
   that flag are now read in the books first, and such a row is refused with `IMP-WHOLE-UNIT`, its row and field
-  `qty`, before any opening document (2.00 is whole). The engine's check stays as the second layer.
+  `qty`, before any opening document (2.00 is whole). The engine's own whole-number check stays as the second
+  layer.
   Opening invoices are inserted with the flag the engine's own opening tool sets,
   `dont_auto_add_taxes` (`opening_invoice_creation_tool.py:289-291`, #952 Low 2), so no tax
   rule is added on top of an opening amount (on the bench, switch-on test 04, asserted: with a tax rule naming the
@@ -597,9 +598,14 @@ engine). Capabilities come only from the trusted session; engine roles are never
   the engine's web server does not serve it: on the bench, switch-on test 06 asserts that every path tried, with and
   without tokens, got 404 from the engine's route guard and none returned the line, while an allowed read returned its
   data; with the guard switched off in a copy (a run by hand, not in the repo) none returned the line either, so the
-  guard is a second layer; shown for the dev image's
-  server only: the headless image's entry, `change_engine/wsgi.py`, has the same allowlist by reading, not run, and
-  a proxy in front of the engine is not covered); it rotates at 1 MB and keeps 10 files. It is a file, never
+  guard is a second layer. The headless image's entry, `change_engine.wsgi:application`, started on the bench as
+  `docker-compose.headless.yml` starts it, answers every one of those paths, signed or not, with its own 404 "Not
+  Found" (switch-on test 06b; a login attempt gets 404 there and 401 from the dev server, which shows the entry is
+  the one answering). nginx in front of that entry, in both common forms (the path passed as written, and the path
+  decoded and resolved by nginx), turns no refused path into an allowed one: every answer is the entry's 404 or
+  nginx's own 400 for a path that climbs above the root (switch-on test 06c; it also shows that the resolving form
+  does resolve a written `..`). Not covered: the built headless image itself (the entry ran in the bench's
+  development image) and our own gateway, which is a different proxy); it rotates at 1 MB and keeps 10 files. It is a file, never
   the database, so the rollback cannot take it back, and never `frappe.log_error`. The line is
   JSON with every non-ASCII sign escaped, so a line break in the engine's text cannot forge a
   log line. The text can hold names from the file (the engine's own message); whole rows,
@@ -668,9 +674,14 @@ engine). Capabilities come only from the trusted session; engine roles are never
   date and time, even one back at zero) refused first, with `IMP-WRITE` without a row (switch-on test 02; finding F1
   of the bench job run). The same read is now made before any opening document (`stock_held_before`, exact item and
   warehouse pairs, up to the batch date at 00:00:00): such rows are refused with `IMP-STOCK-HELD`, every held row,
-  field `warehouse`. It is stricter than the engine in one point: entries of an older opening stock document count
-  too (one entered by hand is refused earlier, an older import of the pair would end here at the read-back). A
-  movement later than 00:00:00 is `IMP-STOCK-LATER`'s case. The read-back above stays as the second layer. Any other difference rolls back with `IMP-RECONCILE`,
+  field `warehouse`. It is stricter than the engine in two points, both the safe way: entries of an older opening
+  stock document count too (one entered by hand is refused earlier, an older import of the pair would end here at
+  the read-back), and a row equal to the pair's current quantity and rate is refused too, where the engine would
+  drop it from the document before its own check (`remove_items_with_no_change`, `stock_reconciliation.py:537`;
+  before, the read-back then missed the pair and refused with `IMP-RECONCILE`). Exact pairs: the query returns the
+  held pairs of the whole batch, and only the exact pair filter maps them back to rows (two tests, #1223 read L1). A
+  movement later than 00:00:00 is `IMP-STOCK-LATER`'s case. The read-back above is the second layer for this read
+  (by reading the pinned source). The hand-opening check (`IMP-OPENING-MANUAL`) covers opening documents only. Any other difference rolls back with `IMP-RECONCILE`,
   Stock rows and field `qty` or `amount` (`not_named` for a missing, doubled or stray row).
   A refusal that spans AR and AP rows names one list (the first, with its rows); `where`
   carries one list by design and the parts mapping depends on it (#967 L3).
@@ -746,18 +757,23 @@ they showed is in the ERP-013 session logs in `docs/log/` (the live adapter of 2
 4. A GitHub job runs the bench classes and is green at the final head. The job exists
    (`erp-013-opening-import-bench` in `.github/workflows/real-bench.yml`, runner
    `infra/dev/docker/run_erp_013_bench.py`) and its command passed on a clean local bench; its first GitHub run
-   (2026-12-28, head 82938911, run 52391582637) ran 26 tests in 132 s with no skips and passed. This point stays open
+   (2026-12-28, head 82938911, run 52391582637) ran 26 tests in 132 s with no skips and passed; with tests 06b and
+   06c it runs 28. This point stays open
    until the job is green at the final head. The run also shows on the pinned engine what was offline only before
    (`test_erp_013_live_bench_switch_on.py`): draft opening stock and payment entries hold the company (a payment
    keeps "Is Opening" only with advances booked apart); the site's own float precision; no tax on opening invoices
    of a company with a default template and a tax rule; #1024's `creation` check with the name read back after a
    rename in capitals or accents only (N1), and the layout step with `ADD COLUMN IF NOT EXISTS` on MariaDB 11.4.13;
    a restored record keeping its `creation` (N2); the engine's web server not serving the operator log (#1045 L5).
-   Findings F1 (stock held before the opening) and F2 (a fraction on a whole-number unit) are fixed offline and by
-   reading the pinned source (`IMP-STOCK-HELD` and `IMP-WHOLE-UNIT` with their rows, see Opening and Check before
-   commit; switch-on tests 02 and 03 assert the new answers); the bench job must show them at the final head.
-   Still open in this point: the log check ran on the dev image's server only (not the headless image's entry, not
-   a proxy in front of the engine).
+   Findings F1 (stock held before the opening) and F2 (a fraction on a whole-number unit) are fixed
+   (`IMP-STOCK-HELD` and `IMP-WHOLE-UNIT` with their rows, see Opening and Check before commit) and shown on the
+   pinned engine: switch-on tests 02 and 03 passed in the bench job of #1223 and on a local bench.
+   The operator log check now also covers the headless entry and a proxy in front of it (switch-on tests 06b and
+   06c: every path refused, the line never served; on a local bench, 28 tests passed). Still open in this point:
+   the job green at the final head. Engine refusals the importer still does not read before posting, so the owner
+   still gets `IMP-WRITE` without a row (read in the pinned source, not run; they arise only for masters that
+   already exist in the books): a disabled stock unit, an item with serial or batch numbers, a group warehouse, a
+   disabled or end-of-life item, and stock reserved at submit (#1223 read L3).
 5. A run with two connections: done on a local bench and in the GitHub run of 2026-12-28
    (`test_erp_013_live_bench_two_connections.py`, in the job of point 4). An opening entered by hand in the same seconds waits for the import's commit and is then saved beside
    it, or, entered first and left open, makes the import wait and refuse (`IMP-OPENING-MANUAL`); with both writing

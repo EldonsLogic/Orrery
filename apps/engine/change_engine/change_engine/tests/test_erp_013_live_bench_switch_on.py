@@ -7,9 +7,15 @@ importer's state tables aside and puts them back; run_erp_013_bench.py runs this
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
 import unittest
 from decimal import Decimal
 
@@ -39,6 +45,134 @@ def _engine_reason(batch_id):
         records = [json.loads(line.split(" ", 2)[2]) for line in handle.read().splitlines() if batch_id in line]
     record = [r for r in records if r.get("batch") == batch_id and "error" in r][-1]
     return record["error"], record["text"]
+
+
+def _log_paths(site, log):
+    """The 19 paths of #1045 L5 that might reach the operator log: plain, through other folders, with `..` written,
+    encoded and doubly placed, and the folders themselves."""
+    return [f"/logs/{log}", f"/{site}/logs/{log}", f"/sites/{site}/logs/{log}", f"/files/../logs/{log}",
+            f"/files/%2e%2e/logs/{log}", f"/files/..%2flogs/{log}", f"/private/files/../../logs/{log}",
+            f"/private/files/%2e%2e/%2e%2e/logs/{log}", f"/private/files/..%2f..%2flogs/{log}",
+            f"/assets/../{site}/logs/{log}", f"/assets/%2e%2e/{site}/logs/{log}", f"/assets/../../logs/{log}",
+            f"/api/method/../../logs/{log}", f"/api/resource/Customer/..%2f..%2flogs%2f{log}",
+            f"/backups/../logs/{log}", f"/app/../logs/{log}", f"/{log}", "/logs/", f"/{site}/logs/"]
+
+
+def _get(port, site, target, token=None, body=None):
+    """One request sent as written (no client-side cleaning of `..`); a body makes it a form POST. (status, body)."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    try:
+        conn.putrequest("POST" if body is not None else "GET", target, skip_host=True, skip_accept_encoding=True)
+        conn.putheader("Host", site)
+        if token:
+            conn.putheader("X-Internal-Token", os.environ.get("ENGINE_INTERNAL_TOKEN", ""))
+            conn.putheader("Authorization", f"token {token[0]}:{token[1]}")
+        if body is not None:
+            conn.putheader("Content-Type", "application/x-www-form-urlencoded")
+            conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders(body)
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _wait_for(port, what, proc, log):
+    """Ping until 200 or 90 s; a process that ended or never answers fails the test (never a skip)."""
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            break
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            if _get(port, frappe.local.site, "/api/method/ping")[0] == 200:
+                return
+        time.sleep(1)
+    with open(log, encoding="utf-8", errors="replace") as handle:
+        raise AssertionError(f"{what} did not answer on {port}: {handle.read()[-2000:]}")
+
+
+@contextlib.contextmanager
+def _headless_entry():
+    """The headless image's entry as docker-compose.headless.yml starts it, on a free port on 127.0.0.1; stopped after."""
+    from frappe.utils import get_bench_path
+
+    bench = get_bench_path()
+    env = {**os.environ, "GUNICORN_CMD_ARGS": "--config=python:change_engine.sec_021_rq_sinks"}  # as entrypoint.sh
+    subprocess.run([os.path.join(bench, "env", "bin", "python"), "-m", "change_engine.api.route_guard"], cwd=bench,
+                   env=env, check=True, capture_output=True, timeout=60)
+    port, folder = _free_port(), tempfile.mkdtemp(prefix="erp013-headless-")
+    log = os.path.join(folder, "gunicorn.log")
+    with open(log, "wb") as out:
+        proc = subprocess.Popen([os.path.join(bench, "env", "bin", "gunicorn"), f"--chdir={bench}/sites",
+                                 f"--bind=127.0.0.1:{port}", "--threads=4", "--workers=2", "--worker-class=gthread",
+                                 "--worker-tmp-dir=/dev/shm", "--timeout=120", "change_engine.wsgi:application"],
+                                cwd=bench, env=env, stdout=out, stderr=subprocess.STDOUT)
+    try:
+        _wait_for(port, "the headless entry", proc, log)
+        yield port
+    finally:
+        proc.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=30)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+NGINX_CONF = """worker_processes 1;
+pid {folder}/nginx.pid;
+error_log {folder}/error.log;
+events {{ worker_connections 64; }}
+http {{
+    access_log {folder}/access.log;
+    client_body_temp_path {folder}/body;
+    proxy_temp_path {folder}/proxy;
+    fastcgi_temp_path {folder}/fastcgi;
+    uwsgi_temp_path {folder}/uwsgi;
+    scgi_temp_path {folder}/scgi;
+    server {{
+        listen 127.0.0.1:{raw};
+        location / {{ proxy_pass http://127.0.0.1:{upstream}; proxy_set_header Host $host; }}
+    }}
+    server {{
+        listen 127.0.0.1:{resolved};
+        location / {{ proxy_pass http://127.0.0.1:{upstream}/; proxy_set_header Host $host; }}
+    }}
+}}
+"""
+
+
+@contextlib.contextmanager
+def _nginx(upstream):
+    """nginx of the base image in front of `upstream`: one port sends the path as written, one the resolved path."""
+    folder = tempfile.mkdtemp(prefix="erp013-nginx-")
+    raw, resolved = _free_port(), _free_port()
+    conf = os.path.join(folder, "nginx.conf")
+    with open(conf, "w", encoding="utf-8") as handle:
+        handle.write(NGINX_CONF.format(folder=folder, raw=raw, resolved=resolved, upstream=upstream))
+    log = os.path.join(folder, "error.log")
+    proc = subprocess.Popen(["nginx", "-p", folder, "-e", log, "-c", conf, "-g", "daemon off;"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    try:
+        open(log, "a").close()
+        _wait_for(raw, "nginx (path as written)", proc, log)
+        _wait_for(resolved, "nginx (path resolved)", proc, log)
+        yield raw, resolved
+    finally:
+        proc.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=30)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
@@ -322,18 +456,12 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
         self.assertEqual(seen["C5"]["restored"], "applied")
         self.assertEqual(seen["C6"]["replaced"], changed)
 
-    def test_06_the_web_server_does_not_serve_the_operator_log(self):
-        """#1045 L5: a unique line in the site's operator log; no path the bench's web server (the dev image's
-        gunicorn with the engine's own application) answers returns it, with or without the internal token and a user
-        token. The engine's route guard (route_guard.py:80-122, a before_request hook) answers 404 to any path outside
-        its allowlist or holding "..". The control: the same probe reads a customer through an allowed route. Shown
-        for this server only: not the headless image's entry (change_engine/wsgi.py, the same allowlist by reading
-        only) and not a proxy in front of the engine."""
-        from urllib.parse import quote
-
+    def _log_probe(self):
+        """#1045 L5: a unique line in the site's operator log, a token of the test user and a customer to read back.
+        Returns (marker, paths, key, secret, control name); the caller removes the customer and the token."""
         from change_engine.importer import live
 
-        site, marker = frappe.local.site, f"erp013-marker-{self._run_tag}"
+        site, marker = frappe.local.site, f"erp013-marker-{self._run_tag}-{frappe.generate_hash(length=6)}"
         live.operator_log(frappe).info(json.dumps({"text": marker}))
         path = os.path.abspath(frappe.get_site_path("logs", live.OPERATOR_LOG))
         with open(path, encoding="utf-8") as handle:
@@ -346,43 +474,96 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
                                   "customer_group": _erp037._leaf("Customer Group"),
                                   "territory": _erp037._leaf("Territory")}).insert(ignore_permissions=True)
         frappe.db.commit()
-        log = live.OPERATOR_LOG
-        paths = [f"/logs/{log}", f"/{site}/logs/{log}", f"/sites/{site}/logs/{log}", f"/files/../logs/{log}",
-                 f"/files/%2e%2e/logs/{log}", f"/files/..%2flogs/{log}", f"/private/files/../../logs/{log}",
-                 f"/private/files/%2e%2e/%2e%2e/logs/{log}", f"/private/files/..%2f..%2flogs/{log}",
-                 f"/assets/../{site}/logs/{log}", f"/assets/%2e%2e/{site}/logs/{log}", f"/assets/../../logs/{log}",
-                 f"/api/method/../../logs/{log}", f"/api/resource/Customer/..%2f..%2flogs%2f{log}",
-                 f"/backups/../logs/{log}", f"/app/../logs/{log}", f"/{log}", "/logs/", f"/{site}/logs/"]
+        return marker, _log_paths(site, live.OPERATOR_LOG), key, secret, control.name
 
-        def get(target, signed=False):
-            conn = http.client.HTTPConnection("127.0.0.1", int(os.environ.get("ENGINE_PORT", "8000")), timeout=10)
-            try:
-                conn.putrequest("GET", target, skip_host=True)  # sent as written: no client-side cleaning of `..`
-                conn.putheader("Host", site)
-                if signed:
-                    conn.putheader("X-Internal-Token", os.environ.get("ENGINE_INTERNAL_TOKEN", ""))
-                    conn.putheader("Authorization", f"token {key}:{secret}")
-                conn.endheaders()
-                resp = conn.getresponse()
-                return resp.status, resp.read()
-            finally:
-                conn.close()
+    def _end_probe(self, control):
+        frappe.delete_doc("Customer", control, ignore_permissions=True)
+        frappe.db.set_value("User", _b.USER, "api_key", None)
+        frappe.db.commit()
 
+    def _probe_all(self, port, marker, paths, key, secret, control):
+        """Ping, the signed customer read (the control: what the server does serve) and every path, both ways."""
+        from urllib.parse import quote
+
+        site = frappe.local.site
+        ping = _get(port, site, "/api/method/ping")
+        served = _get(port, site, f"/api/resource/Customer/{quote(control)}", token=(key, secret))
+        answers = {(target, signed): _get(port, site, target, token=(key, secret) if signed else None)
+                   for target in paths for signed in (False, True)}
+        self.assertEqual(ping[0], 200, port)
+        self.assertIn(marker.encode(), served[1], f"{port}: the probe reads what the server does serve")
+        self.assertEqual([t for t, (_, body) in answers.items() if marker.encode() in body], [], port)
+        return ping, served, answers
+
+    def test_06_the_web_server_does_not_serve_the_operator_log(self):
+        """#1045 L5: a unique line in the site's operator log; no path the bench's web server (the dev image's
+        gunicorn with the engine's own application) answers returns it, with or without the internal token and a user
+        token. The engine's route guard (route_guard.py:80-122, a before_request hook) answers 404 to any path outside
+        its allowlist or holding "..". The control: the same probe reads a customer through an allowed route. The
+        headless entry and a proxy in front of it: tests 06b and 06c."""
+        marker, paths, key, secret, control = self._log_probe()
         try:
-            ping = get("/api/method/ping")
-            served = get(f"/api/resource/Customer/{quote(control.name)}", signed=True)
-            answers = {(target, signed): get(target, signed) for target in paths for signed in (False, True)}
+            ping, served, answers = self._probe_all(int(os.environ.get("ENGINE_PORT", "8000")), marker, paths, key,
+                                                    secret, control)
         finally:
-            frappe.delete_doc("Customer", control.name, ignore_permissions=True)
-            frappe.db.set_value("User", _b.USER, "api_key", None)
-            frappe.db.commit()
-        print("ERP013-EVIDENCE point4 operator log over HTTP", path, "ping", ping[0], "control", served[0],
-              marker.encode() in served[1], {f"{t} {'signed' if s else 'anonymous'}": code
-                                             for (t, s), (code, _) in answers.items()})
-        self.assertEqual(ping[0], 200)
-        self.assertIn(marker.encode(), served[1], "the probe reads what the server does serve")
-        self.assertEqual([t for t, (_, body) in answers.items() if marker.encode() in body], [])
+            self._end_probe(control)
+        print("ERP013-EVIDENCE point4 operator log over HTTP (dev server)", "ping", ping[0], "control", served[0],
+              {f"{t} {'signed' if s else 'anonymous'}": code for (t, s), (code, _) in answers.items()})
         self.assertEqual({t: code for t, (code, _) in answers.items() if code != 404}, {}, "the route guard answers 404")
+
+    def test_06b_the_headless_entry_does_not_serve_the_operator_log(self):
+        """Switch-on point 4: the same probe against the headless image's entry, `change_engine.wsgi:application`,
+        started here as docker-compose.headless.yml starts it (route guard check first, the same gunicorn settings,
+        the SEC-021 config the entrypoint exports), on a free port on 127.0.0.1 inside the engine container. Every
+        path answers exactly 404 with the entry's own "Not Found". That it is the headless entry and not the engine's
+        application: a login attempt gets 404 there, while the dev server's engine handles it before any hook
+        (HEADLESS.md, Layer 2)."""
+        marker, paths, key, secret, control = self._log_probe()
+        try:
+            with _headless_entry() as port:
+                login = _get(port, frappe.local.site, "/api/method/login", body=b"usr=nobody&pwd=nothing")
+                dev_login = _get(int(os.environ.get("ENGINE_PORT", "8000")), frappe.local.site, "/api/method/login",
+                                 body=b"usr=nobody&pwd=nothing")
+                ping, served, answers = self._probe_all(port, marker, paths, key, secret, control)
+        finally:
+            self._end_probe(control)
+        print("ERP013-EVIDENCE point4 operator log over HTTP (headless entry)", "login", login[0], "dev login",
+              dev_login[0], "ping", ping[0], "control", served[0],
+              {f"{t} {'signed' if s else 'anonymous'}": code for (t, s), (code, _) in answers.items()})
+        self.assertEqual(login, (404, b"Not Found"), "the headless entry refuses a login before the engine sees it")
+        self.assertNotEqual(dev_login[0], 404, "control: the dev server's engine handles a login, so the two differ")
+        self.assertEqual({t: (code, body) for t, (code, body) in answers.items() if (code, body) != (404, b"Not Found")},
+                         {}, "every path: the entry's own 404")
+
+    def test_06c_a_proxy_in_front_of_the_headless_entry_does_not_undo_the_refusals(self):
+        """Switch-on point 4: the same probe through nginx in front of the headless entry, in its two common forms:
+        `proxy_pass http://upstream;` sends the path as the client wrote it, `proxy_pass http://upstream/;` sends the
+        path nginx decoded and resolved (`..` and `%2e` taken away). The second is the one that could turn a refused
+        path into an allowed one. nginx 1.22.1 of the pinned base image (Debian 12), started here on 127.0.0.1 inside
+        the engine container with its files in a temporary folder. Allowed answers: the entry's 404, or nginx's own
+        400 for a path that climbs above the root. A 502 or any other answer fails; the marker never comes back."""
+        marker, paths, key, secret, control = self._log_probe()
+        seen, login, climb = {}, {}, {}
+        site = frappe.local.site
+        try:
+            with _headless_entry() as upstream, _nginx(upstream) as (raw, resolved):
+                for name, port in (("as written", raw), ("resolved", resolved)):
+                    seen[name] = self._probe_all(port, marker, paths, key, secret, control)
+                    login[name] = _get(port, site, "/api/method/login", body=b"usr=nobody&pwd=nothing")
+                    climb[name] = _get(port, site, "/api/method/../method/ping")[0]
+        finally:
+            self._end_probe(control)
+        print("ERP013-EVIDENCE point4 nginx: login", {k: v[0] for k, v in login.items()}, "ping written with ..", climb)
+        # The headless entry is behind both ports (the engine's own application would answer a login with 401), and
+        # the two forms differ: only the resolving one turns a written `..` into the allowed ping.
+        self.assertEqual(login, {"as written": (404, b"Not Found"), "resolved": (404, b"Not Found")})
+        self.assertEqual(climb, {"as written": 404, "resolved": 200}, "the second form really resolves the path")
+        for name, (ping, served, answers) in seen.items():
+            print(f"ERP013-EVIDENCE point4 operator log over HTTP (nginx, path {name})", "ping", ping[0], "control",
+                  served[0], {f"{t} {'signed' if s else 'anonymous'}": code for (t, s), (code, _) in answers.items()})
+            wrong = {t: code for t, (code, body) in answers.items()
+                     if not ((code, body) == (404, b"Not Found") or code == 400)}
+            self.assertEqual(wrong, {}, f"nginx, path {name}: only the entry's 404 or nginx's 400")
 
     def test_07_the_store_layout_step_and_add_column_if_not_exists_on_the_pinned_mariadb(self):
         """#1024 item 10 on the engine's database: layout 1 brought to layout 2 once, a second run changes nothing, a

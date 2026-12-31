@@ -88,12 +88,20 @@ def test_where_two_questions_fit_both_come_first(text, two):
     assert set(near(ask(text, PLAN, MONTH, HELD, "en"))[:2]) == set(two.split())
 
 
+@pytest.mark.parametrize("text,right", [
+    ("sign INV-0001 again", "record_state sales_month waiting"), ("what should we order again for INV-0001", "record_state largest_order payables"),   # a document: only its own question comes first
+    ("what do we owe Al Mina", "receivables payables overdue"),   # one supplier: the words of the question itself decide
+    ("suppliers forgot to pay us", "payables receivables purchases_month")])   # a word that takes the everyday ones back
+def test_everyday_words_leave_the_order_alone_where_they_mean_something_else(text, right):
+    assert A.find(text, MONTH).near[:3] == tuple(right.split())
+
+
 @pytest.mark.parametrize("text", split(
     "Which customers order again?|Did Ahmed forget to pay?|which suppliers are slow to pay|are we slow to pay|Is Zebra behind on payment|Which customers of Zebra are slow to pay|did we forget to pay|who did we forget to pay|"
     "Which product did Zebra order again|what did we buy again this month|What needs the signature of Zebra?|how do I sign in|what did I sign last month|did the customer sign|which customers are not slow to pay|"
     "Which customers were slow to pay in September|how many customers are slow to pay|which product should we not order again|who should not sign|أي مورد تأخر في الدفع؟|هل تأخرنا في الدفع؟|من تأخر علينا في الدفع من الموردين|"
     "أحمد نسي يدفع لنا|ما الذي يحتاج توقيع أحمد؟|مين الزباين اللي مش بيتأخروا في الدفع|كم عميل يتأخر في الدفع|"
-    "How much is in the till?|are we going to run out|which customers always pay late|who takes the longest to pay us|what are our products worth|what did we not order again|وش ناقصنا|كم في الخزنة|who pays us|which customers pay us|who is to pay us|what do we order|what do I need to buy|what is in the account"))
+    "How much is in the till?|are we going to run out|which customers always pay late|who takes the longest to pay us|what are our products worth|what did we not order again|وش ناقصنا|كم في الخزنة|who pays us|which customers pay us|who is to pay us|what do we order|what do I need to buy|what is in the account|what needs my signature for Zebra|what should we order again for Carrefour|which customers are slow to pay in Dubai|وش يبي توقيعي وتوقيع أحمد"))
 def test_one_word_that_changes_the_meaning_takes_the_figure_away(text):
     for pick in ("overdue", "low_stock", "sales_month"):
         out = ask(text, PLAN, MONTH, HELD, "en", Chooser(pick))
@@ -149,6 +157,13 @@ def test_no_name_of_the_companys_own_is_a_word_for_something_else():
             assert A.find(text, MONTH).topic != "outside", text
 
 
+@pytest.mark.parametrize("text,first", [("tell me about the weather and what should I worry about", "overdue"), ("weather INV-0001", "record_state"), ("does Al Khaima like football", "customer_orders")])
+def test_everyday_words_a_document_or_a_customer_keep_it_from_being_called_outside(text, first):
+    out = ask(text, PLAN, MONTH, HELD, "en")
+    assert out.get("text") != A.WORDS["en"]["cannot.outside"] and near(out)[0] == first, near(out)
+    assert ask("weather for INV-9999", PLAN, MONTH, HELD, "en").get("text") != A.WORDS["en"]["cannot.outside"]   # a number that no document has
+
+
 def test_the_sentence_holds_no_figure_and_is_short():
     for lang in ("en", "ar"):
         said = A.WORDS[lang]["cannot.outside"]
@@ -170,6 +185,21 @@ def test_other_words_find_their_question_and_never_a_wrong_figure(name, monkeypa
     assert alone["wrong figure"] == wrong["wrong figure"] == helped["wrong figure"] == 0
     assert alone["first"] >= FLOOR[name][0] * alone["of"] and alone["among"] >= FLOOR[name][1] * alone["of"], alone
     assert helped["first"] >= FLOOR[name][2] * helped["of"], helped["missed"]
+
+
+def test_what_an_ai_that_names_the_wrong_question_can_still_do(monkeypatch):
+    """Only a question without a side becomes a figure from the AI's pick, and only for these words of the sets: "money" and "business", for which #1036 lets it pick any question, and a document's words. The
+    answer says that the AI chose it and has the other questions below. This list may only get shorter."""
+    monkeypatch.setattr(A, "answer", lambda question, *_, **__: {"kind": "answer", "question": question, "text": "", "page": {"id": "blueprint"}, "rows": []})
+    sideless, shown = [q for q in A.IDS if not sides.SIDE[q]], set()
+    for text, right in (row for table in SETS.values() for row in rows(table)):
+        for pick in sideless:
+            out = ask(text, PLAN, MONTH, HELD, "en", Chooser(pick))
+            if "near" in out and out["kind"] == "answer" and out["question"] != right:
+                assert (out["by"], out["question"]) == ("ai", pick)
+                shown.add(text)
+    assert shown == set(split("How much business did we do this month?|Which bills do we still have to pay?|Which invoices should have been paid by now?|Do we have money?|كم فلوس عندنا الحين؟|Who gives us the most business?|"
+                              "How much did we order from suppliers in money?|Can I see how far an order is?"))
 
 
 # At least this share of the questions: first and among the three without an AI, and first with one that names the right question. The numbers of 2026-12-31 are in the session log.

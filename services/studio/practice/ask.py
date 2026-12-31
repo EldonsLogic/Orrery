@@ -811,7 +811,7 @@ def find(text: str, month: dict) -> Found:
     near = _nearest(c, person)
     near = (guess, *(q for q in near if q != guess)) if guess else near
     hints = () if people or papers or missing or one else _hinted(line)
-    if c <= BESIDE_OUTSIDE and not (hints or people or papers or missing) and OUTSIDE.search(line):
+    if c <= BESIDE_OUTSIDE and not (hints or papers or missing) and OUTSIDE.search(line):
         question, topic = None, "outside"
     lead, of_a_side = tuple(dict.fromkeys([*hints, *([guess] if guess else [])])), False
     if question is None and topic is None and not (c.isdisjoint(OF_A_SIDE - {"buy", "sell"} if one else OF_A_SIDE) and {"لنا", "علينا"}.isdisjoint(words)):

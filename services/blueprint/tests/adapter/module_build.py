@@ -9,7 +9,7 @@ from pathlib import Path
 from adapter import testkit as t
 from adapter.fake import ARTIFACT_SCHEMA_VERSIONS, CONTRACT_VERSIONS, SECTION_OF, FakeAdapter
 from adapter.harness import FakeHarness
-from conftest import CheckedHarness
+from conftest import CheckedHarness, optional
 
 sys.path += [str(Path(__file__).resolve().parents[1] / "compiler"), str(Path(__file__).resolve().parents[2] / "diff")]
 import module_samples as M  # noqa: E402
@@ -111,6 +111,12 @@ def rollback(h, forward):
 
 def modules(h):
     return t.export(h)["export"]["sections"].get("modules")
+
+
+def gives_mapping(h, bp, mapping=None):
+    """`mapping`, or the example mapping as this revision needs it, through the harness, for an adapter that lists 0.5.0: it needs one (9.4 item 8)."""
+    if "0.5.0" in h.call("capabilities", t.ctx("platform"), {})["result"]["artifactSchemaVersions"]:
+        optional(h.use_mapping, mapping or M.mapping_for(bp), bp["meta"]["revision"])
 
 
 def new_site(bp, adapter=None):

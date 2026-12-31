@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
-from . import fake_documents, fake_mapping, fake_modules, fake_rights
+from . import fake_documents, fake_jobs, fake_mapping, fake_modules, fake_rights
 from .fake_backward import out_of_order
 from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
@@ -143,6 +143,19 @@ class FakeAdapter(Planning, Running):
         if kind not in fake_documents.MODULE_OF:
             raise ValueError("no module has documents of this kind")
         self.sites[tenant_id].documents[(kind, document_id)] = {"kind": kind, "status": status, "hours": copy.deepcopy(list(hours))}
+
+    def add_job(self, tenant_id, module, job_id, after_seconds=None):
+        """A job that the adapter runs for a module (5.6.6 rule 3): due after so many seconds, or in the queue already."""
+        self._need_hooks()
+        fake_jobs.add(self.sites[tenant_id], module, job_id, None if after_seconds is None else self.now + after_seconds)
+
+    def run_jobs(self, tenant_id):
+        self._need_hooks()
+        fake_jobs.work(self.sites[tenant_id], self.now)
+
+    def jobs(self, tenant_id):
+        self._need_hooks()
+        return {job_id: job["state"] for job_id, job in self.sites[tenant_id].jobs.items()}
 
     def use_mapping(self, mapping, revision=0):
         """The mapping (contracts/engine-mapping.md) from this Blueprint revision on, until a later one has its own. Without any,

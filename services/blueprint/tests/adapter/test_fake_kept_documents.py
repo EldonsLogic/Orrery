@@ -1,14 +1,47 @@
 """ADP-C-083 (since 0.5.0, 5.6.6) on the test adapter: before it reports `keptDocuments`, an adapter keeps in its own
 record which documents it counted, under the `auditId` of the run; without that record the run reports no number.
 
-On `WithCertified`, a build of the test adapter with the 0.5 pair in its lists that lets manufacturing through (module_build.py), whatever ADAPTER_HARNESS names."""
+An adapter that lists 0.5.0 has to pass the first case itself, through the harness. The others run on `WithCertified`, a build of the
+test adapter with the 0.5 pair in its lists that lets manufacturing through (module_build.py), whatever ADAPTER_HARNESS names."""
 import json
 
 import pytest
 
 from adapter import testkit as t
 from adapter.fake import FakeAdapter, HooksDisabled
-from module_build import M, WithCertified, apply_call, plan, rollback_call, sample, send, site_on
+from adapter.harness import FakeHarness
+from conftest import CheckedHarness, optional
+from module_build import (M, WithCertified, apply_call, compiled, gives_mapping, plan, revision, rollback_call, sample, send,
+                          site_on)
+
+@pytest.mark.usefixtures("module_steps")
+def test_adp_c_083_any_adapter_names_the_documents_it_counted(h):
+    documents_stay(h)
+
+
+def test_adp_c_083_the_reference_passes_through_the_harness():
+    documents_stay(CheckedHarness(FakeHarness(WithCertified())))
+
+
+def documents_stay(h):
+    """Two opportunities, and one that is won before the undo; nothing but the harness is asked."""
+    none, crm = revision((), 1), revision(("crm",), 2)
+    for bp in (none, crm):
+        gives_mapping(h, bp)
+    build = compiled(none)
+    assert t.provision(h, site_class="sandbox", target=build["engineTarget"], blueprint_id=build["blueprint"]["id"])["ok"]
+    assert apply_call(h, build)["result"]["status"] == "applied"
+    art = compiled(crm, none)
+    assert send(h, "plan", art)["ok"]
+    optional(h.on_lock_held, lambda: [optional(h.open_document, "opportunity", *d) for d in (
+        ("OPP-1", "open"), ("OPP-2", "open"), ("OPP-3", "open"), ("OPP-3", "won"))])
+    h.fault("reconcile")
+    resp = apply_call(h, art)
+    assert resp["result"]["status"] == "compensated" and resp["result"]["keptDocuments"] == {"crm": 2}
+    record = optional(h.kept_record, resp["auditId"])
+    assert record == {"operationId": resp["result"]["operationId"], "documents": {"crm": ["OPP-1", "OPP-2"]}}
+    assert "OPP-" not in json.dumps([resp, h.events(), h.audit_log(), t.export(h)])
+
 
 ENABLE, NEW, DISABLE = "enable", "enable-new-entities", "disable"
 HUDA = "Order of Huda"  # an id of the engine can hold a person's name

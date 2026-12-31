@@ -35,6 +35,16 @@ Contract section 15.1 (0.1.2) defines every harness method and its semantics; al
 | `without_test_hooks()` | 069, 075 | a production-like instance with no fault hooks; refuses pre-binding artifacts (schema 0.1.0, and 0.2.0 when listed) on production when `requires_binding()` is True |
 | `requires_binding()` | 075 | whether the adapter refuses a pre-binding artifact on a production site; the one extension with a default (False), since 0.3.0. The whole suite cannot pass with True (its setup applies 0.1.0 samples to production sites): a refusing build runs only `-k adp_c_075`, and a test build with the refusal off (False) runs the whole suite (contract ADP-C-075) |
 
+Asked only of an adapter that lists artifact schema 0.5.0; the base class says "not there" for each, so the harness of an adapter without it stays as it is. All of them are for test builds:
+
+| Extension | Used by | Meaning |
+|---|---|---|
+| `use_mapping(mapping, revision)` | 080, 083, 085 | the engine mapping that fits this Blueprint revision and each later one, until a later one has its own |
+| `right_probe(role, entity)` | 085 | what a role reaches on the records of an entity, read on the site: `actions`, `closed`, `scope`, or None |
+| `open_document(kind, id, status, hours)` | 083 | somebody opens a document, or brings it into another status |
+| `kept_record(audit_id)` | 083 | the adapter's own record of the documents that a run counted |
+| `add_job(module, id, after_seconds)`, `run_jobs()`, `jobs()` | 080 | a job that the adapter runs for a module; its worker comes by once; the state of each job: `scheduled`, `queued`, `done`, `ended` |
+
 A green ADP-C-074 to ADP-C-076 proves the certification binding on the fake only until the engine adapter lists a 0.3 contract version (ERP-046); before that, those cases on the engine adapter end at `unsupported_contract_version`.
 
 `fault(stage, ...)` stages: `prepare`, `execute` (with `step_seq`), `reconcile` (with `post_condition_id`), `finalize`, `deadline` (the deadline passes during `execute`: the call returns `timeout` after the artifact finished, and a retry with the same key returns the stored outcome). `during_compensation=True` makes the compensation that follows also fail.
@@ -43,7 +53,11 @@ A green ADP-C-074 to ADP-C-076 proves the certification binding on the fake only
 ## Files
 | File | Content |
 |---|---|
-| `fake.py` | The fake adapter |
+| `fake.py` | The fake adapter: envelope, checks before an operation, the simple operations, test hooks |
+| `fake_model.py` | Its lists, errors, pointers and the state of one site |
+| `fake_plan.py`, `fake_run.py` | `plan` and `preview`; `apply` and `rollback` with the undo |
+| `fake_backward.py` | Backward-only references and detached steps (artifact schema 0.4.0) |
+| `fake_modules.py`, `fake_mapping.py`, `fake_rights.py`, `fake_documents.py`, `fake_jobs.py` | Module steps, the mapping of each revision, and rights, documents and jobs while a module is off (artifact schema 0.5.0, which the fake does not list yet: the cases run on test builds, `../tests/adapter/module_build.py`) |
 | `contract.py` | Canonical JSON, hashes, schema loading (shared by fake and suite) |
 | `harness.py` | `AdapterHarness`, `FakeHarness`, `make_harness` |
 | `testkit.py` | Contexts, sealed artifacts, an initial-build artifact, derived artifacts, call helpers |

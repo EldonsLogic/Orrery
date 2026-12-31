@@ -184,6 +184,7 @@ class _Site:
         self.data: dict[str, Any] = {}
         self.members: dict[str, dict] = {}
         self.documents: dict[tuple[str, str], dict] = {}  # (kind, id) of a document on the site -> its kind, status and hours
+        self.jobs: dict[str, dict] = {}  # id of a job that runs for a module -> the module, when it is due, its state
         self.sync_version = 0
         self.tokens: dict[str, int] = {}
         self.idem: dict[tuple, tuple[str, dict]] = {}

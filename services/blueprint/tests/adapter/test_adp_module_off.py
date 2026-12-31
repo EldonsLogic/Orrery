@@ -2,8 +2,9 @@
 that is on the site and whose mapping entry went with the module. What a role loses ends at once, what it gains waits until the
 module is on, and the undo of a step, also in a rollback, gives back exactly what that step took.
 
-The compiler makes the artifacts. An adapter that lists 0.5.0 has to pass ADP-C-085 itself; the test adapter does not list it yet,
-so the cases run on `WithCertified` (module_build.py), and ADP-C-085 is red on it without the mapping that names the module."""
+The compiler makes the artifacts. An adapter that lists 0.5.0 has to pass ADP-C-085 itself, with the mapping that the harness gives it
+and the right read through `right_probe` (harness.py); the test adapter does not list it yet, so the cases run on `WithCertified`
+(module_build.py), and ADP-C-085 is red on it without the mapping that names the module."""
 import copy
 
 import pytest
@@ -11,8 +12,8 @@ import pytest
 from adapter import testkit as t
 from adapter.fake_rights import MOST, role_refusal
 from adapter.harness import FakeHarness
-from conftest import CheckedHarness, assert_no_effect
-from module_build import M, WithCertified, apply, compiled, new_site, next_plan, plan, revision, rollback, rollback_call, send, through
+from conftest import CheckedHarness, assert_no_effect, optional
+from module_build import M, WithCertified, apply, compiled, gives_mapping, new_site, next_plan, plan, revision, rollback, rollback_call, send, through
 
 
 def _permission(bp, entity="bom"):
@@ -40,37 +41,54 @@ def _revisions():
     for bp in (off, on):
         _permission(bp)["actions"].remove("submit")
     more = copy.deepcopy(on)
+    more["meta"]["revision"] = 3
     _permission(more)["actions"].append("submit")
     return off, on, more
 
 
+def _granting(bp):
+    """The example mapping as this revision needs it. As long as `bom` has an entry, it grants the owner there what the role says."""
+    m = M.mapping_for(bp)
+    if "bom" in [e["blueprintEntity"] for e in m["entities"]]:
+        assert m["roles"][0]["blueprintRole"] == "owner"
+        m["roles"][0]["grants"].append({"blueprintEntity": "bom", "actions": list(_permission(bp)["actions"])})
+    return m
+
+
+def _submits(reach):
+    return "submit" in (reach or {"actions": []})["actions"]
+
+
 def right_too_early(h, mapped=True):
     off, on, more = _revisions()
-    if mapped and isinstance(h.inner, FakeHarness):  # any other adapter has the reviewed mapping of its own
-        for bp in (off, on):
-            h.adapter.use_mapping(M.mapping_for(bp), bp["meta"]["revision"])
+    for bp in (off, on, more) if mapped else ():
+        gives_mapping(h, bp, _granting(bp))
     build = compiled(off)
     assert t.provision(h, site_class="sandbox", target=build["engineTarget"], blueprint_id=build["blueprint"]["id"])["ok"]
     _applied(h, build)
-    both = compiled(more, off)
+    both = compiled({**more, "meta": on["meta"]}, off)
     assert [s["kind"] for s in both["steps"]] == ["role.upsert", "module.enable"]
     before, events = t.snapshot(h), len(h.events())
     planned = _send(h, "plan", both)
     assert planned["ok"], planned
     planned = planned["result"]
     role = planned["steps"][0]
+    reach = optional(h.right_probe, "owner", "bom")
+    assert not _submits(reach)
     assert planned["verdict"] == "rejected" and (role["disposition"], role.get("reasonCode")) == ("blocked", "module_off")
     assert role["moduleOff"] == [{"role": "owner", "entity": "bom", "module": "manufacturing"}]
     refused = _apply(h, both, planned)["result"]
     assert refused["status"] == "rejected" and refused["error"]["details"]["reasonCode"] == "module_off"
-    assert t.snapshot(h) == before
+    assert t.snapshot(h) == before and optional(h.right_probe, "owner", "bom") == reach
     assert {e["type"] for e in h.events()[events:]} <= {"blueprint.apply_failed"}
     # the way out: the module in a plan of its own, and the right in the next one
     alone = compiled(on, off)
     if [s.get("reasonCode") for s in _send(h, "plan", alone)["result"]["steps"]] == ["unsupported_value_type"]:
         return False  # 9.4 item 8: no adapter can switch manufacturing on before BPL-058
     _applied(h, alone)
-    _applied(h, compiled({**more, "meta": {**more["meta"], "revision": 3}}, on))
+    assert not _submits(optional(h.right_probe, "owner", "bom"))
+    _applied(h, compiled(more, on))
+    assert _submits(optional(h.right_probe, "owner", "bom"))
     return True
 
 

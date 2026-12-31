@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 
-from . import fake_documents, fake_mapping, fake_modules
+from . import fake_documents, fake_jobs, fake_mapping, fake_modules
 from .contract import sha
 from .fake_backward import give_back, is_link, set_aside
 from .fake_model import PLAN_TOKEN_TTL, AdapterError, _Early, _key, _MISSING, _prune_empty, _segs, _set_path, _Site, _walk
@@ -206,6 +206,7 @@ class Running:
         if was or now:
             site.built = fake_mapping.remember(site.built, (was or fake_mapping.NO_MAPPING, site.config))
         site.bound = fake_mapping.bindings(site.config["modules"])
+        modules = site.config["modules"]  # a step puts a new object in place and never edits this one
         roles = {r["id"]: r for r in site.config["roles"]}  # a step puts a new role in place and never edits one
         failure: AdapterError | None = None
         comp_fault = False
@@ -265,6 +266,7 @@ class Running:
             site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles,
                                                  "exact": all(s["reversible"] for s in artifact["steps"])}
         site.applied_ids.add(artifact["artifactId"])
+        fake_jobs.settle(site, modules, self.now)
         stages.append({"stage": "finalize", "status": "done"})
         finish("applied", None, sha(self._export(site)))
 

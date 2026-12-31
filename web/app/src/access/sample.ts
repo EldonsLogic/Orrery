@@ -28,11 +28,16 @@ const readsOf = (roleId: string) => [...(['owner', 'accountant'].includes(roleId
 const moduleReads = (roleId: string) =>
   Object.values(modules).filter((m) => Object.values(m.roles).some((ids) => ids.includes(roleId))).flatMap((m) => Object.values(m.entities));
 
+/** An export tool for each record type, as toolapi/generate.py makes one: for the roles with the right to export. The records fixture leaves them out. */
+const exportTools = fixtureData.entities.filter((e) => e.kind !== 'child').map((e) => ({
+  name: `${e.id}.export`, entity: e.id, requires: { roles: fixtureBlueprint.roles.filter((r) => r.permissions?.some((p) => p.entity === e.id && p.actions.includes('export'))).map((r) => r.id) },
+}));
+
 export const samplePlan = {
   roles: fixtureBlueprint.roles.map((r) => ({ ...r, permissions: [...(r.permissions ?? []), ...readsOf(r.id).map((entity) => ({ entity, actions: ['read'] }))] })),
   // The added record types have no tools, so no record page opens for them.
   entities: [...fixtureData.entities, ...[...COUNTED, ...Object.values(modules).flatMap((m) => Object.values(m.entities))].map((id) => ({ id, kind: 'document', pluralLabels: {}, fields: [] }))],
-  tools: fixtureData.tools,
+  tools: [...fixtureData.tools, ...exportTools],
   modules,
   reports: fixtureDefinitions,
 };

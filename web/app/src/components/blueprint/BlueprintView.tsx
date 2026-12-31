@@ -28,6 +28,7 @@ export function BlueprintView() {
   const { session, access } = useSession();
   const opens = useOpens();
   const locale = useLocale();
+  const ta = useTranslations('ownerApproval.ui');
   if (session.status !== 'ready') return null;
   const live = liveServices();
   const roles = opens('/blueprint/') ? session.claims.roles : [];
@@ -37,7 +38,9 @@ export function BlueprintView() {
   const name = session.memberships.find((m) => m.tenantId === session.claims.tenantId)?.name ?? '';
   const draft = firstOwner ? { ...fixtureBlueprint, company: { ...fixtureBlueprint.company, legalName: { en: name, ar: name }, tradeName: undefined } } : fixtureBlueprint;
   const view = buildBlueprintView(draft, readerOf(draft, roles, firstOwner), locale, fixturePending);
-  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={opens('/approval/')} locale={locale} />;
+  // Under the name of a real new company it has to say that it is a sample, as the approval page does.
+  const notice = firstOwner ? <Alert tone="info" title={ta('sampleNotice')} /> : undefined;
+  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={opens('/approval/')} locale={locale} notice={notice} />;
 }
 
 const num = (i: number) => String(i + 1).padStart(2, '0');
@@ -47,7 +50,7 @@ const num = (i: number) => String(i + 1).padStart(2, '0');
  * business as drawn, the price) beside a sticky decision card and contents list. Only the owner view (scope "all") gets
  * the modules, gaps, price and decision; a department view is the plain read-only document.
  */
-export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, practice, after }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** The online demo: the practice company, under the bar, which then says whose it is. */ practice?: ReactNode; /** Closes the document: where to go once it is read. */ after?: ReactNode }) {
+export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, practice, after, notice }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** The online demo: the practice company, under the bar, which then says whose it is. */ practice?: ReactNode; /** Closes the document: where to go once it is read. */ after?: ReactNode; /** Said before the title. */ notice?: ReactNode }) {
   const t = useTranslations('blueprint');
   const tr = t as unknown as Translate;
   const rtl = locale === 'ar';
@@ -281,6 +284,7 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
   return (
     <div className={styles.page}>
       <header className={styles.cover}>
+        {notice}
         <p className={styles.eyebrow}>
           <Mark size={16} />
           <span>{t.rich('proposal.eyebrow', { brand: (c) => <bdi>{c}</bdi> })}</span>

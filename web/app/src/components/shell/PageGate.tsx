@@ -1,10 +1,11 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { accessGivers, mayOpen, waitsForLimit } from '../../access/pages';
+import { identityOf } from '../../lib/liveData';
 import { Alert, Button } from '../../ui';
 import { LoadingMark } from '../marks/LoadingMark';
 import { useSession } from './SessionProvider';
@@ -45,13 +46,15 @@ export function WhoGivesAccess() {
  * The guard on every address of the signed-in area (WEB-011). A page that the table (access/pages.ts) does not open for this
  * person is never rendered. The answer is the same whether a module is off, the role is not in its list or the address is
  * unknown, so it tells nothing about the company. It is a courtesy: the server's own check on each request is the control.
+ * A page starts anew for another company, person, role set or session: nothing it holds (a chat, a file read for an import, a
+ * half-filled form) goes along.
  */
 export function PageGate({ children }: { children: ReactNode }) {
   const t = useTranslations('shell.access');
   const pathname = usePathname() ?? '';
   const { session, access } = useSession();
   if (session.status !== 'ready') return null;
-  if (mayOpen(access.plan, session.claims.roles, pathname)) return children;
+  if (mayOpen(access.plan, session.claims.roles, pathname)) return <Fragment key={identityOf(session.claims)}>{children}</Fragment>;
   if (access.status === 'loading') return <><span hidden data-page-state="loading" /><LoadingMark label={t('loading')} /></>;
   return (
     <section aria-labelledby="access-title" className={styles.closed}>

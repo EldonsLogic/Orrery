@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // WEB-011: what a person sees: the guard on an address, the start page by role, and the plan while it is read, late or broken.
-import { act, type ReactNode } from 'react';
+import { act, useLayoutEffect, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axe from 'axe-core';
@@ -11,6 +11,9 @@ import ApprovalPage from '../../app/(app)/approval/page';
 import BlueprintPage from '../../app/(app)/blueprint/page';
 import ChatPage from '../../app/(app)/chat/page';
 import CustomersPage from '../../app/(app)/records/[entity]/page';
+import RecordPage from '../../app/(app)/records/[entity]/[id]/page';
+import ExportPage from '../../app/(app)/records/[entity]/export/page';
+import ImportPage from '../../app/(app)/records/[entity]/import/page';
 import OnboardingPage from '../../app/(app)/onboarding/page';
 import { messages, type Locale } from '../../i18n';
 import { fixtureSession, NEW_COMPANY, type SessionState } from '../../lib/session';
@@ -19,7 +22,10 @@ import { Providers } from '../Providers';
 import { AppShell } from './AppShell';
 import { HomeView } from './HomeView';
 import { PageGate } from './PageGate';
-import { SessionProvider, type PlanPort } from './SessionProvider';
+import { DepartmentPage } from '../departments/DepartmentPage';
+import { departmentMessages } from '../../departments/messages';
+import { liveHome } from '../../home/fixture';
+import { SessionProvider, useSession, type PlanPort } from './SessionProvider';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
 vi.mock('./BrandLockup', () => ({ BrandLockup: () => null }));
@@ -69,6 +75,15 @@ describe('a closed address', () => {
     expect(text).toContain(messages.en.shell.access.place);
     expect(text).not.toContain('Owner');
   });
+  it.each([
+    ['/records/sales_order/%65xport/', 'sales_rep', ExportPage, { entity: 'sales_order' }], ['/records/sales_invoice/%6eew/', 'owner', RecordPage, { entity: 'sales_invoice', id: 'new' }],
+    ['/records/customer/%69mport/', 'accountant', ImportPage, { entity: 'customer' }], ['/records/customer/NEW/', 'owner', RecordPage, { entity: 'customer', id: 'new' }],
+  ] as const)('keeps the real page behind %s closed for %s', async (address, role, Page, params) => {
+    const page = await (Page as (p: { params: Promise<object> }) => Promise<ReactNode>)({ params: Promise.resolve(params) });
+    const main = (await at(address, as(role), undefined, 'en', page)).querySelector('main')!;
+    expect(main.querySelector('h1')!.textContent).toBe(messages.en.shell.access.title);
+    expect(main.querySelector('form, select, input')).toBeNull();
+  });
   it('is guarded by the layout itself', async () => {
     path.now = '/homes/';
     expect((await show(<AppLayout><p>SECRET</p></AppLayout>)).textContent).not.toContain('SECRET');
@@ -116,6 +131,7 @@ describe('a company without an applied plan', () => {
     expect(main.querySelectorAll('h1')).toHaveLength(1);
     expect(main.textContent).not.toMatch(OTHERS);
     if (/blueprint|approval/.test(address)) expect(main.textContent).toContain('Palm Test Co');
+    if (/blueprint|approval/.test(address)) expect(main.textContent).toContain(messages[l].ownerApproval.ui.sampleNotice);
     if (address === '/blueprint/') expect(main.querySelector('#bp-decision')).not.toBeNull(); // the whole plan, and the decision on it
   });
   it.each(PAGES)('draws nothing of %s for anybody else in that company', async (address, Page) => {
@@ -166,6 +182,68 @@ describe('the start page', () => {
     expect(host.textContent).toContain(messages.en.shell.nav.empty);
     expect(host.querySelector('a[href^="/chat"]')).toBeNull(); // the phone's way to the chat goes with it
   });
+});
+
+/** Changes to the other sample company with the switcher in the bar. */
+async function changeCompany(host: Element) {
+  await act(async () => host.querySelector<HTMLButtonElement>('header button[aria-haspopup]')!.click());
+  await act(async () => [...host.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.includes('Example Foods'))!.click());
+}
+
+describe('a change of company', () => {
+  const type = (box: HTMLInputElement | HTMLTextAreaElement, text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')!.set!.call(box, text);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  it.each([['a plan that is asked for', true], ['a plan that is here at once', false]])('never shows the figures of one under the name of the other, with %s', async (_plan, slow) => {
+    const plans: Array<(v: unknown) => void> = [];
+    const planPort: PlanPort = slow ? { read: () => new Promise((give) => plans.push(give)) } : { now: () => samplePlan };
+    const port = { overview: async (c: { tenantId: string }) => (c.tenantId === ready.claims.tenantId ? liveHome : { ...liveHome, kpis: [], approvals: [], activity: [] }) };
+    const seen: Array<[string, boolean]> = []; // each commit: whose name, and are the figures of the first company there
+    const Look = () => {
+      const { session } = useSession();
+      useLayoutEffect(() => void seen.push([session.status === 'ready' ? session.claims.tenantId : '', document.querySelector('main')!.textContent!.includes('1,204,880')]));
+      return null;
+    };
+    // Without the guard around the page: the view itself keeps the two apart.
+    const host = await show(<SessionProvider initial={as('owner')} planPort={planPort}><AppShell><HomeView port={port} /><Look /></AppShell></SessionProvider>);
+    if (slow) await act(async () => plans[0]!(samplePlan));
+    expect(host.querySelector('main')!.textContent).toContain('1,204,880');
+    await changeCompany(host);
+    if (slow) await act(async () => plans[1]!(samplePlan));
+    expect(host.querySelector('main')!.textContent).toContain('Example Foods');
+    expect(seen.some(([tenant]) => tenant !== ready.claims.tenantId)).toBe(true);
+    expect(seen.filter(([tenant, there]) => there && tenant !== ready.claims.tenantId)).toEqual([]);
+  });
+  it('starts the page anew: what was typed in the chat of one company is not in the chat of the other', async () => {
+    const host = await at('/chat/', as('owner'), undefined, 'en', <ChatPage />);
+    await type(host.querySelector('main textarea')!, 'about Sample Trading');
+    expect(host.querySelector<HTMLTextAreaElement>('main textarea')!.value).toBe('about Sample Trading');
+    await changeCompany(host);
+    expect(host.querySelector<HTMLTextAreaElement>('main textarea')!.value).toBe('');
+  });
+  it('asks for the decision on a plan anew, also without the guard around the page', async () => {
+    const host = await show(<SessionProvider initial={as('owner')}><AppShell><ApprovalPage /></AppShell></SessionProvider>);
+    const chosen = () => host.querySelectorAll('main button[aria-pressed="true"]').length;
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('main button[aria-pressed]')].find((b) => !b.disabled)!.click());
+    expect(chosen()).toBe(1);
+    await changeCompany(host);
+    expect(host.querySelector('main')!.textContent).toContain('Example Foods');
+    expect(chosen()).toBe(0);
+  });
+});
+
+it('the plan page says that it is a sample only while the company has no applied plan', async () => {
+  const host = await at('/blueprint/', as('owner'), undefined, 'en', <BlueprintPage />);
+  expect(host.querySelector('main #bp-title')).not.toBeNull();
+  expect(host.querySelector('main')!.textContent).not.toContain(messages.en.ownerApproval.ui.sampleNotice);
+});
+
+it('a department page offers only the departments that the table opens', async () => {
+  const host = await at('/departments/sales/', as('owner'), undefined, 'en', <DepartmentPage dept="sales" />);
+  const names = departmentMessages.en.names;
+  const offered = [...host.querySelectorAll('main nav a')].map((a) => a.textContent);
+  expect(offered).toEqual([names.sales, names.accounting]);
 });
 
 describe('the sample notices', () => {

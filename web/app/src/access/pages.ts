@@ -5,18 +5,19 @@
 // server's own check at every request, named in `check`; null means that no server route exists yet and the page shows
 // samples only. No check named here is reached by a deployed web app today: there is no real session yet.
 //
-// The rules copy the server's, so that the menu offers nothing the server would refuse. Where a rule of the server needs more
-// than the plan says here, the table is the stricter of the two:
+// The rules follow the server's. Where a rule of the server needs more than the plan says here, the table is the stricter of the two:
 // - a role the plan does not have gives nothing, and there is no default role (ADR-0039 item 7);
 // - a role limited to a branch, a warehouse, a department or assigned records gives nothing until the limit is built
 //   (ADR-0039 item 4; SEC-024);
 // - roles with different scopes on one record type give nothing on it (ADR-0153);
 // - a figure covers the whole company, so only a role for the whole company opens it, one that may read every record type it
 //   counts; a role that the plan does not have, or one with a hidden field anywhere, closes all of them (ADR-0126 item 17);
-// - an export is for a role for the whole company with nothing hidden in that record type (contracts/tool-api.md section 4).
+// - an export is for the roles of its tool, and only if every role of the caller covers the whole company and nothing at all is
+//   hidden from them. The server refuses less: it looks at that record type and at what is made of a hidden value;
+// - document templates open only for who may change them; the server lets every member read them.
 //
 // Before a company has an applied plan there are no roles. Then only the first owner, recorded at sign-up, opens the pages
-// marked `beforePlan` (Eldon's answer of 2026-12-31, ADR-0159). The server states that fact; a role called "owner" is not it.
+// marked `beforePlan` (Eldon's answer of 2026-12-31, ADR-0159; the partner's half is open). The server states that fact; a role called "owner" is not it.
 import { pick } from '../records/labels';
 import { liveServices } from '../lib/live';
 import { membersLive } from '../settings/users/httpPort';
@@ -27,8 +28,10 @@ type Who = { plan: AccessPlan; ids: ReadonlyArray<string>; held: ReadonlyArray<P
 /** `args`: what stands in the address where the path has a `:name`. */
 type Rule = (who: Who, args: ReadonlyArray<string>) => boolean;
 
-const whole = (r: PlanRole) => r.scope.type === 'company';
-const applied = (r: PlanRole) => whole(r) || r.scope.type === 'own_records';
+/** The scope is this word and nothing else: the server refuses one that names places beside it (`_scope` in toolapi/authorize.py). */
+const only = (r: PlanRole, type: string) => r.scope.type === type && Object.keys(r.scope).length === 1;
+const whole = (r: PlanRole) => only(r, 'company');
+const applied = (r: PlanRole) => whole(r) || only(r, 'own_records');
 const scopeKey = (r: PlanRole) => JSON.stringify([r.scope.type, [...(r.scope.values ?? [])].sort()]);
 /** Their rights can be used together: one scope for all of them, and one that is applied today. */
 const usable = (roles: ReadonlyArray<PlanRole>) => roles.length > 0 && roles.every(applied) && new Set(roles.map(scopeKey)).size === 1;
@@ -72,18 +75,15 @@ const report = (who: Who, r: AccessPlan['reports'][number]) => who.held.some((x)
 const reports: Rule = (who) => who.plan.reports.some((r) => report(who, r));
 
 /** By the generated tools of the plan, as toolapi/authorize.py: a role that may not read a record type gives none of its tools. */
+const rolesOf = (plan: AccessPlan, entity: string | undefined, verb: string) => plan.tools.find((t) => t.name === `${entity}.${verb}` && t.entity === entity)?.requires.roles ?? [];
 const record = (verb: 'list' | 'get' | 'create'): Rule => ({ plan, held }, [entity]) => {
   if (!plan.entities.some((e) => e.id === entity && e.kind !== 'child')) return false;
-  const rolesOf = (v: string) => plan.tools.find((t) => t.name === `${entity}.${v}` && t.entity === entity)?.requires.roles ?? [];
-  const mine = held.filter((r) => rolesOf(verb).includes(r.id) && rolesOf('get').includes(r.id));
+  const mine = held.filter((r) => rolesOf(plan, entity, verb).includes(r.id) && rolesOf(plan, entity, 'get').includes(r.id));
   // Whoever may read items reads all of them (`SHARED` in toolapi/made_of.py), so their scopes need not be the same.
   return entity === 'item' && verb !== 'create' ? mine.some(applied) : usable(mine);
 };
-/** The right to export, in roles for the whole company alone, and no field of the record type hidden by any role of the caller. */
-const exported: Rule = (who, args) => {
-  const mine = who.held.filter((r) => r.permissions.some((p) => p.entity === args[0] && p.actions.includes('export')));
-  return record('list')(who, args) && mine.length > 0 && mine.every(whole) && !who.strange && !who.held.some((r) => hides(who.plan, r, args[0]!));
-};
+/** A role of the export tool, for somebody who sees the list and from whom nothing is hidden: the rule of the figures. */
+const exported: Rule = (who, args) => record('list')(who, args) && clear(who) && who.held.some((r) => rolesOf(who.plan, args[0], 'export').includes(r.id));
 
 /** The module is on, one of the caller's roles is in its list (or in that of a view) and may read the record type. */
 const inModule = (key: string, concept: string): Rule => ({ plan, held }) => {
@@ -161,15 +161,37 @@ export const PAGES: ReadonlyArray<Page> = [
   ...inside(() => true, ...['accountant', 'approvals', 'ask', 'connections', 'documents', 'files', 'memory', 'notifications', 'practice', 'reminders', 'search', 'tools'].map((id) => `/${id}/`)),
 ];
 
-const partsOf = (address: string) => address.split('/').filter(Boolean);
+const partsOf = (path: string) => path.split('/').filter(Boolean);
 const isArg = (part: string) => part.startsWith(':');
 
-/** The line of an address. Of two that fit, the one with more words of its own counts: `/records/item/new/` is no record. */
-export const pageOf = (address: string): Page | undefined => {
-  const at = partsOf(address);
-  const own = (p: Page) => partsOf(p.path).filter((x) => !isArg(x)).length;
-  return PAGES.filter((p) => partsOf(p.path).length === at.length && partsOf(p.path).every((x, i) => isArg(x) || x === at[i])).sort((a, b) => own(b) - own(a))[0];
+/**
+ * The parts of an address as the page server reads them: decoded once. Null for an address that two readers may take for two
+ * different pages: a part that cannot be decoded or is empty (`//`), a dot part, and a part that still holds a slash, a percent
+ * sign or a control character once it is decoded. A slash at the end changes nothing.
+ */
+const readAddress = (address: string): string[] | null => {
+  const parts = address.replace(/^\//, '').replace(/\/$/, '').split('/');
+  try {
+    const read = parts.map(decodeURIComponent);
+    // eslint-disable-next-line no-control-regex
+    return read.some((x) => /^\.{0,2}$|[/\\%\u0000-\u001f\u007f]/.test(x)) ? null : read;
+  } catch {
+    return null;
+  }
 };
+
+/**
+ * The line of an address. Of two that fit, the one with more words of its own counts: `/records/item/new/` is no record. A word
+ * in other capitals has no line, also where a `:name` would take it: some servers would serve the page of that word.
+ */
+const lineOf = (address: string): { page: Page; args: string[] } | undefined => {
+  const at = readAddress(address);
+  if (!at) return undefined;
+  const words = (p: Page) => partsOf(p.path).filter((x) => !isArg(x)).length;
+  const page = PAGES.filter((p) => partsOf(p.path).length === at.length && partsOf(p.path).every((x, i) => isArg(x) || x === at[i]!.toLowerCase())).sort((a, b) => words(b) - words(a))[0];
+  return page && partsOf(page.path).every((x, i) => isArg(x) || x === at[i]) ? { page, args: at.filter((_, i) => isArg(partsOf(page.path)[i]!)) } : undefined;
+};
+export const pageOf = (address: string): Page | undefined => lineOf(address)?.page;
 
 const whoIs = (plan: AccessPlan, roleIds: ReadonlyArray<string>): Who => ({
   plan, ids: roleIds, held: plan.roles.filter((r) => roleIds.includes(r.id)), strange: roleIds.some((id) => !plan.roles.some((r) => r.id === id)),
@@ -179,12 +201,11 @@ const planOf = (known: KnownPlan): AccessPlan | null => (known === 'first_owner'
 
 /** May these roles open this address? Without a readable plan only the start page opens, and an address outside the table never does. */
 export function mayOpen(plan: KnownPlan, roleIds: ReadonlyArray<string>, address: string): boolean {
-  const page = pageOf(address);
-  if (!page) return false;
-  if (plan === 'first_owner') return page.beforePlan === true;
-  if (!plan) return page.path === '/home/';
-  const path = partsOf(page.path);
-  return page.opens(whoIs(plan, roleIds), partsOf(address).filter((_, i) => isArg(path[i]!)));
+  const line = lineOf(address);
+  if (!line) return false;
+  if (plan === 'first_owner') return line.page.beforePlan === true;
+  if (!plan) return line.page.path === '/home/';
+  return line.page.opens(whoIs(plan, roleIds), line.args);
 }
 
 /** `id`: a word of `shell.nav`, or a record type with its own `label`. `under`: the addresses that mark the entry as the current one. */
@@ -220,7 +241,7 @@ export function sampleNotices(plan: KnownPlan, roleIds: ReadonlyArray<string>): 
 }
 
 const OVERVIEW = ['owner_overview', 'worklist_and_kpis'];
-/** Does the plan give one of these roles the start page with the company's figures? Whoever gets no figure anywhere else gets none there. */
+/** Does the plan give one of these roles the start page with the company's figures? Not with anything hidden from them or a role the plan does not have. Which figures it holds is the port's answer (home/port.ts). */
 export const opensOverview = (plan: KnownPlan, roleIds: ReadonlyArray<string>): boolean => {
   const known = planOf(plan);
   const who = known && whoIs(known, roleIds);

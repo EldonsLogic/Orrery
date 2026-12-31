@@ -13,7 +13,7 @@
           "type": "object", "required": ["idempotencyKey", "artifact", "planToken", "approvals"], "additionalProperties": false,
           "properties": {
             "idempotencyKey": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/idempotencyKey" },
-            "artifact": { "$ref": "urn:platform:contract:compiled-artifact:0.4.0" },
+            "artifact": { "$ref": "urn:platform:contract:compiled-artifact:0.5.0" },
             "planToken": { "type": "string", "pattern": "^pln_[A-Za-z0-9_-]{16,128}$" },
             "approvals": { "$ref": "#/$defs/approvals" }
           }
@@ -75,9 +75,18 @@
         "site": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/siteStatus", "description": "Site state after the operation." },
         "exportHash": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/sha256", "description": "export_config hash after the operation; present when status is applied, already_applied or compensated." },
         "eventIds": { "type": "array", "maxItems": 16, "items": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/ulid" }, "description": "Contract-4 events emitted for this operation." },
+        "keptDocuments": {
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "description": "Since 0.5.0 (engine-adapter.md 5.6.6): how many unfinished documents stay in each module that the undo of this run switched off. 5.6.6 says which documents count, a timesheet once. They are kept, and a person has to look at them. Counts only: the adapter keeps which documents they are in its own record under the auditId of the run, before it reports the outcome, and an engine-generated id never leaves it. Absent when there are none, and on recovery_required also when the adapter could not look or could not write that record.",
+          "properties": {
+            "crm": { "type": "integer", "minimum": 1 }, "manufacturing": { "type": "integer", "minimum": 1 },
+            "marketing": { "type": "integer", "minimum": 1 }, "projects": { "type": "integer", "minimum": 1 }
+          }
+        },
         "error": { "$ref": "urn:platform:contract:engine-adapter:error:0.1.0" }
       },
       "allOf": [
+        { "if": { "required": ["keptDocuments"] }, "then": { "properties": { "status": { "enum": ["compensated", "recovery_required"] } } } },
         { "if": { "properties": { "status": { "enum": ["rejected", "failed_clean", "compensated", "recovery_required"] } } }, "then": { "required": ["error"] } },
         { "if": { "properties": { "status": { "enum": ["applied", "already_applied"] } } }, "then": { "required": ["exportHash"], "not": { "required": ["error"] } } }
       ]

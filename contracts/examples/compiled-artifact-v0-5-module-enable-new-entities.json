@@ -1,0 +1,1597 @@
+{
+  "artifactId": "art_29538d9327169e542df29413db1d2b04",
+  "artifactSchema": "0.5.0",
+  "blueprint": {
+    "base": {
+      "hash": "sha256:702c06ecc804ab04e6de62cba78c9ea60203bccb1897813e58623f279a741770",
+      "revision": 1
+    },
+    "diffHash": "sha256:0797c509bb4b3ab0c4cb60fa39f4ce85a45a8be168d63061073294f741e52f3c",
+    "id": "example-modules-001",
+    "target": {
+      "hash": "sha256:a54940b040f07c7368649df3c484607f72d330423579631b5fddd474b30de3ba",
+      "revision": 2
+    }
+  },
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "components": [
+    {
+      "certificationLevel": "tested",
+      "id": "core.customer",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.item",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.supplier",
+      "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "crm.core",
+      "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "manufacturing.core",
+      "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "marketing.core",
+      "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "projects.core",
+      "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "purchasing.purchase_order",
+      "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+      "version": "0.1.0"
+    }
+  ],
+  "engineTarget": {
+    "adapter": "change_engine",
+    "versionSet": "set-example"
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:29538d9327169e542df29413db1d2b0449d31d76c12c906afcbc6a1e13078b7c",
+    "signature": null
+  },
+  "inverse": {
+    "artifactId": "art_161be44d7a14083d9a9a839412201155",
+    "artifactSchema": "0.5.0",
+    "blueprint": {
+      "base": {
+        "hash": "sha256:a54940b040f07c7368649df3c484607f72d330423579631b5fddd474b30de3ba",
+        "revision": 2
+      },
+      "diffHash": "sha256:5db04033fadc2e3e07ea821fd4da56213c526376bbe274053d82477bec4c35fb",
+      "id": "example-modules-001",
+      "target": {
+        "hash": "sha256:702c06ecc804ab04e6de62cba78c9ea60203bccb1897813e58623f279a741770",
+        "revision": 1
+      }
+    },
+    "compiler": {
+      "name": "bpl-compiler",
+      "version": "0.1.0"
+    },
+    "components": [
+      {
+        "certificationLevel": "tested",
+        "id": "core.customer",
+        "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.item",
+        "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.supplier",
+        "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "crm.core",
+        "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "manufacturing.core",
+        "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "marketing.core",
+        "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "projects.core",
+        "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "purchasing.purchase_order",
+        "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+        "version": "0.1.0"
+      }
+    ],
+    "engineTarget": {
+      "adapter": "change_engine",
+      "versionSet": "set-example"
+    },
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:161be44d7a14083d9a9a839412201155555f2a1645310fdc6cbafda37f4d6937",
+      "signature": null
+    },
+    "inverse": null,
+    "kind": "inverse",
+    "postConditions": [
+      {
+        "check": "count_equals",
+        "expected": 17,
+        "id": "pc_001",
+        "pointer": "/entities"
+      },
+      {
+        "check": "quarantined",
+        "id": "pc_002",
+        "pointer": "/entities/project"
+      },
+      {
+        "check": "quarantined",
+        "id": "pc_003",
+        "pointer": "/entities/task"
+      },
+      {
+        "check": "quarantined",
+        "id": "pc_004",
+        "pointer": "/entities/timesheet"
+      },
+      {
+        "check": "count_equals",
+        "expected": 0,
+        "id": "pc_005",
+        "pointer": "/modules"
+      },
+      {
+        "check": "disabled",
+        "id": "pc_006",
+        "pointer": "/modules/projects"
+      },
+      {
+        "check": "count_equals",
+        "expected": 2,
+        "id": "pc_007",
+        "pointer": "/roles"
+      },
+      {
+        "check": "exists",
+        "id": "pc_008",
+        "pointer": "/roles/owner"
+      },
+      {
+        "check": "exists",
+        "id": "pc_009",
+        "pointer": "/roles/sales_rep"
+      }
+    ],
+    "risk": {
+      "counts": {
+        "access": 6,
+        "branding": 0,
+        "compliance": 0,
+        "config": 0,
+        "cosmetic": 1,
+        "data_shape": 0,
+        "destructive": 4
+      },
+      "irreversibleSteps": 0,
+      "maxImpact": "destructive",
+      "needsDdlPlanGate": true,
+      "requiresTeamReview": false,
+      "total": 11,
+      "touchesAccess": true,
+      "touchesCompliance": false,
+      "touchesLedgerOrTax": false
+    },
+    "skippedOps": [
+      {
+        "pointer": "/meta/revision",
+        "reason": "meta"
+      }
+    ],
+    "steps": [
+      {
+        "ddlImpact": "none",
+        "impact": "access",
+        "kind": "role.upsert",
+        "params": {
+          "definition": {
+            "function": "owner",
+            "homeView": {
+              "layout": "owner_overview",
+              "reports": []
+            },
+            "id": "owner",
+            "isAdmin": true,
+            "labels": {
+              "ar": "المالك",
+              "en": "Owner"
+            },
+            "permissions": [
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ],
+                "entity": "customer"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "contact"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ],
+                "entity": "lead"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ],
+                "entity": "opportunity"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "crm_activity"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "campaign"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "messaging_campaign"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "email_campaign"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "item"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "operation"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "workstation"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "routing"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit"
+                ],
+                "entity": "bom"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit"
+                ],
+                "entity": "work_order"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit"
+                ],
+                "entity": "job_card"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit"
+                ],
+                "entity": "subcontracting_order"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit",
+                  "cancel"
+                ],
+                "entity": "subcontracting_receipt"
+              }
+            ],
+            "provenance": {
+              "humanEdited": false,
+              "source": "template"
+            },
+            "scope": {
+              "type": "company"
+            }
+          }
+        },
+        "phase": 7,
+        "pointer": "/roles/owner",
+        "reversible": true,
+        "seq": 1,
+        "sourceOps": [
+          "/roles/owner/permissions/project",
+          "/roles/owner/permissions/task",
+          "/roles/owner/permissions/timesheet"
+        ],
+        "subject": {
+          "id": "owner",
+          "kind": "role",
+          "parents": []
+        }
+      },
+      {
+        "ddlImpact": "none",
+        "impact": "access",
+        "kind": "role.upsert",
+        "params": {
+          "definition": {
+            "function": "sales",
+            "homeView": {
+              "layout": "task_list",
+              "reports": []
+            },
+            "id": "sales_rep",
+            "labels": {
+              "ar": "مندوب مبيعات",
+              "en": "Sales rep"
+            },
+            "permissions": [
+              {
+                "actions": [
+                  "read"
+                ],
+                "entity": "customer"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "contact"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "lead"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "opportunity"
+              },
+              {
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "entity": "crm_activity"
+              }
+            ],
+            "provenance": {
+              "humanEdited": false,
+              "source": "template"
+            },
+            "scope": {
+              "type": "own_records"
+            }
+          }
+        },
+        "phase": 7,
+        "pointer": "/roles/sales_rep",
+        "reversible": true,
+        "seq": 2,
+        "sourceOps": [
+          "/roles/sales_rep/permissions/project",
+          "/roles/sales_rep/permissions/task",
+          "/roles/sales_rep/permissions/timesheet"
+        ],
+        "subject": {
+          "id": "sales_rep",
+          "kind": "role",
+          "parents": []
+        }
+      },
+      {
+        "ddlImpact": "none",
+        "impact": "destructive",
+        "kind": "module.disable",
+        "params": {
+          "definition": {
+            "component": "projects.core",
+            "entities": {
+              "project": "project",
+              "task": "task",
+              "timesheet": "timesheet"
+            },
+            "provenance": {
+              "humanEdited": false,
+              "ref": "projects_starter@0.1.0",
+              "source": "template"
+            },
+            "roles": {
+              "manage": [
+                "owner"
+              ],
+              "work": [
+                "sales_rep"
+              ]
+            },
+            "taskStatuses": [
+              {
+                "engineStatus": "open",
+                "id": "to_do",
+                "labels": {
+                  "ar": "للتنفيذ",
+                  "en": "To do"
+                }
+              },
+              {
+                "engineStatus": "working",
+                "id": "in_progress",
+                "labels": {
+                  "ar": "قيد التنفيذ",
+                  "en": "In progress"
+                }
+              },
+              {
+                "engineStatus": "pending_review",
+                "id": "client_review",
+                "labels": {
+                  "ar": "مراجعة العميل",
+                  "en": "Client review"
+                }
+              },
+              {
+                "engineStatus": "completed",
+                "id": "done",
+                "labels": {
+                  "ar": "منجز",
+                  "en": "Done"
+                }
+              }
+            ],
+            "timesheets": {
+              "billable": false,
+              "enabled": true
+            },
+            "views": [
+              {
+                "board": {
+                  "columns": [
+                    {
+                      "id": "col_to_do",
+                      "labels": {
+                        "ar": "للتنفيذ",
+                        "en": "To do"
+                      },
+                      "statuses": [
+                        "to_do"
+                      ]
+                    },
+                    {
+                      "id": "col_doing",
+                      "labels": {
+                        "ar": "جارٍ",
+                        "en": "Doing"
+                      },
+                      "statuses": [
+                        "in_progress",
+                        "client_review"
+                      ]
+                    },
+                    {
+                      "id": "col_done",
+                      "labels": {
+                        "ar": "منجز",
+                        "en": "Done"
+                      },
+                      "statuses": [
+                        "done"
+                      ]
+                    }
+                  ],
+                  "swimlanes": "project"
+                },
+                "concept": "task",
+                "id": "task_board",
+                "kind": "board",
+                "labels": {
+                  "ar": "لوحة المهام",
+                  "en": "Task board"
+                },
+                "visibleToRoles": [
+                  "owner",
+                  "sales_rep"
+                ]
+              },
+              {
+                "concept": "task",
+                "id": "task_timeline",
+                "kind": "timeline",
+                "labels": {
+                  "ar": "الجدول الزمني",
+                  "en": "Timeline"
+                },
+                "timeline": {
+                  "endField": "end_date",
+                  "showDependencies": true,
+                  "startField": "start_date"
+                },
+                "visibleToRoles": [
+                  "owner"
+                ]
+              },
+              {
+                "calendar": {
+                  "endField": "end_date",
+                  "startField": "start_date"
+                },
+                "concept": "task",
+                "id": "task_calendar",
+                "kind": "calendar",
+                "labels": {
+                  "ar": "التقويم",
+                  "en": "Calendar"
+                },
+                "visibleToRoles": [
+                  "owner",
+                  "sales_rep"
+                ]
+              }
+            ]
+          }
+        },
+        "phase": 14,
+        "pointer": "/modules/projects",
+        "reversible": true,
+        "seq": 3,
+        "sourceOps": [
+          "/modules"
+        ],
+        "subject": {
+          "id": "projects",
+          "kind": "module",
+          "parents": []
+        }
+      },
+      {
+        "ddlImpact": "none",
+        "impact": "destructive",
+        "kind": "entity.quarantine",
+        "params": {
+          "definition": {
+            "components": [
+              {
+                "component": "projects.core",
+                "mode": "implements"
+              }
+            ],
+            "fields": [
+              {
+                "id": "subject",
+                "labels": {
+                  "ar": "المهمة",
+                  "en": "Task"
+                },
+                "required": true,
+                "type": "string"
+              },
+              {
+                "id": "project",
+                "labels": {
+                  "ar": "المشروع",
+                  "en": "Project"
+                },
+                "target": "project",
+                "type": "link"
+              },
+              {
+                "id": "start_date",
+                "labels": {
+                  "ar": "البداية",
+                  "en": "Start"
+                },
+                "type": "date"
+              },
+              {
+                "id": "end_date",
+                "labels": {
+                  "ar": "النهاية",
+                  "en": "End"
+                },
+                "type": "date"
+              }
+            ],
+            "id": "task",
+            "kind": "master",
+            "labels": {
+              "ar": "مهمة",
+              "en": "Task"
+            },
+            "provenance": {
+              "humanEdited": false,
+              "source": "template"
+            }
+          }
+        },
+        "phase": 19,
+        "pointer": "/entities/task",
+        "reversible": true,
+        "seq": 4,
+        "sourceOps": [
+          "/entities/task"
+        ],
+        "subject": {
+          "id": "task",
+          "kind": "entity",
+          "parents": []
+        }
+      },
+      {
+        "ddlImpact": "none",
+        "impact": "destructive",
+        "kind": "entity.quarantine",
+        "params": {
+          "definition": {
+            "components": [
+              {
+                "component": "projects.core",
+                "mode": "implements"
+              }
+            ],
+            "fields": [
+              {
+                "id": "project_name",
+                "labels": {
+                  "ar": "اسم المشروع",
+                  "en": "Project name"
+                },
+                "required": true,
+                "type": "string"
+              }
+            ],
+            "id": "project",
+            "kind": "master",
+            "labels": {
+              "ar": "مشروع",
+              "en": "Project"
+            },
+            "provenance": {
+              "humanEdited": false,
+              "source": "template"
+            }
+          }
+        },
+        "phase": 19,
+        "pointer": "/entities/project",
+        "reversible": true,
+        "seq": 5,
+        "sourceOps": [
+          "/entities/project"
+        ],
+        "subject": {
+          "id": "project",
+          "kind": "entity",
+          "parents": []
+        }
+      },
+      {
+        "ddlImpact": "none",
+        "impact": "destructive",
+        "kind": "entity.quarantine",
+        "params": {
+          "definition": {
+            "components": [
+              {
+                "component": "projects.core",
+                "mode": "implements"
+              }
+            ],
+            "fields": [
+              {
+                "id": "hours",
+                "labels": {
+                  "ar": "الساعات",
+                  "en": "Hours"
+                },
+                "min": 0,
+                "precision": 2,
+                "type": "decimal"
+              }
+            ],
+            "id": "timesheet",
+            "kind": "document",
+            "labels": {
+              "ar": "سجل الساعات",
+              "en": "Timesheet"
+            },
+            "provenance": {
+              "humanEdited": false,
+              "source": "template"
+            }
+          }
+        },
+        "phase": 19,
+        "pointer": "/entities/timesheet",
+        "reversible": true,
+        "seq": 6,
+        "sourceOps": [
+          "/entities/timesheet"
+        ],
+        "subject": {
+          "id": "timesheet",
+          "kind": "entity",
+          "parents": []
+        }
+      }
+    ]
+  },
+  "kind": "forward",
+  "postConditions": [
+    {
+      "check": "count_equals",
+      "expected": 20,
+      "id": "pc_001",
+      "pointer": "/entities"
+    },
+    {
+      "check": "exists",
+      "id": "pc_002",
+      "pointer": "/entities/project"
+    },
+    {
+      "check": "order_equals",
+      "expected": [
+        "project_name"
+      ],
+      "id": "pc_003",
+      "pointer": "/entities/project/fields"
+    },
+    {
+      "check": "exists",
+      "id": "pc_004",
+      "pointer": "/entities/task"
+    },
+    {
+      "check": "order_equals",
+      "expected": [
+        "subject",
+        "project",
+        "start_date",
+        "end_date"
+      ],
+      "id": "pc_005",
+      "pointer": "/entities/task/fields"
+    },
+    {
+      "check": "exists",
+      "id": "pc_006",
+      "pointer": "/entities/timesheet"
+    },
+    {
+      "check": "order_equals",
+      "expected": [
+        "hours"
+      ],
+      "id": "pc_007",
+      "pointer": "/entities/timesheet/fields"
+    },
+    {
+      "check": "count_equals",
+      "expected": 1,
+      "id": "pc_008",
+      "pointer": "/modules"
+    },
+    {
+      "check": "exists",
+      "id": "pc_009",
+      "pointer": "/modules/projects"
+    },
+    {
+      "check": "count_equals",
+      "expected": 2,
+      "id": "pc_010",
+      "pointer": "/roles"
+    },
+    {
+      "check": "exists",
+      "id": "pc_011",
+      "pointer": "/roles/owner"
+    },
+    {
+      "check": "exists",
+      "id": "pc_012",
+      "pointer": "/roles/sales_rep"
+    }
+  ],
+  "risk": {
+    "counts": {
+      "access": 6,
+      "branding": 0,
+      "compliance": 1,
+      "config": 0,
+      "cosmetic": 1,
+      "data_shape": 3,
+      "destructive": 0
+    },
+    "irreversibleSteps": 0,
+    "maxImpact": "data_shape",
+    "needsDdlPlanGate": true,
+    "requiresTeamReview": true,
+    "total": 11,
+    "touchesAccess": true,
+    "touchesCompliance": true,
+    "touchesLedgerOrTax": false
+  },
+  "skippedOps": [
+    {
+      "pointer": "/meta/revision",
+      "reason": "meta"
+    }
+  ],
+  "steps": [
+    {
+      "ddlImpact": "additive",
+      "impact": "data_shape",
+      "kind": "entity.add",
+      "params": {
+        "concepts": [
+          "projects.project"
+        ],
+        "definition": {
+          "components": [
+            {
+              "component": "projects.core",
+              "mode": "implements"
+            }
+          ],
+          "fields": [
+            {
+              "id": "project_name",
+              "labels": {
+                "ar": "اسم المشروع",
+                "en": "Project name"
+              },
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "id": "project",
+          "kind": "master",
+          "labels": {
+            "ar": "مشروع",
+            "en": "Project"
+          },
+          "provenance": {
+            "humanEdited": false,
+            "source": "template"
+          }
+        }
+      },
+      "phase": 4,
+      "pointer": "/entities/project",
+      "reversible": true,
+      "seq": 1,
+      "sourceOps": [
+        "/entities/project"
+      ],
+      "subject": {
+        "id": "project",
+        "kind": "entity",
+        "parents": []
+      }
+    },
+    {
+      "ddlImpact": "additive",
+      "impact": "data_shape",
+      "kind": "entity.add",
+      "params": {
+        "concepts": [
+          "projects.task"
+        ],
+        "definition": {
+          "components": [
+            {
+              "component": "projects.core",
+              "mode": "implements"
+            }
+          ],
+          "fields": [
+            {
+              "id": "subject",
+              "labels": {
+                "ar": "المهمة",
+                "en": "Task"
+              },
+              "required": true,
+              "type": "string"
+            },
+            {
+              "id": "project",
+              "labels": {
+                "ar": "المشروع",
+                "en": "Project"
+              },
+              "target": "project",
+              "type": "link"
+            },
+            {
+              "id": "start_date",
+              "labels": {
+                "ar": "البداية",
+                "en": "Start"
+              },
+              "type": "date"
+            },
+            {
+              "id": "end_date",
+              "labels": {
+                "ar": "النهاية",
+                "en": "End"
+              },
+              "type": "date"
+            }
+          ],
+          "id": "task",
+          "kind": "master",
+          "labels": {
+            "ar": "مهمة",
+            "en": "Task"
+          },
+          "provenance": {
+            "humanEdited": false,
+            "source": "template"
+          }
+        }
+      },
+      "phase": 4,
+      "pointer": "/entities/task",
+      "reversible": true,
+      "seq": 2,
+      "sourceOps": [
+        "/entities/task"
+      ],
+      "subject": {
+        "id": "task",
+        "kind": "entity",
+        "parents": []
+      }
+    },
+    {
+      "ddlImpact": "additive",
+      "impact": "data_shape",
+      "kind": "entity.add",
+      "params": {
+        "concepts": [
+          "projects.timesheet"
+        ],
+        "definition": {
+          "components": [
+            {
+              "component": "projects.core",
+              "mode": "implements"
+            }
+          ],
+          "fields": [
+            {
+              "id": "hours",
+              "labels": {
+                "ar": "الساعات",
+                "en": "Hours"
+              },
+              "min": 0,
+              "precision": 2,
+              "type": "decimal"
+            }
+          ],
+          "id": "timesheet",
+          "kind": "document",
+          "labels": {
+            "ar": "سجل الساعات",
+            "en": "Timesheet"
+          },
+          "provenance": {
+            "humanEdited": false,
+            "source": "template"
+          }
+        }
+      },
+      "phase": 4,
+      "pointer": "/entities/timesheet",
+      "reversible": true,
+      "seq": 3,
+      "sourceOps": [
+        "/entities/timesheet"
+      ],
+      "subject": {
+        "id": "timesheet",
+        "kind": "entity",
+        "parents": []
+      }
+    },
+    {
+      "ddlImpact": "none",
+      "impact": "access",
+      "kind": "role.upsert",
+      "params": {
+        "definition": {
+          "function": "owner",
+          "homeView": {
+            "layout": "owner_overview",
+            "reports": []
+          },
+          "id": "owner",
+          "isAdmin": true,
+          "labels": {
+            "ar": "المالك",
+            "en": "Owner"
+          },
+          "permissions": [
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ],
+              "entity": "customer"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "contact"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ],
+              "entity": "lead"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ],
+              "entity": "opportunity"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "crm_activity"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "campaign"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "messaging_campaign"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "email_campaign"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "project"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "task"
+            },
+            {
+              "actions": [
+                "read",
+                "submit"
+              ],
+              "entity": "timesheet"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "item"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "operation"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "workstation"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "routing"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit"
+              ],
+              "entity": "bom"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit"
+              ],
+              "entity": "work_order"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit"
+              ],
+              "entity": "job_card"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit"
+              ],
+              "entity": "subcontracting_order"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit",
+                "cancel"
+              ],
+              "entity": "subcontracting_receipt"
+            }
+          ],
+          "provenance": {
+            "humanEdited": false,
+            "source": "template"
+          },
+          "scope": {
+            "type": "company"
+          }
+        }
+      },
+      "phase": 7,
+      "pointer": "/roles/owner",
+      "reversible": true,
+      "seq": 4,
+      "sourceOps": [
+        "/roles/owner/permissions/project",
+        "/roles/owner/permissions/task",
+        "/roles/owner/permissions/timesheet"
+      ],
+      "subject": {
+        "id": "owner",
+        "kind": "role",
+        "parents": []
+      }
+    },
+    {
+      "ddlImpact": "none",
+      "impact": "access",
+      "kind": "role.upsert",
+      "params": {
+        "definition": {
+          "function": "sales",
+          "homeView": {
+            "layout": "task_list",
+            "reports": []
+          },
+          "id": "sales_rep",
+          "labels": {
+            "ar": "مندوب مبيعات",
+            "en": "Sales rep"
+          },
+          "permissions": [
+            {
+              "actions": [
+                "read"
+              ],
+              "entity": "customer"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "contact"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "lead"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "opportunity"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "crm_activity"
+            },
+            {
+              "actions": [
+                "read"
+              ],
+              "entity": "project"
+            },
+            {
+              "actions": [
+                "read",
+                "update"
+              ],
+              "entity": "task"
+            },
+            {
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "entity": "timesheet"
+            }
+          ],
+          "provenance": {
+            "humanEdited": false,
+            "source": "template"
+          },
+          "scope": {
+            "type": "own_records"
+          }
+        }
+      },
+      "phase": 7,
+      "pointer": "/roles/sales_rep",
+      "reversible": true,
+      "seq": 5,
+      "sourceOps": [
+        "/roles/sales_rep/permissions/project",
+        "/roles/sales_rep/permissions/task",
+        "/roles/sales_rep/permissions/timesheet"
+      ],
+      "subject": {
+        "id": "sales_rep",
+        "kind": "role",
+        "parents": []
+      }
+    },
+    {
+      "ddlImpact": "additive",
+      "impact": "compliance",
+      "kind": "module.enable",
+      "params": {
+        "definition": {
+          "component": "projects.core",
+          "entities": {
+            "project": "project",
+            "task": "task",
+            "timesheet": "timesheet"
+          },
+          "provenance": {
+            "humanEdited": false,
+            "ref": "projects_starter@0.1.0",
+            "source": "template"
+          },
+          "roles": {
+            "manage": [
+              "owner"
+            ],
+            "work": [
+              "sales_rep"
+            ]
+          },
+          "taskStatuses": [
+            {
+              "engineStatus": "open",
+              "id": "to_do",
+              "labels": {
+                "ar": "للتنفيذ",
+                "en": "To do"
+              }
+            },
+            {
+              "engineStatus": "working",
+              "id": "in_progress",
+              "labels": {
+                "ar": "قيد التنفيذ",
+                "en": "In progress"
+              }
+            },
+            {
+              "engineStatus": "pending_review",
+              "id": "client_review",
+              "labels": {
+                "ar": "مراجعة العميل",
+                "en": "Client review"
+              }
+            },
+            {
+              "engineStatus": "completed",
+              "id": "done",
+              "labels": {
+                "ar": "منجز",
+                "en": "Done"
+              }
+            }
+          ],
+          "timesheets": {
+            "billable": false,
+            "enabled": true
+          },
+          "views": [
+            {
+              "board": {
+                "columns": [
+                  {
+                    "id": "col_to_do",
+                    "labels": {
+                      "ar": "للتنفيذ",
+                      "en": "To do"
+                    },
+                    "statuses": [
+                      "to_do"
+                    ]
+                  },
+                  {
+                    "id": "col_doing",
+                    "labels": {
+                      "ar": "جارٍ",
+                      "en": "Doing"
+                    },
+                    "statuses": [
+                      "in_progress",
+                      "client_review"
+                    ]
+                  },
+                  {
+                    "id": "col_done",
+                    "labels": {
+                      "ar": "منجز",
+                      "en": "Done"
+                    },
+                    "statuses": [
+                      "done"
+                    ]
+                  }
+                ],
+                "swimlanes": "project"
+              },
+              "concept": "task",
+              "id": "task_board",
+              "kind": "board",
+              "labels": {
+                "ar": "لوحة المهام",
+                "en": "Task board"
+              },
+              "visibleToRoles": [
+                "owner",
+                "sales_rep"
+              ]
+            },
+            {
+              "concept": "task",
+              "id": "task_timeline",
+              "kind": "timeline",
+              "labels": {
+                "ar": "الجدول الزمني",
+                "en": "Timeline"
+              },
+              "timeline": {
+                "endField": "end_date",
+                "showDependencies": true,
+                "startField": "start_date"
+              },
+              "visibleToRoles": [
+                "owner"
+              ]
+            },
+            {
+              "calendar": {
+                "endField": "end_date",
+                "startField": "start_date"
+              },
+              "concept": "task",
+              "id": "task_calendar",
+              "kind": "calendar",
+              "labels": {
+                "ar": "التقويم",
+                "en": "Calendar"
+              },
+              "visibleToRoles": [
+                "owner",
+                "sales_rep"
+              ]
+            }
+          ]
+        }
+      },
+      "phase": 11,
+      "pointer": "/modules/projects",
+      "reversible": true,
+      "seq": 6,
+      "sourceOps": [
+        "/modules"
+      ],
+      "subject": {
+        "id": "projects",
+        "kind": "module",
+        "parents": []
+      }
+    }
+  ]
+}

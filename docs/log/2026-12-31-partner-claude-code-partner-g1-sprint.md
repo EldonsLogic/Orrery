@@ -133,6 +133,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 11:27Z: ERP-013: first read of #1223 posted (6573576665, Claude Sonnet 5.5 high): RULES 42 PASS, four Lows. Named to Eldon's side at e5cae5dd (8252694772), checks green. Part 2 of the row runs (Claude Opus 5.5), on top of that branch; it takes the four Lows.
 - 11:30Z: ERP-025: fix round 1 of #1221 is built (Claude Opus 5.5; 2 Medium and 9 Low answered; the real engine has to show it at the new head); a first attempt to commit it before the builder had ended was refused by the hook, nothing was pushed. The fix-check (round 2 of 2) by Claude Sonnet 5.5 high follows.
 - 11:31Z: SEC-004: coordinator 438 (Claude Opus 5.6) took over from 437 at its context limit. Running: fix round 1 of #1222 (BPL-033), fix-check of #1221 (ERP-025), first read of #1224 (PLT-011), part 2 of ERP-013, fix round 1 of #1219 (CMP-046).
+- 11:46Z: SEC-004: the partner answered all twelve open cards, typed in thread 438 (Claude Opus 5.6), verbatim "A as recommended for all opened cards"; posted as #950 comment 8253059538. A plan edit with the new rows and the question answers is in work (Claude Sonnet 5.5).
+- 11:46Z: CMP-046: fix round 1 of #1219 has answered both reads (Claude Opus 5.5); one real-engine test is being added before it is published.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -31,6 +31,11 @@ def in_use(site: _Site, step: dict) -> bool:
         MODULE_OF[d["kind"]] == step["subject"]["id"] and blocks(d, site.config["modules"]) for d in site.documents.values())
 
 
+def any_of(site: _Site, module: str) -> bool:
+    """Whether the site has a document of this module, in whatever state."""
+    return any(MODULE_OF[kind] == module for kind, _ in site.documents)
+
+
 def left_behind(site: _Site, off: dict) -> dict[str, list[str]]:
     """module -> the ids of its unfinished documents. `off`: the modules that the undo switched off, each as the run had it on."""
     left: dict[str, list[str]] = {}

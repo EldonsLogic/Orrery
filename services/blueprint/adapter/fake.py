@@ -18,7 +18,7 @@ from .contract import CONTRACTS, artifact_hashes, canon, response_validator, sch
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
 from . import fake_documents, fake_jobs, fake_mapping, fake_modules, fake_rights
-from .fake_backward import out_of_order
+from .fake_backward import out_of_order, without_other_half
 from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
 from .fake_run import Running
@@ -249,7 +249,7 @@ class FakeAdapter(Planning, Running):
         if artifact:
             audit["artifactId"] = artifact["artifactId"]
             self._check_integrity(artifact)
-            if faults := out_of_order(artifact) or fake_modules.undo_faults(artifact):
+            if faults := out_of_order(artifact) or fake_modules.undo_faults(artifact) or without_other_half(artifact):
                 raise AdapterError("invalid_request", {"fields": faults})
             self._check_target(artifact, site)
             self._check_eligibility(artifact, site)

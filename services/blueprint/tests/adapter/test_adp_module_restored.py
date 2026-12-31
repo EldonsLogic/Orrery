@@ -132,6 +132,46 @@ def test_adp_c_081_a_range_that_grew_while_the_entity_was_away_waits_with_it():
     _waits(h, _next(h, wide, _back(wide, off, _scope("company"))))
 
 
+def _stores(*values):
+    return _scope("warehouse", *values)
+
+
+@pytest.mark.parametrize("wide,narrow", [(_scope("company"), _scope("own_records")), (_stores("wip_store", "fg_store"), _stores("wip_store"))],
+                         ids=["kind of range", "a location less"])
+@pytest.mark.parametrize("way", ["with the entity", "in a plan after it", "and widened again"])
+def test_adp_c_081_a_range_that_was_narrowed_while_the_entity_was_away_does_not_come_back_with_it(wide, narrow, way):
+    """Range is the one part of a right that a role can lose while it has no permission on the entity."""
+    h, off = _off(wide)
+    gone = _away(off)
+    if way == "with the entity":
+        narrow(gone)
+    _go(h, off, gone)
+    now = gone
+    for edit in {"with the entity": [], "in a plan after it": [narrow], "and widened again": [narrow, wide]}[way]:
+        now, was = _changed(now, edit), now
+        _go(h, was, now)  # it touches no record of the entity
+    _waits(h, _next(h, now, _back(now, off)))
+    _go(h, now, _back(now, off, narrow))
+    assert _reach(h)["scope"] == _rep(_changed(off, narrow))["scope"]
+
+
+def test_adp_c_081_a_range_waits_only_with_a_right_on_the_entity_that_comes_back():
+    """The entity comes back, the role gets nothing on it and a wider range for its other records: nothing here waits."""
+    h, off = _off(_scope("own_records"))
+    gone = _removed(h, off, off)
+    _go(h, gone, _back(gone, off, lambda bp: (_drop_row(bp), _scope("company")(bp))))
+    assert _reach(h) is None
+
+
+def test_adp_c_081_a_narrowing_that_was_rolled_back_while_the_entity_was_away_counts_no_more():
+    h, off = _off(_scope("company"))
+    before = _reach(h)
+    gone = _removed(h, off, off)
+    assert rollback(h, _go(h, gone, _changed(gone, _scope("own_records"))))["status"] == "applied"
+    _go(h, gone, _back(gone, off))
+    assert _reach(h) == before
+
+
 def _with_helper(bp):
     bp["roles"].append({**copy.deepcopy(_rep(bp)), "id": "helper"})
 
@@ -198,6 +238,22 @@ def test_adp_c_081_an_entry_that_could_have_stayed_holds_no_right_back():
     art = compiled(_back(less, revision((), 1), lambda bp: bp["roles"][0]["labels"].update(en="Boss")), less, M.mapping_for(less))
     h.adapter.use_mapping(M.mapping_for(less), 3)
     assert judged(h, art) == {("entity.add", "/entities/contact"): "definition_conflict"}
+
+
+def test_adp_c_081_an_entry_that_could_have_stayed_comes_back_with_its_module_and_any_right():
+    """The same entity in the plan that switches crm on again: nothing on it ever waited for the module, so no right does."""
+    on = revision(("crm",), 1)
+    less = _away(revision((), 1), "contact")
+    h, _ = through(on, less)
+
+    def more(bp):
+        bp["roles"][0]["permissions"] = [p for p in bp["roles"][0]["permissions"] if p["entity"] != "contact"]
+        bp["roles"][0]["permissions"].append({"entity": "contact", "actions": ["create", "delete", "read", "update"]})
+    whole = _back(less, on, more)
+    assert "delete" not in [a for p in on["roles"][0]["permissions"] if p["entity"] == "contact" for a in p["actions"]]
+    art = next_plan(h, less, whole)
+    assert {"entity.add", "role.upsert", "module.enable"} <= {s["kind"] for s in art["steps"]} and judged(h, art) == {}
+    assert apply(h, art)["status"] == "applied"
 
 
 def test_adp_c_081_an_entity_that_comes_back_while_its_module_is_on_works_as_always():
@@ -298,6 +354,19 @@ def test_a_right_on_an_entity_without_a_record_passes_when_the_mapping_has_an_en
     assert judged(h, art) == {}
 
 
+@pytest.mark.parametrize("version", ["0.4.0", "0.3.0"])
+def test_a_right_on_an_entity_that_was_removed_names_what_is_missing(version):
+    """The adapter built its record, so it is no protected one; it is not on the site, whatever the version of the plan."""
+    h, off = _off()
+    gone = _removed(h, off, off)
+    art = _next(h, gone, _changed(gone, lambda bp: bp["roles"][0]["labels"].update(en="Boss")))
+    art["steps"][0]["params"]["definition"]["permissions"].append({"entity": ENTITY, "actions": ["read"]})
+    for part in (art, art["inverse"]):
+        part["artifactSchema"] = version
+    planned = send(h, "plan", t.seal(art))
+    assert planned["ok"] and [s.get("reasonCode") for s in planned["result"]["steps"]] == ["subject_missing"]
+
+
 def test_what_no_module_brings_back_is_said_before_what_waits_for_one():
     h, off = _off()
     art = _names_also(h, off, "general_ledger")
@@ -340,11 +409,11 @@ def test_adp_c_079_the_first_switch_on_with_a_change_of_a_field_can_be_rolled_ba
     assert rollback(h, art)["status"] == "applied" and t.export(h)["export"] == before
 
 
-def _refused_undo(h, art):
+def _refused_undo(h, art, reason="unsupported_value_type"):
     before = t.snapshot(h)
     assert plan(h, art["inverse"])["verdict"] == "rejected"
     out = rollback(h, art)
-    assert out["status"] == "rejected" and out["error"]["details"]["reasonCode"] == "unsupported_value_type"
+    assert out["status"] == "rejected" and out["error"]["details"]["reasonCode"] == reason
     assert t.snapshot(h) == before
 
 
@@ -353,13 +422,22 @@ def test_adp_c_079_an_undo_step_that_is_not_reversible_is_refused():
     h, art, _ = _switched_on_with("maxLength", 40, 60)
     back = next(s for s in art["inverse"]["steps"] if s["kind"] == "field.set_property")
     assert not back["reversible"] and all(s["reversible"] for s in art["steps"])
-    _refused_undo(h, art)
+    _refused_undo(h, art, "irreversible_step")
+
+
+def test_adp_c_086_an_undo_step_that_is_not_reversible_refuses_the_rollback_of_every_plan():
+    """5.7: without a module as well. Only the undo says so: the forward count is 0."""
+    off, on = M._with((), 1), M._with((), 2)
+    _field(off, "maxLength", 40), _field(on, "maxLength", 60)
+    h, _ = through(off)
+    art = next_plan(h, off, on)
+    assert (art["artifactSchema"], art["risk"]["irreversibleSteps"], art["inverse"]["risk"]["irreversibleSteps"]) == ("0.4.0", 0, 1)
+    assert apply(h, art)["status"] == "applied"
+    _refused_undo(h, art, "irreversible_step")
 
 
 @pytest.mark.parametrize("edit", [
-    lambda s: s["params"].update(after=True), lambda s: s["params"].update(before=False), lambda s: s["params"].pop("before"),
-    lambda s: s["params"].update(property="/indexed"), lambda s: s.update(reversible=False)],
-    ids=["after", "before", "no before", "property", "not reversible"])
+    lambda s: s["params"].update(after=True), lambda s: s["params"].update(before=False), lambda s: s["params"].pop("before")], ids=["after", "before", "no before"])
 def test_adp_c_079_an_undo_that_does_not_mirror_its_step_is_refused(edit):
     h, art, _ = _switched_on_with("unique", False, True)
     other = copy.deepcopy(art)
@@ -394,7 +472,7 @@ def test_adp_c_079_a_property_that_was_not_there_is_taken_out_again_and_not_set_
     assert rollback(h, art)["status"] == "applied" and "unique" not in _field(h.adapter.sites["t_alpha"].config)
 
 
-def test_adp_c_079_an_undo_step_on_another_field_than_the_one_changed_is_refused():
+def test_adp_c_087_an_undo_step_on_another_field_than_the_one_changed_is_refused_before_the_run():
     off, on = M._with((), 1), M._with(("manufacturing",), 2)
     for bp in (off, on):
         fields = next(e for e in bp["entities"] if e["id"] == "bom")["fields"]
@@ -406,8 +484,11 @@ def test_adp_c_079_an_undo_step_on_another_field_than_the_one_changed_is_refused
         art = compiled(bp, before, _granting(bp))
         if before:
             next(s for s in art["inverse"]["steps"] if s["kind"] == "field.set_property")["pointer"] = "/entities/bom/fields/bom_code"
-        assert apply(h, t.seal(art))["status"] == "applied"
-    _refused_undo(h, art)
+            break
+        assert apply(h, art)["status"] == "applied"
+    r = send(h, "plan", t.seal(art))
+    assert t.code_of(r) == "invalid_request"
+    assert r["error"]["details"] == {"fields": ["/entities/bom/fields/bom_code", "/entities/bom/fields/bom_item"]}
 
 
 def test_adp_c_079_a_length_that_is_taken_out_in_a_plan_is_still_another_type():

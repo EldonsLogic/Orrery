@@ -6,9 +6,10 @@ import hashlib
 
 from . import fake_mapping, fake_modules
 from .contract import sha
-from .fake_backward import INLINE_SCHEMAS, detached, names_what_is_missing, restorable
+from .fake_backward import BEFORE_MODULES, INLINE_SCHEMAS, detached, names_what_is_missing, restorable
 from .fake_model import (PLAN_TOKEN_TTL, PROTECTED_ENTITIES, SEMANTIC_PROPS, SETTINGS, STEP_KINDS, AdapterError, _cfg_segs, _key,
                          _MISSING, _segs, _Site, _walk)
+from .fake_run import undone_exactly
 
 
 def _statements(step: dict) -> list[str]:
@@ -25,11 +26,10 @@ def _statements(step: dict) -> list[str]:
     return [f"UPDATE element_config SET value = ? WHERE pointer = '{pointer}'"]
 
 
-def undoes(site: _Site, artifact: dict) -> dict | None:
-    """What the site keeps of the artifact it is on, when this one is exactly the stored undo of it: the whole of it by its
-    digest, and an undo that gives back the state before (9.5). Only that one is judged as a rollback, in `plan` as in `rollback`."""
+def stored_undo(site: _Site, artifact: dict) -> dict | None:
+    """What the site keeps of the artifact it is on, when this one is the stored undo of it: the whole of it, by its digest (5.3)."""
     kept = site.undo.get(site.applied["artifactId"]) if site.applied else None
-    return kept if kept and kept["exact"] and kept["digest"] == artifact["integrity"]["contentHash"] else None
+    return kept if kept and kept["digest"] == artifact["integrity"]["contentHash"] else None
 
 
 class Planning:
@@ -76,15 +76,18 @@ class Planning:
                 entry["reasonCode"] = reason
             steps.append(entry)
         was, now = (self._mapping(ref) for ref in (artifact["blueprint"]["base"], artifact["blueprint"]["target"]))
-        undo = undoes(site, artifact)
-        refused = fake_mapping.refused(site, trial or site, artifact, was, now, undo or {})
-        if artifact["kind"] == "inverse" and not undo:  # an undo of something the site is not on: no step of it can run
+        kept = stored_undo(site, artifact)
+        exact = bool(kept and kept["exact"])  # it gives the state before back (9.5): judged as a rollback, in `plan` as in `rollback`
+        refused = fake_mapping.refused(site, trial or site, artifact, was, now, kept if exact else {})
+        if kept and not exact:
             refused = {s["seq"]: refused.get(s["seq"], {"reasonCode": "definition_conflict"}) for s in steps}
         for entry in steps:
             if entry["seq"] in refused and entry["disposition"] not in ("blocked", "unsupported"):
                 entry.update(disposition="blocked", **refused[entry["seq"]])
-        if site.state == "recovery_required":
-            steps = [{"seq": s["seq"], "disposition": "blocked", "ddlImpact": s["ddlImpact"], "reasonCode": "recovery_required"} for s in steps]
+        whole = ("recovery_required" if site.state == "recovery_required" else
+                 "undo_not_current" if artifact["kind"] == "inverse" and not kept else None)  # an undo of what the site is not on
+        if whole:
+            steps = [{"seq": s["seq"], "disposition": "blocked", "ddlImpact": s["ddlImpact"], "reasonCode": whole} for s in steps]
         kinds = {s["disposition"] for s in steps}
         verdict = "rejected" if kinds & {"blocked", "unsupported"} else "needs_gate_approval" if "gated" in kinds else "auto_approved"
         return {"steps": steps, "verdict": verdict, "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic}}
@@ -162,8 +165,14 @@ class Planning:
         site.tokens[token] = self.now
         evidence = "evd_" + hashlib.sha256(token.encode()).hexdigest()[:24]
         site.evidence[evidence] = [stmt for step in artifact["steps"] for stmt in _statements(step)]
-        # A plan that `undoes` judges as a rollback says so here, once plan.schema.json has the field (`carriedOutBy`).
-        return {"planToken": token, "artifactId": artifact["artifactId"], "siteConfigHash": config_hash,
+        # Both fields are new in contract 0.5.0, so an answer at an older version has neither (5.3, 5.7).
+        says = {}
+        if artifact["artifactSchema"] not in BEFORE_MODULES:
+            if stored_undo(site, artifact):
+                says["carriedOutBy"] = "rollback"
+            elif artifact["kind"] != "inverse" and not (artifact["inverse"] and undone_exactly(artifact)):
+                says["cannotBeUndone"] = True
+        return {**says, "planToken": token, "artifactId": artifact["artifactId"], "siteConfigHash": config_hash,
                 "verdict": result["verdict"], "steps": result["steps"], "storage": result["storage"],
                 "evidenceRef": evidence, "expiresInSeconds": PLAN_TOKEN_TTL}, False
 

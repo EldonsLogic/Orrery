@@ -123,6 +123,37 @@ def test_adp_c_079_a_configure_that_binds_a_concept_to_an_entity_on_another_reco
     refused(h, art, {("module.configure", "/modules/projects"): CONFLICT})
 
 
+def _late_grant(m):
+    grant(m, "owner", "task", fieldMasks=[{"blueprintField": "subject", "access": "read"}])
+
+
+LATE = {"nothing": (lambda m: None, True),
+        "the place of a field": (lambda m: entry(m, "task")["fields"][0].update(engineField="other_field"), False),
+        "the ledger effect": (lambda m: entry(m, "task").update(ledgerEffect="stock"), False),
+        "whether it is submitted": (lambda m: entry(m, "task").update(submittable=not entry(m, "task").get("submittable", False)), False),
+        "the kind": (lambda m: entry(m, "task").update(kind="other"), False),
+        "an operation": (lambda m: m["operations"].append({"id": "close_task", "fromEntity": "task", "toEntity": "task"}), False),
+        "a line of what is not mapped": (lambda m: m.setdefault("unmapped", []).append(
+            {"blueprintEntity": "task", "blueprintField": entry(m, "task")["fields"][0]["blueprintField"], "reason": "x"}), False),
+        "a grant": (_late_grant, False)}
+
+
+@pytest.mark.parametrize("name", LATE)
+def test_adp_c_079_an_entity_that_was_there_first_takes_the_concept_and_nothing_else(name):
+    """`task` was added with an entry of its own; the module binds it later. Only the concept of the later entry may be new."""
+    edit, ok = LATE[name]
+    off, on = revision((), 1), revision(("projects",), 2)
+    assert entry(M.mapping_for(off), "task").get("concepts") is None
+    h, now = through(off)[0], M.mapping_for(on)
+    edit(now)
+    art = next_plan(h, off, on, None)
+    h.adapter.use_mapping(now, 2)
+    if ok:
+        assert judged(h, art) == {} and apply(h, art)["status"] == "applied"
+    else:
+        refused(h, art, {("module.enable", "/modules/projects"): CONFLICT})
+
+
 # ------------------------------------------------------------------ keeps an entity on its record without its module
 def _field(fid="note", kind="string"):
     return {"id": fid, "type": kind, "labels": {"ar": "ملاحظة", "en": "Note"}}

@@ -56,32 +56,46 @@ def _range_change(was: dict, now: dict) -> tuple[bool, bool]:
 
 
 def role_refusal(before: dict | None, after: dict, gone: dict[str, str], undo_of: tuple | None = None,
-                 last: dict[str, dict | None] | None = None) -> tuple[str, list] | None:
+                 last: dict[str, tuple[dict | None, list[dict]]] | None = None) -> tuple[str, list] | None:
     """What a role step adds on an entity whose entry is gone is blocked, and the step with it: the reason code, and `moduleOff`
     of the plan, which says what waits for which module. The one exception is the undo of a step (`undo_of`: its role before and after), which gives
-    back exactly what that step took. `last`: an entity that this plan brings back -> this role as it was when the entity
-    left: what the step adds is what goes beyond the right that it had then."""
+    back exactly what that step took. `last`: an entity that this plan brings back -> (this role as it was when the entity left, every
+    range that the role had since then): what the step adds is what goes beyond that right, or beyond one of those ranges."""
     if undo_of and undo_of == (after, before):
         return None
-    waits = [name for name in sorted(gone) if role_change((last or {}).get(name, before), after, name)[1]]
+    def adds(name: str) -> bool:
+        was, ranges = (last or {}).get(name, (before, []))
+        return bool(role_change(was, after, name)[1]) or any(_range_change(r, after["scope"])[1] for r in ranges if role_right(after, name)[0])
+    waits = [name for name in sorted(gone) if adds(name)]
     return ("module_off", [{"role": after["id"], "entity": name, "module": gone[name]} for name in waits[:MOST]]) if waits else None
 
 
-def refused_role(config: dict, step: dict, known: set, gone: dict[str, str], taken: dict[str, dict], last: dict[str, dict]) -> dict | None:
+def refused_role(config: dict, step: dict, known: set, away: set, gone: dict[str, str], taken: dict[str, dict], last: dict[str, dict]) -> dict | None:
     """What `plan` says of a `role.upsert` on this site, or None. `known`: the entities with an entry in the mapping, or with a
-    record that the adapter built or builds in this plan; a right on any other one reaches what is not the Blueprint's.
+    record that the adapter built or builds in this plan; a right on any other one reaches what is not the Blueprint's. `away`: the
+    ones it built that were removed; nobody can have a right there now.
     `taken`: in an undo, each role as it was before the run that is undone; the site still has it as that run left it. `last`:
-    an entity that this plan brings back -> the roles it left with."""
+    an entity that this plan brings back -> what the site keeps of the roles since it left (`_Site.left`)."""
     name, after = step["pointer"].rsplit("/", 1)[1], step["params"]["definition"]
     before = role_of(config, name)
     try:
-        if {p["entity"] for p in after.get("permissions", [])} - known:
-            return {"reasonCode": "protected_subject"}
+        if other := {p["entity"] for p in after.get("permissions", [])} - known:
+            return {"reasonCode": "protected_subject" if other - away else "subject_missing"}
         found = role_refusal(before, after, gone, (taken[name], before) if name in taken else None,
-                             {entity: roles.get(name) for entity, roles in last.items()})
+                             {entity: (kept["roles"].get(name), kept["ranges"].get(name, [])) for entity, kept in last.items()})
     except (AttributeError, KeyError, TypeError):  # a role of a shape no compiler makes: nobody can say what it adds
         return {"reasonCode": "unsupported_value_type"}
     return {"reasonCode": found[0], "moduleOff": found[1]} if found else None
+
+
+def left_with(left: dict[str, dict], roles: dict[str, dict], gone: set, config: dict) -> dict[str, dict]:
+    """`_Site.left` after a finished run: for each entity that left the site the roles as they were then (`gone`: in this run, from
+    `roles`), and every range that a role had since. The range is the one part of a right that can change meanwhile."""
+    now, out = {r["id"]: r["scope"] for r in config["roles"]}, {}
+    for name, kept in {**left, **{name: {"roles": roles, "ranges": {}} for name in gone}}.items():
+        ranges = {r: [s for s in kept["ranges"].get(r, []) if s != now.get(r)] for r in {*kept["ranges"], *now}}
+        out[name] = {**kept, "ranges": {r: [*seen, *([now[r]] if r in now else [])] for r, seen in ranges.items()}}
+    return out
 
 
 def role_of(config: dict, name: str) -> dict | None:

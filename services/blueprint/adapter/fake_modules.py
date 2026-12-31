@@ -7,8 +7,8 @@ import copy
 from validator.versions import load_versions
 
 from .contract import canon, validator_for
-from .fake_documents import in_use
-from .fake_model import _Site
+from .fake_documents import any_of, in_use
+from .fake_model import _esc, _Site
 
 # Always held for the gate (9.5): the storage a module needs is the adapter's own, and the artifact cannot know it.
 MODULE_KINDS = {"module.configure": "gated", "module.disable": "gated", "module.enable": "gated"}
@@ -65,6 +65,32 @@ def refusal(on: dict, step: dict, steps: list[dict]) -> str | None:
     return None
 
 
+def mended(site: _Site, step: dict) -> bool:
+    """5.6: whether this switch-on may bring other settings than the site holds of the module. Only while every run that switched it
+    on was undone to its end, and nothing on the site can hold what their settings meant: no document of the module in any
+    state, and no value that one of them defines on an entity it binds. Never `marketing`, whose sends and consent are records of
+    their own, nor a node with what a certified component writes."""
+    key, tried = step["subject"]["id"], site.tried.get(step["subject"]["id"], [])
+    if step["kind"] != "module.enable" or not tried or key == "marketing" or any(
+            certified_only(key, node) for node in [*tried, step["params"]["definition"]]) or any_of(site, key):
+        return False
+    meant = {v for node in tried for v in _defined(node)}
+    bound = tuple(f"/entities/{_esc(e)}/" for node in tried for e in node["entities"].values())
+    return not any(p.startswith(bound) and _holds(value, meant) for p, value in site.data.items())
+
+
+def _defined(node: dict) -> set[str]:
+    """What a record can name of a node: the id of each entry of its lists, its stages included, and each plain word in them."""
+    lists = [v for part in (node, node.get("pipeline") or {}) for v in part.values() if isinstance(v, list)]
+    return {e["id"] if isinstance(e, dict) else e for entries in lists for e in entries if not isinstance(e, dict) or "id" in e}
+
+
+def _holds(value, meant: set[str]) -> bool:
+    if isinstance(value, (list, dict)):
+        return any(_holds(v, meant) for v in (value.values() if isinstance(value, dict) else value))
+    return isinstance(value, str) and value in meant
+
+
 def after(on: dict, step: dict) -> dict:
     p, rest = step["params"], {k: v for k, v in on.items() if k != step["subject"]["id"]}
     return rest if step["kind"] == "module.disable" else {**rest, step["subject"]["id"]: p.get("after", p.get("definition"))}
@@ -79,7 +105,7 @@ def judge(site: _Site, step: dict, steps: list[dict], certified_only) -> tuple[s
     reason = refusal(on, step, steps) or ("subject_in_use" if in_use(site, step) else None)
     if reason is None:
         held = _retained(site, step) if kind == "module.enable" else on[key]
-        if held is not None and not same(held, step["params"].get("before", step["params"].get("definition"))):
+        if held is not None and not same(held, step["params"].get("before", step["params"].get("definition"))) and not mended(site, step):
             reason = "definition_conflict"
     return ("blocked", reason, ddl) if reason else ("gated", "storage_not_additive", ddl)
 

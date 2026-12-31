@@ -3,12 +3,14 @@ module step of 0.5.0 included, has to be there when it runs, and an entity's rel
 from __future__ import annotations
 
 import json
+from collections import Counter
 from typing import Any
 
 from .contract import CONTRACTS
 from .fake_model import _cfg_segs, _esc, _key, _MISSING, _Site, _walk
 
 INLINE_SCHEMAS = ("0.1.0", "0.2.0", "0.3.0")  # entity.add carries relations and workflow, and a step may name a later one
+BEFORE_MODULES = (*INLINE_SCHEMAS, "0.4.0")
 LINK = "/workflow"
 LINK_SEEN = "\U0010ffff"  # sorts after every pointer
 EINVOICING = "/eInvoicing"
@@ -102,6 +104,30 @@ def out_of_order(artifact: dict) -> list[str]:
                     wrong.add(s["pointer"])
                 last[owner] = max(last.get(owner, ""), s["pointer"])
     return sorted(p[:256] for p in wrong)[:32]
+
+
+def goes_with_its_entity(step: dict, made: set[str]) -> bool:
+    """5.6.3 and 5.6.4: a split or detached step on an entity that the same run adds (`made`, pointers) has no undo of its own. The
+    entity's undo retains it with every field, in order, every relation and its link."""
+    pointer = step["pointer"]
+    return (is_link(step) and pointer in made) or (step["kind"] in ("field.add", "field.reorder", "relation.add")
+                                                   and "/".join(pointer.split("/")[:3]) in made)
+
+
+def without_other_half(artifact: dict) -> list[str]:
+    """9.6 (since 0.5.0): pointers of the steps that find no partner in the embedded undo, or in the forward part for a step of the
+    undo: the same pointer and property, each used once, as the undo itself pairs them. A failed run needs the first, a failed
+    rollback the second. An artifact without an undo is undone from the journal (5.6.2)."""
+    inverse = artifact.get("inverse")
+    if inverse is None or artifact["artifactSchema"] in BEFORE_MODULES:
+        return []
+    halves = []
+    for part in (artifact, inverse):
+        made = {s["pointer"] for s in part["steps"] if s["kind"] == "entity.add"}
+        halves.append([Counter((s["pointer"], s["params"].get("property")) for s in part["steps"] if own or not goes_with_its_entity(s, made))
+                       for own in (True, False)])
+    (forward, owed), (undo, owed_back) = halves
+    return sorted({p[:256] for p, _ in [*(owed - undo), *(owed_back - forward)]})[:32]
 
 
 def restorable(held: dict, accepted: list[dict], later: tuple[list[dict], Any] | None) -> bool:

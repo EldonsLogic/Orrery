@@ -124,6 +124,18 @@ def test_adp_c_080_no_job_runs_on_a_site_that_a_person_has_to_look_at_first():
     assert h.jobs() == {"waiting": "queued"}
 
 
+def test_adp_c_080_a_job_is_held_while_the_site_is_being_changed_and_runs_after_it():
+    """5.6.7: the worker comes by in the middle of a run. What waited for a module that stays on runs once the site is free."""
+    h, bp = _on("crm")
+    h.add_job("crm", "waiting")
+    seen = []
+    h.on_lock_held(lambda: (h.run_jobs(), seen.append(h.jobs())))
+    assert apply(h, next_plan(h, bp, revision(("crm", "projects"), 2)))["status"] == "applied"
+    assert seen == [{"waiting": "queued"}] and h.jobs() == {"waiting": "queued"}
+    h.run_jobs()
+    assert h.jobs() == {"waiting": "done"}
+
+
 def test_adp_c_080_a_job_runs_once_and_stays_done():
     h, bp = _on("crm")
     h.add_job("crm", "waiting")

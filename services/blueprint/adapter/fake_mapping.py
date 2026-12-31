@@ -108,6 +108,7 @@ def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict
     built = remember(site.built, (was or NO_MAPPING, site.config)) if was or now else (NO_MAPPING, {})
     added = {_segs(s["pointer"])[1] for s in artifact["steps"] if s["kind"] == "entity.add"}
     back = added & site.left.keys()  # not new: it was here
+    away = {_segs(p)[1] for p in site.retained if p.count("/") == 2 and p.startswith("/entities/")} - added
     known = added | {e["id"] for e in site.config["entities"]} | {e["blueprintEntity"] for e in (now or NO_MAPPING)["entities"]}
     gone = _gone(built, was or NO_MAPPING, now, site, back) if was or now else {}
     conflict = {"reasonCode": "definition_conflict"}
@@ -119,11 +120,14 @@ def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict
         elif now and step["subject"]["id"] in nodes and fake_modules.is_module(step):
             key = step["subject"]["id"]
             target = (now, {**end.config, "modules": {key: nodes[key]}})
-            if not _as_mapped(built, now, {key: nodes[key]}) or _changed(built, (was or NO_MAPPING, site.config), target):
+            held = built  # settings that may be mended (5.6) are the module node alone: all else is as the undone run built it
+            if fake_modules.mended(site, step):
+                held = (built[0], {**built[1], "modules": {**built[1]["modules"], key: nodes[key]}})
+            if not _as_mapped(built, now, {key: nodes[key]}) or _changed(held, (was or NO_MAPPING, site.config), target):
                 out[step["seq"]] = conflict
         elif now and segs[0] == "entities" and len(segs) > 2 and _entry(built[0], segs[1]) and not _entry(now, segs[1]) and _new(site, step, undo):
             out[step["seq"]] = {"reasonCode": "unsupported_value_type"}  # "Keeps an entity on its record": no entry says how to build it
-        elif kind == "role.upsert" and (found := refused_role(site.config, step, known, gone, undo.get("roles", {}), {n: site.left[n] for n in back})):
+        elif kind == "role.upsert" and (found := refused_role(site.config, step, known, away, gone, undo.get("roles", {}), {n: site.left[n] for n in back})):
             out[step["seq"]] = found
     return out
 
@@ -165,10 +169,10 @@ def _new(site: _Site, step: dict, undo: dict) -> bool:
 
 def _mirrors(site: _Site, undo: dict, step: dict) -> bool:
     """Whether a step of the undo turns one step of the run round: the same property, `before` and `after` the other way round,
-    and the field still as the run left it. Never one that is marked as not reversible."""
+    and the field still as the run left it. An undo with a step that is not reversible never gets here (5.7)."""
     pointer, params = step["pointer"], step["params"]
     ran = undo.get("changed", {}).get((pointer, params["property"]))
-    if ran is None or not step["reversible"]:
+    if ran is None:
         return False
     held = _walk(site.config, [*_segs(pointer), *_segs(params["property"])])
     left = _given(ran, "after")
@@ -181,7 +185,8 @@ def _given(params: dict, side: str) -> bytes:
 
 # --- a module comes back as it was
 def returned_conflicts(built: tuple[dict, dict], base: tuple[dict, dict], target: tuple[dict, dict]) -> list[str]:
-    """9.4 item 8: what has changed in the modules, and in the entries, that come back in this plan. Each argument is a
+    """9.4 item 8: what has changed in the modules, and in the entries, that come back in this plan or that a module of it binds for
+    the first time. Each argument is a
     mapping with its Blueprint revision: the one the records were built on, the one without the modules, and the one that
     brings them back. The adapter's check: the compiler has no `built`."""
     (held, first), (was, off), (back, now) = built, base, target
@@ -190,7 +195,10 @@ def returned_conflicts(built: tuple[dict, dict], base: tuple[dict, dict], target
     # an entry comes back with a module that it had, or under another one
     names = {n for k in returned for n in first["modules"][k]["entities"].values()}
     names |= {n for k in on[2] for n in now["modules"][k]["entities"].values()}
-    names &= {e["blueprintEntity"] for e in held["entities"]} - stayed
+    kept = {e["blueprintEntity"]: e.get("concepts", []) for e in held["entities"]}
+    # an entity that was there before a module binds it: only the concept may be new, whatever the mapping between says
+    late = {n for k in on[2] for c, n in now["modules"][k]["entities"].items() if n in kept and f"{k}.{c}" not in kept[n]}
+    names = names & kept.keys() - stayed | late
     fields = [{e["id"]: {f["id"] for f in e["fields"]} for e in bp["entities"]} for bp in (first, now)]
     out = []
     for name in sorted(names & fields[0].keys() & fields[1].keys()):

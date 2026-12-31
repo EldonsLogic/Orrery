@@ -22,7 +22,7 @@
       "unevaluatedProperties": false
     },
     "reasonCode": {
-      "enum": ["protected_subject", "unsupported_step_kind", "unsupported_value_type", "storage_not_additive", "multi_statement", "unique_or_index", "subject_exists", "subject_missing", "subject_in_use", "state_in_use", "definition_conflict", "recovery_required", "limit_exceeded", "module_off"]
+      "enum": ["protected_subject", "unsupported_step_kind", "unsupported_value_type", "storage_not_additive", "multi_statement", "unique_or_index", "subject_exists", "subject_missing", "subject_in_use", "state_in_use", "definition_conflict", "recovery_required", "limit_exceeded", "module_off", "undo_not_current"]
     },
     "plan": {
       "type": "object",
@@ -33,6 +33,8 @@
         "artifactId": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/artifactId" },
         "siteConfigHash": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/sha256", "description": "exportHash of export_config at plan time." },
         "verdict": { "enum": ["auto_approved", "needs_gate_approval", "rejected"], "description": "auto_approved: every step ok. needs_gate_approval: no step blocked or unsupported, at least one gated; apply needs a gate approval reference. rejected: at least one step blocked or unsupported; apply is impossible." },
+        "carriedOutBy": { "enum": ["apply", "rollback"], "description": "Since 0.5.0 (engine-adapter.md 5.3), and only in an answer to a request that states a 0.5 contract version: the operation that carries this artifact out. Missing means apply. rollback exactly when the artifact is the stored inverse of the artifact the site is on, whatever the verdict; apply refuses every artifact of kind inverse." },
+        "cannotBeUndone": { "const": true, "description": "Since 0.5.0 (engine-adapter.md 5.7), and only in an answer to a request that states a 0.5 contract version: rollback would refuse this forward artifact for what it is, because it has no inverse or because a step of it or of its inverse is marked reversible false. To be shown before anybody approves. Missing in such an answer: none of these; unfinished documents can still block a rollback. An answer at an older version never has it and says nothing by that: there the caller reads risk.irreversibleSteps of the artifact and of its inverse." },
         "steps": {
           "type": "array", "maxItems": 500,
           "items": {

@@ -5,13 +5,16 @@ import copy
 
 from . import fake_documents, fake_jobs, fake_mapping, fake_modules
 from .contract import sha
-from .fake_backward import give_back, is_link, set_aside
+from .fake_backward import give_back, goes_with_its_entity, set_aside
+from .fake_rights import left_with
 from .fake_model import PLAN_TOKEN_TTL, AdapterError, _Early, _key, _MISSING, _prune_empty, _segs, _set_path, _Site, _walk
 
 
-def _undone_exactly(artifact: dict) -> bool:
-    """5.7 and 9.5: whether the stored inverse gives back the state before. The flag of each step decides, whatever the count says."""
-    return artifact["risk"]["irreversibleSteps"] == 0 and all(s["reversible"] for s in artifact["steps"])
+def undone_exactly(artifact: dict) -> bool:
+    """5.7 and 9.5: whether a rollback gives back the state before: no step of the artifact or of its inverse is marked as not
+    reversible. The flag of each step decides, whatever the count says."""
+    return all(part["risk"]["irreversibleSteps"] == 0 and all(s["reversible"] for s in part["steps"])
+               for part in (artifact, artifact["inverse"] or artifact))
 
 
 class Running:
@@ -171,7 +174,7 @@ class Running:
                 reject("rollback_not_possible", {"reasonCode": "not_latest"})
             if forward.get("inverse") is None:
                 reject("rollback_not_possible", {"reasonCode": "no_inverse"})
-            if not _undone_exactly(forward):
+            if not undone_exactly(forward):
                 reject("rollback_not_possible", {"reasonCode": "irreversible_step"})
         try:
             self._plan_checks(site, artifact)
@@ -214,6 +217,10 @@ class Running:
         modules = site.config["modules"]  # a step puts a new object in place and never edits this one
         roles = {r["id"]: r for r in site.config["roles"]}  # a step puts a new role in place and never edits one
         entities = {e["id"] for e in site.config["entities"]}
+        # A first switch-on (5.6): never on after a finished run. Only an undo that ran to its end keeps the module on the list.
+        on = {s["subject"]["id"]: s["params"]["definition"] for s in artifact["steps"] if s["kind"] == "module.enable"}
+        tried = {**{k: [] for k in on if f"/modules/{k}" not in site.retained}, **site.tried}
+        site.tried = {k: nodes for k, nodes in tried.items() if k not in on}
         failure: AdapterError | None = None
         comp_fault = False
         if self._lock_hook:
@@ -256,6 +263,10 @@ class Running:
         if failure:
             site.built = fake_mapping.undone(site.built, (now, site.config)) if now else site.built
             self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep)
+            if site.state != "recovery_required":
+                ran = {e["step"]["subject"]["id"] for e in journal if e["executed"] and e["step"]["kind"] == "module.enable"}
+                nodes = {k: [*nodes, *([copy.deepcopy(on[k])] if k in ran else [])] for k, nodes in tried.items()}
+                site.tried = {k: found for k, found in nodes.items() if found}
             return
         site.waiting.clear()  # every step ran, so whatever a restored entity waited for is active again
         if self._take_fault("finalize"):
@@ -263,8 +274,10 @@ class Running:
             stages.append({"stage": "finalize", "status": "failed"})
             finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error())
             return
-        site.left.update({name: roles for name in entities - {e["id"] for e in site.config["entities"]}})
+        before_left, gone = site.left, entities - {e["id"] for e in site.config["entities"]}
+        site.left = left_with(site.left, roles, gone, site.config)
         if operation == "rollback":
+            site.left = site.undo.get(counterpart["artifactId"], {}).get("left", site.left)  # exactly as before the run undone
             site.history.pop()
             site.applied = copy.deepcopy(site.history[-1]) if site.history else None
         else:
@@ -273,7 +286,7 @@ class Running:
             site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles,
                                                  "changed": {(s["pointer"], s["params"]["property"]): copy.deepcopy(s["params"])
                                                              for s in artifact["steps"] if s["kind"].endswith(".set_property")},
-                                                 "exact": _undone_exactly(artifact)}
+                                                 "exact": undone_exactly(artifact), "left": before_left}
         site.applied_ids.add(artifact["artifactId"])
         fake_jobs.settle(site, modules, self.now)
         stages.append({"stage": "finalize", "status": "done"})
@@ -320,7 +333,7 @@ class Running:
         pre-apply export. Quarantined leftovers of compensated additions stay in `retained` (section 5.6). Last, `keep`
         records and counts the documents that stay in a module this undo switched off (5.6.6)."""
         used: set = set()
-        made = {e["step"]["pointer"] + "/" for e in journal if e["executed"] and e["step"]["kind"] == "entity.add"}
+        made = {e["step"]["pointer"] for e in journal if e["executed"] and e["step"]["kind"] == "entity.add"}
         try:
             for entry in reversed(journal):
                 if comp_fault:
@@ -328,11 +341,7 @@ class Running:
                 status = next(s for s in steps if s["seq"] == entry["seq"])
                 if entry["executed"]:
                     self._exec_log.append({"artifactId": entry["artifactId"], "seq": entry["seq"], "phase": "compensate"})
-                    if (entry["step"]["kind"] in ("field.add", "field.reorder", "relation.add") and entry["step"]["pointer"].startswith(
-                            tuple(made))) or (is_link(entry["step"]) and entry["step"]["pointer"] + "/" in made):
-                        # 5.6.3 (ADR-0075) and 5.6.4 (ADR-0115): a split or detached step on an entity this run added is
-                        # undone with that entity, whose entity.quarantine (run later, newest first) retains it with every
-                        # field, in order, every relation and its link.
+                    if goes_with_its_entity(entry["step"], made):  # whose own undo runs later, newest first
                         status["status"] = "compensated"
                         continue
                     undo = self._undo_for(entry, counterpart, used)

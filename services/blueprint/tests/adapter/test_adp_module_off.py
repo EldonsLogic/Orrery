@@ -371,9 +371,8 @@ def _same_id_other_content(h, art):
     h.adapter.sites["t_alpha"].undo[art["artifactId"]]["digest"] = "sha256:" + "0" * 64
 
 
-@pytest.mark.parametrize("edit,reason", [(_set(actions=["read"]), "module_off"), (lambda bp: _rep(bp)["labels"].update(en="Seller"), "definition_conflict")],
-                         ids=["a right", "a label"])
-def test_adp_c_081_only_the_stored_undo_of_the_artifact_the_site_is_on_is_one(edit, reason):
+@pytest.mark.parametrize("edit", [_set(actions=["read"]), lambda bp: _rep(bp)["labels"].update(en="Seller")], ids=["a right", "a label"])
+def test_adp_c_081_only_the_stored_undo_of_the_artifact_the_site_is_on_is_one(edit):
     """The site stands on the same revision, reached by another artifact; or the digest is another one: no step of it can run."""
     h, off = _off()
     art = _next(h, off, _changed(off, edit))
@@ -385,7 +384,7 @@ def test_adp_c_081_only_the_stored_undo_of_the_artifact_the_site_is_on_is_one(ed
             _same_id_other_content(h, twin)
             refused = twin["inverse"]
         before, planned = t.snapshot(h), plan(h, refused)
-        assert planned["verdict"] == "rejected" and [(s["disposition"], s["reasonCode"]) for s in planned["steps"]] == [("blocked", reason)]
+        assert planned["verdict"] == "rejected" and [(s["disposition"], s["reasonCode"]) for s in planned["steps"]] == [("blocked", "undo_not_current")]
         assert send(h, "preview", refused)["result"]["verdict"] == "rejected" and t.snapshot(h) == before
 
 

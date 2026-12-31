@@ -1,0 +1,44 @@
+# Session log: bpl-061-compiler-fix-round-2
+
+Date: 2026-12-31
+Author: eldon
+Tool and model: claude-code / opus-5.6 (writer W42 for coordinator coord-1231-0150)
+Plan IDs: BPL-061
+
+## Summary
+Second fix round on #1206, after the re-read at f3a5f6e9b (Claude Sonnet 5.6: one Medium, three Lows, Info). A role's record range now follows the same rule as its actions and fields while a module is off. Files only: no adapter lists 0.5.0. #1198 and ADR-0187 are not touched.
+
+## Files touched
+- contracts/engine-adapter.md: 5.6.6 (rights while a module is off), one sentence in 9.4 item 8, ADP-C-081, the 0.5.0 changes entry.
+- services/blueprint/compiler/mapping.py: the words of one `CMP-MAP-013` message.
+- services/blueprint/tests/compiler/module_samples.py: `returned_conflicts` corrected; `role_change` and `role_refusal` are new, the rule of 5.6.6 as code for the test adapter to take over.
+- services/blueprint/tests/compiler/test_cmp_module_samples.py and test_cmp_modules.py: tests.
+
+## Findings
+- Medium 1, fixed. What a role step takes away on the records of a module that is off ends at once: an action, a field that becomes hidden or read-only, records that leave the range (`scope`), a location value. What it adds is blocked until the module is back. The probe of the read (sales_rep from company to own_records, CRM and marketing off) is a test.
+- Low 2, fixed. Only what comes back with a module is compared; every order of the twelve valid module sets with unchanged mappings reports nothing. An entity, or a field, removed while the module was off and added again with it is compared.
+- Low 3, fixed. Each of the five rules has a test that turns red when the rule is broken.
+- Low 4, fixed. ADP-C-081 and the 0.5.0 entry say what 5.6.6 says.
+- Info: the message of `CMP-MAP-013` no longer says that both revisions have a setting when neither does. The two points on ADR-0187 wait for its next change, because it lives in #1198.
+
+## Choices of the author, for the partner's read
+- Two ranges of which neither surely lies inside the other (`own_records` and `branch`, or two kinds of place): the change counts as adding and is blocked. The old range can be ended at once by taking the role's permission on the entity away.
+- A step that both takes and adds is blocked whole, as before.
+
+## The gateway's own check
+Read from source and tried with a generated tool set: with CRM off, the tools of `crm_activity` carry the new range (`own_records`), and `ToolAuthorizer` holds it. Two limits. Today no tool set is made for such a Blueprint, because 13 of its entities have no reviewed class (`TAPI-CLASS-001`; the probe set one). And nothing live uses the authorizer yet. So the adapter has to hold the range itself.
+
+## Tests
+- 35 tests red before the change. 29 rules broken once in scratch copies: 28 red at first, a test added for the last one, then red as well.
+- Suites: see the pull request.
+
+## Security look (by the author; a second model reads it afterwards)
+- Every change of a role that is not surely narrower is blocked, and a new role counts as adding everything. The undo is let through only when it is the exact reverse of the step.
+- An entry that comes back under another module than before is compared too, so moving a concept does not get around the check.
+- The compiler refuses and lets through what it did before. Not provable here: that an adapter carries the duty out. Found nothing else to fix.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+BPL-061, third change, first slice: the outcome field for documents that stay after an undo.

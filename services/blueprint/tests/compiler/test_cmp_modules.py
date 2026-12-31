@@ -424,8 +424,8 @@ def test_what_the_mapping_without_a_module_still_says_of_it_is_compared():
     now["marketingAudience"]["consent"]["engineFlags"].pop(0)
     issues = refused(change(base, target, base_mapping=was, engine_mapping=now), "CMP-MAP-013")
     assert {(i.path, i.message) for i in issues} == {
-        ("/moduleSettings", "setting manufacturing.materialTransfer: both revisions have it and their mappings differ"),
-        ("/marketingAudience", "marketingAudience: both revisions have it and their mappings differ")}
+        ("/moduleSettings", "setting manufacturing.materialTransfer: the mappings of the two revisions differ"),
+        ("/marketingAudience", "marketingAudience: the mappings of the two revisions differ")}
 
 
 def _less(bp, revision):
@@ -446,7 +446,7 @@ def test_a_right_on_an_entity_that_stays_is_taken_away_in_a_plan_of_its_own():
     assert issue.message == "grant exceeds Blueprint role 'owner' on 'customer': update"
     [issue] = refused(change(base, both, engine_mapping=narrow), "CMP-MAP-013")
     assert (issue.path, issue.message) == (
-        "/roles", "grant owner.customer: both revisions have it and their mappings differ")
+        "/roles", "grant owner.customer: the mappings of the two revisions differ")
     # before it
     less, mapping = _less(base, 2)
     assert [s["kind"] for s in made(base, less, engine_mapping=mapping, base_mapping=None)["steps"]] == ["role.upsert"]

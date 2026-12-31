@@ -263,7 +263,7 @@ def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[Is
             for m in maps]  # what each mapping says of the modules themselves
     left_out = {n for i in (0, 1) for n in says[1 - i] - says[i] if n.split(".")[0] in on[1 - i] - on[i]}
     a, b = (_shared(m, both, roles, left_out) for m in maps)
-    return out + [Issue("CMP-MAP-013", "/" + key[0], f"{key[1]}: both revisions have it and their mappings differ")
+    return out + [Issue("CMP-MAP-013", "/" + key[0], f"{key[1]}: the mappings of the two revisions differ")
                   for key in sorted(a.keys() | b.keys()) if a.get(key) != b.get(key)]
 
 

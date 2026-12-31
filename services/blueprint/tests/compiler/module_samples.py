@@ -188,16 +188,19 @@ def returned_conflicts(built: tuple[dict, dict], base: tuple[dict, dict], target
     mapping with its Blueprint revision: the one the records were built on, the one without the modules, and the one that
     brings them back. The adapter's check: the compiler has no `built`."""
     (held, first), (was, off), (back, now) = built, base, target
-    shared = [{e["id"]: {f["id"] for f in e["fields"]} for e in bp["entities"]} for bp in (first, off, now)]
-    mapped = [{e["blueprintEntity"] for e in m["entities"]} for m in (held, was)]
     on = [set(bp.get("modules", {})) for bp in (first, off, now)]
+    returned, stayed = (on[0] - on[1]) & on[2], {e["blueprintEntity"] for e in was["entities"]}
+    # an entry comes back with a module that it had, or under another one that this plan switches on
+    names = {n for k in returned for n in first["modules"][k]["entities"].values()}
+    names |= {n for k in on[2] - on[1] for n in now["modules"][k]["entities"].values()}
+    names &= {e["blueprintEntity"] for e in held["entities"]} - stayed
+    fields = [{e["id"]: {f["id"] for f in e["fields"]} for e in bp["entities"]} for bp in (first, now)]
     out = []
-    for name in sorted((mapped[0] - mapped[1]) & set.intersection(*map(set, shared))):
-        same = set.intersection(*(fields[name] for fields in shared))
+    for name in sorted(names & fields[0].keys() & fields[1].keys()):
+        same = fields[0][name] & fields[1][name]  # also what was removed meanwhile and is added again: its values were kept
         out += _differ(_entry_parts(held, name, same), _entry_parts(back, name, same))
         roles = sorted({r["blueprintRole"] for m in (held, back) for r in m["roles"]})
         out += [f"grant {role}.{name}" for role in roles if _grant_conflict((held, first), (back, now), role, name, same)]
-    returned = (on[0] - on[1]) & on[2]
     return sorted(out + _differ(_module_parts(held, first, returned), _module_parts(back, now, returned)))
 
 
@@ -211,7 +214,7 @@ def _differ(a: list[tuple], b: list[tuple]) -> list[str]:
 
 
 def _entry_parts(m: dict, name: str, same: set) -> list[tuple]:
-    """The entry without its grants. A field counts when every revision has it; the reason of an `unmapped` line is a remark."""
+    """The entry without its grants. A field counts when it is in `same`; the reason of an `unmapped` line is a remark."""
     entries = [e for e in m["entities"] if e["blueprintEntity"] == name]
     return ([(f"{name} {k}", v) for e in entries for k, v in e.items() if k not in ("concepts", "fields")]
             + [(f"field {name}.{f['blueprintField']}", f) for e in entries for f in e["fields"] if f["blueprintField"] in same]
@@ -235,8 +238,12 @@ CLOSED = {None: 0, "read": 1, "none": 2}  # how closed a field is for a role: op
 
 
 def _role_right(bp: dict, role: str, name: str) -> tuple[set, dict | None]:
+    return _right(next((r for r in bp["roles"] if r["id"] == role), None), name)
+
+
+def _right(role: dict | None, name: str) -> tuple[set, dict | None]:
     """(actions, field -> how closed) that a Blueprint role has on an entity; no row for it: no action, every field hidden."""
-    row = next((p for r in bp["roles"] if r["id"] == role for p in r["permissions"] if p["entity"] == name), None)
+    row = next((p for p in (role or {}).get("permissions", []) if p["entity"] == name), None)
     if row is None:
         return set(), None
     return set(row["actions"]), {**{f: 1 for f in row.get("readOnlyFields", [])}, **{f: 2 for f in row.get("hiddenFields", [])}}
@@ -263,6 +270,44 @@ def _grant_conflict(built: tuple, target: tuple, role: str, name: str, same: set
         if now != mask if field in same and before == after else now < after:
             return True
     return False
+
+
+# --- a role step while a module is off (engine-adapter.md 5.6.6); the test adapter takes this over
+def gone_entries(built: dict, now: dict) -> set[str]:
+    """The entities whose mapping entry went with a module."""
+    return {e["blueprintEntity"] for e in built["entities"]} - {e["blueprintEntity"] for e in now["entities"]}
+
+
+def role_change(before: dict | None, after: dict, name: str) -> tuple[set, set]:
+    """(what a `role.upsert` takes away on the records of this entity, what it adds): actions, fields, and "records", the
+    range that the role's `scope` gives. Fields and range count only while the role has a permission on both sides."""
+    (had, closed), (has, closed_now) = _right(before, name), _right(after, name)
+    takes, adds = {f"action {a}" for a in had - has}, {f"action {a}" for a in has - had}
+    if closed is None or closed_now is None:
+        return takes, adds
+    for f in closed.keys() | closed_now.keys():
+        was, now = closed.get(f, 0), closed_now.get(f, 0)
+        if was != now:
+            (takes if now > was else adds).add(f"field {f}")
+    less, more = _range_change(before["scope"], after["scope"])
+    return takes | ({"records"} if less else set()), adds | ({"records"} if more else set())
+
+
+def _range_change(was: dict, now: dict) -> tuple[bool, bool]:
+    """(takes records away, adds records). Every range lies inside `company`, and fewer locations of one kind inside more of
+    them. Of any other two ranges neither lies inside the other for sure, so that change counts as both."""
+    if was["type"] != now["type"]:
+        return now["type"] != "company", was["type"] != "company"
+    a, b = set(was.get("values", [])), set(now.get("values", []))
+    return bool(a - b), bool(b - a)
+
+
+def role_refusal(before: dict | None, after: dict, gone: set[str], undo_of: tuple | None = None) -> str | None:
+    """What a role step adds on an entity whose entry is gone is blocked, and the step with it. The one exception is the undo
+    of a step (`undo_of`: its role before and after), which gives back exactly what that step took."""
+    if undo_of and undo_of == (after, before):
+        return None
+    return "unsupported_value_type" if any(role_change(before, after, name)[1] for name in gone) else None
 
 
 # --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over

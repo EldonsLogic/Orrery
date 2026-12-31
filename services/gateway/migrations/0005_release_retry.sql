@@ -28,7 +28,7 @@ ALTER TABLE gateway_budget.unsettled
   ADD CHECK (NOT (release_due AND release_end IS NOT NULL)),
   ADD CHECK (NOT (release_due OR release_end IS NOT NULL)
              OR (hold_id IS NOT NULL AND NOT charge_due AND NOT event_due AND cost = 0 AND tokens = 0));
-CREATE INDEX unsettled_release_due ON gateway_budget.unsettled (tenant_id) WHERE release_due;
+CREATE INDEX unsettled_release_due ON gateway_budget.unsettled (tenant_id, hold_id) WHERE release_due;
 CREATE INDEX unsettled_finished ON gateway_budget.unsettled (finished_at) WHERE finished_at IS NOT NULL;
 
 -- Named to sort after owe_unsettled_event (BEFORE triggers run in name order), which may clear event_due on insert.
@@ -51,8 +51,11 @@ UPDATE gateway_budget.unsettled x SET finished_at = clock_timestamp() WHERE NOT 
 -- Retries up to p_limit due releases (one tenant's, or with p_tenant NULL the region's), tried longest ago first, so
 -- rows that keep failing never hold back the others. A row or a hold another transaction holds is skipped, never waited
 -- for. Each release runs in its own subtransaction with its original operation id, so it lands once: a release that
--- landed before, with its answer lost, answers released again. Lock order as settle_due: the row, then its hold;
--- release_hold takes no layer lock. Internal: called by record_release, reserve_unless_latched and sweep only.
+-- landed before, with its answer lost, answers released again. Another tenant's hold is never released: record_release
+-- refuses one, and the hold is looked up within the row's tenant only (another tenant's hold counts as 'missing').
+-- Callers take at most 50 rows, under the 64 subtransactions a session keeps in its cache. Lock order as settle_due:
+-- the row, then its hold; release_hold takes no layer lock. Internal: called by record_release, reserve_unless_latched
+-- and sweep only.
 CREATE FUNCTION gateway_budget.settle_releases(p_region text, p_tenant text, p_limit integer) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
 DECLARE u record; h gateway_budget.hold; v_end text; v_locked boolean;
@@ -62,14 +65,13 @@ BEGIN
            ORDER BY x.tried_at NULLS FIRST, x.charge_id LIMIT p_limit FOR UPDATE SKIP LOCKED LOOP
     v_end := NULL;
     BEGIN
-      SELECT * INTO h FROM gateway_budget.hold y WHERE y.hold_id = u.hold_id FOR UPDATE SKIP LOCKED;
+      SELECT * INTO h FROM gateway_budget.hold y WHERE y.hold_id = u.hold_id AND y.tenant_id = u.tenant_id
+        FOR UPDATE SKIP LOCKED;
       v_locked := FOUND;
       IF NOT v_locked THEN
-        IF NOT EXISTS (SELECT FROM gateway_budget.hold y WHERE y.hold_id = u.hold_id) THEN
+        IF NOT EXISTS (SELECT FROM gateway_budget.hold y WHERE y.hold_id = u.hold_id AND y.tenant_id = u.tenant_id) THEN
           v_end := 'missing';
         END IF;  -- else another transaction holds the hold: tried again later
-      ELSIF h.tenant_id <> u.tenant_id THEN
-        v_end := 'missing';  -- never another tenant's hold (record_release refuses one)
       ELSIF (SELECT r.released FROM gateway_budget.release_hold(p_region, u.hold_id, u.tenant_id, u.charge_id) r) THEN
         v_end := 'released';
       ELSIF h.state = 'expired' AND h.sent_at IS NOT NULL THEN
@@ -131,7 +133,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, 
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
   IF EXISTS (SELECT FROM gateway_budget.unsettled u WHERE u.tenant_id = p_tenant AND u.release_due) THEN
-    PERFORM gateway_budget.settle_releases(p_region, p_tenant, 100);
+    PERFORM gateway_budget.settle_releases(p_region, p_tenant, 50);
   END IF;
   IF EXISTS (SELECT FROM gateway_budget.unsettled u WHERE u.tenant_id = p_tenant AND (u.charge_due OR u.event_due)) THEN
     status := 'latched'; hold_id := p_hold_id;
@@ -143,12 +145,13 @@ BEGIN
                                 p_cost, p_tokens, p_agent, p_grant, p_ttl) r;
 END $$;
 
--- As in 0003, with two steps first: due releases are retried (so one recorded before the TTL ends its hold free instead
--- of being charged: the record shows the call never left; contract section 6.3 still says such a hold is charged and
--- needs Eldon's wording), then finished `unsettled` rows are pruned once they finished more than p_keep ago (at least 7
--- days): nothing due (no charge, event or release), no owed event or alert left for the same id, and never a row an
--- administrator wrote off (that row is the record of a decision by hand; README). At most 100 releases (as settle_due;
--- 1000 took about half of the statement time limit in a local test) and 1000 rows of each other step per call,
+-- As in 0003, with two steps first and one change: due releases are retried (at most 50 per call), then finished
+-- `unsettled` rows are pruned once they finished more than p_keep ago (at least 7 days): nothing due (no charge, event or
+-- release), no owed event or alert left for the same id, never a row an administrator wrote off (the record of a
+-- decision by hand) and never one whose usage event an operator wrote by hand (its trace; README). The change: a hold
+-- whose release is written down and still due is never charged or ended here, whatever the number of due releases; it
+-- keeps counting at its estimate until its release lands (the record shows the call never left; contract section 6.3
+-- still says such a hold is charged and needs Eldon's wording, Q-1040). At most 1000 rows of each other step per call,
 -- skipping rows another transaction holds.
 DROP FUNCTION gateway_budget.sweep(text, interval);
 CREATE FUNCTION gateway_budget.sweep(p_region text, p_retention interval, p_keep interval) RETURNS SETOF text
@@ -156,11 +159,11 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, 
 DECLARE l record; v_now timestamptz; v_ids text[]; v_sent text[];
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
-  PERFORM gateway_budget.settle_releases(p_region, NULL, 100);
+  PERFORM gateway_budget.settle_releases(p_region, NULL, 50);
   DELETE FROM gateway_budget.unsettled d WHERE d.charge_id IN (
     SELECT x.charge_id FROM gateway_budget.unsettled x
     WHERE x.finished_at < clock_timestamp() - greatest(p_keep, interval '7 days')
-      AND NOT (x.charge_due OR x.event_due OR x.release_due) AND x.written_off_at IS NULL
+      AND NOT (x.charge_due OR x.event_due OR x.release_due) AND x.written_off_at IS NULL AND x.event_written_at IS NULL
       AND NOT EXISTS (SELECT FROM gateway_budget.owed o WHERE o.owed_id = coalesce(x.hold_id, x.charge_id))
     ORDER BY x.finished_at LIMIT 1000 FOR UPDATE SKIP LOCKED);
   DELETE FROM gateway_budget.hold d WHERE d.hold_id IN (
@@ -173,6 +176,8 @@ BEGIN
   SELECT coalesce(array_agg(x.hold_id), '{}'), coalesce(array_agg(x.hold_id) FILTER (WHERE x.sent_at IS NOT NULL), '{}')
     INTO v_ids, v_sent
     FROM (SELECT y.hold_id, y.sent_at FROM gateway_budget.hold y WHERE y.state = 'open' AND y.expires_at <= v_now
+            AND NOT EXISTS (SELECT FROM gateway_budget.unsettled u WHERE u.tenant_id = y.tenant_id
+                            AND u.hold_id = y.hold_id AND u.release_due)
           ORDER BY y.expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) x;
   FOR l IN SELECT * FROM (SELECT DISTINCT y.kind, y.owner_id, y.layer_id FROM gateway_budget.hold_layer y
                           WHERE y.hold_id = ANY (v_sent)) z

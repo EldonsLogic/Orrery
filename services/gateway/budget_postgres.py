@@ -79,10 +79,13 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
                 'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
                 'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'release_owed',
                 'owed_of', 'record_release'))
-        OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL
-        OR to_regprocedure('gateway_budget.sweep(text, interval, interval)') IS NULL"""
+        OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL"""
 # Releases one process keeps in memory while the database is out; more are dropped and logged (fail closed).
 _MAX_KEPT_RELEASES = 10_000
+# Kept releases one reservation writes down before it reserves: at most this many, and no new write after this time
+# (as the router's owed delivery on a call), so the worst case is this time plus one attempt limit.
+_FLUSH_ON_CALL = 20
+_FLUSH_ON_CALL_S = 0.25
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
 # Refused for what was sent (a data or integrity error, or a value the driver cannot encode), never for an outage.
 _CONTENT_STATES = ("22", "23")
@@ -298,7 +301,7 @@ class PostgresBudgetStore(BudgetStore):
         ttl = _positive(self._default_ttl_s if ttl_s is None else ttl_s)
         columns = _columns(layers)
         self._check_tenant(tenant_id)
-        self._flush_releases(tenant_id, self._attempt_s)  # at most one short failed write
+        self._flush_releases(tenant_id, _FLUSH_ON_CALL_S, _FLUSH_ON_CALL)  # bounded: a later call writes the rest
         self._flush(tenant_id)
         hold_id = _new_hold_id()
         for settled in (False, True):
@@ -411,18 +414,26 @@ class PostgresBudgetStore(BudgetStore):
             raise _odd("record_release")
         return row["due"]
 
-    def _flush_releases(self, tenant_id: str | None, deadline_s: float) -> None:
+    def _flush_releases(self, tenant_id: str | None, budget_s: float, limit: int) -> None:
         """Writes down the releases this process kept (one tenant's, or with None all of them), each with its own
-        operation id. Never raises and never refuses: a kept release only counts a hold for longer. Stops at the first
-        write that fails for an outage; one refused for its content is dropped and logged."""
+        operation id, at most `limit` of them and no new write after `budget_s` (each write has one attempt limit), so
+        a reservation stays fast however many are kept; what is left is written by a later call. Never raises and
+        never refuses: a kept release only counts a hold for longer. Stops at the first write that fails for an outage
+        and moves that release to the back; one refused for its content is dropped and logged."""
+        end = time.monotonic() + budget_s
         with self._pending_lock:
             kept = [(op, t, h) for op, (t, h) in self._releases.items() if tenant_id is None or t == tenant_id]
-        for op_id, tenant, hold_id in kept:
+        for op_id, tenant, hold_id in kept[:limit]:
+            if time.monotonic() >= end:
+                break
             try:
-                self._write_release(op_id, tenant, hold_id, deadline_s)
+                self._write_release(op_id, tenant, hold_id, self._attempt_s)
             except _Refused:
                 _log.error("budget hold release refused by the store, not retried: tenant=%s hold=%s", tenant, hold_id)
             except Exception:
+                with self._pending_lock:  # to the back, unless another thread has written it meanwhile
+                    if self._releases.pop(op_id, None) is not None:
+                        self._releases[op_id] = (tenant, hold_id)
                 break
             with self._pending_lock:
                 self._releases.pop(op_id, None)
@@ -439,11 +450,12 @@ class PostgresBudgetStore(BudgetStore):
                        for key, has_cap in zip(("cost", "tokens"), capped)))
 
     def sweep(self) -> tuple[str, ...]:
-        """Retries due releases first (the ones this process kept, then every one written down), so a release that
-        lands before the TTL is never charged; charges sent holds past their TTL their estimate once and ends unsent
-        ones free; prunes old hold records and finished unsettled rows (README). Caps do not depend on it. At most 1000
-        of each per call, so run it on a schedule."""
-        self._flush_releases(None, self._deadline_s)
+        """Writes down the releases this process kept (until `deadline_s`), then, in the database: retries at most 50
+        written-down releases; prunes finished unsettled rows; charges sent holds past their TTL their estimate once and
+        ends unsent ones free, except a hold whose release is written down and still due (it waits for its release);
+        prunes old hold records (README). A release kept only in memory does not protect its hold from the charge.
+        Caps do not depend on it. At most 1000 holds or rows per step and call, so run it on a schedule."""
+        self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES)
         rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2, $3)",
                              (self.region, self._retention, self._keep), self._deadline_s)
         return tuple(row[0] for row in rows)

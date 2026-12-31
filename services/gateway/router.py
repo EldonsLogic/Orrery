@@ -572,8 +572,8 @@ class MeteredGatewayRouter:
         except Exception:
             # Fails closed (a marked hold is charged its estimate after its TTL, an unmarked one ends free; a default
             # router has no TTL, so it stays until an operator releases it). The PostgreSQL store writes such a release
-            # down and retries it with the same operation id, so one that lands before the TTL still ends the hold free
-            # (slice C2, README). Logged with ids only, no caller text.
+            # down and retries it with the same operation id; once written down, its hold is never charged by the sweep
+            # and ends free when the release lands (slice C2, README). Logged with ids only, no caller text.
             _log.warning("budget hold release failed: tenant=%s hold=%s", ctx.tenant_id, hold.hold_id)
             return False
 

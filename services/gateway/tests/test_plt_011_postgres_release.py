@@ -48,9 +48,27 @@ def hold_state(hold_id: str) -> tuple:
     return rows("SELECT state, op_id FROM gateway_budget.hold WHERE hold_id = $1", hold_id)[0]
 
 
-def hold_lock(hold_id: str) -> pg.LayerLock:
-    """Another transaction holding the hold's row, so release_hold waits for it and fails at its lock time limit."""
-    return pg.LayerLock(db(), "", f"SELECT FROM gateway_budget.hold WHERE hold_id = '{hold_id}' FOR UPDATE")
+class HoldLock(pg.LayerLock):
+    """Another transaction holding hold rows, so release_hold waits for them and fails at its lock time limit.
+
+    It lets go only once no gateway statement runs (fix round 1 of #1224, M2): the store's last attempt of a release can
+    be cut short by its own deadline while the server still waits for this lock; dropping the lock then would let that
+    statement land after the test has looked (reproduced: 1 of 30 runs with these timings, 30 of 30 with a 0.9 s
+    deadline). In production that late landing is harmless: it has the release's own operation id."""
+
+    def __init__(self, *hold_ids: str) -> None:
+        ids = ", ".join(f"'{h}'" for h in hold_ids)
+        super().__init__(db(), "", f"SELECT FROM gateway_budget.hold WHERE hold_id IN ({ids}) FOR UPDATE")
+
+    def __exit__(self, *exc) -> None:
+        try:
+            db().wait_quiet()
+        finally:
+            super().__exit__(*exc)
+
+
+def hold_lock(hold_id: str) -> HoldLock:
+    return HoldLock(hold_id)
 
 
 class ReleaseRetryTests(base.PgCase):
@@ -166,8 +184,7 @@ class ReleaseRetryTests(base.PgCase):
     def test_a_release_that_keeps_failing_never_holds_back_another(self) -> None:
         store = self.fast()
         bad, good = self.sent_hold(store), self.sent_hold(store)
-        with pg.LayerLock(db(), "", "SELECT FROM gateway_budget.hold WHERE hold_id IN "
-                          f"('{bad.hold_id}', '{good.hold_id}') FOR UPDATE"):
+        with HoldLock(bad.hold_id, good.hold_id):
             for hold in (bad, good):
                 with self.assertRaises(BudgetStoreUnavailable):
                     store.release(hold.hold_id, tenant_id="t_a")
@@ -241,8 +258,7 @@ class ReleaseRetryTests(base.PgCase):
     def test_two_processes_settling_at_once_release_each_hold_once(self) -> None:
         first, second = self.fast(), self.fast()
         holds = [self.sent_hold(first) for _ in range(6)]
-        ids = ", ".join(f"'{h.hold_id}'" for h in holds)
-        with pg.LayerLock(db(), "", f"SELECT FROM gateway_budget.hold WHERE hold_id IN ({ids}) FOR UPDATE"):
+        with HoldLock(*(h.hold_id for h in holds)):
             for hold in holds:  # all locked at once, so writing one down cannot settle the others
                 with self.assertRaises(BudgetStoreUnavailable):
                     first.release(hold.hold_id, tenant_id="t_a")
@@ -336,13 +352,16 @@ class PruneTests(base.PgCase):
         self.row("op_event_due", event_due=True)
         self.row("op_written_off", written_off=True)
         self.row("op_owed")
+        self.row("op_event_by_hand")
+        db().admin("UPDATE gateway_budget.unsettled SET event_written_at = now() - interval '30 days', "
+                   "event_written_id = 'e_by_hand' WHERE charge_id = 'op_event_by_hand'")
         self.row("op_release_due", release_due=True, hold_id=hold.hold_id)
         db().admin("INSERT INTO gateway_budget.owed (owed_id, kind, tenant_id, over_cost, over_tokens, late) "
                    "VALUES ('op_owed', 'overrun', 't_a', 1, 0, false)")
         with hold_lock(hold.hold_id):  # the release cannot be tried: it stays due through this sweep
             store.sweep()
-        self.assertEqual(self.left(), ["op_charge_due", "op_event_due", "op_owed", "op_recent", "op_release_due",
-                                       "op_written_off"])
+        self.assertEqual(self.left(), ["op_charge_due", "op_event_by_hand", "op_event_due", "op_owed", "op_recent",
+                                       "op_release_due", "op_written_off"])
         self.assertEqual(releases(), [("t_a", hold.hold_id, True, None)])
 
     def test_the_kept_time_is_at_least_seven_days(self) -> None:
@@ -371,3 +390,238 @@ class PruneTests(base.PgCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def due_row(op_id: str, tenant: str, hold_id: str) -> None:
+    """A release written down and due, as record_release leaves it when its hold is locked."""
+    db().admin("INSERT INTO gateway_budget.unsettled (charge_id, tenant_id, hold_id, cost, tokens, est_cost, "
+               "est_tokens, late, charge_due, event_due, release_due) "
+               "VALUES ($1, $2, $3, 0, 0, 0, 0, false, false, false, true)",
+               op_id, tenant, hold_id)
+
+
+def bare_hold(hold_id: str, tenant: str = "t_a", minutes: int = 10) -> None:
+    """An open, sent hold row with no layer, for the order of the retry only."""
+    db().admin("INSERT INTO gateway_budget.hold (hold_id, tenant_id, cost, tokens, expires_at, state, request, "
+               "sent_at) VALUES ($1, $2, 1, 1, now() + make_interval(mins => $3), 'open', '[]', now())",
+               hold_id, tenant, minutes)
+
+
+def fail_updates_of(like: str):
+    """A trigger that makes every release of the matching holds fail; returns the clean-up call."""
+    db().admin("CREATE FUNCTION public.c439_fail() RETURNS trigger LANGUAGE plpgsql AS "
+               "$$ BEGIN RAISE EXCEPTION 'broken on purpose'; END $$")
+    db().admin("CREATE TRIGGER c439_fail BEFORE UPDATE ON gateway_budget.hold FOR EACH ROW "
+               f"WHEN (OLD.hold_id LIKE '{like}') EXECUTE FUNCTION public.c439_fail()")
+    return lambda: db().admin("DROP FUNCTION IF EXISTS public.c439_fail() CASCADE")
+
+
+class FixRoundOneTests(base.PgCase):
+    """Fix round 1 of #1224: M1 (no charge while a release is due), M3 (bounded writes of kept releases) and the guards
+    the first read found untested (L2)."""
+
+    fast, sent_hold = ReleaseRetryTests.fast, ReleaseRetryTests.sent_hold
+
+    def test_a_hold_whose_release_is_due_is_never_charged_whatever_their_number(self) -> None:
+        # M1 and S16: 150 due releases past their TTL, at most 50 retried per sweep; none of their holds is charged.
+        store = self.open()
+        wide = (pg.layer("tenant", "t_a", cost=10_000),)
+        holds = [self.hold(store, layers=wide, cost=1) for _ in range(150)]
+        crash = self.hold(store, layers=wide, cost=7)  # a crash charge with no release
+        for hold in (*holds, crash):
+            store.mark_sent(hold.hold_id, tenant_id="t_a")
+        for hold in holds:  # after the reservations, which would retry them
+            due_row(new_op_id(), "t_a", hold.hold_id)
+        db().advance(700)
+        self.assertEqual(store.sweep(), (crash.hold_id,))
+        self.assertEqual(sum(due for _, _, due, _ in releases()), 100)  # exactly 50 retried
+        self.assertEqual(db().totals("tenant", "t_a", "t_a"), ([7, 1], [100, 100]))  # the rest still count
+        for _ in range(2):
+            self.assertEqual(store.sweep(), ())
+        self.assertEqual({end for _, _, _, end in releases()}, {"released"})
+        self.assertEqual(db().totals("tenant", "t_a", "t_a"), ([7, 1], [0, 0]))
+
+    def test_a_release_that_keeps_failing_keeps_its_hold_counted_until_it_lands(self) -> None:
+        store = self.open()
+        hold = self.sent_hold(store)
+        due_row(new_op_id(), "t_a", hold.hold_id)
+        db().advance(700)
+        clean = fail_updates_of(hold.hold_id)
+        self.addCleanup(clean)
+        for _ in range(3):
+            self.assertEqual(store.sweep(), ())  # neither charged nor freed
+        self.assertEqual(hold_state(hold.hold_id)[0], "open")
+        self.assertEqual(db().totals("tenant", "t_a", "t_a"), ([0, 0], [10, 1]))
+        clean()
+        store.sweep()
+        self.assertEqual(releases(), [("t_a", hold.hold_id, False, "released")])
+        self.assertEqual(db().totals("tenant", "t_a", "t_a"), ([0, 0], [0, 0]))
+
+    def test_a_reservation_and_a_record_retry_their_own_tenants_releases_only(self) -> None:
+        # S9: "its own tenant only" (README, ADR-0138), for the reservation and for record_release.
+        store = self.open()
+        mine, theirs = self.sent_hold(store), self.sent_hold(store, tenant="t_b")
+        due_row("op_theirs", "t_b", theirs.hold_id)
+        due_row("op_mine", "t_a", mine.hold_id)
+        self.hold(store)
+        self.assertEqual(rows("SELECT charge_id, release_due, tried_at IS NULL FROM gateway_budget.unsettled "
+                              "ORDER BY charge_id"), [("op_mine", False, False), ("op_theirs", True, True)])
+        other = self.sent_hold(store)
+        self.assertFalse(store._write_release(new_op_id(), "t_a", other.hold_id, 4.0))
+        self.assertEqual(rows("SELECT release_due, tried_at IS NULL FROM gateway_budget.unsettled "
+                              "WHERE charge_id = 'op_theirs'"), [(True, True)])
+        self.hold(store, layers=B_LAYERS, tenant="t_b")
+        self.assertEqual(hold_state(theirs.hold_id), ("released", "op_theirs"))
+
+    def test_a_reservation_writes_down_its_own_tenants_kept_releases_only(self) -> None:
+        # P5.
+        store = self.open()
+        mine, theirs = self.sent_hold(store), self.sent_hold(store, tenant="t_b")
+        store._releases.update({"op_mine": ("t_a", mine.hold_id), "op_theirs": ("t_b", theirs.hold_id)})
+        self.hold(store)
+        self.assertEqual(store._releases, {"op_theirs": ("t_b", theirs.hold_id)})
+        self.assertEqual(releases(), [("t_a", mine.hold_id, False, "released")])
+
+    def test_rows_that_keep_failing_go_last(self) -> None:
+        # S7: a full batch of failing rows whose ids sort before a good one; the good one lands on the second sweep.
+        store = self.open()
+        for i in range(50):
+            bare_hold(f"hold_bad_{i:02d}")
+            due_row(f"op_a{i:02d}", "t_a", f"hold_bad_{i:02d}")
+        bare_hold("hold_good")
+        due_row("op_z", "t_a", "hold_good")
+        self.addCleanup(fail_updates_of("hold_bad_%"))
+        store.sweep()
+        self.assertEqual(rows("SELECT release_due FROM gateway_budget.unsettled WHERE charge_id = 'op_z'"), [(True,)])
+        store.sweep()
+        self.assertEqual(rows("SELECT release_end FROM gateway_budget.unsettled WHERE charge_id = 'op_z'"),
+                         [("released",)])
+
+    def test_a_locked_release_row_never_holds_up_a_reservation(self) -> None:
+        # S8: the row itself held by another transaction is skipped, not waited for.
+        store = self.fast()
+        hold = self.sent_hold(store)
+        due_row("op_locked", "t_a", hold.hold_id)
+        with pg.LayerLock(db(), "", "SELECT FROM gateway_budget.unsettled WHERE charge_id = 'op_locked' FOR UPDATE"):
+            self.hold(store)
+            db().wait_quiet()
+        self.assertEqual(releases(), [("t_a", hold.hold_id, True, None)])
+
+    def test_a_release_row_has_a_hold_and_nothing_else_due(self) -> None:
+        # S12: the two CHECKs on release rows.
+        import asyncpg
+
+        bad = ["(charge_id, tenant_id, hold_id, cost, tokens, est_cost, est_tokens, late, charge_due, event_due, "
+               "release_due) VALUES ('op_1', 't_a', 'h', 0, 0, 0, 0, false, true, false, true)",
+               "(charge_id, tenant_id, hold_id, cost, tokens, est_cost, est_tokens, late, charge_due, event_due, "
+               "release_due) VALUES ('op_2', 't_a', NULL, 0, 0, 0, 0, false, false, false, true)",
+               "(charge_id, tenant_id, hold_id, cost, tokens, est_cost, est_tokens, late, charge_due, event_due, "
+               "release_due) VALUES ('op_3', 't_a', 'h', 5, 0, 0, 0, false, false, false, true)",
+               "(charge_id, tenant_id, hold_id, cost, tokens, est_cost, est_tokens, late, charge_due, event_due, "
+               "release_end) VALUES ('op_4', 't_a', 'h', 0, 0, 0, 0, false, false, true, 'released')",
+               "(charge_id, tenant_id, hold_id, cost, tokens, est_cost, est_tokens, late, charge_due, event_due, "
+               "release_due, release_end) VALUES ('op_5', 't_a', 'h', 0, 0, 0, 0, false, false, false, true, 'ended')"]
+        for values in bad:
+            with self.subTest(values=values[-60:]), self.assertRaises(asyncpg.CheckViolationError):
+                db().admin(f"INSERT INTO gateway_budget.unsettled {values}")
+
+    def test_a_release_refused_for_its_content_is_neither_written_down_nor_kept(self) -> None:
+        # P1.
+        store = self.open()
+        self.sent_hold(store)
+        ops, real = [], store._db.call
+        store._db.call = lambda op, *a: (ops.append(op), real(op, *a))[1]
+        with self.assertRaises(budget_postgres._Refused):
+            store.release("hold_\x00", tenant_id="t_a")
+        self.assertEqual((ops, store._releases), (["release"], {}))
+
+    def test_while_the_database_is_out_a_flush_tries_once_and_moves_that_release_to_the_back(self) -> None:
+        # P6 and the rotation of M3.
+        store = self.open()
+        first, second = self.sent_hold(store), self.sent_hold(store)
+        store._releases.update({"op_1": ("t_a", first.hold_id), "op_2": ("t_a", second.hold_id)})
+        ops, real = [], store._db.call
+
+        def down(op, *a):
+            ops.append(op)
+            if op == "record_release":
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(op, *a)
+        store._db.call = down
+        self.hold(store)
+        self.assertEqual(ops.count("record_release"), 1)
+        self.assertEqual(list(store._releases), ["op_2", "op_1"])
+
+    def test_a_reservation_writes_at_most_so_many_kept_releases_and_later_calls_write_the_rest(self) -> None:
+        # M3: count limit, time limit, nothing lost.
+        store = self.open()
+        for i in range(30):
+            store._releases[f"op_{i:02d}"] = ("t_a", f"hold_gone_{i:02d}")
+        with mock.patch.object(budget_postgres, "_FLUSH_ON_CALL_S", 0.0):
+            self.hold(store)
+        self.assertEqual(len(store._releases), 30)  # no time left: nothing written
+        self.hold(store)
+        self.assertEqual(len(store._releases), 10)
+        self.hold(store)
+        self.assertEqual(store._releases, {})
+        self.assertEqual(rows("SELECT count(*) FROM gateway_budget.unsettled WHERE release_end = 'missing'"), [(30,)])
+
+    def test_a_release_row_never_touches_another_tenants_hold(self) -> None:
+        # The hold is looked up within the row's tenant only (a row written by hand; record_release refuses this).
+        store = self.open()
+        hold = self.sent_hold(store)
+        due_row("op_wrong", "t_b", hold.hold_id)
+        store.sweep()
+        self.assertEqual(releases(), [("t_b", hold.hold_id, False, "missing")])
+        self.assertEqual(hold_state(hold.hold_id)[0], "open")
+
+    def test_another_tenants_release_row_never_keeps_a_hold_from_its_charge(self) -> None:
+        # The sweep's exclusion matches tenant and hold: a row of tenant B naming A's hold (written by hand, and held
+        # by another transaction so it stays due through the sweep) does not stop A's crash charge.
+        store = self.open()
+        hold = self.sent_hold(store)
+        due_row("op_other", "t_b", hold.hold_id)
+        db().advance(700)
+        with pg.LayerLock(db(), "", "SELECT FROM gateway_budget.unsettled WHERE charge_id = 'op_other' FOR UPDATE"):
+            self.assertEqual(store.sweep(), (hold.hold_id,))
+            db().wait_quiet()
+        self.assertEqual(hold_state(hold.hold_id)[0], "expired")
+
+    def test_a_reservation_retries_at_most_fifty_due_releases(self) -> None:
+        for i in range(60):
+            bare_hold(f"h_{i:02d}")
+            due_row(f"op_{i:02d}", "t_a", f"h_{i:02d}")
+        store = self.open()
+        self.hold(store)
+        self.assertEqual(sum(due for _, _, due, _ in releases()), 10)
+
+    def test_a_release_written_by_another_thread_meanwhile_is_not_kept_again(self) -> None:
+        # The rotation puts a failed release back only if it is still kept.
+        store = self.open()
+        hold = self.sent_hold(store)
+        store._releases["op_1"] = ("t_a", hold.hold_id)
+        real = store._db.call
+
+        def written_then_down(op, *a):
+            if op == "record_release":
+                with store._pending_lock:
+                    store._releases.pop("op_1", None)  # another thread wrote it down meanwhile
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(op, *a)
+        store._db.call = written_then_down
+        self.hold(store)
+        self.assertEqual(store._releases, {})
+
+    def test_each_write_of_a_kept_release_has_one_attempt_limit(self) -> None:
+        # M3: the sweep writes until its deadline, but each write gets one attempt limit, not the whole deadline.
+        store = self.open(attempt_timeout_s=0.3, deadline_s=1.2)
+        store._releases["op_1"] = ("t_a", "hold_gone")
+        seen, real = [], store._db.call
+
+        def spy(op, sql, args, deadline_s):
+            if op == "record_release":
+                seen.append(deadline_s)
+            return real(op, sql, args, deadline_s)
+        store._db.call = spy
+        store.sweep()
+        self.assertEqual(seen, [0.3])

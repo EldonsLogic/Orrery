@@ -70,6 +70,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 06:31Z: six more points of his side on the engine adapter contract 0.5.0 (#950 8246289805, not urgent); our technical view is being read out of our code (Sonnet 5.5, reading only).
 - 06:37Z: #1212 APPROVED by his side (6571196378); #1214 read by his side, PASS, approval follows at green python-tests (8246610301). His side also asks: no exact ways of an open gap in public texts, and the paused-member sentence into ADR-0191; both taken.
 - 06:39Z: his hint on the year change checked in the code: no product code makes the next fiscal year and new sites leave the scheduler off (read, not tested); passed on to the DevOps thread for the demo; a card for the partner.
+- 06:41Z: our technical view on the six contract points posted on #950 (8246693230; c430-contract2, Sonnet 5.5, reading only): 1, 4, 5, 6 yes with a condition, 2 yes, 3 no (it would refuse the rights of custom entities our own Blueprints ship). His other points of 8246610301 answered there too.
+- 06:55Z: #1214: python-tests RED at e2f073c5 (three fork cases of test_sharedlimit.py, no memory; our change touches nothing there; 8746f13f0 on main is about this and is not in the branch). The coordinator first told his side by mistake that all checks were green (8246963897, posted before the result was read); corrected at 06:56Z with the words "do not approve yet"; no approval had been posted. The failed job runs again.
+- 06:56Z: coordinator 430 retires at its limit (221k): #1214 opened and read, #1213 merged, #1212 approved; #1214's python-tests runs again. Next: coordinator 431 (automatic start 297 of 325).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

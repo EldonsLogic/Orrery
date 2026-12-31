@@ -67,8 +67,11 @@ class Repository(ABC):
     def get_person(self, person_id: str) -> Optional[Person]: ...
     def put_person(self, person: Person) -> None:
         """A new person, or other fields of an existing one. `active` and `mfa_enrolled` of an existing
-        row never change here: an import could switch off the last owner of a tenant (ADR-0118)."""
+        row never change here: an import could switch off the last owner of a tenant (ADR-0118). Its `signed_out_at`
+        stays, whatever the import says: only `mark_signed_out` writes that."""
         cur = self.get_person(person.person_id)
+        if cur is not None:
+            person = replace(person, signed_out_at=cur.signed_out_at)
         if cur is not None and (cur.active, cur.mfa_enrolled) != (person.active, person.mfa_enrolled):
             raise IdentityError("IDN-071", "repository_restricted_field")
         if not self._cas_person(cur, person):
@@ -200,14 +203,20 @@ class Repository(ABC):
         nothing written: IDN-082 unless `other_owners` is None or `has_active_member(tenant,
         other_owners)`, and IDN-009 unless `still_signed_in(actor, tenant)`."""
     @abstractmethod
-    def _delete_membership(self, actor, expected, other_owners, at: int) -> bool:
+    def _delete_membership(self, actor, expected, other_owners, at) -> bool:
         """Delete the membership only if it still equals `expected`, after the questions of `_cas_membership_by` (none if
         both are None). The same atomic step raises the session high-water mark to its version, keeps `at` as the time of
-        leaving (neither ever goes down) and tombstones every refresh family of this person here. False or a refusal:
-        nothing at all is written, so nobody is half out."""
+        leaving (neither ever goes down; a function is called inside the step, so an invite stored before is older) and
+        tombstones every refresh family of this person here. False or a refusal: nothing at all is written, so nobody is
+        half out."""
     @abstractmethod
     def _cas_person(self, expected, new) -> bool:
         """Write `new` only if the stored person still equals `expected` (None: no row yet), atomically."""
+    @abstractmethod
+    def mark_signed_out(self, person_id: str, at) -> bool:
+        """Set only `signed_out_at` of this person, to the later of what it is and `at`, in one atomic step; a function
+        is called inside that step. False if there is no row. One row for all companies, so the invites of a stolen
+        account end everywhere also where its sessions could not be ended."""
 
     def has_active_member(self, tenant_id: str, owners) -> bool:
         """One of these owners can sign in here and stays one: active, with an active membership, a second
@@ -380,7 +389,7 @@ class Repository(ABC):
         raise IdentityError("IDN-075")
 
     def remove_membership_recording_version(self, person_id: str, tenant_id: str, actor=None,
-                                            other_owners=None, *, at: int) -> bool:
+                                            other_owners=None, *, at) -> bool:
         """End the membership in one step (`_delete_membership`): the row goes only if it is unchanged, so a bump
         landing in between is never lost from the mark. False if there is no row. `at` is kept with the mark
         (`left_at`): invites from until then do not bring this person back."""
@@ -528,7 +537,8 @@ class Repository(ABC):
     @abstractmethod
     def put_invite(self, invite: Invite, actor) -> None:
         """Store it; IDN-009 in the same atomic step, with nothing stored, unless `still_signed_in(actor, tenant)`. That
-        rule also makes `sender_session`, the version in the claims, the one of the sender's row at that moment."""
+        rule also makes `sender_session`, the version in the claims, the one of the sender's row at that moment. IDN-009
+        too if `actor` signed in before they last signed out everywhere: that session could not be ended here."""
     @abstractmethod
     def get_invite(self, invite_hash: str) -> Optional[Invite]: ...
     @abstractmethod
@@ -542,18 +552,25 @@ class Repository(ABC):
         """Set withdrawn_at on an invite of this tenant that is neither used nor withdrawn; else False. IDN-009 in the
         same atomic step, with nothing written, unless `still_signed_in(actor, tenant_id)`."""
 
+    @staticmethod
+    def _signed_out_since(person, signed_in) -> bool:
+        """Did they sign out everywhere at or after this sign-in? In the same second: yes, not known which came first."""
+        return person.signed_out_at is not None and (type(signed_in) is not int or signed_in <= person.signed_out_at)
+
     def invite_refused(self, invite: Invite) -> Optional[str]:
         """Why this invite lets nobody in, or None. Its sender has to be in the company still, with an active account
         and membership, and the invite has to be from a session version between `invites_from_session` and the one of
-        their row now. Only that row is asked, and no clock, so an invite sent in a live session always counts and nothing
-        slips in between. That it has ended (`expires_at`) is asked by the reader and by `accept_invite`."""
+        their row now, and from a sign-in after they last signed out everywhere (`Person.signed_out_at`). An invite that
+        `put_invite` stored therefore counts until one of the two moves. That it has ended (`expires_at`) is asked by the
+        reader and by `accept_invite`."""
         if invite.used_at is not None or invite.withdrawn_at is not None:
             return "used" if invite.used_at is not None else "withdrawn"
         p, m = self.get_person(invite.created_by), self.get_membership(invite.created_by, invite.tenant_id)
         if p is None or p.active is not True or m is None or m.status is not MembershipStatus.ACTIVE:
             return "sender_gone"
         sent = invite.sender_session
-        if type(sent) is not int or not max(1, m.invites_from_session) <= sent <= m.session_version:
+        if type(sent) is not int or not max(1, m.invites_from_session) <= sent <= m.session_version \
+                or self._signed_out_since(p, invite.sender_signed_in):
             return "sender_signed_out"
         return None
 
@@ -739,9 +756,10 @@ class InMemoryRepository(Repository):
                 raise IdentityError("IDN-082")
             if actor is not None or other_owners is not None:
                 self._refuse_if_gone(actor, tenant_id)
+            when = at() if callable(at) else at
             if not self._swap_membership(expected, None):
                 return False
-            self.raise_session_high_water(person_id, tenant_id, expected.session_version, at)
+            self.raise_session_high_water(person_id, tenant_id, expected.session_version, when)
             for family_id in self.families_for(person_id, tenant_id):
                 self.revoke_family(family_id)
             return True
@@ -806,6 +824,15 @@ class InMemoryRepository(Repository):
             self._persons[new.person_id] = new
             return True
 
+    def mark_signed_out(self, person_id, at):
+        with self._staff_lock:
+            cur = self._persons.get(person_id)
+            if cur is None:
+                return False
+            when = at() if callable(at) else at
+            self._persons[person_id] = replace(cur, signed_out_at=max(when, cur.signed_out_at or when))
+            return True
+
     def _drop_membership(self, person_id, tenant_id):
         """Tests only: an unchecked delete."""
         self._members.pop((person_id, tenant_id), None)
@@ -819,6 +846,8 @@ class InMemoryRepository(Repository):
     def put_invite(self, invite, actor):
         with self._staff_lock:
             self._refuse_if_gone(actor, invite.tenant_id)
+            if self._signed_out_since(self.get_person(actor.subject), actor.auth_time):
+                raise IdentityError("IDN-009", "signed_out_everywhere")
             self._invites[invite.invite_hash] = invite
 
     def get_invite(self, invite_hash):

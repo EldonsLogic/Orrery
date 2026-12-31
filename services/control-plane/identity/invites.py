@@ -41,7 +41,8 @@ class InviteService:
             now = self.idn.now()
             secret = secrets.token_urlsafe(32)
             self.idn.repo.put_invite(Invite(secret_hash(secret), tenant_id, channel.normalised(),
-                                            caller.subject, now, now + ttl, sender_session=caller.session_version), caller)
+                                            caller.subject, now, now + ttl, sender_session=caller.session_version,
+                                            sender_signed_in=caller.auth_time), caller)
             return secret
 
     def withdraw(self, caller: AccessClaims, tenant_id: str, invite_hash: str) -> None:

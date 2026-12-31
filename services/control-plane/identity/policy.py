@@ -118,11 +118,14 @@ def has_admin_rights(role: RoleInfo) -> bool:
 def forms_of(resolver, tenant_id: str, role: RoleInfo, target: tuple) -> tuple:
     """This role as the company defines it now and as `target`, the roles of the member, still has it. The two differ once
     a new version of the Blueprint changed it; what one of them says about admin rights or an owner counts. IDN-012 if a
-    role in either list is not `fit_to_change`: it could be this one."""
+    role in either list is not `fit_to_change`: it could be this one; and if one of the forms states no scope."""
     stored = (*defined_roles(resolver, tenant_id), *target)
     if not all(map(fit_to_change, stored)):
         raise IdentityError("IDN-012")
-    return tuple(r for r in stored if r.name == role.name)
+    forms = tuple(r for r in stored if r.name == role.name)
+    if not all(r.scope_type for r in forms):
+        raise IdentityError("IDN-012", "role_scope_missing")
+    return forms
 
 
 def check_role_change_people(resolver, tenant_id, starter_id, approver_id, person_id, role, can_sign_in) -> None:

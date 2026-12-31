@@ -6,12 +6,14 @@ import pytest
 from conftest import ADMIN, OWNER, SALES, World
 from mfa_helpers import MfaWorld
 from test_plt034 import code
+from test_sec026_admin_rule import answer
 from test_sec026_caller_checks import LOST, alone, pay, run, s  # noqa: F401  (s is a fixture)
 from test_sec026_reasons_and_roles import change
 from test_sec026_role_scope import hold
 
 from identity import Channel, IdentityError, Membership, MembershipStatus
 from identity.bindings import ROLE_GRANT, ROLE_REMOVE, SESSION_REVOKE, member_act_digest, role_change_digest
+from identity.errors import MESSAGES, PUBLIC_TEXT, PUBLIC_TEXT_AR
 from identity.repository import InMemoryRepository, Repository
 from identity.service import secret_hash
 
@@ -128,7 +130,8 @@ def fully_in_or_out(w, who, tenant, version, pair, sent, ends_invites, refresh_m
     same = is_in and row.session_version == version
     assert access is same and (refresh is same or refresh_may_end and not refresh)
     assert works(lambda: w.login(who, tenant)) is is_in
-    assert works(lambda: w.invites.accept(sent, "p-new")) is (same or is_in and not ends_invites)
+    marked = w.repo.get_person(who).signed_out_at is not None  # signing out everywhere has begun
+    assert works(lambda: w.invites.accept(sent, "p-new")) is (not marked and (same or is_in and not ends_invites))
     if is_in:
         w.clock.advance(60)
         w.invites.accept(w.invites.create(w.claims(who, tenant), tenant, OTHER), "p-other")  # a new one always works
@@ -229,33 +232,190 @@ def test_a_removal_refused_in_its_last_step_changes_nothing(name):
 
 
 # --- signing out everywhere -------------------------------------------------------------------------------------------
-def test_a_company_whose_row_cannot_be_written_does_not_spare_the_others(s):  # noqa: F811
-    before = s.repo.get_membership("p-acct", "t-b").session_version
-    c, write = s.claims("p-acct"), s.repo._cas_membership
+@pytest.fixture
+def two_places(s):  # noqa: F811
+    """p-acct is in t-a and t-b, may invite in both, is signed in twice in t-a and has one open invite in each."""
+    for t in ("t-a", "t-b"):
+        s.resolver.permissions[(t, "p-acct")] = ANYWHERE
+    s.stolen, s.pair, s.mine = s.claims("p-acct"), s.login("p-acct"), s.claims("p-acct", "t-b")
+    s.sent = {t: s.invites.create(c, t, NEW) for t, c in (("t-a", s.stolen), ("t-b", s.mine))}
+    s.add_person("p-other", OTHER.address, mfa=False, member_of=())
+    s.clock.advance(5)
+    return s
 
-    def broken(expected, new):
-        if expected.tenant_id == "t-a":
+
+def fails(w, name, when=lambda *a: True):
+    real = getattr(w.repo, name)
+
+    def step(*a, **k):
+        if when(*a, **k):
+            raise ConnectionError(name)
+        return real(*a, **k)
+    setattr(w.repo, name, step)
+
+
+def in_t_a(expected, new):
+    return expected.tenant_id == "t-a"
+
+
+def lines(w, tenant):
+    return [(e.action, e.decision, e.code, e.subject, e.detail) for e in w.audit.for_tenant(tenant)
+            if e.action.startswith("session.revoke")]
+
+
+def test_where_signing_out_everywhere_fails_the_invites_end_all_the_same(two_places):
+    w = two_places
+    version = w.repo.get_membership("p-acct", "t-b").session_version
+    fails(w, "_cas_membership", in_t_a)
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    assert w.repo.get_membership("p-acct", "t-b").session_version == version + 1
+    for t in ("t-a", "t-b"):
+        assert code(lambda: w.invites.accept(w.sent[t], "p-new")) == "IDN-031"
+    assert code(lambda: w.idn.refresh(w.pair.refresh_token, "t-a")) == "IDN-020"
+    w.clock.advance(60)
+    w.idn.verify_customer_token(w.pair.access_token, "t-a")  # what is left, until it ends by itself
+    assert code(lambda: w.invites.create(w.stolen, "t-a", OTHER)) == "IDN-009"  # and it sends no new invite
+    w.invites.accept(w.invites.create(w.claims("p-acct"), "t-a", OTHER), "p-other")  # a new sign-in does
+
+
+def test_the_company_where_it_failed_is_told_and_no_other_one(two_places):
+    w = two_places
+    fails(w, "_cas_membership", in_t_a)
+    code(lambda: w.idn.end_own_sessions(w.mine))
+    assert lines(w, "t-a") == [("session.revoke_all", "deny", "ERROR", "p-acct", "reason=logout left=access")]
+    assert "t-a" not in repr(lines(w, "t-b")) and [x[2] for x in lines(w, "t-b")] == ["IDN-094"]
+
+
+def test_what_is_left_is_named_when_more_fails(two_places):
+    w = two_places
+    for name in ("mark_signed_out", "revoke_family"):
+        fails(w, name)
+    fails(w, "_cas_membership", in_t_a)
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    assert lines(w, "t-a")[0][4] == "reason=logout left=access,refresh,invites"
+    assert code(lambda: w.idn._live_member(w.mine, "t-b")) == "IDN-009"
+
+
+def test_a_log_that_fails_does_not_stop_it(two_places):
+    w = two_places
+    record = w.audit.record
+
+    def down(**k):
+        if k["tenant"] == "t-a":
             raise ConnectionError
-        return write(expected, new)
-    s.repo._cas_membership = broken
-    pair = s.login("p-acct")
-    with pytest.raises(ConnectionError):
-        s.idn.end_own_sessions(c)
-    assert s.repo.get_membership("p-acct", "t-b").session_version == before + 1
-    assert code(lambda: s.idn.refresh(pair.refresh_token, "t-a")) == "IDN-020"  # what is left there ends by itself
+        return record(**k)
+    w.audit.record = down
+    fails(w, "_cas_membership", in_t_a)
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    assert code(lambda: w.idn._live_member(w.mine, "t-b")) == "IDN-009"
+
+
+@pytest.mark.parametrize("name, when", [("families_for", lambda person, tenant: tenant == "t-a"), ("mark_signed_out", lambda *a: True),
+                                        ("revoke_family", lambda family: True)])
+@pytest.mark.parametrize("act", ["everywhere", "a new second factor"])
+def test_another_step_that_fails_spares_no_company(two_places, name, when, act):
+    w = two_places
+    others = w.login("p-acct", "t-b")
+    fails(w, name, when)
+    if act == "everywhere":
+        got = answer(lambda: w.idn.end_own_sessions(w.mine))
+        assert got == (None if name == "mark_signed_out" else "IDN-094")  # every row was written: nothing is left
+    elif name != "mark_signed_out":
+        with pytest.raises(ConnectionError):
+            w.idn._end_person_sessions("p-acct")
+    else:
+        w.idn._end_person_sessions("p-acct")
+    del w.repo.__dict__[name]
+    for pair, tenant in ((w.pair, "t-a"), (others, "t-b")):
+        assert code(lambda: w.idn.verify_customer_token(pair.access_token, tenant)) == "IDN-009"
+        assert answer(lambda: w.idn.refresh(pair.refresh_token, tenant)) in ("IDN-009", "IDN-020")
+    assert not [x for x in lines(w, "t-a") if "left=" in x[4]]
+    if act == "everywhere":
+        assert code(lambda: w.invites.accept(w.sent["t-a"], "p-new")) == "IDN-031"
+    else:
+        w.invites.accept(w.sent["t-a"], "p-new")  # a new second factor ends no invite
+        assert w.repo.get_person("p-acct").signed_out_at is None
+
+
+def test_one_refresh_token_that_cannot_be_ended_spares_no_other(two_places):
+    w = two_places
+    pairs, families = [w.pair, w.login("p-acct"), w.login("p-acct")], []
+    fails(w, "_cas_membership", in_t_a)
+    fails(w, "revoke_family", lambda family: families.append(family) or len(families) == 1)
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    assert sorted(bool(answer(lambda: w.idn.refresh(p.refresh_token, "t-a") and None)) for p in pairs) in (
+        [False, True, True], [True, True, True])  # the fourth sign-in of t-a may be the one
+
+
+def test_the_time_of_signing_out_everywhere_is_taken_in_the_write_and_never_goes_back(two_places):
+    w = two_places
+    mark = w.repo.mark_signed_out
+    w.repo.mark_signed_out = lambda *a: w.clock.advance(7) or mark(*a)
+    w.idn.end_own_sessions(w.mine)
+    assert w.repo.get_person("p-acct").signed_out_at == w.clock()
+    mark("p-acct", w.clock() - 50)
+    assert w.repo.get_person("p-acct").signed_out_at == w.clock()
+    assert mark("nobody", w.clock()) is False
+    p = w.repo.get_person("p-acct")
+    w.repo.put_person(dataclasses.replace(p, display_name="x", signed_out_at=None))  # an import does not know it
+    assert w.repo.get_person("p-acct") == dataclasses.replace(p, display_name="x")
+
+
+@pytest.mark.parametrize("signed_in", [0, None, "9", True], ids=repr)
+def test_an_invite_that_does_not_say_when_its_sender_signed_in_counts_only_without_a_mark(two_places, signed_in):
+    w = two_places
+    h = secret_hash(w.sent["t-a"])
+    w.repo._invites[h] = dataclasses.replace(w.repo._invites[h], sender_signed_in=signed_in)
+    assert w.repo.invite_refused(w.repo.get_invite(h)) is None
+    w.repo.mark_signed_out("p-acct", 0)
+    assert w.repo.invite_refused(w.repo.get_invite(h)) == "sender_signed_out"
 
 
 def test_a_sign_in_right_after_signing_out_everywhere_is_whole(s):  # noqa: F811
-    c, old, new, bump = s.claims("p-acct"), s.login("p-acct"), [], s.idn._bump_all
+    c, old, new, bump = s.claims("p-acct"), s.login("p-acct"), [], s.repo.bump_membership_session
 
-    def then_a_sign_in(*a, **k):
-        bump(*a, **k)
-        new.append(s.login("p-acct"))
-    s.idn._bump_all = then_a_sign_in
+    def then_a_sign_in(person, tenant, *a, **k):
+        done = bump(person, tenant, *a, **k)
+        if tenant == "t-a":
+            s.clock.advance(1)
+            new.append(s.login("p-acct"))
+        return done
+    s.repo.bump_membership_session = then_a_sign_in
     s.idn.end_own_sessions(c)
     assert code(lambda: s.idn.refresh(old.refresh_token, "t-a")) == "IDN-020"
-    s.idn.verify_customer_token(new[0].access_token, "t-a")
+    s.resolver.permissions[("t-a", "p-acct")] = ANYWHERE
+    c = s.idn.verify_customer_token(new[0].access_token, "t-a")
     s.idn.refresh(new[0].refresh_token, "t-a")
+    s.invites.accept(s.invites.create(c, "t-a", NEW), "p-new")
+
+
+def test_the_refusal_says_what_is_left_to_do_in_both_languages():
+    assert "IDN-094" in MESSAGES
+    assert "Sign in again" in PUBLIC_TEXT["IDN-094"] and "ask an owner" in PUBLIC_TEXT["IDN-094"]
+    assert "سجّل الدخول مرة أخرى" in PUBLIC_TEXT_AR["IDN-094"] and "مالك" in PUBLIC_TEXT_AR["IDN-094"]
+
+
+# --- the time of leaving ----------------------------------------------------------------------------------------------
+def test_an_invite_stored_while_its_person_is_being_removed_is_no_way_back(s):  # noqa: F811
+    s.add_person("p-away", "away@example.test", mfa=False)
+    c, delete, sent = s.claims("p-owner"), s.repo._delete_membership, []
+    t = pay(s, "remove", c, "p-away")
+
+    def late(*a):  # after everything the service reads
+        s.clock.advance(1)
+        sent.append(s.invites.create(s.claims("p-owner"), "t-a", Channel("email", "away@example.test")))
+        return delete(*a)
+    s.repo._delete_membership = late
+    run(s, "remove", c, "p-away", t)
+    s.clock.advance(1)
+    assert code(lambda: s.invites.accept(sent[0], "p-away")) == "IDN-031"
+
+
+def test_a_clock_that_fails_in_the_write_removes_nobody(s):  # noqa: F811
+    before = everything(s)
+    with pytest.raises(ZeroDivisionError):
+        s.repo.remove_membership_recording_version("p-clerk", "t-a", at=lambda: 1 // 0)
+    assert everything(s) == before
 
 
 # --- the version an invite carries ------------------------------------------------------------------------------------

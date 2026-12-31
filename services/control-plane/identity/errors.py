@@ -61,6 +61,7 @@ MESSAGES = {
     "IDN-091": "a role with admin rights needs an owner as one of the two people",
     "IDN-092": "a role change needs two different people",
     "IDN-093": "roles from an earlier membership are still there",
+    "IDN-094": "signing out everywhere did not succeed in every company",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -128,6 +129,9 @@ PUBLIC_TEXT = {
     "IDN-093": "You were in this company before, and the roles you had then are still being taken away. You can join once "
                "they are gone. Try this invite again later. If it still does not work or has ended by then, ask an owner "
                "or an admin of the company.",
+    "IDN-094": "You may still be signed in to one of your companies for a few minutes. Sign in again, then sign out "
+               "everywhere once more. If that does not work either, or if somebody else may be using your account, ask an "
+               "owner of each of your companies to end your sessions.",
 }
 # The same in Arabic. The older codes above have no Arabic text yet; `public_text` answers
 # those with the general line.
@@ -156,6 +160,7 @@ PUBLIC_TEXT_AR = {
     "IDN-091": "يمنح هذا الدور صلاحيات المشرف، لذلك يجب أن يبدأ هذا التغيير أو يوافق عليه مالك للشركة كلها. وعلى المالك الذي لم يُعدّ تطبيق المصادقة أن يعدّه أولًا. وإذا لم يكن أي مالك قادرًا على تسجيل الدخول الآن، فيجب الانتظار حتى يتمكن أحدهم من ذلك.",
     "IDN-092": "يحتاج تغيير الأدوار إلى شخصين. اطلب من مالك آخر أو مشرف آخر للشركة كلها أن يوافق عليه.",
     "IDN-093": "كنت عضوًا في هذه الشركة من قبل، وما زالت أدوارك السابقة قيد الإزالة. يمكنك الانضمام بعد إزالتها. جرّب هذه الدعوة مرة أخرى لاحقًا. وإذا لم تنجح أو انتهت مدتها حينها، فاسأل مالك الشركة أو أحد مشرفيها.",
+    "IDN-094": "ربما ما زلت مسجّل الدخول في إحدى شركاتك لبضع دقائق. سجّل الدخول مرة أخرى، ثم سجّل الخروج من كل الأجهزة والشركات مرة ثانية. وإذا لم ينجح ذلك أيضًا، أو إذا كان شخص آخر يستخدم حسابك، فاطلب من مالك كل شركة من شركاتك إنهاء جلساتك.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."

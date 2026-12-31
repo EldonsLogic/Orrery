@@ -201,6 +201,17 @@ def test_a_badly_stored_role_stops_a_role_change_and_not_the_end_of_access(w, od
     assert w.repo.get_membership("p-acct", "t-a") is None
 
 
+@pytest.mark.parametrize("scope", ["", None])
+def test_a_role_that_the_company_now_defines_without_a_scope_is_not_taken(w, scope):
+    hold(w, "p-acct", PLAIN)
+    w.resolver.defined = (OWNER, ADMIN, SALES, scoped(PLAIN, scope))
+    row = w.repo.get_membership("p-acct", "t-a")
+    for role in (PLAIN, scoped(PLAIN, scope)):
+        assert code(lambda: two(w, "p-owner", "p-admin", role)) == "IDN-012"
+        assert code(lambda: change(w, ROLE_REMOVE, w.claims("p-owner"), "p-acct", role)) == "IDN-012"
+    assert w.repo.get_membership("p-acct", "t-a") == row
+
+
 def test_taking_a_role_while_the_definitions_cannot_be_read_ends_no_session(w):
     ready(w, ROLE_REMOVE, SALES)
     w.resolver.role_definitions = fail
@@ -300,7 +311,7 @@ def test_the_new_refusals_have_plain_words_in_both_languages():
 
 # --- what identity lets start, the store can carry out ----------------------------------------------------------------
 FORMS = {f"{kind}, {scope}": RoleInfo("x", is_admin=kind == "admin", functions=frozenset({"owner"} if kind == "owner" else ()),
-                                      scope_type=scope) for kind in ("plain", "admin", "owner") for scope in ("company", "branch")}
+                                      scope_type=scope) for kind in ("plain", "admin", "owner") for scope in ("company", "branch", None)}
 
 
 def answer(act):
@@ -334,10 +345,10 @@ def test_identity_starts_nothing_that_the_store_refuses_whoever_approves(w, owne
 
                 def here(pid):
                     return w.repo.get_membership(pid, "t-a").status is MembershipStatus.ACTIVE
-                store = {answer(lambda: two(w, starter, other, asked, signed_in=here))
+                store = {answer(lambda: two(w, starter, other, FORMS[defined], signed_in=here))
                          for other in ("p-owner", "p-owner2", "p-admin", "p-admin2")}
                 if None in store:
                     started += got is None
                 else:
                     assert got is not None and w.repo.get_membership("p-acct", "t-a") == row, (action, held, starter, store)
-    assert (started > 0) is (owners in ("owners there", "owners paused"))
+    assert (started > 0) is (owners in ("owners there", "owners paused") and FORMS[defined].scope_type is not None)

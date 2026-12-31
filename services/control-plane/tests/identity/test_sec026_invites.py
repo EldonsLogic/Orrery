@@ -328,7 +328,8 @@ def test_signing_out_everywhere_ends_the_invites_in_every_company(w):
 
 @pytest.mark.parametrize("act", [everywhere, compromise])
 def test_an_invite_stored_right_before_the_sessions_end_is_ended_too(w, act):
-    """Stored after every read of the service, seconds later on the clock, and before the write."""
+    """Stored after every read of the service, seconds later on the clock, and before the write. Signing out everywhere
+    has marked the person by then, so there the invite is not even stored."""
     swap, secrets = w.repo._swap_membership, []
     thief = w.claims("p-admin")
     w.repo._staff_lock = threading.RLock()  # the invite comes from this thread, right in front of the write
@@ -336,11 +337,16 @@ def test_an_invite_stored_right_before_the_sessions_end_is_ended_too(w, act):
     def late(expected, new):
         if new is not None and new.person_id == "p-admin" and not secrets:
             w.clock.advance(5)
-            secrets.append(w.invites.create(thief, "t-a", NEW))
+            if act is everywhere:
+                assert code(lambda: w.invites.create(thief, "t-a", NEW)) == "IDN-009" and "everywhere" in why(w)[3]
+                secrets.append(None)
+            else:
+                secrets.append(w.invites.create(thief, "t-a", NEW))
         return swap(expected, new)
     w.repo._swap_membership = late
     act(w, "p-admin")
-    assert code(lambda: accept(w, secrets[0])) == "IDN-031" and "sender_signed_out" in why(w)[3]
+    assert secrets and (act is everywhere or code(lambda: accept(w, secrets[0])) == "IDN-031"
+                        and "sender_signed_out" in why(w)[3])
     assert code(lambda: w.invites.create(thief, "t-a", NEW)) == "IDN-009"
 
 
@@ -351,7 +357,10 @@ def test_a_second_sign_out_ends_what_was_sent_since_the_first(w, act):
     secret = invite(w, "p-admin")
     act(w, "p-admin")
     assert code(lambda: accept(w, secret)) == "IDN-031"
-    accept(w, invite(w, "p-admin"))  # sent in the new session, in the same second
+    if act is everywhere:  # a sign-in in the same second: not known which came first, and it is told so at once
+        assert code(lambda: invite(w, "p-admin")) == "IDN-009"
+        w.clock.advance(1)
+    accept(w, invite(w, "p-admin"))  # sent in the new session
 
 
 @pytest.mark.parametrize("reason", sorted(REVOKE_REASONS - {"compromise"}))

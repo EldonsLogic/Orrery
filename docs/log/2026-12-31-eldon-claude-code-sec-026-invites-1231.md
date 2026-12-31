@@ -50,6 +50,11 @@ Invites: only a role for the whole company may invite, an open invite can be wit
 - Every step at which a removal, leaving, a suspension, a sign-out, a role change or a joining can stop was cut in a test (`test_sec026_stopped_halfway.py`); the table is in ADR-0118. Found with it and put right: signing out everywhere stopped at the first company whose row could not be written, and ended a sign-in made right after it; taking an owner role ended sessions while the company's roles could not be read.
 - Tests first, seen red. Identity 1715 passed, members 65 passed, on the Mac. 25 conditions removed or weakened once each: a test failed every time.
 
+## Round 6, after the read at bae699830 (Claude Sonnet 5.6, approve; one Medium, four Lows)
+- M1: signing out everywhere marks the time on the person first, one row for all companies. Invites from sign-ins until then let nobody in, also where the sessions could not be ended, and such a session sends no new one. The company where it failed gets a line that names what is left, the caller gets IDN-094 with what to do, and `docs/security/incident-response.md` has the steps.
+- L1 and L2: each company, and each refresh token, is tried on its own; the first error comes at the end. L3: both forms of a role need a scope. L4: the store takes the time of leaving inside the write.
+- Tests first, seen red. Identity 1747 passed, members 65, `test_channels_phone.py` 135, on the Mac. 24 conditions removed or weakened once each: a test failed every time.
+
 ## Tokens or cost
 Unknown.
 

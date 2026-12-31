@@ -551,7 +551,9 @@ through the adapter there is never a moment with no workflow on its type:
   engine has a workflow on that the record does not hold, so a later workflow step on that type is refused (above)
   until a person has settled the site. A crash before the switch, or a switch that failed, leaves the new definition
   saved switched off, which the record does not hold either: a later step with that name is refused (above). A person
-  settles it: read the engine and confirm the old workflow is still the one active on the type; delete the new workflow
+  settles it, only under the conditions of `docs/runbooks/adapter-recovery-required.md` step 4 (which rows, the rest equal
+  to base, never a workflow that is on): read the engine and confirm the old workflow is still the one active on the type;
+  delete the new workflow
   the run left (switched off, not in the adapter's record); set its held `dep_wf_` row in `tabChange Engine Audit`
   (`PREPARED` or `RECOVERY_REQUIRED`) to `FAILED_CLEAN`; then clear the site as the runbook says. The next run applies.
 Tests: `tests/test_bpl_033_rule_swap.py` (simulated engine, every commit observed) and
@@ -754,3 +756,12 @@ refused: no filters or an empty list, and a report equal to the one the site alr
 labels (a site from before this rule is not stuck; a changed filter, more readers, other columns or another entity with
 the same filters are refused). The example Blueprint, its sealed samples and the trading
 template lost their filters in WEB-062 (#1174). The list above still names `report_filters` for such an older report.
+
+Component binding (ERP-046, contract 4.4, ADP-C-074 to ADP-C-076): after the integrity and target checks the adapter
+refuses, forward and inverse, a component level below the site class's, an unknown site class, and on a production site
+an artifact without levels and digests (schema 0.1.0 or 0.2.0, `component_not_eligible`, pointer `/components`). That
+last refusal (`require_binding`) is on by default in every build, test builds included. Only the literal `False` turns it
+off, and only in a build with test hooks, which an environment set to production, empty or unknown refuses. A test that applies an old
+sample to a production site says so by name: `harness.make_old_sample_adapter`, or `make_harness` and
+`make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). The level is the sender's
+claim until artifacts are signed (ERP-054).

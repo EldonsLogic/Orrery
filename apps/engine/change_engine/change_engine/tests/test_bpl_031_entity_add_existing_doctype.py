@@ -24,6 +24,7 @@ from change_engine.tests.test_bpl_027_fixture_real_adapter import (
     apply_ready,
     without_attachments,
 )
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 _ENV = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})  # ERP-027: the offline DDL simulator needs dev or test
 
@@ -335,7 +336,7 @@ class TestReviewFixesQuarantine(unittest.TestCase):
         self.assertEqual(eng.rows("Property Setter"), [])
 
     def test_public_api_rollback_hides_and_reapply_restores_the_added_field(self) -> None:
-        from change_engine.adapter import ADAPTER_ID, ChangeEngineAdapter, SimulatedFrappeRuntime
+        from change_engine.adapter import ADAPTER_ID, SimulatedFrappeRuntime
         from change_engine.api.endpoints import FrappeDeploymentAdapter
         from change_engine.tests.test_bpl_008_blueprint_rollback import _apply, _ctx, _k
 
@@ -343,7 +344,7 @@ class TestReviewFixesQuarantine(unittest.TestCase):
         self.addCleanup(FrappeDeploymentAdapter.reset_in_memory_state)
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         tenant = "t_alpha"
         prov = adapter.call("provision_site", _ctx(tenant), {"idempotencyKey": _k("prov_bpl031"),
                             "engineTarget": {"adapter": ADAPTER_ID, "versionSet": "set-example"},
@@ -566,7 +567,7 @@ class TestRereviewExistingFieldConstraints(unittest.TestCase):
         self.refused(set_property_step("customer", "review_code", "/unique", True, False), backend, add=False)
 
     def test_public_api_set_property_unique_is_not_reported_applied(self) -> None:
-        from change_engine.adapter import ADAPTER_ID, ChangeEngineAdapter, SimulatedFrappeRuntime
+        from change_engine.adapter import ADAPTER_ID, SimulatedFrappeRuntime
         from change_engine.api.endpoints import FrappeDeploymentAdapter
         from change_engine.tests.test_bpl_008_blueprint_rollback import _apply, _ctx, _k, _make_artifact
 
@@ -574,7 +575,7 @@ class TestRereviewExistingFieldConstraints(unittest.TestCase):
         self.addCleanup(FrappeDeploymentAdapter.reset_in_memory_state)
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         tenant = "t_alpha"
         prov = adapter.call("provision_site", _ctx(tenant), {"idempotencyKey": _k("prov_bpl031_u"),
                             "engineTarget": {"adapter": ADAPTER_ID, "versionSet": "set-example"},

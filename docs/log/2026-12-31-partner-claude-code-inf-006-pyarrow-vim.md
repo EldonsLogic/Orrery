@@ -19,6 +19,7 @@ The engine image scan has been red on every pull request since 2026-12-29, with 
 - infra/image-scan-waivers.json: the 99 waivers for vim removed (they would hide the package if it came back). None added.
 - scripts/licence_policy.json, docs/legal/licence-register.md: pyarrow, Apache-2.0.
 - infra/dev/docker/HEADLESS.md: vim named with the other missing tools.
+- scripts/tests/test_services_ci_filter.py: closes the Low of Eldon's side's review of #1216 (the split of `python-tests`, merged today at 1c613dab): a condition on the first steps of a part, above all on the one that takes over the choice of suites, now turns the tests red. Four planted conditions were noticed.
 
 ## Decisions
 - pyarrow 26.0.1, not the newest 27.0.0: the smallest step that carries the fix.

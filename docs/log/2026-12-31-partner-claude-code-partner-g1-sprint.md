@@ -190,6 +190,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:07Z ERP-008: #1212 approved at 5851ad1f (review 6574381645) and merged (fbebe53e); #1214 approved at 07a36613 (review 6574357929) and merged (eb90ceda). All code of the row is on main; the row stays open until Eldon has decided about the row for the branch and warehouse limits (the plan has reached its row limit).
 - 13:09Z BPL-033: the time limit of the long real-engine test group goes from 300 to 480 seconds with #1222 (measured 171 to 250 seconds on GitHub).
 - 13:10Z SEC-026: Eldon's side named #1046 as final at 7e4a081c. Fix-check handed to Claude Sonnet 5.5 (effort high, RULES 42).
+- 13:16Z Coordinator 443 ends at its context limit; coordinator 444 continues this log. Running: fix round of #1222 (Claude Opus 5.5), fix-checks of #1224 and #1046 and the first read of #1215 (Claude Sonnet 5.5), the due-date pull request of ERP-013 (Claude Opus 5.5). Three more cards are open with the partner.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

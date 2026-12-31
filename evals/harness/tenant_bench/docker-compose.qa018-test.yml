@@ -1,0 +1,15 @@
+# QA-018: test-only override for the tenant acceptance run. runner.py layers it on infra/dev/docker/docker-compose.dev.yml
+# under a project of its own; nothing else uses it. Compose resolves the relative path from the folder of the first file,
+# infra/dev/docker. The evals folder is mounted read-only and put on PYTHONPATH for the test process only. The memory
+# limits keep one bench inside a hosted runner. Synthetic data only.
+services:
+  engine:
+    mem_limit: 4g
+    volumes:
+      - ../../../evals:/home/frappe/frappe-bench/platform-repo/evals:ro
+  mariadb:
+    mem_limit: 2g
+  redis-cache:
+    mem_limit: 256m
+  redis-queue:
+    mem_limit: 256m

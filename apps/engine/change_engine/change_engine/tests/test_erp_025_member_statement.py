@@ -1,7 +1,7 @@
 """ERP-025 slice 7c part 2: the route's statement, read as the session user, offline (ADR-0145 1.8, 2.2, 3.1).
 
-`document_reader.read_member_statement` and `act_as_hook.member_statement_request` are built and tested here; the
-route's method still refuses every statement (test_erp_025_act_as_document). Checked: our record ids map to engine
+`document_reader.read_member_statement` and `act_as_hook.member_statement_request` are tested here; the route's
+method calls them (test_erp_025_act_as_document). Checked: our record ids map to engine
 names only while live; a missing, hidden or other-company record is the one `document_not_available` before any
 account is chosen; the one receivable account in the engine's order, an unreadable one counting as absent, no tie
 broken by a company default; the hidden-row and hidden-field checks before the count; the cheap count before the
@@ -122,7 +122,7 @@ class TestTheOneAccount(unittest.TestCase):
                 fm.records[key]["accounts"] = [{"company": CO, "account": GROUP_ACC},
                                                {"company": OTHER_CO, "account": OTHER_ACC}]
                 # the stand-in's entries are on ACC, so the statement is refused; the account it chose is in the check
-                self.assertEqual(_code(self, fm), "statement_account_not_receivable")
+                self.assertEqual(_code(self, fm), reader.OTHER_ACCOUNT)
                 other = [json.loads(c[2]) for c in _counts(fm) if "account" in json.loads(c[2])]
                 self.assertEqual(other[0]["account"], ["!=", GROUP_ACC])
 
@@ -202,7 +202,7 @@ class TestTheOneAccount(unittest.TestCase):
         the customer's ledger as if it were the whole, with a ledger sum that agrees."""
         fm = Engine()
         fm.ledger.append(base._gle("2026-10-01", "5", "0", account="1320 - Other - ANT"))
-        self.assertEqual(_code(self, fm), "statement_account_not_receivable")
+        self.assertEqual(_code(self, fm), "statement_entries_on_other_account")
         self.assertEqual([c for c in fm.calls if c[0] == "run"], [])
         other = [json.loads(c[2]) for c in _counts(fm) if "account" in json.loads(c[2])]
         self.assertEqual(other[0], {"party_type": "Customer", "party": CUST, "company": CO,
@@ -232,10 +232,60 @@ class TestTheOneAccount(unittest.TestCase):
         html, entries = _read(fm, company=CO)
         self.assertEqual(entries, 2)
         self.assertNotIn(("get_list", "Company", None, ["name"]), fm.calls)  # only the named one is looked at
-        fm = Engine()
-        fm.records[("Company", CO)]["default_receivable_account"] = OTHER_ACC  # an account of another company
-        self.assertEqual(_code(self, fm, company=CO), "statement_account_not_receivable")  # absent, no fall-through
-        self.assertEqual(_ledger_reads(fm), [])
+        for where in ("company default", "customer row", "group row"):
+            with self.subTest(where=where):  # an account of another company for the named one: the one 404 (#1195 L2)
+                fm = Engine()
+                if where == "company default":
+                    fm.records[("Company", CO)]["default_receivable_account"] = OTHER_ACC
+                else:
+                    key = ("Customer", CUST) if where == "customer row" else ("Customer Group", "Commercial")
+                    fm.records[key]["accounts"] = [{"company": CO, "account": OTHER_ACC}]
+                self.assertEqual(_code(self, fm, company=CO), "document_not_available")
+                self.assertEqual(_ledger_reads(fm), [])
+
+    def test_each_second_account_case_refuses_with_its_own_code_before_the_report(self):
+        """Card 25 A: an advance account, a moved default account, a second receivable account and an account in
+        another currency not set on the customer each refuse the whole statement, never print the chosen account's
+        part. A balance back at zero still refuses (the guard counts entries)."""
+        advance = base._Doc(name="2110 - Advances Received - ANT", company=CO, is_group=0, account_type="Receivable",
+                            account_currency="SAR")
+        usd = base._Doc(name="1312 - Debtors USD - ANT", company=CO, is_group=0, account_type="Receivable",
+                        account_currency="USD")
+        for case in ("advance", "moved default", "second receivable", "foreign currency", "back at zero"):
+            with self.subTest(case=case):
+                fm = Engine()
+                fm.records[("Account", advance["name"])], fm.records[("Account", usd["name"])] = advance, usd
+                if case == "advance":
+                    fm.ledger.append(base._gle("2026-10-20", "0", "300", account=advance["name"],
+                                               voucher_type="Payment Entry"))
+                elif case == "moved default":  # the old entries stay on ACC; the default is now GROUP_ACC
+                    fm.records[("Company", CO)]["default_receivable_account"] = GROUP_ACC
+                elif case == "second receivable":
+                    fm.ledger.append(base._gle("2026-11-10", "40", "0", account=GROUP_ACC))
+                elif case == "foreign currency":
+                    fm.ledger.append(base._gle("2026-11-12", "10", "0", account=usd["name"], account_currency="USD"))
+                else:
+                    fm.ledger += [base._gle("2026-09-01", "5", "0", account=GROUP_ACC),
+                                  base._gle("2026-09-02", "0", "5", account=GROUP_ACC)]
+                self.assertEqual(_code(self, fm), "statement_entries_on_other_account")
+                self.assertEqual([c for c in fm.calls if c[0] == "run"], [])  # before the report
+                self.assertEqual(len(_counts(fm)), 1)  # the guard's count only: no length count after it
+
+    def test_a_blank_group_goes_on_to_the_company_default_and_a_hidden_one_never_does(self):
+        """#1195 review, Low 1: the engine's order goes on to the company default when the customer has no group."""
+        for group, entries in ((None, 2), ("", 2), ("hidden", None)):
+            with self.subTest(group=group):
+                fm = Engine()
+                if group == "hidden":
+                    fm.records[("Customer", CUST)].hidden = ("customer_group",)
+                else:
+                    fm.records[("Customer", CUST)]["customer_group"] = group
+                if entries is None:
+                    self.assertEqual(_code(self, fm), "statement_account_not_receivable")
+                    self.assertEqual(_ledger_reads(fm), [])
+                else:
+                    self.assertEqual(_read(fm)[1], entries)
+                    self.assertFalse([c for c in fm.calls if c[1:2] == ("Customer Group",)])
 
     def test_one_companys_account_of_another_company_does_not_refuse_the_whole_request(self):
         fm = Engine()
@@ -294,7 +344,7 @@ class TestAnAccountPermission(unittest.TestCase):
     def test_a_permission_for_another_record_type_or_none_leaves_the_guard_its_sight(self):
         for limit in ([{"doc": ACC, "applicable_for": "Sales Invoice"}], None):
             with self.subTest(limit=limit):
-                self.assertEqual(_code(self, self.engine(limit)), "statement_account_not_receivable")
+                self.assertEqual(_code(self, self.engine(limit)), reader.OTHER_ACCOUNT)
                 self.assertEqual(_read(self.engine(limit, second_account=False))[1], 2)
 
     def test_the_page_statement_keeps_its_named_accounts_exemption(self):
@@ -402,6 +452,28 @@ class TestTheCheapCount(unittest.TestCase):
             "posting_date": ["between", ["2026-11-01", "2026-11-30"]], "is_cancelled": 0})
         with mock.patch.object(reader, "PDF_MAX_STATEMENT_ENTRIES", 2):
             self.assertEqual(_read(Engine())[1], 2)  # exactly the cap prints
+
+    def test_a_finance_book_entry_up_to_the_end_refuses_before_the_report(self):
+        """The report leaves finance-book entries out and the ledger sum keeps them, so a pair that nets to zero would
+        print neither with sums that agree: the route refuses any such entry up to the end date."""
+        pair = [base._gle(day, dr, cr, finance_book="ERP025 Book") for day, dr, cr in
+                (("2026-10-02", "75", "0"), ("2026-11-03", "0", "75"))]
+        refused = "statement_closing_balance_disagrees"
+        for entries, code in ((pair, refused), (pair[:1], refused),
+                              ([base._gle("2026-12-01", "5", "0", finance_book="ERP025 Book")], None),
+                              ([dict(row, finance_book="") for row in pair], None)):  # a blank book is none
+            with self.subTest(entries=entries):
+                fm = Engine()
+                fm.ledger += entries
+                if code is None:
+                    self.assertEqual(_read(fm)[1], 2)  # after the end date, or no book: not this check's
+                else:
+                    self.assertEqual(_code(self, fm), code)
+                    self.assertEqual([c for c in fm.calls if c[0] == "run"], [])
+                    self.assertEqual(json.loads(_counts(fm)[-1][2])["finance_book"], ["is", "set"])
+        fm = Engine()
+        fm.ledger += pair
+        base._statement(fm)  # the page names its account; slice 6 is unchanged
 
     def test_the_readers_count_after_the_report_stays_a_second_line(self):
         fm = Engine()

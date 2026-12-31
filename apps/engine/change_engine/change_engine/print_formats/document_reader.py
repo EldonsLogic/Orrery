@@ -48,7 +48,8 @@ Rules, each tested in ``test_erp_025_document_reader``:
   customer and the optional company (mapped to the engine's names by the route's method), never an account: it
   checks each record as the user, then picks the one receivable account in the engine's own order, and counts
   the period's entries before the report so that a statement over the PDF cap is refused before the report runs.
-  A ledger entry field the user may not read is refused like a hidden row (ADR-0145 1.8). Nothing calls it yet.
+  A ledger entry field the user may not read is refused like a hidden row (ADR-0145 1.8). Entries of the customer
+  on another account of the company refuse with ``statement_entries_on_other_account``. The route's method calls it.
 
 Refusal reasons never repeat request values and never name engine document types or reports.
 
@@ -61,7 +62,7 @@ review of #939, item 4):
 (3) One audit entry for each document given out and for each refusal.
 (4) A limit per person and company, a time limit, few PDFs at the same time, and fewer entries for
     a PDF than for the page: ``render_document_pdf`` refuses more than
-    ``PDF_MAX_STATEMENT_ENTRIES`` (500) entries; the page keeps ``MAX_ENTRIES`` (5,000), which
+    ``PDF_MAX_STATEMENT_ENTRIES`` (250) entries; the page keeps ``MAX_ENTRIES`` (5,000), which
     the review measured at 75 seconds and 1 GB as a PDF. The time, CPU and memory limits are the
     render worker's (ERP-025 slice 7c).
 (5) An error without a known ``code`` gives the same general answer.
@@ -110,15 +111,20 @@ LEDGER_FIELDS = ("posting_date", "account", "party_type", "party", "voucher_type
                  DR, CR, "debit", "credit", "account_currency", "company", "is_cancelled", "is_opening",
                  "finance_book")
 _NOT_AVAILABLE = "document_not_available"
+# The route's statement refuses a customer with live entries on another account of the chosen company, up to the end
+# date: an advance account, a moved default account, a second receivable account, or an account in another currency
+# that is not set on the customer (card 25 A: the partner's answer, and Eldon's side on Eldon's general word). Never a
+# statement of one account as if it were all.
+OTHER_ACCOUNT = "statement_entries_on_other_account"
 _RECEIPT_FIELDS = ("name", "docstatus", "payment_type", "party_type", "mode_of_payment",
                    "reference_no", "paid_from_account_currency", "paid_to_account_currency")
 _RECEIPT_AMOUNTS = ("paid_amount", "received_amount", "total_taxes_and_charges",
                     "difference_amount")
-# A PDF holds at most this many statement entries (P, ADR-0145 3.1); the HTML keeps the renderer's
-# MAX_ENTRIES. Measured on the engine image in slice 7c: 500 entries with short numbers took 10 s,
-# but 500 entries with 140-character document numbers need 31 s of CPU and hit the worker's 20 s
-# limit. Statements do not reach the PDF yet: both founders settle the cap first (7c part 2 measured it again).
-PDF_MAX_STATEMENT_ENTRIES = 500
+# A PDF holds at most this many statement entries (both founders, card 32: "at most 250 entries per statement"; ADR-0145
+# 3.1 started at 500); the HTML keeps the renderer's MAX_ENTRIES. Measured on the engine image with 2 processors:
+# 250 entries took 8 s with ordinary document numbers and 17.5 s with 140-character ones, two at once, inside the
+# worker's 20 s; 500 entries with 140-character numbers need 31 s of CPU.
+PDF_MAX_STATEMENT_ENTRIES = 250
 # Rows of a statement's lines table that are not entries: the name row and the headings, opening,
 # total, closing and last line (one more, "no entries", only when there is none).
 _PDF_FIXED_ROWS = 6
@@ -472,8 +478,7 @@ def _ledger_statement(fm: Any, acc: Any, company: str, party: str, customer: dic
     # The route's statement names no account: one that leaves out the customer's entries on another account of the
     # company would print a part as if it were the whole (a moved default, invoices on a second debtors account).
     if pdf_cap is not None and _has_entries(fm, party, company, end, other_than=account):
-        raise DocumentReadRefused("statement_account_not_receivable",
-                                  "the customer has entries on another account of the company")
+        raise DocumentReadRefused(OTHER_ACCOUNT, "the customer has entries on another account of the company")
     if pdf_cap is not None and _entry_count(fm, {
             "account": account, "party_type": "Customer", "party": party, "company": company,
             "posting_date": ["between", [start, end]], "is_cancelled": 0}) > pdf_cap:
@@ -481,6 +486,15 @@ def _ledger_statement(fm: Any, acc: Any, company: str, party: str, customer: dic
         # entries, which this count keeps. It bounds the period's entries, not the report's read of the history
         # before ``from_date`` (with an account and a party the report reads it all to make the opening).
         raise DocumentReadRefused("document_pdf_too_long", "the statement is too long for a PDF")
+    # The report keeps only entries without a finance book (or the company's own), the ledger sum keeps them all: a
+    # pair that nets to zero would leave both off the page with sums that still agree. The route refuses any such
+    # entry up to the end date (the opening is made from them too), before the report, with the renderer's code for
+    # a closing that disagrees. Revaluation entries, which the report also leaves out, move only the company-currency
+    # value, never the account-currency amounts printed here.
+    if pdf_cap is not None and _entry_count(fm, {
+            "account": account, "party_type": "Customer", "party": party, "company": company,
+            "posting_date": ["<=", end], "is_cancelled": 0, "finance_book": ["is", "set"]}) > 0:
+        raise StatementRefused("statement_closing_balance_disagrees", "an entry of a finance book is not printed")
     rows = _report_rows(fm, {"company": company, "account": [account], "party_type": "Customer",
                              "party": [party], "from_date": start, "to_date": end,
                              "ignore_err": 1})
@@ -557,24 +571,32 @@ def _rows_for(doc: Any, company: str) -> list[str] | None:
     return [] if len(found) == 1 and not found[0] else found
 
 
-def _company_account(fm: Any, customer: Any, company: str) -> tuple[str, Any] | None:
+def _company_account(fm: Any, customer: Any, company: str, named: bool = False) -> tuple[str, Any] | None:
     """The receivable account the engine uses for this customer and company, read as the user, or None.
 
     The engine's own order (erpnext ``accounts/party.py`` ``find_party_account``, read in the image's 15.x copy):
     the customer's accounts table for the company, else its customer group's, else the company's default receivable
     account. The first level that names an account decides; an unreadable account counts as absent and never falls
     through to the next level (that could print another account's ledger as if complete). An unreadable group,
-    company or accounts table, or two rows for one company, is no answer either, and so is an account of another
-    company than the one it was named for (the engine refuses one on save).
+    company or accounts table, or two rows for one company, is no answer either. A blank group is not a hidden one:
+    the engine goes on to the company default (#1195 review, Low 1). An account of another company than the one it
+    was named for (the engine refuses one on save) is absent, and the one ``document_not_available`` when the request
+    named that company (contracts/document-routes.md section 1; #1195 review, Low 2).
     """
     found = _rows_for(customer, company)
     if found is None:
         return None
     if not found:
-        group = _optional_load(fm, "Customer Group", customer.get("customer_group"))
-        found = _rows_for(group, company) if group is not None else None
-        if found is None:
+        group_name = customer.get("customer_group", _MISSING)
+        if group_name is _MISSING:  # the engine deleted a field the user may not read
             return None
+        if group_name is None or group_name == "":
+            found = []
+        else:
+            group = _optional_load(fm, "Customer Group", group_name)
+            found = _rows_for(group, company) if group is not None else None
+            if found is None:
+                return None
     if not found:
         record = _optional_load(fm, "Company", company)
         if record is None:
@@ -585,7 +607,9 @@ def _company_account(fm: Any, customer: Any, company: str) -> tuple[str, Any] | 
     acc = _optional_load(fm, "Account", found[0])
     if acc is None:
         return None
-    if acc.get("company") != company:  # an account of another company (the engine refuses one on save): absent
+    if acc.get("company") != company:  # an account of another company (the engine refuses one on save)
+        if named:
+            raise _hidden()
         return None
     return company, acc
 
@@ -618,7 +642,8 @@ def _member_account(fm: Any, customer: Any, party: str, named: str | None, end: 
         if not isinstance(listed, list):
             raise DocumentReadRefused("statement_report_failed", "the company list did not load")
         companies = sorted({row.get("name") for row in listed if isinstance(row, Mapping)} - {None, ""})
-    choices = [found for found in (_company_account(fm, customer, company) for company in companies) if found]
+    choices = [found for found in (_company_account(fm, customer, company, named is not None)
+                                   for company in companies) if found]
     if len(choices) > 1:
         try:
             choices = [(company, acc) for company, acc in choices if _has_entries(fm, party, company, end)]
@@ -640,8 +665,8 @@ def read_member_statement(request: Any, *, frappe_module: Any = None) -> tuple[s
     contracts/document-routes.md section 4:
     the customer, the named company and the ledger rights as the user, any failure the one
     ``document_not_available``; then the account (``_member_account``); then the checks and the cheap count of
-    ``_ledger_statement`` with the PDF cap ``PDF_MAX_STATEMENT_ENTRIES``. Nothing calls this yet: the route's method
-    refuses a statement until both founders settle the cap.
+    ``_ledger_statement`` with the PDF cap ``PDF_MAX_STATEMENT_ENTRIES``. The route's method calls it inside its render
+    slot (``act_as_hook``).
     """
     ask = _checked(request, *_MEMBER_STATEMENT_KEYS)
     fm = _engine(frappe_module)

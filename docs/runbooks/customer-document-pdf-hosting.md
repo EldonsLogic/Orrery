@@ -4,7 +4,7 @@ Status: draft (ERP-025 slice 7c), not run yet: no production engine host exists,
 Owner: partner
 
 ## Purpose
-A receipt or statement PDF is made in a separate, locked-down child process of the engine web worker (`apps/engine/change_engine/change_engine/print_formats/render_worker.py`), with at most 2 renders per company and 4 per engine host at once (`api/render_leases.py`), as [ADR-0145](../decisions/ADR-0145-customer-document-pdf-route-as-the-signed-in-user.md) section 3 asks. The lock and the slot caps hold only if the host meets the conditions below. This page is the one list of them. It adds to the switch-on list of ADR-0145 section 5: the route also stays off until every condition below is recorded as met on each engine host. No pull request or other page repeats the list.
+A receipt or statement PDF is made in a separate, locked-down child process of the engine web worker (`apps/engine/change_engine/change_engine/print_formats/render_worker.py`), with at most 2 renders per company at once and, per engine host, 4 but never more than the processors the engine may use (`api/render_leases.py`, `host_slots`), as [ADR-0145](../decisions/ADR-0145-customer-document-pdf-route-as-the-signed-in-user.md) section 3 asks. The lock and the slot caps hold only if the host meets the conditions below. This page is the one list of them. It adds to the switch-on list of ADR-0145 section 5: the route also stays off until every condition below is recorded as met on each engine host. No pull request or other page repeats the list.
 
 ## Preconditions
 - Access to the engine host's settings: kernel, container runtime, container limits, the cache Redis settings and the hostnames.
@@ -16,8 +16,8 @@ A receipt or statement PDF is made in a separate, locked-down child process of t
 3. **The processor is x86-64.** On any other processor every render refuses.
 4. **The engine's user neither owns nor can write** the code or the site configuration.
 5. **The cache Redis keeps the render slots:** its eviction policy never evicts them, and nobody flushes it while engines run. An eviction or a flush drops slots and loosens the caps.
-6. **Each engine instance has its own hostname.** The per-host cap counts by hostname, so two instances with one name share one cap of 4.
-7. **CPU:** the host's CPU count is enough for 4 renders at once (measured on 2 CPUs: a receipt takes about 3 s alone and 6 s with four at once). Statements are heavier: with 250 entries and long document numbers, four at once on 2 CPUs were all refused at the 20 s limit. The statement cap and how many PDFs may be made at once are open for both founders ([the card on PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8232228532)); this page does not decide them.
+6. **Each engine instance has its own hostname, and a host's instances do not share processors.** The per-host cap counts by hostname and by the processors one instance sees, so two instances with one name share one cap, and two instances (two containers) on one machine each get their own slots: together they could run more renders than that machine's processors. Give each instance its own CPU limit, and add the instances' limits up to no more than the machine's processors.
+7. **CPU:** never more renders at once than processors (both founders, card 32). The engine counts the smallest of 4, its processor affinity and its container's CPU quota (cgroup `cpu.max`, or v1 `cpu.cfs_quota_us`, rounded down), and one when it cannot read them. Check that the container sees its own cgroup (a private cgroup namespace, the default on cgroup v2), else the quota read is the machine's. Measured on 2 CPUs: a receipt takes about 3 s alone; a statement of 250 entries (the cap, card 32) 8 s with ordinary document numbers and 17.5 s with 140-character ones, two at once, inside the 20 s limit; slower processors need that measurement again.
 8. **A process limit on the container.** The child may start threads up to it (a render needs threads).
 9. **Memory for 4 renders at 768 MB each,** on top of the engine's own use.
 
@@ -31,7 +31,7 @@ The child runs as the engine's user and can read every file that user can read. 
 
 ## Verification
 - On a host without Landlock, or on another processor, a render answers `document_pdf_unavailable`, and the engine's log line names the step (`document_pdf_unavailable:landlock`, `:processor`). The word is a hint, not proof: it names the step that was running, not the cause, so `no_library` is any import error of the PDF library (a module it needs, a file the lock refuses), and `no_new_privs` also a C library that did not load.
-- With 4 renders held on the host, a fifth refuses with `document_render_limit`.
+- With as many renders held as the host's slots (the smallest of 4 and its processors), one more refuses with `document_render_limit`.
 
 ## Rollback
 Nothing to roll back: the route stays off until ADR-0145 section 5's switch-on list and every condition on this page are met.

@@ -230,6 +230,11 @@ class FakeEngine:
                     if not value[0] <= row[key] <= value[1]:
                         return False
                     continue
+                if op == "is":  # "set": not blank; a stored entry without the field has none
+                    assert value == "set", value
+                    if row.get(key) in (None, ""):
+                        return False
+                    continue
                 assert op == "<=", op
                 if not row[key] <= value:
                     return False
@@ -865,7 +870,7 @@ class TestPdfFetchesNothing(unittest.TestCase):
         self.assertEqual(seen, {"Title": "x"})
 
     def test_a_statement_longer_than_the_pdf_cap_is_refused_before_rendering(self):
-        # Review medium 4, cap lowered to 500 in slice 7c (ADR-0145 3.1): 500 print as a PDF, 501 do not.
+        # Review medium 4, cap lowered to 500 in slice 7c (ADR-0145 3.1), then 250 (card 32): 250 print, 251 do not.
         from change_engine.tests import test_erp_025_customer_statement as stmt
 
         started = []
@@ -879,8 +884,8 @@ class TestPdfFetchesNothing(unittest.TestCase):
 
         weasy = type("W", (), {"HTML": HTML})
         urls = type("U", (), {"URLFetcher": lambda **kw: object(), "FatalURLFetchingError": _Fatal})
-        self.assertEqual(reader.PDF_MAX_STATEMENT_ENTRIES, 500)
-        for count, ok in ((0, True), (500, True), (501, False)):
+        self.assertEqual(reader.PDF_MAX_STATEMENT_ENTRIES, 250)
+        for count, ok in ((0, True), (250, True), (251, False)):
             with self.subTest(count=count):
                 data = stmt._statement()
                 data["entries"] = [stmt._entry("2026-11-03", "Sales Invoice", "Sales Invoice",

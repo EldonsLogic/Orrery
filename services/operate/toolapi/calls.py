@@ -15,6 +15,8 @@ Engine port duties (`engine_port.py` holds the last two, over a record store tha
 hold):
 - Reads: the tool the port gets holds only the caller's roles; the port applies their `requires.scopes_by_role` to every
   read. Rows outside it refuse the whole answer here.
+- Lists of the platform (`approval.list_mine`): their rows name no record and no scope that could be checked here. The port
+  chooses them by the tool's `requires.roles`, not by the person alone; for an agent that is its one role.
 - Writes: every write to a stored record checks, atomically with the write, that the record is still inside the caller's
   scope, at the call's `expected_version` and in a state in which the plan allows this. A record can leave the scope between
   the last check here and the write.

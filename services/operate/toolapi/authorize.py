@@ -155,12 +155,15 @@ class ToolAuthorizer:
         held = None
         try:
             held = self._access.role_ids(req)
-            role = None if req.agent_class is False else self._access.agent_role(req, held)
+            agent = req.agent_class is not False
+            role = self._access.agent_role(req, held) if agent else None
+            if agent and (type(role) is not str or role not in held):
+                raise Denied("agent_role_unclear")  # only a role that the person holds now is an answer
             plan = self._plans(req.tenant_id)
             if type(plan) is not AppliedPlan or plan.tenant_id != req.tenant_id:
                 raise Denied("plan_unreadable")
             person = _Check(req, plan, held, self._records)
-            return person.run(tool, stored) if role is None else self._agent(person, role, tool, stored)
+            return self._agent(person, role, tool, stored) if agent else person.run(tool, stored)
         except Denied as d:
             d.role_ids = d.role_ids if held is None else held
             raise

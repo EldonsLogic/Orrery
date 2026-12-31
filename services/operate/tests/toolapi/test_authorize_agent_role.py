@@ -203,6 +203,23 @@ def test_an_access_that_cannot_name_the_role_denies(w):
     assert e.value.reason == "check_failed"
 
 
+class _Text(str):
+    pass
+
+
+@pytest.mark.parametrize("said", [None, "", True, "owner", "Sales_rep", "sales_rep ", _Text("sales_rep"), ("sales_rep",),
+                                  ["sales_rep"], {"sales_rep": 1}, b"sales_rep"])
+@pytest.mark.parametrize("tool,args", [("customer.get", {"id": "MINE"}),
+                                       ("sales_quote.update", {"id": "MINE", "expected_version": 1, "valid_until": "2030-01-15"})])
+def test_an_odd_answer_about_the_role_refuses_every_agent_call(w, said, tool, args):
+    """Whatever the access says: only the plain name of a role that the person holds now is an answer."""
+    w.member("rep", "sales_rep")
+    w.access.agent_role = lambda req, held: said
+    assert code(w.call("rep", tool, args, **AGENT)) == "permission_denied" and w.data.calls == []
+    assert last(w) == ("agent_role_unclear", ["sales_rep"])
+    assert code(w.call("rep", tool, args)) == "ok"  # the person is not asked
+
+
 def test_the_role_is_asked_for_only_after_the_switch_and_the_grant(bp, tmp_path):
     asked = []
     w = World(bp, tmp_path, kill_switch=switch("agent"), agent_may=lambda *a: True, agent_task=lambda *a: asked.append(a))

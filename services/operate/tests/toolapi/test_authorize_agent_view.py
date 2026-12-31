@@ -117,6 +117,22 @@ def test_for_every_tool_and_every_pair_of_roles(bp, tmp_path, plan, replay):
         assert narrower  # the other role would have opened something
 
 
+def test_a_field_that_code_reads_through_a_link_follows_the_one_role(bp, tmp_path):
+    """No sample plan has such a field. The agent's role reads the order and no customer; the other role reads both."""
+    bp = one_rule(bp)
+    order = next(e for e in bp["entities"] if e["id"] == "sales_order")
+    order["fields"].append({"id": "customer_standing", "type": "text", "labels": {"ar": "حالة", "en": "Standing"},
+                            "readOnly": True, "computed": {"function": "sample.standing", "inputs": ["customer"]}})
+    next(r for r in bp["roles"] if r["id"] == "warehouse_keeper")["scope"] = {"type": "company"}
+    w = world(bp, tmp_path / "w", "warehouse_keeper", agent="warehouse_keeper")
+    tool, args = w.tool("sales_order.get"), {"id": "R-1"}
+    alone = answer(w, tool, args)[0]
+    w.member("rep", "warehouse_keeper", "general_manager")
+    person, agent = answer(w, tool, args)[0], answer(w, tool, args, **AGENT)[0]
+    assert "customer_standing" in person and "customer_standing" not in alone
+    assert agent == alone & person and "id" in agent
+
+
 # ---- through the call service, with values ------------------------------------------------------------------------------
 @pytest.fixture
 def w(bp, tmp_path):

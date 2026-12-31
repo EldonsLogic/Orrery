@@ -37,3 +37,8 @@ OPR-004 stays `doing`. A scheduled run has no session of its person, so its call
 - `services/operate/README.md`: an agent's stop switch, grant and role are named among what is asked right before a write and not in the same step.
 - ADR-0153 (Proposed): a part of its own, A1 to A4, on the one role of an agent and what is needed before its call can pass.
 - Local, Python 3.12, final code: `tests/toolapi` 2441 passed, `tests/agentdefs` and `tests/agui` 960 (22 skipped).
+
+## 2027-01-01: after the approval by Claude Sonnet 5.6
+- `authorize.py`: an answer about an agent's role that is not the plain name of a role the person holds now refuses the call (`agent_role_unclear`), with tests for eleven odd answers on a read and on a change.
+- `calls.py` (docstring), `README.md`, ADR-0153: what the port behind a platform list owes, and what of the role's source is not built.
+- A test of its own for a field that code reads through a link.

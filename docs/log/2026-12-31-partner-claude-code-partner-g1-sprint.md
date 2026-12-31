@@ -259,6 +259,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 15:44Z: The partner answered all 26 open cards, typed in the coordinator thread, verbatim: "A for all cards as recommended" (#950, 8258661285).
 - 15:47Z: Merged on it: CMP-046 #1219 (e64ce1c8d) and ERP-046 #1232 (afd5ca3e2; Eldon's side approved it, 6575903968, and gave the merge word, 8258576257). Formally approved for Eldon's side to merge: WEB-062 #1201 (6575937236), SEC-026 #1046 (6575937678), SEC-024 #1227 (6575938119), OPR-045 #1053 (6575938506). BPL-061 #1215: our fix-check is posted (6575938941), result approve; its merge card goes to the partner.
 - 15:49Z: Started: CMP-046, an answer is asked again when its facts change (builder Claude Opus 5.5); the RULES 42 read of ADR-0121 before its status (Claude Opus 5.5); the plan edit for ERP-046 and ERP-008 with the answers of today (Claude Sonnet 5.5).
+- 15:54Z: PLT-011: fix round 1 of the budget housekeeper is written (Claude Opus 5.5); it opens after #1231. ADR-0121: the first reader (Claude Opus 5.5) stopped without a verdict, because its model wrote part of the text; a second RULES 42 read runs (Claude Opus 5.6, a fresh reader).
+- 15:54Z: Coordinator 452 hands over to 453 (context limit). Running: the CMP-046 follow-up, the plan edit, the ADR-0121 read, the first read of #1233.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

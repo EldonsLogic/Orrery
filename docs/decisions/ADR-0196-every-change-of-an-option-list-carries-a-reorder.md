@@ -16,11 +16,12 @@ ADR-0072 point 5 derives a reorder when a list has an add, or when the adapter's
 ## Alternatives rejected
 - Both founders accept in writing that a single choice cannot be removed (option B of the question): an ordinary change would stay refused.
 - The adapter keeps the former index itself and places the option without a step: each engine adapter would need its own rule, and the artifact a person approves would not show it.
-- The same rule for field lists: the engine adapter can place a restored field, and artifacts would change with no gain.
+- The same rule for field lists in this change: the question was about choices, and every plan that removes a field would change. The gap is real there too, see Consequences.
 
 ## Consequences
-- A plan that removes one option has one more step in each direction. For an adapter without artifact schema 0.3.0 it is a 0.2.0 artifact instead of 0.1.0, so an adapter that speaks only contract 0.1 refuses it, as it already does for an added option (ADR-0072 point 7).
+- A plan that removes one option has one more step, and the `exists` check that comes with it, in each direction. For an adapter without artifact schema 0.3.0 it is a 0.2.0 artifact instead of 0.1.0, so an adapter that speaks only contract 0.1 refuses it, as it already does for an added option (ADR-0072 point 7).
 - An artifact that is already compiled is untouched and keeps its hash. The same change compiled again gets another `contentHash` and `artifactId`, so an approval of the old artifact does not cover the new one. An adapter that refused the old artifact still refuses it: it has to be compiled and approved again.
+- Open, for field lists: the undo of a single field removal has no reorder either, and on the engine the restored field stands out of the Blueprint order until the next order write (known limit in the engine adapter's README, #985 H2). The engine adapter does not refuse it. Whether field lists get the same rule is for the founders.
 - BPL-050 (partner): the refusal in #1233 lifts by itself; a bench case with the rollback of a single removal closes the row.
 
 ## Supersedes

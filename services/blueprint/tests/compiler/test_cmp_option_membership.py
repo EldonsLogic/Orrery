@@ -178,6 +178,35 @@ def test_the_only_option_left_cannot_be_removed_but_its_steps_would_pair():
         assert step["derivedFrom"] == [_pointer(TWO) + "/receive"]
 
 
+def test_an_artifact_approved_before_this_rule_still_applies_and_undoes_on_the_reference_adapter():
+    """What a compile gave before ADR-0196: a quarantine forward, an add in the inverse, no reorder and no check that the
+    list exists, schema 0.1.0."""
+    base, reg, mp = _inputs(_fake()[2])
+    old = copy.deepcopy(_change(base, _rev2(base, MEMBERS["remove_middle"][0]), reg, mp))
+    for part in (old["inverse"], old):  # the inverse first: the forward's hash covers it
+        part["artifactSchema"] = "0.1.0"
+        part["steps"] = [dict(s, seq=i) for i, s in enumerate((s for s in part["steps"] if "derivedFrom" not in s), 1)]
+        checks = [c for c in part["postConditions"] if (c["check"], c["pointer"]) != ("exists", _pointer(THREE))]
+        assert len(checks) == len(part["postConditions"]) - 1
+        part["postConditions"] = [dict(c, id=f"pc_{i:03d}") for i, c in enumerate(checks, 1)]
+        art.seal(part)
+    assert [s["kind"] for s in old["steps"]] == ["option.quarantine"] and art.check(old) == []
+    h, tk = _site(base, reg, mp)
+    before = tk.export(h)["exportHash"]
+    assert tk.apply_artifact(h, old)["result"]["status"] == "applied"
+    back = tk.rollback(h, old, approvals=_rollback_approvals(tk))
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert tk.export(h)["exportHash"] == before
+
+
+def test_a_removal_that_the_diff_does_not_name_is_refused():
+    base, _, _ = _inputs()
+    target = _rev2(base, MEMBERS["remove_middle"][0])
+    d = diff(base, target)
+    d["ops"] = [op for op in d["ops"] if not op["pointer"].startswith(_pointer(THREE))]
+    assert [(i.code, i.path) for i in steps_from_diff(d, base, target)[2]] == [("CMP-ART-001", _pointer(THREE))]
+
+
 def _reordered(t):
     _field(t, *THREE)["options"].reverse()
 

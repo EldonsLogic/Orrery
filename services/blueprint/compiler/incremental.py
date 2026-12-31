@@ -213,11 +213,11 @@ def _reconcile_order(by_key: dict, ops: list, frm: dict, to: dict, restores: boo
         if step is not None:
             step["params"] = params
             continue
-        members = [op for op in ops if op["op"] in ("add", "remove") and op["path"][:-1] == path]
-        # Derived in both directions or neither, so compensation finds the inverse step at the same pointer.
-        if not (members and kind == "option.reorder") and \
-                _reaches(before, after, restores) and _reaches(after, before, not restores):
+        # Derived in both directions or neither, so compensation finds the inverse step at the same pointer. An option
+        # list always has one (ADR-0196).
+        if kind == "field.reorder" and _reaches(before, after, restores) and _reaches(after, before, not restores):
             continue
+        members = [op for op in ops if op["op"] in ("add", "remove") and op["path"][:-1] == path]
         if not members:  # a position change with no membership change and no reorder op: nothing to derive from
             noun = "field" if kind == "field.reorder" else "option"
             issues.append(Issue("CMP-ART-001", pointer, f"{noun} order change with no reorder or membership op"))

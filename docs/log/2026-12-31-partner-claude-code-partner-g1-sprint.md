@@ -193,6 +193,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:16Z Coordinator 443 ends at its context limit; coordinator 444 continues this log. Running: fix round of #1222 (Claude Opus 5.5), fix-checks of #1224 and #1046 and the first read of #1215 (Claude Sonnet 5.5), the due-date pull request of ERP-013 (Claude Opus 5.5). Three more cards are open with the partner.
 - 13:12Z Coordinator 444 has taken over (Claude Opus 5.6). SEC-024: #1218 (ADR-0185, status stays Proposed) merged at 336a3f79 as 3383ced6: our fix-check and the approval of Eldon's side 6574389938 (two separate reads, RULES 42 PASS twice), eight checks green, merge yes in 8254850424. It is not Eldon's yes to the record: their own read, F2 and Keys 4 stay open, and nothing is built on them.
 - 13:12Z WEB-062: fix-check (round 2 of 2) of #1201 at 27c5bbff started (Claude Sonnet 5.5, effort high; round-1 model). ERP-008: Eldon's side proposes to fold the branch and warehouse limits into SEC-024 instead of a new row (8254876676); the partner is asked, because their earlier yes named a new row.
+- 13:19Z PLT-011: fix-check of #1224 at 69c60bcd by Claude Sonnet 5.5 posted (6574483799): RULES 42 PASS, two new Lows for the next pull request; the head is named to Eldon's side for their read.
+- 13:18Z ERP-013: #1228 opened at aaadf62b (due date per opening invoice, entry point from the session only, review Lows; author Claude Opus 5.5): offline 1159 passed, 30 skipped after the join with main; the bench job of this head still runs. First full read and RULES 42 check started (Claude Sonnet 5.5, effort high). The row stays open for Eldon's own review (Q-303).
+- 13:16Z PLT-056 and BPL-047: a reader (Claude Sonnet 5.5) prepares our answer on ADR-0120 and ADR-0121 (asked in 8254915389).
+- 13:22Z Six more cards are with the partner: overdue opening invoices, the estimate label, a waiting cancel (Q-1040), the merge of #1046, Q-975 fourth question, ADR-0118 and ADR-0194 as whole records.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -11,6 +11,7 @@ import module_samples as M
 from compiler import compile_blueprint
 from compiler.components import resolve_components
 from compiler.mapping import check_mapping
+from compiler.writers import BILLING_SETTINGS
 
 ENVIRONMENTS = ("sandbox", "production")
 RIGID_LIST = json.loads((H.REPO / "contracts" / "engine-rigid-fields.json").read_text(encoding="utf-8"))
@@ -136,8 +137,7 @@ def test_the_consent_refusal_says_what_to_do():
 # --- rule 10: the records that send data out ------------------------------------------------------------------------
 
 def test_the_records_that_send_data_out_are_in_the_list():
-    assert RIGID_LIST["version"] == "0.4.0"
-    assert RIGID_LIST["engineConfigRecords"][-len(SENDS):] == SENDS
+    assert RIGID_LIST["engineConfigRecords"][35:35 + len(SENDS)] == SENDS
     assert len(set(RIGID_LIST["engineConfigRecords"])) == len(RIGID_LIST["engineConfigRecords"])
 
 
@@ -253,6 +253,71 @@ def test_a_plan_that_bills_no_hours_names_no_invoicing_component(environment):
     def bills_none(bp):
         bp["modules"]["projects"]["timesheets"] = {"enabled": True}
     assert _writer(environment, _setting("projects.timesheets.billable", "certified_component", *SELECTORS), bills_none) == []
+
+
+# With no invoicing component a billing setting has no writer, so it reaches the two selectors or nothing.
+BILLS_NOTHING = {"no_block": None, "enabled": {"enabled": True}, "off": {"enabled": False},
+                 "billable_off": {"enabled": True, "billable": False}}
+NO_WRITER = {"selector_and_rigid": [SELECTORS[0], ("Timesheet Detail", "billing_rate")],
+             "rigid": [("Item", "valuation_method")], "rigid_row": [("Timesheet Detail", "costing_rate")],
+             "own_rigid": [("Timesheet", "company")], "record_not_in_the_list": [("Projects Settings", "ignore_user_time_overlap")],
+             "plain": [("Timesheet", "note")], "selector_and_plain": [SELECTORS[1], ("Task", "priority")]}
+
+
+def _bills_nothing(state):
+    def change(bp):
+        bp["modules"]["projects"].pop("timesheets", None)
+        if BILLS_NOTHING[state] is not None:
+            bp["modules"]["projects"]["timesheets"] = dict(BILLS_NOTHING[state])
+    return change
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+@pytest.mark.parametrize("state", BILLS_NOTHING)
+@pytest.mark.parametrize("path", sorted(BILLING_SETTINGS))
+def test_a_billing_setting_without_an_invoicing_component_reaches_the_selectors_only(environment, state, path):
+    bp, mp = _modules(environment, lambda bp, mp: _bills_nothing(state)(bp))
+    resolved = resolve_components(bp, _registry(environment, _hot("projects.core")), environment)[0]
+    n = len(mp["moduleSettings"])
+
+    def found(*targets):
+        mapping = {**mp, "moduleSettings": [*mp["moduleSettings"], _setting(path, "certified_component", *targets)]}
+        return [(i.code, i.path) for i in check_mapping(mapping, bp, resolved, environment)]
+    assert found() == found(*SELECTORS) == found(SELECTORS[0]) == []
+    for name, targets in NO_WRITER.items():
+        assert found(*targets) == [("CMP-MAP-011", f"/moduleSettings/{n}/setBy")], name
+    for target in [("GL Entry", "remarks"), ("Newsletter", "subject"), ("Lead", "unsubscribed"), ("Task", "owner"),
+                   ("Timesheet  Detail", "is_billable"), ("Event", "send_reminder")]:
+        assert ("CMP-MAP-011", f"/moduleSettings/{n}/engineTargets/0") in found(target), target
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+@pytest.mark.parametrize("path", sorted(BILLING_SETTINGS))
+def test_a_compile_that_bills_nothing_refuses_a_rigid_target(environment, path):
+    bills_none = _bills_nothing("enabled")
+    assert _writer(environment, _setting(path, "certified_component", *SELECTORS), bills_none) == []
+    assert _writer(environment, _setting(path, "certified_component", ("Item", "valuation_method")), bills_none) == [
+        ("CMP-MAP-011", "/setBy")]
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+@pytest.mark.parametrize("path", sorted(BILLING_SETTINGS))
+def test_a_named_invoicing_component_is_checked_when_nothing_is_billed(environment, path):
+    def named(component):
+        def change(bp):
+            _bills(bp)
+            bp["modules"]["projects"]["timesheets"].update(billable=False, invoicingComponent=component)
+        return change
+    bp, mp = _modules(environment, lambda bp, mp: named("core.sales_invoice")(bp))
+    mp["moduleSettings"].append(_setting(path, "certified_component", *SELECTORS))
+    at = ("CMP-MAP-011", f"/moduleSettings/{len(mp['moduleSettings']) - 1}/setBy")
+    resolved = dict(resolve_components(bp, _registry(environment), environment)[0])
+    found = lambda bp, resolved: [(i.code, i.path) for i in check_mapping(mp, bp, resolved, environment)]  # noqa: E731
+    assert found(bp, resolved) == []
+    assert at in found(bp, {k: v for k, v in resolved.items() if k != "core.sales_invoice"})
+    assert at in found({**bp, "components": [c for c in bp["components"] if c["id"] != "core.sales_invoice"]}, resolved)
+    named("manufacturing.core")(bp)
+    assert at in found(bp, resolved)
 
 
 def test_the_invoicing_component_is_one_that_invoices():

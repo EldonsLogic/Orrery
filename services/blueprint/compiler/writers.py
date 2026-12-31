@@ -34,8 +34,12 @@ def writer_problem(setting: dict, blueprint: dict, resolved: dict[str, dict], ri
     if billing:
         sheet = node.get("timesheets") or {}
         name = sheet.get("invoicingComponent")
-        if name is None and sheet.get("billable") is not True:
-            return None  # no hours are billed, so nothing is written
+        if name is None:
+            # With nothing billed the selectors stay empty. Any other target needs a writer, and none is named.
+            if sheet.get("billable") is not True and all(
+                    (t["engineDocType"], t["engineField"]) in BILLING_SELECTORS for t in setting["engineTargets"]):
+                return None
+            return "is written by the certified invoicing component, and the Blueprint names none"
     else:
         name = node.get("component")
     if name not in {c.get("id") for c in blueprint.get("components", [])}:

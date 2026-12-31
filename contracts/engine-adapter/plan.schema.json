@@ -44,7 +44,7 @@
               "reasonCode": { "$ref": "#/$defs/reasonCode" },
               "moduleOff": {
                 "type": "array", "minItems": 1, "maxItems": 100,
-                "description": "Since 0.5.0 (engine-adapter.md 5.6.6): with reasonCode module_off, each entity on which this role step adds something while its module is off, by entity id. Blueprint ids only; the caller shows their labels.",
+                "description": "Since 0.5.0 (engine-adapter.md 5.6.6): with reasonCode module_off, each entity on which this role step adds something while its module is off, the first 100 by entity id (with 100 there may be more). Blueprint ids only; the caller shows their labels.",
                 "items": {
                   "type": "object", "required": ["role", "entity", "module"], "additionalProperties": false,
                   "properties": {

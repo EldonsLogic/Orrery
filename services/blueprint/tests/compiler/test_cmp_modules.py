@@ -463,6 +463,25 @@ def test_a_right_on_an_entity_that_stays_is_taken_away_in_a_plan_of_its_own():
     assert [s["kind"] for s in made(base, off, base_mapping=was)["steps"]] == ["role.upsert", "module.disable"]
 
 
+def test_a_right_that_waits_for_a_module_compiles_beside_the_switch_on_and_the_adapter_refuses_it():
+    """engine-adapter.md 5.6.6: the site as the role step finds it decides, and only the adapter sees the site (ADP-C-085)."""
+    off, on = M._with((), 1), M._with(("manufacturing",), 2)
+    next(p for p in off["roles"][0]["permissions"] if p["entity"] == "bom")["actions"].remove("submit")
+    was, now = M.mapping_for(off), M.mapping_for(on)
+    now["roles"][0]["grants"].append({"blueprintEntity": "bom", "actions": ["read", "submit"]})
+    a = made(off, on, base_mapping=was, engine_mapping=now)
+    assert [(s["phase"], s["kind"]) for s in a["steps"]] == [(7, "role.upsert"), (11, "module.enable")]
+    before, after = off["roles"][0], a["steps"][0]["params"]["definition"]
+    assert M.role_refusal(before, after, M.gone_entries(now, was)) == (
+        "module_off", [{"role": "owner", "entity": "bom", "module": "manufacturing"}])
+    assert M.role_refusal(before, after, M.gone_entries(now, now)) is None  # the next plan, once the module is on
+    # a mapping of the base that names a grant on it too early is refused by the compiler
+    for actions, code in ((["read"], "CMP-MAP-013"), (["read", "submit"], "CMP-MAP-006")):
+        early = copy.deepcopy(was)
+        early["roles"][0]["grants"].append({"blueprintEntity": "bom", "actions": actions})
+        refused(change(off, on, base_mapping=early, engine_mapping=now), code)
+
+
 def test_each_revision_passes_every_gate_with_its_own_mapping():
     base, target = M.revisions("disable")
     bad = M.mapping_for(base)

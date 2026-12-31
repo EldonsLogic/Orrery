@@ -5,7 +5,8 @@ import re
 import pytest
 
 from adapter import testkit as t
-from conftest import event_types, optional, states_member_rules
+from adapter.harness import FakeHarness
+from conftest import CheckedHarness, event_types, optional, states_member_rules
 
 A, B, C = "m_aaaaaaaa", "m_bbbbbbbb", "m_cccccccc"
 
@@ -98,13 +99,14 @@ def test_adp_c_082_two_ranges_on_one_entity_change_no_member(h):
     t.site_at_rev1(h)
     sync(h, [member(A)])
     mixed = member(B, ["sales_rep", "accountant"])  # own records and the whole company, both on customer
-    resp = sync(h, [member(A, ["accountant"]), member(C), mixed], version=2)
+    key = t.key()
+    resp = sync(h, [member(A, ["accountant"]), member(C), mixed], version=2, key=key)
     assert t.code_of(resp) == "scope_conflict"
-    assert resp["error"]["retryable"] is False
+    assert resp["error"]["retryable"] is False and resp["error"].get("stage", "validate") == "validate"
     assert resp["error"]["details"] == {"fields": ["/members/roleIds"], "conflicts": [{"memberRef": B, "entities": shared()}]}
     assert not optional(h.action_probe, B)["allowed"] and not h.action_probe(C)["allowed"], "nobody was changed"
-    out = sync(h, [member(A), member(C)], version=2)  # and the refused version number was not consumed
-    assert out["ok"] and out["result"]["unchanged"] == 1
+    out = sync(h, [member(A), member(C)], version=2, key=key)  # and neither the version number nor the key was used up
+    assert out["ok"] and not out["replayed"] and out["result"]["unchanged"] == 1
     # a removal or a pause is never blocked, and one role alone never conflicts
     assert sync(h, [{**mixed, "status": "disabled"}, member(A, []), member(C, ["sales_rep"])], version=3)["ok"]
     assert t.code_of(sync(h, [mixed], mode="delta", version=4)) == "scope_conflict"
@@ -174,6 +176,33 @@ def test_adp_c_082_different_ranges_on_entities_that_the_roles_do_not_share_pass
     t.site_at_rev1(h)
     _ranges(h, entities=("customer", "sales_order"), sales_rep=OWN, accountant=COMPANY)
     assert sync(h, [member(B, ["sales_rep", "accountant"])])["ok"]
+
+
+def _one_record(*names):
+    """A small mapping: these Blueprint entities stand on one engine record, every other one on its own."""
+    return {"entities": [{"blueprintEntity": e["id"], "engineDocType": "Shared Record" if e["id"] in names else f"Record of {e['id']}"}
+                         for e in t.blueprint()["entities"]]}
+
+
+@pytest.mark.parametrize("one,entities", [
+    (["customer", "sales_order"], ["customer", "sales_order"]),
+    (["customer", "sales_order", "item"], ["customer", "sales_order"]),  # item: on the record, but none of the roles has it
+    (["customer", "item"], None), ([], None)])
+def test_adp_c_082_two_entities_on_one_engine_record_count_as_one_and_both_are_named(one, entities):
+    """5.9: a person mends the role by its Blueprint entities, so the refusal has the id of each. On the test adapter only:
+    no example mapping has such a pair, and a harness has no way to give one."""
+    h = CheckedHarness(FakeHarness())
+    t.site_at_rev1(h)
+    _ranges(h, entities=("customer", "sales_order"), sales_rep=OWN, accountant=COMPANY)
+    h.adapter.use_mapping(_one_record(*one))
+    resp = sync(h, [member(A), member(B, MIXED)])
+    if entities is None:
+        assert resp["ok"]
+    else:
+        assert t.code_of(resp) == "scope_conflict"
+        assert resp["error"]["details"] == {"fields": ["/members/roleIds"], "conflicts": [{"memberRef": B, "entities": entities}]}
+        assert "Shared Record" not in json.dumps([resp, h.audit_log()])
+        assert not h.action_probe(A)["allowed"] and sync(h, [member(A), member(B, ["accountant"])])["ok"]
 
 
 KEEPS = member(A, ["accountant"])

@@ -273,6 +273,7 @@ class FakeAdapter:
         self._lock_hook: Callable[[], None] | None = None
         self.dropped_data: list[str] = []  # nothing ever appends: the fake never removes stored data (ADP-C-050)
         self._exec_log: list[dict] = []  # every step run, forward or compensating, in order: independent execution evidence (ADP-C-047)
+        self._records: dict[str, set[str]] = {}  # entity -> its engine records, as a mapping gives them (use_mapping); internal
         self._kept: dict[str, dict] = {}  # auditId of a run -> the documents its `keptDocuments` counted (5.6.6); internal
 
     # ---------------------------------------------------------------- test hooks
@@ -328,6 +329,12 @@ class FakeAdapter:
         """Someone opens a document of a module on the site, or finishes it (5.6.6). `document_id` is the adapter's own."""
         self._need_hooks()
         self.sites[tenant_id].documents[(module, document_id)] = finished
+
+    def use_mapping(self, mapping):
+        """Which engine record holds each Blueprint entity (contracts/engine-mapping.md); without it, each has one of its own."""
+        self._need_hooks()
+        self._records = {e["blueprintEntity"]: {r for r in (e.get("engineDocType"), *(x["engineDocType"] for x in e.get("engineRecords", []))) if r}
+                         for e in mapping["entities"]}
 
     def kept_record(self, audit_id):
         """The adapter's own record of the documents that a run counted (5.6.6). Never part of a response."""
@@ -1075,7 +1082,7 @@ class FakeAdapter:
         unknown = sorted({r for m in inp["members"] for r in m["roleIds"] if r not in active_roles})
         if unknown:
             raise AdapterError("unknown_role", {"fields": ["/members/roleIds"]})
-        mixed = {m["memberRef"]: _mixed_ranges(site.config, m["roleIds"]) for m in inp["members"] if m["status"] == "active"}
+        mixed = {m["memberRef"]: _mixed_ranges(site.config, m["roleIds"], self._records) for m in inp["members"] if m["status"] == "active"}
         if any(mixed.values()):
             raise AdapterError("scope_conflict", {"fields": ["/members/roleIds"], "conflicts": [
                 {"memberRef": ref, "entities": mixed[ref][:100]} for ref in sorted(mixed) if mixed[ref]]})
@@ -1104,14 +1111,17 @@ class FakeAdapter:
         return result, False
 
 
-def _mixed_ranges(config: dict, role_ids: list) -> list[str]:
-    """The entities on which two of these roles give different ranges (5.9): the union of both would let the wider one win."""
-    ranges, mixed = {}, set()
+def _mixed_ranges(config: dict, role_ids: list, records: dict[str, set[str]]) -> list[str]:
+    """The entities on which two of these roles give different ranges (5.9): the union of both would let the wider one win.
+    Entities on one engine record count as one, and each of them that one of the roles has is named."""
+    held: dict[tuple, list] = {}
     for role in config["roles"]:
         if role["id"] in role_ids:
             own = (role["scope"]["type"], frozenset(role["scope"].get("values", [])))
-            mixed |= {p["entity"] for p in role["permissions"] if ranges.setdefault(p["entity"], own) != own}
-    return sorted(mixed)
+            for p in role["permissions"]:
+                for record in [("record", r) for r in records.get(p["entity"], ())] or [("entity", p["entity"])]:
+                    held.setdefault(record, []).append((p["entity"], own))
+    return sorted({entity for on in held.values() if len({own for _, own in on}) > 1 for entity, _ in on})
 
 
 def _split_view(artifact: dict) -> tuple[dict, set]:

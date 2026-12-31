@@ -286,6 +286,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 16:57Z: #1235 (ERP-025, Eldon's side): new head f7aeab39 with Lows 2 to 6 of our read; fix-check (round 2 of 2) started by Claude Sonnet 5.5 at high.
 - 16:57Z: #1233 (BPL-050): fix-check (Claude Sonnet 5.5 at high) posted, review 6576588335: every named finding fixed, but RULES 42 FAIL for one sibling case of the Medium; the head is not named to Eldon's side.
 - 16:58Z: #1233: second and last fix round started by the same builder (Claude Opus 5.5): the engine enforces the contract's step order (engine-adapter.md 9.4) at plan. No founder decision is needed, the rule exists already.
+- 16:58Z: #1235 (ERP-025 contract 0.3.0): fix-check by Claude Sonnet 5.5 at high posted, review 6576601439: approve, RULES 42 pass, Lows 2 to 6 fixed, one new text Low (7) about one sentence of ADR-0195; it does not hold the merge. The formal approval waits for the partner's word on the merge.
+- 17:27Z: #1231 (PLT-011, alert for a charge without a reply) merged at 5b93ee74 as 1b80477db: approved by Eldon's side (6576920251, RULES 42 pass) with Eldon's own yes by button to approve and merge (8260914401).
+- 17:29Z: The partner answered all eight open cards, typed in the coordinator's thread, verbatim "A as recommended for the opened cards". Posted for Eldon's side on #950 (8260981736); one card is private.
+- 17:29Z: On the partner's word formal approvals posted: #1215 (BPL-061 part 3) at 4b0f45ed (6576943720) and #1235 (ERP-025 contract 0.3.0) at f7aeab39 (6576944131). Eldon's side merges.
+- 17:30Z: PLT-011 part 3 (housekeeper, migration 0007): committed, joined with main (294d8c799); offline tests, push and pull request follow.
+- 17:31Z: Coordinator 456 hands over to 457 (context limit). ERP-046 (last pull request) and #1233 (fix round 2 of 2) are still being built.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

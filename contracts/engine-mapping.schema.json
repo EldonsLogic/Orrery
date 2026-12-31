@@ -195,7 +195,7 @@
           "properties": {
             "authority": { "const": "platform_consent_records" },
             "engineToPlatform": { "const": "restrict_only", "description": "An engine unsubscribe flag blocks a send; its absence never grants consent." },
-            "platformToEngine": { "const": "revoke_or_contact_opt_in", "description": "A revoke sets the engine flag. Only the contact's own later opt-in clears it (Eldon 2026-12-10, #691 M5; partner to confirm)." },
+            "platformToEngine": { "const": "revoke_or_contact_opt_in", "description": "A revoke sets the engine flag. Only the contact's own later opt-in clears it (Eldon 2026-12-10, #691 M5; confirmed by the partner 2026-12-10, #691 comment 7584106316)." },
             "flagClearedBy": { "const": "contact_opt_in", "description": "The flag is cleared only when the latest consent record for the key is a grant captured by the contact (capturedBy contact, connector-messaging.md section 6) that supersedes the revoke; never by a tenant_user grant or any other staff or tenant-recorded change." },
             "engineFlags": {
               "type": "array",

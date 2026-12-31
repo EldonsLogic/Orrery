@@ -28,6 +28,7 @@ Third part of BPL-061, slices 4 and 5: the test adapter keeps the mapping of eac
 
 ## Tests
 - Each check was broken once in a copy; for each one that no case noticed, a case was added, or the check went where it did nothing.
+- Own security look at the diff: two gaps in the role check, closed with a case each (a permission given twice, a base revision without any mapping).
 
 ## Decisions
 - None.

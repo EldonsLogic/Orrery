@@ -104,7 +104,7 @@ def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict
              for s in artifact["steps"] if s["kind"] in ("module.enable", "module.configure")}
     bound, out = bindings(nodes), {}
     built = remember(site.built, (was or NO_MAPPING, site.config)) if was or now else (NO_MAPPING, {})
-    gone = _gone(built, was, now, site) if was else {}
+    gone = _gone(built, was or NO_MAPPING, now, site)
     conflict = {"reasonCode": "definition_conflict"}
     for step in artifact["steps"]:
         kind, segs = step["kind"], _segs(step["pointer"])

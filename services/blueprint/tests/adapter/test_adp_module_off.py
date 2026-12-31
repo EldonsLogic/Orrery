@@ -12,7 +12,7 @@ from adapter import testkit as t
 from adapter.fake_rights import MOST, role_refusal
 from adapter.harness import FakeHarness
 from conftest import CheckedHarness, assert_no_effect
-from module_build import M, WithCertified, apply, compiled, next_plan, plan, revision, rollback, rollback_call, send, through
+from module_build import M, WithCertified, apply, compiled, new_site, next_plan, plan, revision, rollback, rollback_call, send, through
 
 
 def _permission(bp, entity="bom"):
@@ -260,6 +260,28 @@ def test_adp_c_081_a_role_that_the_site_does_not_have_waits_too():
     h, off = _off()
     art = _next(h, off, _changed(off, lambda bp: bp["roles"].append({**copy.deepcopy(_rep(bp)), "id": "helper"})))
     assert [s["moduleOff"] for s in plan(h, art)["steps"]] == [[{**WAITS[0], "role": "helper"}]]
+
+
+@pytest.mark.parametrize("first,second", [({"actions": ALL}, {"actions": ["read", "delete"]}),
+                                          ({"actions": ALL, "hiddenFields": ["subject"]}, {"actions": ["read"]})], ids=["an action", "an open field"])
+def test_adp_c_081_a_permission_given_twice_counts_together(first, second):
+    """No compiler makes it; the wider of the two would hold on the record."""
+    h, off = _off(_set(hiddenFields=["subject"]))
+    art = _next(h, off, _changed(off, _set(actions=["read"])))
+    role = art["steps"][0]["params"]["definition"]
+    role["permissions"] = [p for p in role["permissions"] if p["entity"] != ENTITY] + [{"entity": ENTITY, **p} for p in (first, second)]
+    if "hiddenFields" not in first:
+        role["permissions"][-1]["hiddenFields"] = role["permissions"][-2]["hiddenFields"] = ["subject"]
+    planned = plan(h, t.seal(art))
+    assert planned["verdict"] == "rejected" and planned["steps"][0]["moduleOff"] == WAITS
+
+
+def test_adp_c_085_a_base_revision_without_any_mapping_has_no_entry_for_the_entity():
+    off, on, more = _revisions()
+    h = new_site(off)
+    assert apply(h, compiled(off))["status"] == "applied"
+    art = next_plan(h, off, more)
+    assert plan(h, art)["steps"][0]["moduleOff"] == [{"role": "owner", "entity": "bom", "module": "manufacturing"}]
 
 
 def test_adp_c_081_an_entry_that_no_module_brings_back_holds_no_right():

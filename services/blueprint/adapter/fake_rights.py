@@ -7,11 +7,13 @@ MOST = 100  # entities in one `moduleOff` (plan.schema.json)
 
 
 def role_right(role: dict | None, name: str) -> tuple[set, dict | None]:
-    """(actions, field -> how closed) that a Blueprint role has on an entity; no row for it: no action, every field hidden."""
-    row = next((p for p in (role or {}).get("permissions", []) if p["entity"] == name), None)
-    if row is None:
+    """(actions, field -> how closed) that a Blueprint role has on an entity; no row for it: no action, every field hidden.
+    Two rows count together, as two grants do: every action, and a field only as closed as in the more open one."""
+    rows = [p for p in (role or {}).get("permissions", []) if p["entity"] == name]
+    closed = [{**{f: 1 for f in p.get("readOnlyFields", [])}, **{f: 2 for f in p.get("hiddenFields", [])}} for p in rows]
+    if not rows:
         return set(), None
-    return set(row["actions"]), {**{f: 1 for f in row.get("readOnlyFields", [])}, **{f: 2 for f in row.get("hiddenFields", [])}}
+    return {a for p in rows for a in p["actions"]}, {f: min(c.get(f, 0) for c in closed) for c in closed for f in c}
 
 
 def granted(m: dict, role: str, name: str) -> tuple[set, list[dict]]:

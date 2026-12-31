@@ -164,7 +164,7 @@ class Running:
                 reject("rollback_not_possible", {"reasonCode": "not_latest"})
             if forward.get("inverse") is None:
                 reject("rollback_not_possible", {"reasonCode": "no_inverse"})
-            if forward["risk"]["irreversibleSteps"] > 0:
+            if forward["risk"]["irreversibleSteps"] > 0 or not all(s["reversible"] for s in forward["steps"]):  # 9.5: a step decides
                 reject("rollback_not_possible", {"reasonCode": "irreversible_step"})
         try:
             self._plan_checks(site, artifact)

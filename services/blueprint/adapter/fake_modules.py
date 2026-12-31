@@ -120,10 +120,16 @@ def exactly_undone(step: dict) -> bool:
 
 def undo_faults(artifact: dict) -> list[str]:
     """"Checks the undo" (9.4 item 8, 9.6): the pointers of the module steps whose `reversible` is not what their two nodes
-    give, or whose step in the embedded inverse is not the step itself turned round, word for word."""
+    give, whose step in the embedded inverse is not the step itself turned round, word for word, or that come out of the order of
+    9.4 on either side: on before off, and by pointer (15.3). An undo in another order would be refused only when it is needed."""
     inverse, faults = artifact.get("inverse"), set()
     for part in (artifact, inverse or {"steps": []}):
+        last = (False, "")
         for s in filter(is_module, part["steps"]):
+            place = (s["kind"] == "module.disable", s["pointer"])
+            if place < last:
+                faults.add(s["pointer"])
+            last = max(last, place)
             try:
                 if s["reversible"] is not exactly_undone(s):
                     faults.add(s["pointer"])

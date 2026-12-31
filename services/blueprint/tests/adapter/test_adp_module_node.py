@@ -218,6 +218,41 @@ def test_adp_c_079_a_change_that_cannot_be_undone_exactly_is_applied_and_not_rol
     assert out["status"] == "rejected" and out["error"]["details"]["reasonCode"] == "irreversible_step"
 
 
+def test_adp_c_079_a_step_that_cannot_be_undone_stops_the_rollback_whatever_the_artifact_counts():
+    """9.5: rollback refuses an artifact with such a step. `risk.irreversibleSteps` is only what the artifact says of itself."""
+    base, target = (revision(("crm", "projects"), n) for n in (1, 2))
+    status = next(s for s in target["modules"]["projects"]["taskStatuses"] if s["engineStatus"] == "working")
+    status["engineStatus"] = "pending_review"
+    art = compiled(target, base)
+    assert art["risk"]["irreversibleSteps"] == 1
+    art["risk"]["irreversibleSteps"] = 0
+    h = site_on(base, t.seal(art), Speaks05())
+    assert apply(h, art)["status"] == "applied"
+    before = t.snapshot(h)
+    out = rollback(h, art)
+    assert out["status"] == "rejected" and out["error"]["details"]["reasonCode"] == "irreversible_step" and t.snapshot(h) == before
+
+
+@pytest.mark.parametrize("frm,to", [(("crm", "marketing"), ()), ((), ("crm", "marketing")), (("crm",), ("projects",))])
+@pytest.mark.parametrize("part", ["the undo", "the change"])
+def test_adp_c_079_module_steps_out_of_order_are_refused_before_anything_happens(frm, to, part):
+    """9.4: what goes on before what goes off, and crm before marketing. The undo is checked with the change: one that cannot
+    run would show only at the rollback."""
+    base = M._with(frm, 1)
+    art = M.between(base, M._with(to, 2), valid=False)
+    side = art["inverse"] if part == "the undo" else art
+    assert len(side["steps"]) == 2 and side["steps"][0]["pointer"] in ("/modules/crm", "/modules/projects")
+    side["steps"].reverse()
+    for seq, step in enumerate(side["steps"], 1):
+        step["seq"] = seq
+    h = site_on(base, t.seal(art))
+    before, late = t.snapshot(h), side["steps"][1]["pointer"]
+    more = {"idempotencyKey": t.key(), "planToken": "pln_" + "c" * 24, "approvals": {"changeApproved": t.ulid()}}
+    for r in (send(h, "plan", art), send(h, "preview", art), send(h, "apply", art, **more), rollback_call(h, art)):
+        assert t.code_of(r) == "invalid_request" and r["error"]["details"] == {"fields": [late]}
+    assert_no_effect(h, "t_alpha", before, 0)
+
+
 def _stage(**change):
     return lambda n: n["pipeline"]["stages"][0].update(change)
 

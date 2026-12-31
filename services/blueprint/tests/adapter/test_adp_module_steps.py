@@ -326,7 +326,7 @@ def test_adp_c_079_a_wrong_number_of_modules_fails_the_run(to, expected):
 # ------------------------------------------------------------------ the undo of a failed run
 @pytest.mark.parametrize("frm", SETS, ids="-".join)
 def test_adp_c_079_every_failed_run_between_two_sets_of_modules_ends_on_its_base(frm):
-    """Each way from this set to another, stopped at each step and at `reconcile`; and a rollback of it that fails at the end."""
+    """Each way from this set to another, stopped at each step and at `reconcile`; and a rollback of it, stopped in the same way."""
     for to in (s for s in SETS if s != frm):
         base, art = between(frm, to)
         h = site_on(base, art)
@@ -336,8 +336,9 @@ def test_adp_c_079_every_failed_run_between_two_sets_of_modules_ends_on_its_base
             assert apply(h, art)["status"] == "compensated" and t.export(h)["exportHash"] == before, (to, stage, seq)
         h = site_on(M._with(to, 2), art, applied=True)
         before = t.export(h)["exportHash"]
-        h.fault("reconcile")
-        assert rollback(h, art)["status"] == "compensated" and t.export(h)["exportHash"] == before, to
+        for stage, seq in [*(("execute", s["seq"]) for s in art["inverse"]["steps"]), ("reconcile", None)]:
+            h.fault(stage, step_seq=seq)
+            assert rollback(h, art)["status"] == "compensated" and t.export(h)["exportHash"] == before, (to, stage, seq)
 
 
 def test_adp_c_079_the_undo_goes_through_a_state_that_a_plan_refuses():

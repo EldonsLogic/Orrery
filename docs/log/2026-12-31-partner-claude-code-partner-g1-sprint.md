@@ -240,6 +240,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 14:34Z: coordinator 449 (Claude Opus 5.6, extra high effort) took over from 448; none of the 23 open cards is answered yet.
 - 14:36Z: ERP-046: pull request #1232 opened at 8675726b (the refusal of packages without component levels is on by default in every build); the row stays `doing`. Its first full read with the RULES 42 check runs (Claude Sonnet 5.5, author Claude Opus 5.5).
 - 14:35Z: BPL-050: builder started (Claude Opus 5.5) for the rest of the row: real-engine proof of option steps, the gate for production, the version checks. Active rows 8 of 8.
+- 14:40Z: #1053 (OPR-045, ADR-0160): the first full read of our side is posted at 0b63d7f6 (6575228236, Claude Sonnet 5.5, author Claude Opus 5.6): RULES 42 PASS, one Medium and seven Low; asked back.
+- 14:48Z: ERP-013: #1230 merged at aadca40c as 4ae8a31a, on approval 6575185453 and the own answer of Eldon by button (8256931763). The row stays `doing` for Eldon's own line-by-line read (Q-303). Merged on 31 December: 35 (ours 24).
+- 14:37Z: Eldon by button (#950 8256932119): the plan limit is 618 rows; Q-1040, a call that never left costs the customer nothing; Q-975, one of the two people for a new admin must be an owner. The partner's half of both questions is open.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

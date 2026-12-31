@@ -463,6 +463,8 @@ class HostSlotsTests(unittest.TestCase):
     """Card 32: never more renders at once on a host than the processors it may use, and never more than 4."""
 
     def slots(self, cpus, files):
+        files = {render_leases._PROC_CGROUP: "0::/\n", **files}  # a container's own cgroup namespace unless set
+
         def read(path, *_, **__):
             if path not in files:
                 raise FileNotFoundError(path)
@@ -492,6 +494,23 @@ class HostSlotsTests(unittest.TestCase):
         with mock.patch.object(render_leases.os, "sched_getaffinity", side_effect=OSError("x"), create=True):
             self.assertEqual(render_leases.host_slots(), 1)
 
+    def test_no_quota_file_below_the_cgroup_root_is_one_slot(self):
+        """#1221 review, Low 4: a container in the host's cgroup namespace (`--cgroupns=host --cpus=2` gave 4) or a
+        service under a systemd CPU quota shows no quota file at the root it sees: one slot, never the affinity."""
+        cg, v2, q, p = render_leases._PROC_CGROUP, render_leases._CPU_MAX, render_leases._CFS_QUOTA, \
+            render_leases._CFS_PERIOD
+        for files, want in (({cg: "0::/system.slice/docker-abc.scope\n"}, 1),
+                            ({cg: "0::/user.slice/user-1000.slice\n"}, 1),
+                            ({cg: "12:cpu,cpuacct:/docker/abc\n11:memory:/\n"}, 1),
+                            ({cg: ""}, 1), ({cg: "garbage\n"}, 1), ({cg: PermissionError("no")}, 1),
+                            ({cg: "0::/system.slice/x.scope\n", v2: "200000 100000\n"}, 2),  # a readable quota counts
+                            ({cg: "12:cpu,cpuacct:/docker/abc\n", q: "300000\n", p: "100000\n"}, 3),
+                            ({cg: "12:cpu,cpuacct:/\n11:memory:/\n"}, 4), ({cg: "0::/\n"}, 4)):
+            with self.subTest(files=files):
+                self.assertEqual(self.slots(16, files), want)
+        files = {v2: "max 100000\n"}  # no limit set, below the root: the file is read, the path does not matter
+        self.assertEqual(self.slots(16, {cg: "0::/system.slice/x.scope\n", **files}), 4)
+
     def test_acquire_passes_the_host_slots_to_the_script(self):
         redis = RedisCalls()
         with mock.patch.object(render_leases, "host_slots", return_value=2):
@@ -507,10 +526,14 @@ class RouteClosedTests(unittest.TestCase):
 
     def test_nothing_outside_the_engine_names_the_method_the_route_or_the_key_entry(self):
         root = base.PKG.parents[3]
+        tops = ("services", "infra", "web", "connectors")  # #1221 review, Low 6: the web apps and connectors too
+        if any((root / top).is_dir() for top in tops):  # a whole checkout: none of them may be missing
+            self.assertEqual([top for top in tops if not (root / top).is_dir()], [])
+        skip = {"tests", "node_modules", ".next", "dist", "build", "coverage"}  # tests and installed or built files
         found = []
-        for top in ("services", "infra"):
+        for top in tops:
             for path in sorted((root / top).rglob("*")):
-                if not path.is_file() or "tests" in path.relative_to(root).parts or path.suffix in (".pyc", ".png"):
+                if not path.is_file() or skip & set(path.relative_to(root).parts) or path.suffix in (".pyc", ".png"):
                     continue
                 try:
                     text = path.read_text(encoding="utf-8")

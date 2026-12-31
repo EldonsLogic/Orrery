@@ -67,3 +67,36 @@ Unknown.
 ERP-025: Eldon's side adds the new code to the contract (minor version). Then the gateway handler (7e), the reviewed
 grant, PLT-030, SEC-024, the Arabic label review, the outside checks and a bound on the report's read of the history
 before the period.
+
+## Review round 1 fixes (#1221, first full read)
+Model: claude-code / opus-5.5 (the author's model; the reviewer stays a different model).
+
+- **Medium 1:** the ADR-0145 switch-on list now names a measured bound or a cheaper opening for the report's read of
+  the history before the period, and a screen text for `document_render_limit` that promises nothing.
+- **Medium 2:** the route's statement refuses a live entry marked as opening for the customer, account and company in
+  the period, before the report, whatever the order of the dates: `statement_opening_entry_in_period`. One dated
+  before the period still prints, and a cancelled one is left out as the report leaves it out. The page statement is
+  unchanged: it prints or refuses by the sums, as before (its docstring now says so). The renderer's docstring no
+  longer claims a refusal it cannot make. The switch-on list asks the accountant and a founder to decide the case of
+  books opened inside the period.
+- **Low 1:** card 25 cites Eldon's side's card answer (comment 8236878391 on PR #950) beside the general word
+  (8235789904); card 32 cites Eldon's own answer (8235354739). The summary at the top of this log cited only the
+  general word for card 25.
+- **Low 2:** the finance-book refusal has its own code, `statement_finance_book_entry` (the partner's general word of
+  2026-12-29, recommended option A). The contract text for Eldon's side is in the round's result, not in `contracts/`.
+- **Low 3:** the comment on revaluation journals is corrected; the switch-on list names the refused customer and the
+  rare pair the engine does not see.
+- **Low 4:** below the root of its cgroup tree with no quota file, the engine counts one render slot.
+- **Low 5:** runbook condition 5: no clock steps on the Redis host.
+- **Low 6:** the route-closed test also reads `web/` and `connectors/`.
+- **Low 7, Low 8:** the ADR sentence names the three codes, 250 entries, per-processor slots and the statement's
+  order; 3.1 and 3.3 carry a note that card 32 changes their numbers.
+- **Low 9:** the code-table test fails while its awaiting set holds a code the contract lists.
+- The runbook index has its row for the PDF hosting runbook.
+
+### Tests run
+- Offline, the six ERP-025 files this change touches or reads: 279 passed, 2 skipped, 8,249 subtests passed.
+- Nine changes to copies of the code, one per new guard: each turned its test red. The contract's next version
+  applied on a copy with the awaiting set emptied: the code-table test passes; with the set left full, it fails.
+- Real engine: not run in this round. The new count is the same permission-aware list call with one more equality
+  filter; test_19 now expects the new code and runs in CI.

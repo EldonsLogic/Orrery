@@ -49,7 +49,9 @@ Rules, each tested in ``test_erp_025_document_reader``:
   checks each record as the user, then picks the one receivable account in the engine's own order, and counts
   the period's entries before the report so that a statement over the PDF cap is refused before the report runs.
   A ledger entry field the user may not read is refused like a hidden row (ADR-0145 1.8). Entries of the customer
-  on another account of the company refuse with ``statement_entries_on_other_account``. The route's method calls it.
+  on another account of the company refuse with ``statement_entries_on_other_account``, a live finance-book entry up
+  to the end date with ``statement_finance_book_entry``, and a live opening entry in the period with
+  ``statement_opening_entry_in_period``, each before the report. The route's method calls it.
 
 Refusal reasons never repeat request values and never name engine document types or reports.
 
@@ -116,6 +118,12 @@ _NOT_AVAILABLE = "document_not_available"
 # that is not set on the customer (card 25 A: the partner's answer, and Eldon's side on Eldon's general word). Never a
 # statement of one account as if it were all.
 OTHER_ACCOUNT = "statement_entries_on_other_account"
+# The route's statement refuses a customer with a live entry in a finance book up to the end date: the report leaves
+# such entries out and the ledger sum keeps them (#1221 review, Low 2: its own code, beside the one above).
+FINANCE_BOOK = "statement_finance_book_entry"
+# The route's statement refuses a period holding a live entry marked as opening for the customer, account and company:
+# the report folds it into the opening and does not list it (#1221 review, Medium 2).
+OPENING_IN_PERIOD = "statement_opening_entry_in_period"
 _RECEIPT_FIELDS = ("name", "docstatus", "payment_type", "party_type", "mode_of_payment",
                    "reference_no", "paid_from_account_currency", "paid_to_account_currency")
 _RECEIPT_AMOUNTS = ("paid_amount", "received_amount", "total_taxes_and_charges",
@@ -461,8 +469,9 @@ def _ledger_statement(fm: Any, acc: Any, company: str, party: str, customer: dic
 
     Order (ADR-0145 3.1): account kind and currency; ``_no_rows_hidden`` and ``_no_field_hidden``; for the route
     (``pdf_cap`` given) no live entry of the customer on another account of the company, then the cheap count of
-    the period's entries with the report's own filters, refused over ``pdf_cap`` before the report; the report; the
-    reader's own counts after it as a second line.
+    the period's entries with the report's own filters, refused over ``pdf_cap`` before the report, then no live
+    finance-book entry up to the end date and no live opening entry in the period; the report; the reader's own
+    counts after it as a second line. The page's statement (``pdf_cap`` None) runs none of the route's counts.
     """
     start, end = period
     account = _name(acc)  # the records' own names from here on, never the asked strings
@@ -488,13 +497,26 @@ def _ledger_statement(fm: Any, acc: Any, company: str, party: str, customer: dic
         raise DocumentReadRefused("document_pdf_too_long", "the statement is too long for a PDF")
     # The report keeps only entries without a finance book (or the company's own), the ledger sum keeps them all: a
     # pair that nets to zero would leave both off the page with sums that still agree. The route refuses any such
-    # entry up to the end date (the opening is made from them too), before the report, with the renderer's code for
-    # a closing that disagrees. Revaluation entries, which the report also leaves out, move only the company-currency
-    # value, never the account-currency amounts printed here.
+    # entry up to the end date (the opening is made from them too), before the report, with its own code.
+    # The report's ``ignore_err`` also leaves out the exchange revaluation and gain-or-loss journals. A revaluation
+    # journal's matched debit and credit on the customer's row net to zero in account currency: harmless. A
+    # zero-balance gain-or-loss journal posts a one-sided account-currency amount there, which the ledger sum keeps:
+    # that customer's statement is refused from then on by the closing check (fails closed, never a wrong sum). Two
+    # opposite such journals would both be left off while the sums agree; nothing here sees that pair (ADR-0145
+    # section 5, switch-on list).
     if pdf_cap is not None and _entry_count(fm, {
             "account": account, "party_type": "Customer", "party": party, "company": company,
             "posting_date": ["<=", end], "is_cancelled": 0, "finance_book": ["is", "set"]}) > 0:
-        raise StatementRefused("statement_closing_balance_disagrees", "an entry of a finance book is not printed")
+        raise DocumentReadRefused(FINANCE_BOOK, "an entry of a finance book is not printed")
+    # The report nets an entry marked as opening into its opening row and closing row, never into the entries or the
+    # total, whatever its date: one dated inside the period would be left off the page, and whether the sums notice
+    # depends on the order of the dates. The route refuses any live one in the period, before the report, always.
+    # (One dated after the end date also enters the report's opening but not the ledger sum: the sums disagree and
+    # the renderer refuses it.)
+    if pdf_cap is not None and _entry_count(fm, {
+            "account": account, "party_type": "Customer", "party": party, "company": company,
+            "posting_date": ["between", [start, end]], "is_cancelled": 0, "is_opening": "Yes"}) > 0:
+        raise DocumentReadRefused(OPENING_IN_PERIOD, "an opening entry in the period is not printed")
     rows = _report_rows(fm, {"company": company, "account": [account], "party_type": "Customer",
                              "party": [party], "from_date": start, "to_date": end,
                              "ignore_err": 1})

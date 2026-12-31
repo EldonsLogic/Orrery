@@ -57,7 +57,8 @@ class _Doc(dict):
 def _gle(day, dr, cr, **change):
     """One stored ledger entry; the database sums its decimals exactly."""
     return {"account": ACC, "party_type": "Customer", "party": CUST, "company": CO,
-            "posting_date": day, "is_cancelled": 0, DR: Decimal(dr), CR: Decimal(cr), **change}
+            "posting_date": day, "is_cancelled": 0, "is_opening": "No", DR: Decimal(dr), CR: Decimal(cr),
+            **change}
 
 
 # Entries the ledger sum must leave out, one per filter: each breaks exactly one of them.

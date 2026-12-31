@@ -626,7 +626,8 @@ def _raised_codes():
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in classes
                     and node.args and isinstance(node.args[0], ast.Constant)):
                 codes.add(node.args[0].value)
-            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) in ("code", "_NOT_AVAILABLE")
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) in (
+                    "code", "_NOT_AVAILABLE", "OTHER_ACCOUNT", "FINANCE_BOOK", "OPENING_IN_PERIOD")
                                                     for t in node.targets) and isinstance(node.value, ast.Constant):
                 codes.add(node.value.value)
     return codes
@@ -656,28 +657,33 @@ class CodeTableTests(unittest.TestCase):
         self.assertEqual(hook.answer_code(bogus), "other")
 
     # Codes the engine hands back that the contract adds in its next minor version (written for Eldon's side; card 25
-    # A). Empty this set once the contract lists them: the test passes before and after that change.
-    AWAITING_CONTRACT = {"statement_entries_on_other_account"}
+    # A, and #1221 review Low 2 and Medium 2). Take each code out of this set in the same change that adds it to the
+    # contract: the test fails while the set holds a code the contract lists (#1221 review, Low 9).
+    AWAITING_CONTRACT = {"statement_entries_on_other_account", "statement_finance_book_entry",
+                         "statement_opening_entry_in_period"}
 
     def test_codes_match_the_contract_hand_back_list(self):
         text = (PKG.parents[3] / "contracts" / "document-routes.md").read_text(encoding="utf-8")
         hand_back = text[text.index("**Refused after an accepted proof:**"):text.index("**Proof refused**")]
         for code in hook.PASSED_ON:
             with self.subTest(code=code):
-                if code not in self.AWAITING_CONTRACT:
+                if code in self.AWAITING_CONTRACT:
+                    self.assertNotIn(code, text)  # listed now: take it out of the set
+                else:
                     self.assertIn(code, text)
+        self.assertLessEqual(self.AWAITING_CONTRACT, set(hook.PASSED_ON))
         for code in ("document_not_available", "document_request_invalid", "document_kind_unsupported",
                      "statement_rows_may_be_hidden", "document_render_limit", "unreviewed_arabic_label"):
             self.assertIn(code, hand_back)
             self.assertIn(code, hook.PASSED_ON)  # #1157 L2 (H33): the contract's list is in the table, too
         # The list's counted parts: the four 422 reader codes and the fourteen `receipt_*` codes of section 3.
-        listed = [c for c in hook.PASSED_ON if c not in self.AWAITING_CONTRACT or c in text]
+        listed = [c for c in hook.PASSED_ON if c not in self.AWAITING_CONTRACT]
         reader_codes = len(listed) - 4 - 14 - 2
-        self.assertIn(reader_codes, (4, 5))
-        self.assertIn(f"the {('four', 'five')[reader_codes - 4]} 422 reader codes, the fourteen `receipt_*` codes",
-                      hand_back)
+        self.assertIn(reader_codes, (4, 5, 6, 7))
+        self.assertIn(f"the {('four', 'five', 'six', 'seven')[reader_codes - 4]} 422 reader codes, the fourteen "
+                      "`receipt_*` codes", hand_back)
         self.assertEqual(len([c for c in hook.PASSED_ON if c.startswith("receipt_")]), 14)
-        self.assertEqual(len(hook.PASSED_ON), 5 + 4 + 14 + 2)
+        self.assertEqual(len(hook.PASSED_ON), 7 + 4 + 14 + 2)
 
     def test_kinds_match_the_reader(self):
         from change_engine.print_formats.document_reader import KINDS

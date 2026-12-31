@@ -45,7 +45,7 @@ _AUDIT_KEY = "act_as_audit_id"
 PASSED_ON = (
     "document_not_available", "document_request_invalid", "document_kind_unsupported", "statement_rows_may_be_hidden",
     "statement_too_long", "document_pdf_too_long", "statement_account_not_receivable", "statement_currency_unsupported",
-    "statement_entries_on_other_account",
+    "statement_entries_on_other_account", "statement_finance_book_entry", "statement_opening_entry_in_period",
     "receipt_not_posted", "receipt_not_incoming", "receipt_payer_not_customer",
     "receipt_currency_conversion_unsupported", "receipt_currency_unsupported", "receipt_invalid",
     "receipt_deductions_unsupported", "receipt_taxes_unsupported", "receipt_difference_unsupported",

@@ -39,7 +39,6 @@ try:
 except ImportError:
     frappe = None
 
-from change_engine.print_formats.customer_statement import StatementRefused as _StatementRefused
 from change_engine.print_formats.customer_statement import render_customer_statement_html
 from change_engine.print_formats import document_reader as _reader
 from change_engine.print_formats.document_reader import (
@@ -707,10 +706,10 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
         frappe.db.commit()
         self.assertEqual(frappe.db.count("GL Entry", {"party": customer, "finance_book": book, "is_cancelled": 0}), 2)
         for change in ({}, {"company": "@company"}):
-            with self.subTest(change=change), self.assertRaises(_StatementRefused) as caught, \
+            with self.subTest(change=change), self.assertRaises(DocumentReadRefused) as caught, \
                     mock.patch.object(_reader, "_report_rows", side_effect=AssertionError("the report ran")):
                 self._member(ACCOUNTS_USER, customer, **change)
-            self.assertEqual(caught.exception.code, "statement_closing_balance_disagrees")
+            self.assertEqual(caught.exception.code, "statement_finance_book_entry")  # its own code (#1221 Low 2)
 
 
 if __name__ == "__main__":

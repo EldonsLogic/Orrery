@@ -10,6 +10,7 @@ stand-in of test_erp_025_document_reader. All data is synthetic.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import unittest
 from unittest import mock
@@ -20,6 +21,7 @@ from change_engine.print_formats.document_reader import DocumentReadRefused
 from change_engine.tests import test_erp_025_document_reader as base  # the module: its tests are not collected again
 
 ACC, CO, OTHER_CO, CUST = base.ACC, base.CO, base.OTHER_CO, base.CUST
+DR, CR = base.DR, base.CR
 OTHER_ACC = "1310 - Debtors SAR - OT"
 GROUP_ACC = "1311 - Group Debtors SAR - ANT"
 CUSTOMER_ID, COMPANY_ID = "rec_01KDQ0V3C70R000000000000C5", "rec_01KDQ0V3C70R000000000000C0"
@@ -458,7 +460,7 @@ class TestTheCheapCount(unittest.TestCase):
         print neither with sums that agree: the route refuses any such entry up to the end date."""
         pair = [base._gle(day, dr, cr, finance_book="ERP025 Book") for day, dr, cr in
                 (("2026-10-02", "75", "0"), ("2026-11-03", "0", "75"))]
-        refused = "statement_closing_balance_disagrees"
+        refused = "statement_finance_book_entry"  # its own code (#1221 review, Low 2)
         for entries, code in ((pair, refused), (pair[:1], refused),
                               ([base._gle("2026-12-01", "5", "0", finance_book="ERP025 Book")], None),
                               ([dict(row, finance_book="") for row in pair], None)):  # a blank book is none
@@ -474,6 +476,76 @@ class TestTheCheapCount(unittest.TestCase):
         fm = Engine()
         fm.ledger += pair
         base._statement(fm)  # the page names its account; slice 6 is unchanged
+
+    @staticmethod
+    def _engine(case):
+        """The stand-in with the engine's own report for one case (its ``get_accountwise_gle``, read in the pinned
+        image, run on these rows): an entry marked as opening goes into the opening and the closing row, never into
+        the entries or the total, and the closing is netted each time one is added."""
+        day = lambda d: datetime.date(2026, 11, d)  # noqa: E731
+        rows, ledger, opening, total, closing = {
+            # a period entry, then an opening entry: the netted closing no longer equals opening + total
+            "after": ([("GLE-A", 3, "100", "0")], [("2026-11-10", "0", "30")], (0, 30), (100, 0), (70, 0)),
+            # an opening entry first: the sums agree, the entry is left off the page
+            "before": ([("GLE-A", 3, "100", "0")], [("2026-11-01", "0", "30")], (0, 30), (100, 0), (100, 30)),
+            "two then after": ([("GLE-A", 3, "50", "0"), ("GLE-B", 5, "0", "20")], [("2026-11-10", "100", "0")],
+                               (100, 0), (50, 20), (130, 0)),
+            "first then two": ([("GLE-A", 3, "50", "0"), ("GLE-B", 5, "0", "20")], [("2026-11-02", "100", "0")],
+                               (100, 0), (50, 20), (150, 20)),
+        }[case]
+        fm = Engine()
+        fm.report_rows = [
+            {"account": "'Opening'", DR: float(opening[0]), CR: float(opening[1])},
+            *(fm._row(name, day(d), "Sales Invoice", "Sales Invoice", f"INV-{name}", float(dr), float(cr))
+              for name, d, dr, cr in rows),
+            {"account": "'Total'", DR: float(total[0]), CR: float(total[1])},
+            {"account": "'Closing (Opening + Total)'", DR: float(closing[0]), CR: float(closing[1])}]
+        fm.gl_meta = {name: (CO, 0, "SAR") for name, *_ in rows}
+        fm.ledger = [*(base._gle(f"2026-11-{d:02d}", dr, cr) for _, d, dr, cr in rows),
+                     *(base._gle(when, dr, cr, voucher_type="Journal Entry", is_opening="Yes")
+                       for when, dr, cr in ledger)]
+        return fm
+
+    CASES = {"after": "statement_balance_disagrees", "before": "70.00",
+             "two then after": "statement_balance_disagrees", "first then two": "130.00"}
+
+    def test_an_opening_entry_in_the_period_always_refuses_the_route_before_the_report(self):
+        """#1221 review, Medium 2: whatever the order of the dates, a live opening entry in the period refuses with its
+        own code before the report. The page's statement is unchanged: it prints in two of the four cases (the entry
+        left off, the opening not the first day's balance) and refuses by the sums in the other two."""
+        for case, page in self.CASES.items():
+            with self.subTest(case=case):
+                fm = self._engine(case)
+                self.assertEqual(_code(self, fm), reader.OPENING_IN_PERIOD)
+                self.assertEqual([c for c in fm.calls if c[0] == "run"], [])
+                count = json.loads(_counts(fm)[-1][2])
+                self.assertEqual(count, {"account": ACC, "party_type": "Customer", "party": CUST, "company": CO,
+                                         "posting_date": ["between", ["2026-11-01", "2026-11-30"]],
+                                         "is_cancelled": 0, "is_opening": "Yes"})
+                fm = self._engine(case)
+                if page.startswith("statement_"):
+                    with self.assertRaises(ValueError) as caught:
+                        base._statement(fm)
+                    self.assertEqual(caught.exception.code, page)
+                else:
+                    self.assertIn(page, base._statement(fm))  # the arithmetic alone does not see it
+
+    def test_a_cancelled_or_earlier_opening_entry_still_prints(self):
+        """A cancelled opening entry is left out like the report leaves it out; one dated before the period is part of
+        the opening, as the engine makes it."""
+        fm = self._engine("before")
+        fm.ledger[-1]["is_cancelled"] = 1
+        fm.report_rows[0] = {"account": "'Opening'", DR: 0.0, CR: 0.0}
+        fm.report_rows[-1] = {"account": "'Closing (Opening + Total)'", DR: 100.0, CR: 0.0}
+        self.assertIn("100.00", _read(fm)[0])
+        fm = self._engine("before")
+        fm.ledger[-1]["posting_date"] = "2026-10-15"
+        html, entries = _read(fm)
+        self.assertEqual(entries, 1)
+        self.assertIn("70.00", html)
+        fm = Engine()  # the stand-in's own ledger holds an opening entry on 2026-01-01
+        self.assertTrue(any(r.get("is_opening") == "Yes" for r in fm.ledger))
+        self.assertEqual(_read(fm)[1], 2)
 
     def test_the_readers_count_after_the_report_stays_a_second_line(self):
         fm = Engine()

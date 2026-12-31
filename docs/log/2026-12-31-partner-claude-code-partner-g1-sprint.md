@@ -86,6 +86,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 09:25Z: the five first merges tested as one tree (309 parts, 42,155 tests, 14 document checks): sound; what was red is red with the same tests on main, or passes in a real checkout.
 - 09:26Z: #1180 merged; #1189, #1190, #1191 and #1171 follow one after the other. 09:27Z: formal approvals of #1192 (6572547862) and #1210 (6572547871).
 - 09:26Z: the split of the slow test job (card 98) given to the DevOps thread.
+- 09:27Z to 09:29Z: #1189, #1190, #1191 and #1171 merged. 09:29Z: note to Eldon's side on the order of the joins (#950 8250132035).
+- #1199 joined with main at b0e14f9f (pushed), a short join read and a new approval asked for.
+- coordinator 433 takes over (automatic start 299 of 325).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

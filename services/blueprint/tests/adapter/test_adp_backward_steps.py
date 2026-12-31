@@ -505,3 +505,41 @@ def test_adp_c_077_a_relation_more_than_the_kept_entity_had_is_added(b):
     next(e for e in more["entities"] if e["id"] == "site_visit")["relations"].append(_relation("other_goods", "item"))
     artifact = _compile(more, _revision(3))
     assert (step(artifact, "entity.add", VISIT)["seq"], "definition_conflict") in blocked(plan(b, artifact))
+
+
+def _moved(artifact, what):
+    """The new entity's own steps in an order that no compiler gives (9.4 items 1 and 7)."""
+    own, steps = _own_steps(artifact), artifact["steps"]
+    if what == "relations swapped":
+        a, b = steps.index(own["first relation"]), steps.index(own["second relation"])
+        steps[a], steps[b] = steps[b], steps[a]
+    else:
+        steps.remove(own["link"])
+        steps.insert(steps.index(own["second relation"]), own["link"])
+    for seq, s in enumerate(steps, 1):
+        s["seq"] = seq
+    return t.seal(artifact)
+
+
+@pytest.mark.parametrize("what,pointers", [("relations swapped", [VISIT + "/relations/buyers"]),
+                                           ("link before a relation", [VISIT + "/relations/goods"])])
+def test_adp_c_077_steps_of_a_new_entity_out_of_order_are_refused_the_same_before_and_after_a_fault(b, what, pointers):
+    """15.3: the adapter checks the order again. Run as they stand, a fault would leave an entity that 5.6.4 cannot restore."""
+    site(b, "first")
+    before, events = t.snapshot(b), len(b.events())
+    wrong = _moved(art("add"), what)
+    behind = art("remove")  # the same in an inverse: the undo of a removal adds the entity again
+    _moved(behind["inverse"], what)
+    calls = [("plan", wrong, {}), ("preview", wrong, {}), ("plan", t.seal(behind), {}), ("apply", wrong, {
+        "idempotencyKey": t.key(), "planToken": "pln_" + "0" * 40, "approvals": {"changeApproved": t.ulid()}})]
+
+    def refused():
+        for op, artifact, more in calls:
+            r = send(b, op, artifact, **more)
+            assert t.code_of(r) == "invalid_request" and r["error"]["details"] == {"fields": pointers}, (op, r)
+    refused()
+    assert_no_effect(b, "t_alpha", before, events)
+    _fault(b, art("add"), "second relation")
+    run(b, art("add"), "compensated")
+    refused()
+    run(b, art("add"))

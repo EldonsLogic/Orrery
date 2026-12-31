@@ -10,6 +10,7 @@ from .fake_model import _cfg_segs, _esc, _key, _MISSING, _Site, _walk
 
 INLINE_SCHEMAS = ("0.1.0", "0.2.0", "0.3.0")  # entity.add carries relations and workflow, and a step may name a later one
 LINK = "/workflow"
+LINK_SEEN = "\U0010ffff"  # sorts after every pointer
 EINVOICING = "/eInvoicing"
 # The engine has these entities before any step runs, so naming one is never too early.
 BUILT_IN = frozenset(json.loads((CONTRACTS / "engine-builtin-entities.json").read_text(encoding="utf-8"))["entities"])
@@ -85,6 +86,24 @@ def detached(artifact: dict) -> dict[str, tuple[list[dict], Any]]:
     return out
 
 
+def out_of_order(artifact: dict) -> list[str]:
+    """Pointers of the relations of a new entity that do not come in the order of 9.4: by pointer, and before its workflow
+    link. The adapter checks the order again (15.3): run as they stand, a fault could leave what 5.6.4 does not restore."""
+    wrong = set()
+    for part in (artifact, artifact.get("inverse") or artifact):
+        last: dict[str, str] = {}  # entity of the part's entity.add -> the last relation seen; its link comes after every one
+        own = {} if part["artifactSchema"] in INLINE_SCHEMAS else {s["pointer"] for s in part["steps"] if s["kind"] == "entity.add"}
+        for s in part["steps"]:
+            owner = s["pointer"].rsplit("/relations/", 1)[0]
+            if is_link(s) and owner in own:
+                last[owner] = LINK_SEEN
+            elif s["kind"] == "relation.add" and owner in own:
+                if s["pointer"] < last.get(owner, ""):
+                    wrong.add(s["pointer"])
+                last[owner] = max(last.get(owner, ""), s["pointer"])
+    return sorted(wrong)[:32]
+
+
 def restorable(held: dict, accepted: list[dict], later: tuple[list[dict], Any] | None) -> bool:
     """5.6.4: a retained entity may come back when it is one of the definitions that 5.6.3 accepts plus a leading part of the
     relations that follow, and has the workflow of the link step only with all of them. A fault leaves nothing else."""
@@ -92,7 +111,7 @@ def restorable(held: dict, accepted: list[dict], later: tuple[list[dict], Any] |
         return held in accepted
     relations, workflow = later
     kept = sorted(held.get("relations", []), key=_key)
-    return (_bare(held) in [_bare(d) for d in accepted] and kept == relations[:len(kept)]
+    return (_bare(held) in [_bare(d) for d in accepted] and kept == sorted(relations[:len(kept)], key=_key)
             and ("workflow" not in held or (held["workflow"] == workflow and len(kept) == len(relations))))
 
 

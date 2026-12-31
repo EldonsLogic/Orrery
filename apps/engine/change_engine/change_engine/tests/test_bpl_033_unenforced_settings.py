@@ -850,6 +850,20 @@ class TestReportFilters(_Site):
         self.assertEqual(self.blocked([self.rep(1, filters=other)]), [(1, "unsupported_value_type")])
         self.assertEqual(self.blocked([full_step(1, "location.upsert", "/locations/wh_b", WH_B, 3)]), [])
 
+    def test_the_same_filters_with_anything_else_changed_but_the_labels_are_refused(self) -> None:
+        """M2 of the first read of #1222: only a definition equal to the held one but for its labels is let through;
+        more readers, other columns or another entity with the same filters open more than the site held."""
+        from change_engine.tests.test_bpl_033_nothing_ignored import CUSTOMER_REPORT
+        with mock.patch("change_engine.adapter.engine.ChangeEngineAdapter._refuse_unenforced", lambda *_a: None):
+            self.site([self.rep(3, filters=self.FILTER)])  # built before this rule
+        readers = [*(CUSTOMER_REPORT.get("visibleToRoles") or []), "boss"]
+        for extra in ({"visibleToRoles": readers}, {"metrics": [*(CUSTOMER_REPORT.get("metrics") or []), "credit_limit"]},
+                      {"entity": "item"}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.blocked([self.rep(1, filters=self.FILTER, **extra)]), [(1, "unsupported_value_type")])
+        self.assertEqual(self.blocked([self.rep(1, filters=self.FILTER, labels={"en": "n", "ar": "n"})]), [],
+                         "a change of its labels only still plans")
+
 
 if __name__ == "__main__":
     unittest.main()

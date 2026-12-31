@@ -508,24 +508,35 @@ rule, R a role that reads its type, H a field with no rule.
 | the old workflow switched off, then another (or the same one) brought on that type in one plan | refused at plan, `definition_conflict` on the disable (`_refuse_flow_gaps`): a moment with none |
 
 **A workflow is replaced in one plan, the new one first** (card 52; the partner, 2026-12-31, "A as recommended for all",
-PR #950 comment 8250066667; Eldon's side on Eldon's general word of 2026-12-30, comment 8235789904). There is never a
-moment with no workflow on its type:
+PR #950 comment 8250066667; Eldon's side on Eldon's general word of 2026-12-30, comment 8235789904). For plans applied
+through the adapter there is never a moment with no workflow on its type:
 - On the engine (`_FieldDeploymentAdapter`): the adapter takes the workflow engine's switch-off of the old one into one
   transaction with the new one. It notes that switch-off; it saves the new definition switched off (the engine's checks, its
   states and state field; the old one still guards), then in one transaction switches the new one on and every other one
   on the type off, reads back exactly one active workflow, and commits once. Anything else raises before that commit and
-  the old one stays on (the workflow engine then holds the deployment for recovery, the old one active). An update in
+  the old one stays on (the workflow engine then holds the deployment for recovery, the old one active). That outcome
+  names the new definition left saved switched off (`unswitched_workflow`) and says the old one is still on only when a
+  read after the rollback shows it (`previous_still_on`). An update in
   place and a first workflow keep the engine's path, and so does any switch-off outside a workflow deployment whose
   intent is written (the revert engine).
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
-  and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). The
-  plan check counts the same (`_sim`). On a type with two live in the record (a site from before M1 (a)) the plan check
+  and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). It
+  is written from the record's definition, so a change a person made to that workflow by hand on the engine is
+  overwritten. The plan check counts the same (`_sim`). On a type with two live in the record (a site from before M1 (a)) the plan check
   does not know which one the engine has on and counts a disable as maybe none (so what could leave none is refused);
   when such a disable runs, the engine's active one is switched off with the other written back, never none.
 - The other order, the old one off first, is refused at plan (above). A plan that only switches a workflow off still plans.
+- A workflow step on a type where the engine has a workflow on that the record does not hold live (made by hand or by
+  another module, also under the step's own id) is refused, `protected_subject`: at plan (`_unheld_flow_on`, read with
+  the caller's rights; a read that fails refuses) and on the engine before any write (`_refuse_unheld_flows`, the ids
+  the record holds come with the step as `held_flows`). It is read again as a locking read in the transaction of the
+  switch (and before a first workflow or an update in place): one that appears only then stops the switch, and the run
+  ends `recovery_required` for a person, the hand-made one still on.
 - A crash in the middle leaves one workflow on: before the switch the old one, after it the new one; the apply then ends
-  `recovery_required` for a person (`recover_interrupted`), never a second blind run.
+  `recovery_required` for a person (`recover_interrupted`), never a second blind run. After a crash past the switch the
+  engine has a workflow on that the record does not hold, so a later workflow step on that type is refused (above)
+  until a person has settled the site.
 Tests: `tests/test_bpl_033_rule_swap.py` (simulated engine, every commit observed) and
 `tests/test_bpl_033_rule_swap_real_bench.py` (pinned bench, a second connection reads each commit).
 
@@ -547,9 +558,11 @@ record of an apply already marked undone still decides when no other is left (th
 rollback's last write of the site). Limits: this compares the adapter's record, not a read of the engine (the engine
 checks above stay); an apply from before this rule kept no record (no row of it carries one; a row that is gone or lost
 its record reads the same), and then a forward step counts as left only when no inverse step names its pointer, and
-every undo step that may give access counts as left too (a role written, a workflow or an approval written or switched
-off, a report written, a field's `visibleToRoles` or `readOnly` set by property; ADR-0193 item 5; switching a role or a
-report off does not, and a field brought back must equal the one put aside), so another wrong undo step at the right
+every undo step that may give access counts as left too (ADR-0193 item 5: every kind not on the list of kinds known to
+give none, `_GIVES_NONE`, so a role, workflow, approval or report written, a workflow or approval switched off, an
+`entity.add` or `entity.set_property`, a component step and a kind added later count; a `field.set_property` counts unless its property is known to give
+none; switching a role or a report off does not, and a field or relation brought back must equal the one put aside), so
+another wrong undo step at the right
 pointer passes (and a split or detached step of a new entity, which this adapter does not
 plan yet, would count as left); an undo that puts a moved list in a third order (neither as before nor as the change
 left it) is not reported; the record is kept per apply with an inverse, also after it is undone (size not measured). A forward whose inverse can never run (a restore with another definition, a
@@ -719,6 +732,7 @@ undo its own way and can still go back clean; that is left for the next part of 
 **A report's `filters` are refused** (Q-961 option 1, both founders 2026-12-24; card 52 round of BPL-033). Nothing applies
 them (the engine gets them written empty), so a `report.upsert` whose definition carries a filter is refused at plan,
 preview and the apply's own plan check, `unsupported_value_type` (`_refuse_unenforced`), as a forward step only. Not
-refused: no filters or an empty list, and a report the site already holds with the same filters, live or put aside (a site
-from before this rule is not stuck; a changed filter is refused). The example Blueprint, its sealed samples and the trading
+refused: no filters or an empty list, and a report equal to the one the site already holds (live or put aside) except its
+labels (a site from before this rule is not stuck; a changed filter, more readers, other columns or another entity with
+the same filters are refused). The example Blueprint, its sealed samples and the trading
 template lost their filters in WEB-062 (#1174). The list above still names `report_filters` for such an older report.

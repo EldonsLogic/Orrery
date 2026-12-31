@@ -6,7 +6,9 @@ workflows of the type after every commit of the step's session:
 - a control: with the adapter's one commit taken out, the same check notices;
 - a `workflow.disable` of the active one with the other live workflow given back (`workflow_fallback`): that one goes on
   in the commit in which the disabled one goes off;
-- a switch that does not read back is rolled back: the old one stays the active one and the step fails closed.
+- a switch that does not read back is rolled back: the old one stays the active one and the step fails closed;
+- the engine's own lookup of the type's workflow (through its cache) gives the new one after the swap;
+- through the adapter, a workflow made by hand on the type that the record does not hold is refused at plan.
 
 Same skip and fail-closed rules as the CE-SEC-005 live suites (RealBenchTestCase, `CE_SEC_005_REAL_BENCH=1`). Synthetic
 roles and workflows; everything made here is removed after, by its exact name.
@@ -44,7 +46,12 @@ class TestBpl033RuleSwapOnBench(_sec005_bench.RealBenchTestCase):
         cls.ids = [f"bpl033swap_{k}_{tag}" for k in ("old", "new")]
         cls.had_field = bool(frappe.db.exists("Custom Field", f"{DOCTYPE}-workflow_state"))
         cls.active_before = frappe.get_all("Workflow", filters={"document_type": DOCTYPE, "is_active": 1}, pluck="name")
+        for name in cls.active_before:  # off for the class (a workflow the record does not hold is refused); put back after
+            frappe.db.set_value("Workflow", name, "is_active", 0)
+        frappe.clear_cache(doctype=DOCTYPE)
+        frappe.db.commit()
         cls.held: list[str] = []  # deployment rows a refused switch left held, removed by name
+        cls.by_hand: list[str] = []  # workflows a test makes by hand, removed by name
         cls.backend.execute_step(cls.tenant, {
             "seq": 1, "kind": "role.upsert", "pointer": f"/roles/{cls.role}", "subject": {"kind": "role", "id": cls.role},
             "params": {"definition": {"id": cls.role, "labels": {"en": cls.role, "ar": cls.role},
@@ -56,7 +63,7 @@ class TestBpl033RuleSwapOnBench(_sec005_bench.RealBenchTestCase):
         try:
             if frappe is not None and getattr(cls, "ids", None):
                 frappe.set_user("Administrator")
-                for name in cls.ids:
+                for name in [*cls.ids, *cls.by_hand]:
                     if frappe.db.exists("Workflow", name):
                         frappe.delete_doc("Workflow", name, ignore_permissions=True, force=True)
                 for name in cls.active_before:  # a workflow the site had on before this class
@@ -116,13 +123,16 @@ class TestBpl033RuleSwapOnBench(_sec005_bench.RealBenchTestCase):
         return sorted(frappe.get_all("Workflow", filters={"document_type": DOCTYPE, "is_active": 1}, pluck="name"))
 
     def test_1_the_replacement_and_its_way_back(self) -> None:
+        from frappe.model.workflow import get_workflow_name  # the engine's own lookup, through its cache
         old, new = self.ids
         self.step("workflow.upsert", old)
         self.assertEqual(self.active(), [old])
+        self.assertEqual(get_workflow_name(DOCTYPE), old)  # read once, so the engine's cache holds it
         seen, watch = self.watching()
         with watch:
             self.step("workflow.upsert", new)
         self.assertEqual(self.active(), [new])
+        self.assertEqual(get_workflow_name(DOCTYPE), new, "the engine's own lookup after the swap (L3)")
         self.assertTrue(seen)
         self.assertEqual([s for s in seen if len(s) != 1], [], f"a commit with no or two workflows: {seen}")
 
@@ -131,6 +141,7 @@ class TestBpl033RuleSwapOnBench(_sec005_bench.RealBenchTestCase):
             self.step("workflow.disable", new, workflow_fallback=self.flow(old))
         self.assertEqual(self.active(), [old], "the old one written back as the new one goes off")
         self.assertEqual([s for s in seen if len(s) != 1], [], f"a commit with no or two workflows: {seen}")
+        self.assertEqual(get_workflow_name(DOCTYPE), old, "the engine's own lookup after the way back")
 
     def test_2_the_one_commit_is_what_holds_it(self) -> None:
         old, new = self.ids
@@ -148,14 +159,12 @@ class TestBpl033RuleSwapOnBench(_sec005_bench.RealBenchTestCase):
         self.step("workflow.upsert", old)
         self.assertEqual(self.active(), [old])
         real_get_values, real_next = type(frappe.local.db).get_values, FrappeRuntimeBackend._next_id
-        reads = []
 
         def wrong_after_the_switch(db, doctype, filters=None, fieldname="name", *a, **kw):
             rows = real_get_values(db, doctype, filters, fieldname, *a, **kw)
-            if doctype == "Workflow" and isinstance(filters, dict) and filters.get("is_active") == 1 and kw.get("for_update"):
-                reads.append(rows)
-                if len(reads) == 2:
-                    return []
+            if doctype == "Workflow" and isinstance(filters, dict) and filters.get("is_active") == 1 and kw.get("for_update") \
+                    and new in [str(r[0]) for r in rows or []]:
+                return []  # the locking read after the switch
             return rows
 
         def kept(backend, prefix):
@@ -265,6 +274,26 @@ class TestBpl033RuleSwapAdapterOnBench(TestBpl033RuleSwapOnBench):
         self.assertEqual(out["status"], "compensated", out)
         self.assertEqual(self.active(), [old])
         self.one_each(seen)
+
+        # M1 of the first read: a workflow made by hand on the type, which the record does not hold, is never switched
+        # off by a change: the plan refuses it and the hand-made one stays on.
+        hand = f"bpl033swap_hand_{self._run_tag}"
+        self.by_hand.append(hand)
+        frappe.set_user("Administrator")
+        doc = frappe.copy_doc(frappe.get_doc("Workflow", old))
+        doc.workflow_name, doc.is_active = hand, 1
+        doc.insert(ignore_permissions=True)
+        frappe.db.commit()
+        self.assertEqual(self.active(), [hand])
+        plan = self.call("plan", {"artifact": swap}, "c437_hand_plan")
+        self.assertEqual(plan["verdict"], "rejected", plan)
+        self.assertIn("protected_subject", [s.get("reasonCode") for s in plan["steps"]], plan)
+        self.assertEqual(self.active(), [hand], "the hand-made one is still on")
+        frappe.delete_doc("Workflow", hand, ignore_permissions=True, force=True)
+        frappe.db.set_value("Workflow", old, "is_active", 1)
+        frappe.clear_cache(doctype=DOCTYPE)
+        frappe.db.commit()
+        self.assertEqual(self.active(), [old])
 
         real = FrappeRuntimeBackend.execute_step
 

@@ -19,22 +19,30 @@ BPL-033 asks that no undo can give a role more than it had before the change, al
 the site before it (ADR-0186 item 3).
 
 ## Decision
-1. Inside a workflow deployment, the engine adapter saves the new workflow switched off, then switches the old one off
-   and the new one on in one transaction, reads the type back with exactly one active workflow, and commits once.
-   Anything else rolls back, and the old one stays on.
+1. For plans applied through the engine adapter: inside a workflow deployment, the adapter saves the new workflow
+   switched off, then switches the old one off and the new one on in one transaction, reads the type back with exactly
+   one active workflow, and commits once. Anything else rolls back, and the old one stays on.
 2. When a plan switches off the workflow the engine has on while the record holds exactly one other live workflow on that
    type, that one is written back in the same commit. The plan check counts the same where it knows which one is active.
 3. A replacement plans in one plan, the new one first (the compiler's order). A plan that leaves a type with no workflow
    before it brings one on that type is refused at plan (`definition_conflict`). A plan that only switches a workflow off
    still plans.
 4. A report with `filters` that nothing applies is refused at plan (`unsupported_value_type`, Q-961 option 1), unless the
-   site already holds that report with the same filters.
+   site already holds that report with the same definition except its labels.
 5. The rollback of an apply that kept no record of the site before it (ADR-0186 item 3) refuses, before any write, every
-   undo step that may give access: a role written (its grants and record scope), a workflow or an approval written or
-   switched off, a report written, a field's `visibleToRoles` or `readOnly` set by property. The refusal is the existing
-   one (`rollback_not_possible`, `undo_incomplete`, the pointers in `details.fields`). Switching a role or a report off
-   still rolls back, and so does an undo that touches none of these. A field brought back must equal the field put
-   aside, which its own plan checks (`definition_conflict`), so it is not counted.
+   undo step that may give access. Every kind of undo step counts, also one added later, except the kinds known to give
+   none. Counted today: a role written (its grants and record scope), a workflow or an approval written or switched off,
+   a report written, a record type added or changed, a component step, and a field property that is not on the short list
+   below (so `visibleToRoles`, `readOnly`, `hidden`, a link's target and a computed value count). The refusal is the
+   existing one (`rollback_not_possible`, `undo_incomplete`, the pointers in `details.fields`). Not counted: a role or a
+   report switched off; a location; a field, an option or a relation brought back, put aside or reordered; a relation's
+   property; a record type put aside; the settings; and a field's labels, required, default, options, type, unique,
+   length, precision, minimum and maximum. A field or a relation brought back must equal the one put aside, which its
+   own plan checks (`definition_conflict`).
+6. A workflow step on a record type where the engine has a workflow on that the record does not hold live (made by hand
+   or by another module) is refused at plan and on the engine before any write (`protected_subject`). It is read again
+   in the transaction of the switch; one that appears only then stops the switch, and the run is held for a person
+   (`recovery_required`). The engine is read with the caller's rights; a read that fails refuses.
 
 ## Alternatives rejected
 - Change the guarded workflow engine itself: it serves other paths and its own recovery rule; the adapter holds the
@@ -46,12 +54,13 @@ the site before it (ADR-0186 item 3).
   change. No customer is live, so no real apply loses its undo.
 
 ## Consequences
-- A failed switch ends `recovery_required` with the old workflow active. The revert engine's switch-offs are written as
-  before.
+- A failed switch ends `recovery_required` with the old workflow active. Its outcome names the new definition left saved
+  switched off, and says the old one is still on only when a read after the rollback shows it. The revert engine's
+  switch-offs are written as before.
+- The guarantee of items 1 to 3 is for plans applied through the engine adapter.
 - A simulated test file observes every commit; a real-engine module reads each commit from a second connection.
-- An apply that kept no record and whose undo writes a role, a workflow, an approval, a report or a field's access is
-  not rolled back by the adapter; a person makes a new change instead. This includes an apply that only added a
-  workflow or an approval.
+- An apply that kept no record and whose undo holds a step that item 5 counts is not rolled back by the adapter; a
+  person makes a new change instead. This includes an apply that only added a workflow or an approval.
 - The contract's note on 0.4.3 describes what such an apply is held to; this adapter holds it to more. Eldon's side may
   add item 5 to that note.
 

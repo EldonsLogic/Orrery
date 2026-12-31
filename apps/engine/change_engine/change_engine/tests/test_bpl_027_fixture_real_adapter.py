@@ -765,7 +765,9 @@ class TestBpl027Offline(unittest.TestCase):
         self.assertIsNone(engine.db.get_value("Role", "bp-payment_clerk", "name"))
 
         # Plan time on the compiled trading fixture: every role plans (gated, never blocked); with the Payment Entry
-        # grant added, only that one role.upsert step is blocked, with no writes.
+        # grant added, only that one role.upsert step is blocked, with no writes. On a fresh engine: the one above
+        # holds the fixture's workflows outside any adapter record, which a plan refuses (M1 of the first read of #1222).
+        engine = CaseInsensitiveEngine("bpl027.localhost")
         adapter = make_frappe_adapter(
             site_resolver=FrappeSiteResolver(site_map={TENANT: "bpl027.localhost"}),
             frappe_factory=lambda: engine,

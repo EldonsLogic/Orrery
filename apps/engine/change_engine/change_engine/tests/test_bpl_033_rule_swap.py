@@ -109,14 +109,12 @@ class TestTheCompilersSwap(_Swap):
 
     def test_a_flip_that_does_not_read_back_fails_closed(self) -> None:
         real = SimulatedFrappeDB.get_values
-        reads = []
 
         def wrong_after_the_flip(db, doctype, filters, fieldname, for_update=False):
             rows = real(db, doctype, filters, fieldname, for_update)
-            if doctype == "Workflow" and filters.get("is_active") == 1:
-                reads.append(rows)
-                if len(reads) == 2:
-                    return []
+            if doctype == "Workflow" and filters.get("is_active") == 1 and for_update \
+                    and "loose_flow" in [str(r[0]) for r in rows or []]:
+                return []  # the locking read after the switch
             return rows
 
         with mock.patch.object(SimulatedFrappeDB, "get_values", wrong_after_the_flip):
@@ -287,6 +285,265 @@ class TestCrashRollbackAndASecondApply(_Swap):
         self.assertEqual(len(self.active()), 1, out)
         self.assert_one_active_at_every_commit()
 
+
+PROTECTED = "protected_subject"
+
+
+class TestAWorkflowTheRecordDoesNotHold(_Swap):
+    """M1 of the first read (option a): a workflow change on a type where the engine has a workflow on that the record
+    does not hold live is refused, at plan and again on the engine before any write and in the switch's transaction."""
+
+    def on_by_hand(self, wid: str = "hand_made", doctype: str = "Customer") -> None:
+        """A person makes `wid` the workflow of `doctype` on the engine (the engine keeps one on per type)."""
+        import copy as _copy
+        rows = self.eng.current_site_db().rows["tabWorkflow"]
+        template = next(v for k, v in rows.items() if v.get("document_type") == "Customer")
+        for k, v in rows.items():
+            if v.get("document_type") == doctype:
+                v["is_active"] = 0
+        rows[wid] = {**_copy.deepcopy(template), "name": wid, "workflow_name": wid, "document_type": doctype,
+                     "is_active": 1}
+
+    def refused(self, out: dict) -> None:
+        self.assertNotEqual(out["status"], "applied", out)
+        self.assertEqual(out["site"]["state"], "ready", out)
+
+    def test_a_replacement_is_refused_at_plan(self) -> None:
+        self.on_by_hand()
+        self.assertEqual(self.blocked_with(SWAP, BACK), [(1, PROTECTED), (2, PROTECTED)])
+        self.refused(self.run_artifact(self.swap(), "idemp_c437_plan_key"))
+        self.assertEqual(self.active(), ["hand_made"])
+        self.assertEqual(self.blocked_with([{**LOC, "seq": 1}], [{**LOC_OFF, "seq": 1}]), [], "other steps still plan")
+
+    def test_one_made_by_hand_under_the_steps_own_name_is_not_ours(self) -> None:
+        """The engine has a `loose_flow` on that the record does not hold: writing over it would leave none on undo."""
+        self.on_by_hand("loose_flow")
+        self.assertEqual(self.blocked_with(SWAP, BACK), [(1, PROTECTED), (2, PROTECTED)])
+
+    def test_a_rollback_is_refused_too(self) -> None:
+        art = self.swap()
+        self.assertEqual(self.run_artifact(art, "idemp_c437_rb_fwd_key")["status"], "applied")
+        self.on_by_hand()
+        out = self.run_artifact(art, "idemp_c437_rb_key", operation="rollback")
+        self.assertEqual((out["status"], out["error"]["code"], out["error"]["details"].get("reasonCode")),
+                         ("rejected", "plan_rejected", PROTECTED), out)
+        self.assertEqual(self.active(), ["hand_made"])
+
+    def test_one_made_after_the_plan_is_refused_on_the_engine_before_any_write(self) -> None:
+        real = FrappeRuntimeBackend.check_ready
+        test = self
+
+        def then_by_hand(backend, tenant, steps):
+            real(backend, tenant, steps)
+            test.on_by_hand()
+
+        with mock.patch.object(FrappeRuntimeBackend, "check_ready", then_by_hand):
+            out = self.run_artifact(self.swap(), "idemp_c437_after_plan_key")
+        self.refused(out)
+        self.assertEqual(out["error"]["details"], {"stepSeq": 1, "reasonCode": PROTECTED}, out)
+        self.assertEqual(self.active(), ["hand_made"])
+        self.assertNotIn("loose_flow", self.flows(), "nothing written")
+
+    def test_one_made_just_before_the_switch_is_refused_in_its_transaction(self) -> None:
+        real = _FieldDeploymentAdapter._commit_durable
+        test, done = self, []
+
+        def then_by_hand(dep):
+            real(dep)
+            if dep._displaced is None and dep.apply_called and not done:  # the new one saved switched off
+                done.append(1)
+                test.on_by_hand()
+
+        with mock.patch.object(_FieldDeploymentAdapter, "_commit_durable", then_by_hand):
+            out = self.run_artifact(self.swap(), "idemp_c437_in_switch_key")
+        self.assertTrue(done)
+        self.assertEqual((out["status"], out["site"]["state"], out["error"]["code"]),
+                         ("recovery_required", "recovery_required", "recovery_required"), out)  # held for a person
+        self.assertEqual(self.active(), ["hand_made"], "the switch was refused, the hand-made one still on")
+        self.assertEqual(self.flows()["loose_flow"], ("Customer", 0))
+
+    def test_a_disable_on_such_a_type_is_refused_on_the_engine_too(self) -> None:
+        real = FrappeRuntimeBackend.check_ready
+        test = self
+
+        def then_by_hand(backend, tenant, steps):
+            real(backend, tenant, steps)
+            test.on_by_hand()
+
+        art = self.swap([off(1, FLOW)], [up(1, FLOW)])
+        with mock.patch.object(FrappeRuntimeBackend, "check_ready", then_by_hand):
+            out = self.run_artifact(art, "idemp_c437_disable_after_plan_key")
+        self.refused(out)
+        self.assertEqual(out["error"]["details"], {"stepSeq": 1, "reasonCode": PROTECTED}, out)
+        self.assertEqual(self.active(), ["hand_made"])
+
+    def test_a_first_workflow_is_checked_in_its_transaction_when_the_engines_own_lookup_misses(self) -> None:
+        """The workflow engine's own lookup of the active one answers none on a failed read; the adapter's locking read
+        before the write still finds the hand-made one and refuses."""
+        from change_engine.api.endpoints import FrappeDeploymentAdapter as Base
+        real = _FieldDeploymentAdapter.persist_prepare_and_audit_intent
+        test = self
+
+        def then_by_hand(dep, record):
+            real(dep, record)
+            test.on_by_hand("hand_made_item", "Item")
+
+        item = {**FLOW, "id": "item_flow", "entity": "item"}
+        with mock.patch.object(_FieldDeploymentAdapter, "persist_prepare_and_audit_intent", then_by_hand), \
+                mock.patch.object(Base, "get_active_workflow", lambda *_a: None):
+            out = self.run_artifact(self.swap([up(1, item)], [off(1, item)]), "idemp_c437_first_key")
+        self.assertEqual((out["status"], out["site"]["state"], out["error"]["code"]),
+                         ("recovery_required", "recovery_required", "recovery_required"), out)  # held for a person
+        on_item = sorted(k for k, (dt, on) in self.flows().items() if dt == "Item" and on in (1, True))
+        self.assertEqual(on_item, ["hand_made_item"], "nothing switched the hand-made one off")
+
+    def test_one_made_between_the_two_steps_holds_the_run_with_it_still_on(self) -> None:
+        """Made after the new one went on: the disable of the old one and the undo of the new one are both refused on
+        the engine before any write, so the run is held for a person; the hand-made one stays on."""
+        real = FrappeRuntimeBackend.execute_step
+        test = self
+
+        def then_by_hand(backend, tenant, step, **kw):
+            out = real(backend, tenant, step, **kw)
+            if step.get("seq") == 1 and step.get("kind") == "workflow.upsert":
+                test.on_by_hand()
+            return out
+
+        with mock.patch.object(FrappeRuntimeBackend, "execute_step", then_by_hand):
+            out = self.run_artifact(self.swap(), "idemp_c437_between_key")
+        self.assertEqual((out["status"], out["site"]["state"]), ("recovery_required", "recovery_required"), out)
+        self.assertEqual(self.active(), ["hand_made"])
+
+    def test_a_disable_on_such_a_type_is_refused(self) -> None:
+        self.on_by_hand()
+        self.assertEqual(self.blocked_with([off(1, FLOW)], [up(1, FLOW)]), [(1, PROTECTED)])
+
+    def test_a_failed_read_refuses(self) -> None:
+        def fails(*_a, **_k):
+            raise RuntimeError("the engine did not answer")
+
+        with mock.patch.object(FrappeRuntimeBackend, "active_workflows", fails):
+            out = self.adapter.call("plan", bpl027.ctx(), {"artifact": self.swap()})
+        self.assertEqual((out["ok"], out["error"]["code"]), (False, "engine_unavailable"), out)
+
+
+class TestTheReadersProbe(_Flows):
+    """M1 of the first read: the record holds no workflow on Customer (only one on Item); a workflow made by hand is the
+    one on for Customer. A change that brings a workflow on Customer is refused, also when it would stop at its second
+    step, and the hand-made one stays on."""
+
+    STEPS = [up(1, FLOW), {**LOC, "seq": 2}]
+    BACK = [{**LOC_OFF, "seq": 1}, off(2, FLOW)]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.applies([up(1, {**FLOW, "id": "item_flow", "entity": "item"})], "idemp_c437_item_flow_key")
+        import copy as _copy
+        rows = self.eng.current_site_db().rows["tabWorkflow"]
+        rows["hand_made"] = {**_copy.deepcopy(rows["item_flow"]), "name": "hand_made", "workflow_name": "hand_made",
+                             "document_type": "Customer", "is_active": 1}
+
+    def active(self) -> list[str]:
+        return sorted(k for k, (dt, on) in self.flows().items() if dt == "Customer" and on in (1, True))
+
+    def probe(self, key: str) -> dict:
+        self.adapter.fault("execute", step_seq=2)
+        art = artifact(self.STEPS, base=revision(self.revision), target=self.revision + 1,
+                       inverse=artifact(self.BACK, kind="inverse", base=revision(self.revision + 1), target=self.revision))
+        return self.run_artifact(art, key)
+
+    def test_with_the_checks_taken_out_this_check_notices(self) -> None:
+        """Control: with the plan check and the engine checks taken out, the check of the next test notices."""
+        with mock.patch.object(ChangeEngineAdapter, "_unheld_flow_on", lambda *_a: False), \
+                mock.patch.object(FrappeRuntimeBackend, "execute_step", _without_held(FrappeRuntimeBackend.execute_step)):
+            self.probe("idemp_c437_probe_control_key")
+        self.assertNotEqual(self.active(), ["hand_made"], "the control must be noticed")
+
+    def test_after_it_is_refused_and_the_hand_made_one_stays_on(self) -> None:
+        self.assertEqual(self.blocked_with(self.STEPS, self.BACK), [(1, PROTECTED)])
+        out = self.probe("idemp_c437_probe_after_key")
+        self.assertNotEqual(out["status"], "applied", out)
+        self.assertEqual(out["site"]["state"], "ready", out)
+        self.assertEqual(self.active(), ["hand_made"])
+        self.assertNotIn("customer_flow", self.flows(), "nothing written")
+
+
+def _without_held(real):
+    """A control: the backend is not given the ids the record holds."""
+    def run(backend, tenant, step, **kw):
+        kw.pop("held_flows", None)
+        return real(backend, tenant, step, **kw)
+    return run
+
+
+class TestTheOutcomeOfASwitchThatDidNotGoThrough(_Swap):
+    """L3 of the first read: the outcome says the previous one is still on only when a read after the failed switch shows
+    it, and names the new definition left saved switched off."""
+
+    def held_outcome(self, get_values=None, saved: bool = True, patch=None) -> dict:
+        stored = []
+        real_persist = FrappeDeploymentAdapter.persist_final_outcome_and_audit
+
+        def keep(dep, dep_id, record):
+            stored.append(record.get("outcome") or {})
+            return real_persist(dep, dep_id, record)
+
+        import contextlib
+        with mock.patch.object(SimulatedFrappeDB, "get_values", get_values or SimulatedFrappeDB.get_values), \
+                patch or contextlib.nullcontext(), \
+                mock.patch.object(FrappeDeploymentAdapter, "persist_final_outcome_and_audit", keep):
+            out = self.run_artifact(self.swap(), f"idemp_c437_l3_{len(self.seen)}_key")
+        self.assertEqual(out["site"]["state"], "recovery_required", out)
+        held = [o for o in stored if o.get("workflow_name") == "loose_flow" and o.get("status") != "APPLIED"]
+        self.assertEqual(len(held), 1, stored)
+        self.assertEqual(held[0].get("unswitched_workflow"), "loose_flow" if saved else None)
+        self.assertNotIn("deactivated", held[0]["reason"])
+        return held[0]
+
+    def test_a_save_that_failed_names_nothing_and_says_the_previous_one_is_still_on(self) -> None:
+        from change_engine.adapter.simulated_frappe import SimulatedDocument
+        real = SimulatedDocument.insert
+
+        def refuses_the_new_one(doc, ignore_permissions=False):
+            if doc.as_dict().get("doctype") == "Workflow" and doc.as_dict().get("workflow_name") == "loose_flow":
+                raise RuntimeError("the engine refused the definition")
+            return real(doc, ignore_permissions)
+
+        outcome = self.held_outcome(saved=False, patch=mock.patch.object(SimulatedDocument, "insert", refuses_the_new_one))
+        self.assertIn("the previous one is still on", outcome["reason"])
+        self.assertNotIn("stored", outcome["reason"])
+        self.assertEqual(self.active(), ["customer_flow"])
+        self.assertNotIn("loose_flow", self.flows())
+
+    def test_a_switch_that_failed_before_any_write_says_the_previous_one_is_still_on(self) -> None:
+        real = SimulatedFrappeDB.get_values
+
+        def fails_at_the_switch(db, doctype, filters, fieldname, for_update=False):
+            if doctype == "Workflow" and for_update:
+                raise RuntimeError("lost the connection")
+            return real(db, doctype, filters, fieldname, for_update)
+
+        outcome = self.held_outcome(fails_at_the_switch)
+        self.assertIn("the previous one is still on", outcome["reason"])
+        self.assertTrue(outcome["previous_still_on"])
+        self.assertEqual(self.active(), ["customer_flow"])
+
+    def test_it_never_says_so_when_the_read_does_not_show_it(self) -> None:
+        """The simulated engine has no transactions: the switch it wrote stays, so the read shows the new one on and
+        the outcome does not claim the previous one is on."""
+        real = SimulatedFrappeDB.get_values
+
+        def wrong_after_the_flip(db, doctype, filters, fieldname, for_update=False):
+            rows = real(db, doctype, filters, fieldname, for_update)
+            if doctype == "Workflow" and for_update and "loose_flow" in [str(r[0]) for r in rows or []]:
+                return []
+            return rows
+
+        outcome = self.held_outcome(wrong_after_the_flip)
+        for claim in ("still on", "did not go on", "switched off"):
+            self.assertNotIn(claim, outcome["reason"])
+        self.assertIn("could not be confirmed", outcome["reason"])
+        self.assertFalse(outcome["previous_still_on"])
 
 if __name__ == "__main__":
     unittest.main()

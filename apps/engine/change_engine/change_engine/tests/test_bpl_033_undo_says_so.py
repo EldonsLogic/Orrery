@@ -450,17 +450,61 @@ class TestAnApplyWithNoRecordAndAccess(_Undo):
                   step("approval.disable"), step("report.upsert"),
                   step("field.set_property", property="/visibleToRoles"), step("field.set_property", property="/readOnly"),
                   step("field.set_property", property="not a pointer"), step("field.set_property"),
-                  {"seq": 1, "pointer": "/x"}, "not a step", {"kind": 7}]
+                  {"seq": 1, "pointer": "/x"}, "not a step", {"kind": 7},
+                  # L2 of the first read of #1222: a kind not known to give none counts, an invented one too
+                  step("component.disable"), step("entity.add"), step("entity.set_property"), step("binding.add"),
+                  step("invented.kind"), step("field.set_property", property="/hidden"),
+                  step("field.set_property", property="/target"), step("field.set_property", property="/computed")]
         free = [step("role.disable"), step("report.disable"), step("location.disable"), step("location.upsert"),
                 step("field.set_property", property="/labels/en"), step("field.add", definition={"id": "a"}),
                 step("field.add", definition={**SECRET, "readOnly": True}), step("field.quarantine"),
-                step("settings.set", property="/x"), step("component.disable"), step("entity.quarantine")]
+                step("settings.set", property="/x"), step("entity.quarantine"), step("relation.add"),
+                step("option.add"), step("field.reorder"), step("field.set_property", property="/required")]
         for s in counts:
             with self.subTest(counts=s):
                 self.assertTrue(ChangeEngineAdapter._may_give(s))
         for s in free:
             with self.subTest(free=s):
                 self.assertFalse(ChangeEngineAdapter._may_give(s))
+
+    def refused_with_no_record(self, fwd_steps: list, back: list, key: str, field: str) -> None:
+        """L2 of the first read of #1222, end to end: the undo is refused before any write, the step named."""
+        fwd = self.forward([LOC_C, *fwd_steps], [LOC_C_OFF, *back])
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: False):
+            self.apply(fwd, key + "_fwd")
+        self.no_record(fwd)
+        before = engine_view(self.eng)
+        out = self.rollback(fwd, key + "_rb")
+        self.assertEqual(out["status"], "rejected", out)
+        self.assertEqual((out["error"]["code"], out["error"]["details"]["reasonCode"]),
+                         ("rollback_not_possible", "undo_incomplete"), out)
+        self.assertIn(field, out["error"]["details"]["fields"], out)
+        self.assertEqual(engine_view(self.eng), before, "nothing was written on the engine")
+
+    def test_a_workflow_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_held_points_fix1 import off, up
+        from change_engine.tests.test_bpl_033_nothing_ignored import FLOW
+        self.refused_with_no_record([{**up(2, FLOW)}], [off(2, FLOW)], "idemp_c437_l2_flow", "/workflows/customer_flow")
+
+    def test_an_approval_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_held_points_fix2 import APPROVAL
+        appr = {**APPROVAL, "approverRoles": ["viewer"]}
+        self.refused_with_no_record([full_step(2, "approval.upsert", "/approvals/big_order", appr, 9)],
+                                    [full_step(2, "approval.disable", "/approvals/big_order", appr, 12)],
+                                    "idemp_c437_l2_appr", "/approvals/big_order")
+
+    def test_a_report_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_nothing_ignored import CUSTOMER_REPORT
+        rep = full_step(2, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10)
+        self.refused_with_no_record([rep], [rep], "idemp_c437_l2_rep", "/reports/customer_list")
+
+    def test_a_field_access_property_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_held_points_fix2 import field_prop
+        rule = field_prop("secret", "/readOnly", False)
+        rule["seq"] = 2
+        label = field_prop("secret", "/labels/en", "Secret 2")
+        label["seq"], label["params"]["before"] = 2, (SECRET.get("labels") or {}).get("en")
+        self.refused_with_no_record([label], [rule], "idemp_c437_l2_prop", "/entities/customer/fields/secret")
 
     def test_a_ruled_field_brought_back_as_it_was_still_rolls_back(self) -> None:
         fwd = self.forward([QUARANTINE], [field_add(1)])

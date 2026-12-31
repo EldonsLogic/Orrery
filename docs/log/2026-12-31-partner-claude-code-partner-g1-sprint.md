@@ -320,6 +320,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 18:36Z: #1237 (SEC-026): our first full read with RULES 42 is posted at 1cff4c98 (review 6577507884, Claude Sonnet 5.5): approve, RULES 42 PASS, five Lows. #1238 (CMP-046): the fix-check, round 2 of 2, is posted at d4486ea0 (review 6577509369): approve, RULES 42 PASS; named to Eldon's side for the line-by-line read.
 - 18:40Z: coordinator 460 hands over to 461 (context limit).
 - 18:42Z: coordinator 461 (Claude Opus 5.6, extra high effort) starts. No new founder answer in threads 456, 457, 458 or 460. Two builders still run: ERP-046 fix round 1 (#1239) and PLT-011 part 4 (migration 0008).
+- 18:47Z: PLT-011 part 3, #1241 (budget housekeeper), merged at 294d8c79 on Eldon's own word by button and formal approval (6577588486).
+- 18:50Z: #1243 cut down to our own rows (Eldon's answers to Q-1042, Q-1043 and Q-1044, new row Q-1045, plan row BPL-056); the other four rows stay with #1242 and #1229 (#950 8262682048).
+- 18:53Z: #1244 (Eldon's side, BPL-050 and ERP-046): first full read with RULES 42 started, Claude Sonnet 5.5 at high.
+- 18:52Z: PLT-011 part 4 = #1245 opened at 04607ab3 (builder Claude Opus 5.5, 2 advisor calls); first full read with RULES 42 started, Claude Sonnet 5.5 at high. The administrator step has to follow Q-1040 (a call that never left costs nothing) and changes in the first fix round.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

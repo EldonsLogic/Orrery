@@ -385,3 +385,75 @@ def test_an_export_holds_active_modules_by_key(modules, ok):
     if modules is not None:
         doc["sections"]["modules"] = copy.deepcopy(modules)
     assert adapter("export-config", "export").is_valid(doc) is ok
+
+
+# --- documents that stay after an undo (engine-adapter.md 5.6.6)
+KEPT_SAMPLE = "engine-adapter-apply-compensated-kept-documents.json"
+DOC = {"module": "manufacturing", "id": "doc_1"}
+
+
+@pytest.mark.parametrize("name", ["apply", "rollback"])
+def test_the_sample_of_an_undone_switch_on_names_the_documents_that_stay(name):
+    answer, art = load(KEPT_SAMPLE), sample("enable")
+    whole = Draft202012Validator({"$ref": f"urn:platform:contract:engine-adapter:{name}:0.1.0"}, registry=_REG)
+    answer["result"]["operation"] = name
+    assert not list(whole.iter_errors(answer))
+    out = answer["result"]
+    assert out["artifactId"] == art["artifactId"] and out["site"]["applied"]["revision"] == art["blueprint"]["base"]
+    kept = out["keptDocuments"]
+    assert kept["total"] == len(kept["documents"]) and {d["module"] for d in kept["documents"]} == {"manufacturing", "projects"}
+
+
+@pytest.mark.parametrize("kept,ok", [
+    ({"total": 1, "documents": [DOC]}, True),
+    ({"total": 250, "documents": [{**DOC, "id": f"doc_{i}"} for i in range(100)]}, True),  # the list is capped, the count is not
+    ({"total": 1, "documents": []}, True),  # one that has no id of the platform is counted only
+    ({"total": 101, "documents": [{**DOC, "id": f"doc_{i}"} for i in range(101)]}, False),
+    ({"total": 0, "documents": []}, False),  # nothing stays: the field is left out
+    ({"documents": [DOC]}, False),
+    ({"total": 1}, False),
+    ({"total": 2, "documents": [DOC, DOC]}, False),
+    # the id and the module, nothing else
+    ({"total": 1, "documents": [{**DOC, "openedBy": "m_aaaaaaaa"}]}, False),
+    ({"total": 1, "documents": [{**DOC, "title": "Order"}]}, False),
+    ({"total": 1, "documents": [{"id": "doc_1"}]}, False),
+    ({"total": 1, "documents": [{**DOC, "module": "item"}]}, False),
+    ({"total": 1, "note": "x", "documents": [DOC]}, False),
+    # an id that could carry words, a name or an address
+    *(({"total": 1, "documents": [{**DOC, "id": i}]}, False)
+      for i in ("", "Order of Huda", "huda@example.test", "BOM/Oak table", "\u0647\u062f\u0649", "doc_1\n", "x" * 65)),
+])
+def test_what_stays_is_named_by_module_and_id_only(kept, ok):
+    out = load(KEPT_SAMPLE)["result"]
+    out["keptDocuments"] = kept
+    assert adapter("apply", "outcome").is_valid(out) is ok
+
+
+@pytest.mark.parametrize("status,ok", [("compensated", True), ("recovery_required", True), ("in_progress", False), ("applied", False),
+                                       ("already_applied", False), ("rejected", False), ("failed_clean", False)])
+def test_only_a_run_that_was_undone_names_documents(status, ok):
+    out = load(KEPT_SAMPLE)["result"]
+    out["status"] = status
+    if status in ("in_progress", "applied", "already_applied"):
+        del out["error"]
+    assert adapter("apply", "outcome").is_valid(out) is ok
+    del out["keptDocuments"]
+    assert adapter("apply", "outcome").is_valid(out)
+
+
+# --- the ranges of a member's roles (engine-adapter.md 5.9, ADR-0039 item 24)
+def test_scope_conflict_is_an_error_that_a_retry_does_not_mend():
+    error = Draft202012Validator({"$ref": "urn:platform:contract:engine-adapter:error:0.1.0"}, registry=_REG)
+    body = {"code": "scope_conflict", "messageKey": "errors.adapter.scope_conflict", "retryable": False,
+            "details": {"fields": ["/members/roleIds"]}}
+    assert error.is_valid(body) and not error.is_valid({**body, "retryable": True})
+    assert adapter("sync-members", "response").is_valid({"ok": False, "auditId": "aud_example00000001", "error": body})
+
+
+def test_every_error_code_has_a_row_in_the_table_and_the_table_no_other():
+    schema = json.loads((C / "engine-adapter/error.schema.json").read_text(encoding="utf-8"))
+    text = (C / "engine-adapter.md").read_text(encoding="utf-8")
+    rows = [line.split("|") for line in text[text.index("| Code | When | Retryable |"):].split("\n\n")[0].splitlines()[2:]]
+    table = {r[1].strip(" `"): r[-2].strip() for r in rows}
+    assert set(table) == set(schema["properties"]["code"]["enum"])
+    assert table["scope_conflict"] == "no"

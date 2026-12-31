@@ -1040,6 +1040,8 @@ class FakeAdapter:
         unknown = sorted({r for m in inp["members"] for r in m["roleIds"] if r not in active_roles})
         if unknown:
             raise AdapterError("unknown_role", {"fields": ["/members/roleIds"]})
+        if any(m["status"] == "active" and _mixed_ranges(site.config, m["roleIds"]) for m in inp["members"]):
+            raise AdapterError("scope_conflict", {"fields": ["/members/roleIds"]})
         created = updated = disabled = unchanged = 0
         listed = set()
         for m in inp["members"]:
@@ -1063,6 +1065,17 @@ class FakeAdapter:
         result = {"syncVersion": site.sync_version, "created": created, "updated": updated, "disabled": disabled, "unchanged": unchanged}
         self._idem_store(site, "sync_members", inp, result)
         return result, False
+
+
+def _mixed_ranges(config: dict, role_ids: list) -> bool:
+    """Do two of these roles give different ranges on one entity (5.9)? The union of both would let the wider one win."""
+    ranges: dict = {}
+    for role in config["roles"]:
+        if role["id"] in role_ids:
+            own = (role["scope"]["type"], frozenset(role["scope"].get("values", [])))
+            if any(ranges.setdefault(p["entity"], own) != own for p in role["permissions"]):
+                return True
+    return False
 
 
 def _split_view(artifact: dict) -> tuple[dict, set]:

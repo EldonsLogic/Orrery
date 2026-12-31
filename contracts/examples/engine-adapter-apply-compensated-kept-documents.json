@@ -1,0 +1,101 @@
+{
+  "ok": true,
+  "auditId": "aud_example00000001",
+  "replayed": false,
+  "result": {
+    "operationId": "op_example00000001",
+    "operation": "apply",
+    "artifactId": "art_fe63a6398aec999bd15206588d08f84d",
+    "status": "compensated",
+    "stages": [
+      {
+        "stage": "acquire",
+        "status": "done"
+      },
+      {
+        "stage": "inspect",
+        "status": "done"
+      },
+      {
+        "stage": "prepare",
+        "status": "done"
+      },
+      {
+        "stage": "execute",
+        "status": "done"
+      },
+      {
+        "stage": "reconcile",
+        "status": "failed"
+      },
+      {
+        "stage": "compensate",
+        "status": "done"
+      }
+    ],
+    "steps": [
+      {
+        "seq": 1,
+        "status": "compensated"
+      },
+      {
+        "seq": 2,
+        "status": "compensated"
+      }
+    ],
+    "postConditions": [
+      {
+        "id": "pc_001",
+        "passed": true
+      },
+      {
+        "id": "pc_002",
+        "passed": true
+      },
+      {
+        "id": "pc_003",
+        "passed": false
+      }
+    ],
+    "site": {
+      "state": "ready",
+      "siteClass": "sandbox",
+      "engineTarget": {
+        "adapter": "change_engine",
+        "versionSet": "set-example"
+      },
+      "blueprintId": "example-modules-001",
+      "applied": {
+        "artifactId": "art_00000000000000000000000000000000",
+        "revision": {
+          "hash": "sha256:1bc31ed78ef4ee83dcd736155ffb6185ba25f3d99e40c9a20cd00aa7cb27cdf9",
+          "revision": 1
+        }
+      },
+      "lockedBy": null
+    },
+    "exportHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "keptDocuments": {
+      "total": 2,
+      "documents": [
+        {
+          "module": "manufacturing",
+          "id": "01JGC0EXAMPLE0000000000001"
+        },
+        {
+          "module": "projects",
+          "id": "01JGC0EXAMPLE0000000000002"
+        }
+      ]
+    },
+    "error": {
+      "code": "postcondition_failed",
+      "messageKey": "errors.adapter.postcondition_failed",
+      "retryable": false,
+      "stage": "reconcile",
+      "details": {
+        "postConditionId": "pc_003"
+      }
+    }
+  }
+}

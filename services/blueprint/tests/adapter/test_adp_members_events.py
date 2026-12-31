@@ -21,7 +21,7 @@ def sync(h, members, mode="full", version=1, key=None, tenant="t_alpha"):
 
 def test_adp_c_061_full_sync(h):
     t.site_at_rev1(h)
-    first = sync(h, [member(A), member(B, ["sales_rep", "accountant"])])["result"]
+    first = sync(h, [member(A), member(B, ["owner", "accountant"])])["result"]
     assert first == {"syncVersion": 1, "created": 2, "updated": 0, "disabled": 0, "unchanged": 0}
     assert optional(h.action_probe, A)["allowed"] and h.action_probe(B)["allowed"]
     second = sync(h, [member(A), member(C, ["owner"])], version=2)["result"]
@@ -69,6 +69,53 @@ def test_adp_c_064_inactive_role_and_role_in_use(h):
     assert plan["verdict"] == "needs_gate_approval"
     assert t.apply_artifact(h, disable)["result"]["status"] == "applied"
     assert t.code_of(sync(h, [member(A, ["accountant"])], version=3)) == "unknown_role"
+
+
+def _ranges(h, entities=("customer", "customer"), **scopes):
+    """Give each of two roles a range and a read right on one entity only, in one applied change."""
+    second = {**t.blueprint()["locations"][-1], "id": "second_warehouse"}
+    steps = [t.make_step("location.upsert", "/locations/second_warehouse", "location", "second_warehouse", {"definition": second})]
+    for (role, scope), entity in zip(scopes.items(), entities):
+        step = t.role_step("role.upsert", role)
+        step["params"]["definition"].update(scope=scope, permissions=[{"entity": entity, "actions": ["read"]}])
+        steps.append(step)
+    assert t.apply_artifact(h, t.variant(steps))["result"]["status"] == "applied"
+
+
+WH, OTHER = ({"type": "warehouse", "values": [v]} for v in ("main_warehouse", "second_warehouse"))
+BOTH, TURNED = ({"type": "warehouse", "values": v} for v in (["main_warehouse", "second_warehouse"], ["second_warehouse", "main_warehouse"]))
+COMPANY, OWN = {"type": "company"}, {"type": "own_records"}
+
+
+def test_adp_c_082_two_ranges_on_one_entity_change_no_member(h):
+    t.site_at_rev1(h)
+    sync(h, [member(A)])
+    mixed = member(B, ["sales_rep", "accountant"])  # own records and the whole company, both on customer
+    resp = sync(h, [member(A, ["accountant"]), member(C), mixed], version=2)
+    assert t.code_of(resp) == "scope_conflict"
+    assert resp["error"]["retryable"] is False and resp["error"]["details"] == {"fields": ["/members/roleIds"]}
+    assert not optional(h.action_probe, B)["allowed"] and not h.action_probe(C)["allowed"], "nobody was changed"
+    out = sync(h, [member(A), member(C)], version=2)  # and the refused version number was not consumed
+    assert out["ok"] and out["result"]["unchanged"] == 1
+    # a removal or a pause is never blocked, and one role alone never conflicts
+    assert sync(h, [{**mixed, "status": "disabled"}, member(A, []), member(C, ["sales_rep"])], version=3)["ok"]
+    assert t.code_of(sync(h, [mixed], mode="delta", version=4)) == "scope_conflict"
+
+
+@pytest.mark.parametrize("one,other,ok", [(COMPANY, COMPANY, True), (OWN, OWN, True), (WH, WH, True), (OWN, COMPANY, False),
+                                          (WH, COMPANY, False), (WH, OWN, False),
+                                          (WH, OTHER, False), (WH, BOTH, False), (BOTH, TURNED, True)])
+def test_adp_c_082_the_same_range_on_both_roles_passes(h, one, other, ok):
+    t.site_at_rev1(h)
+    _ranges(h, sales_rep=one, accountant=other)
+    resp = sync(h, [member(B, ["sales_rep", "accountant"])])
+    assert resp["ok"] if ok else t.code_of(resp) == "scope_conflict"
+
+
+def test_adp_c_082_different_ranges_on_entities_that_the_roles_do_not_share_pass(h):
+    t.site_at_rev1(h)
+    _ranges(h, entities=("customer", "sales_order"), sales_rep=OWN, accountant=COMPANY)
+    assert sync(h, [member(B, ["sales_rep", "accountant"])])["ok"]
 
 
 def test_adp_c_065_shadow_users_cannot_authenticate(h):

@@ -1,10 +1,13 @@
 """BPL-039 slice 2: edit, incremental apply and a real rollback through the Studio session (synthetic fixture only)."""
 import re
+from pathlib import Path
 
 import pytest
 
 from studio_testlib import STATIC
 from services.studio import session
+
+COMPILER_MODULES = Path(session.__file__).resolve().parents[1] / "blueprint/compiler/modules.py"
 
 
 def _field(s, eid, fid):
@@ -111,6 +114,19 @@ def test_new_ui_strings_exist_in_both_languages():
                 "reason.no_inverse", "reason.not_latest", "code.rollback_not_possible", "code.STUDIO-NO-CHANGES",
                 "compile.reversible", "compile.notReversibleInitial", "compile.notReversibleSteps", "compile.unchanged"):
         assert len(re.findall(r"'%s':" % re.escape(key), src)) == 2, key
+
+
+def test_every_reason_of_a_module_change_that_cannot_be_undone_has_words():
+    """The table of reasons in app.js looks up `reason.<code>`; the codes come from the compiler."""
+    codes = set(re.findall(r'"(module_[a-z_]+_change)"', COMPILER_MODULES.read_text(encoding="utf-8")))
+    assert codes == {"module_component_change", "module_concept_change", "module_stage_kind_change", "module_status_change"}
+    src = (STATIC / "i18n.js").read_text(encoding="utf-8")
+    for code in codes:
+        en, ar = re.findall(r"'reason\.%s': '([^']+)'," % code, src)
+        assert re.search("[\u0621-\u064a]", ar) and not re.search("[\u0621-\u064a]", en), code
+        for text in (en, ar):  # what changed, why it cannot be undone exactly, what the owner can do
+            assert len(re.findall(r"[.](?: |$)", text)) == 3, (code, text)
+            assert not re.search("frappe|erpnext|doctype|engine", text, re.I), code
 
 
 def test_a_change_is_compiled_with_the_mapping_its_base_was_applied_with(client, s, monkeypatch):

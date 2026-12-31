@@ -37,8 +37,17 @@ Read from source and tried with a generated tool set: with CRM off, the tools of
 - An entry that comes back under another module than before is compared too, so moving a concept does not get around the check.
 - The compiler refuses and lets through what it did before. Not provable here: that an adapter carries the duty out. Found nothing else to fix.
 
+## Second part of this session: first slice of the third change
+On the same branch, at the coordinator's word, to keep the number of open pull requests down.
+- **Documents that stay after an undo** (ADR-0187, open point 4): the outcome of `apply` and `rollback` has the optional `keptDocuments`. It names at most 100 documents by module and platform id, and counts all of them. Text in 5.6, 5.6.6, section 11, ADP-C-081 and the 0.5.0 entry; sample `engine-adapter-apply-compensated-kept-documents.json`; the rule as code in module_samples.py.
+- **`scope_conflict`** (ADR-0039 item 24): an error code of its own, not retryable, for a member whose roles give different ranges on one entity. Text in 5.9, the error table, ADP-C-082 and the 0.5.0 entry, with what changes for an adapter that sends it as a `reasonCode` today. The test adapter refuses such a member. The test of ADP-C-061 gave one member two such roles; it uses two roles with one range now.
+- **Words in English and Arabic** for the four reasons why a module change cannot be undone exactly (services/studio/static/i18n.js).
+- Tests first: 15 red before the change.
+- Security look: the list carries no engine-generated id, because such an id can hold a name; the schema takes no id with spaces, dots, slashes or an at sign. The refusal names no member. Pausing a member or taking roles away is never refused.
+- Open: an apply that changes a role can itself give a member two ranges. Nothing in this contract refuses that apply; the `sync_members` call after it does. ADR-0039 item 8 has the rest, and it is not built.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-BPL-061, third change, first slice: the outcome field for documents that stay after an undo.
+BPL-061, third change: the test adapter takes over 9.4 item 8 and 5.6.6. It must not list 0.5.0 before that.

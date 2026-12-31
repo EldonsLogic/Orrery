@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 
 import bpdiff
 import cmp_helpers as H
@@ -329,9 +330,9 @@ def after(on: dict, step: dict) -> dict:
     return rest if step["kind"] == "module.disable" else {**rest, step["subject"]["id"]: p.get("after", p.get("definition"))}
 
 
-def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: dict | None = None) -> tuple[str, list, list]:
+def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: dict | None = None) -> tuple[str, list, dict | None]:
     """A run that fails after `ran` steps, while people opened these documents: how it ends, the reason codes that its undo
-    steps would get in a plan, and the documents to name for a person because the undo left their module off. Neither stops
+    steps would get in a plan, and the outcome's `keptDocuments`, because the undo left their module off. Neither stops
     the undo: what counts is that the site is on its base again at the end (9.4 item 8)."""
     now, by_pointer, codes = on, {s["pointer"]: s for s in undo}, []
     for s in steps[:ran]:
@@ -341,5 +342,12 @@ def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: 
         s = by_pointer[s["pointer"]]
         codes += [c for c in [refusal(now, s, undo, opened)] if c]
         now = after(now, s)
-    left = sorted(d for d, module in (opened or {}).items() if module not in now)
-    return ("compensated" if now == on else "recovery_required"), codes, left
+    return ("compensated" if now == on else "recovery_required"), codes, kept_documents(opened or {}, now)
+
+
+def kept_documents(opened: dict, on: dict) -> dict | None:
+    """5.6.6: the documents whose module is off now, all counted, the first 100 named; one without an id of the platform (here:
+    an id with other characters) is counted only. None: the field is left out."""
+    left = sorted((module, d) for d, module in opened.items() if module not in on)
+    named = [{"module": module, "id": d} for module, d in left if re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,63}", d)]
+    return {"total": len(left), "documents": named[:100]} if left else None

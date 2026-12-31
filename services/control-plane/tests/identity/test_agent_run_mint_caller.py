@@ -5,6 +5,8 @@ a forged or stale token, or no configured runtime account all refuse (fail close
 Every mint decision is audited."""
 
 import dataclasses
+import re
+from pathlib import Path
 
 import pytest
 
@@ -14,7 +16,7 @@ from identity import (IdentityError, PrincipalKind, StaffIdentity,
 from identity.repository import AUDITED
 from identity.agent_tokens import (AgentGrant, AgentRunConfig, InMemoryAgentGrants,
                                    issue_run_token, verify_run_token)
-from identity.run_registry import AgentRun, InMemoryAgentRuns
+from identity.run_registry import AgentRun, InMemoryAgentRuns, RunStatus
 
 ISSUER = "https://workload.example.test"
 SIGNER = TestOnlyHmacSha256Signer(b"r" * 32, "run-1")
@@ -75,7 +77,7 @@ def _last_mint_event(w):
 def test_runtime_service_token_mints_and_is_audited():
     w, grants = _world()
     token, exp = _mint(w, grants, _service_token(w))
-    c = verify_run_token(token, _cfg(), grants, w.repo, now=w.clock(), tenant="t-a")
+    c = verify_run_token(token, _cfg(), grants, w.runs, w.repo, now=w.clock(), tenant="t-a")
     assert (c.agent_id, c.on_behalf_of, c.issued_at) == ("agt_1", "p-owner", w.clock())
     assert exp == w.clock() + _cfg().ttl
     ev = _last_mint_event(w)
@@ -87,6 +89,10 @@ def test_no_runtime_account_configured_means_no_one_mints():
     w, grants = _world()
     assert _code(lambda: _mint(w, grants, _service_token(w), cfg=_cfg(""))) == "IDN-070"
     assert _last_mint_event(w).decision == "deny"
+
+
+def test_no_one_mints_by_default():
+    assert AgentRunConfig(issuer="https://id.test", audience="https://agents.test", signer=SIGNER).runtime_staff_id == ""
 
 
 def test_other_service_account_refused():
@@ -199,3 +205,41 @@ def test_run_token_as_caller_token_is_refused():
     assert _code(lambda: _mint(w, grants, run_token)) in {"IDN-001", "IDN-002", "IDN-003",
                                                            "IDN-006", "IDN-070"}
     assert _last_mint_event(w).decision == "deny"
+
+
+@pytest.mark.parametrize("how", ["ended", "unknown", "other", "down"])
+def test_the_token_of_a_run_that_ended_is_refused_at_once(how):
+    w, grants = _world()
+    token, _ = _mint(w, grants, _service_token(w))
+    if how == "ended":
+        w.runs.end("t-a", "run_1", RunStatus.FINISHED)
+    runs = {"ended": w.runs, "unknown": InMemoryAgentRuns(), "other": InMemoryAgentRuns(), "down": None}[how]
+    if how == "other":
+        runs.start(_run(w, agent_id="agt_2"))
+    want = "IDN-078" if how == "down" else "IDN-079"
+    assert _code(lambda: verify_run_token(token, _cfg(), grants, runs, w.repo, now=w.clock(), tenant="t-a")) == want
+
+
+def test_a_failing_audit_means_no_token():
+    w, grants = _world()
+    caller = _service_token(w)
+    real = w.audit.record
+
+    def record(**fields):
+        if fields["action"] == "agent_run.issue":
+            raise OSError("audit down")
+        return real(**fields)
+    w.audit.record = record
+    with pytest.raises(OSError):
+        _mint(w, grants, caller)
+
+
+def test_no_route_makes_or_accepts_a_run_token():
+    """Only identity itself may name these. Whoever wants to changes this list, in a reviewed PR."""
+    root = Path(__file__).resolve().parents[4]
+    names = re.compile(r"\b(verify_run_token|issue_run_token|AgentRunClaims|AgentRunConfig|PostgresAgentStore)\b")
+    own = {root / "services/control-plane/identity" / n for n in ("agent_tokens.py", "agent_pg.py", "run_registry.py")}
+    files = [p for top in ("services", "apps", "connectors", "infra", "web") for p in (root / top).rglob("*.py")
+             if not {"tests", "node_modules"} & set(p.parts)]
+    assert own <= set(files)
+    assert [p for p in files if p not in own and names.search(p.read_text(encoding="utf-8"))] == []

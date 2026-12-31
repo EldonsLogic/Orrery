@@ -4,8 +4,8 @@ The registry holds one row per agent run the runtime started. `issue_run_token` 
 the row first and claims it last, so a token leaves only for a run that was started by
 the calling runtime account with the same agent, grant and version, person, session
 version and thread, and that is still running at the claim. A run of another tenant is
-refused exactly like one that does not exist. The durable registry is `agent_store.AgentStore`,
-written through `agent_runs.AgentRunDesk`; what it guarantees is on the port below and in the README."""
+refused exactly like one that does not exist. The durable registry is `agent_pg.PostgresAgentStore`;
+what it guarantees is on the port below and in the README."""
 
 import threading
 from dataclasses import dataclass, replace
@@ -124,6 +124,23 @@ def read_running(runs, clock, now: int, tenant: str, run_id: str, **started_with
     if not _is_str(tenant) or not _is_str(run_id):
         raise IdentityError("IDN-051")
     run = _ask(lambda: runs.get_run(tenant, run_id), clock, now)
+    _check(run, tenant, run_id, started_with)
+    if not 0 <= now - run.started_at <= RUN_MAX_AGE:
+        raise IdentityError("IDN-079", "run_time")
+    return run.version
+
+
+def check_open(runs, tenant: str, run_id: str, **started_with) -> None:
+    """For verify: the run is still going, and is the one the token names. Its age is not asked, because a token may
+    outlive RUN_MAX_AGE by its own lifetime (Q-934)."""
+    try:
+        run = runs.get_run(tenant, run_id)
+    except Exception:
+        raise IdentityError("IDN-078", "run_lookup") from None
+    _check(run, tenant, run_id, started_with)
+
+
+def _check(run, tenant: str, run_id: str, started_with: dict) -> None:
     if run is None:
         raise IdentityError("IDN-079", "run_unknown")
     if not _well_formed(run):
@@ -134,9 +151,6 @@ def read_running(runs, clock, now: int, tenant: str, run_id: str, **started_with
         raise IdentityError("IDN-079", "run_ended")
     if any(getattr(run, name) != value for name, value in started_with.items()):
         raise IdentityError("IDN-079", "run_other")
-    if not 0 <= now - run.started_at <= RUN_MAX_AGE:
-        raise IdentityError("IDN-079", "run_time")
-    return run.version
 
 
 def claim(runs, clock, now: int, tenant: str, run_id: str, version: int) -> None:

@@ -12,8 +12,8 @@ on-behalf-of membership every time; any lookup error refuses (fail closed).
 (Q-853): the caller's raw staff service token is verified on every mint and its
 account must be the configured runtime account (none configured: no one mints). It
 mints only for a run that account started and that is still running (`run_registry`).
-Nothing routes to it yet: the durable stores are in `agent_store.py`, the gateway consumer is
-later work (ADR-0120), so no agent write tool is unblocked by this module."""
+Nothing routes to it yet: the durable store is in `agent_store.py` and `agent_pg.py`, the gateway
+consumer is later work (ADR-0120), so no agent write tool is unblocked by this module."""
 
 import secrets
 from dataclasses import dataclass
@@ -22,7 +22,7 @@ from typing import Optional, Protocol
 from .errors import IdentityError
 from .models import (OPEN_TENANT, Membership, MembershipStatus, Person, PrincipalKind,
                      Realm, TenantState, TenantStatus)
-from .run_registry import claim, read_running
+from .run_registry import check_open, claim, read_running
 from .service import IdentityService
 from .signing import FORBIDDEN_ALGS, Signer, check_signer
 from .tokens import MAX_TOKEN_LEN, _b64d, _b64e, _dump, _is_int, _is_str, _json
@@ -43,16 +43,12 @@ class AgentRunConfig:
     # the agent runtime's service account, set by deployment config only; "" means
     # no account may mint (Q-853, fail closed)
     runtime_staff_id: str = ""
-    # control-plane service accounts that may end any run and stop any grant or schedule
-    control_staff_ids: frozenset = frozenset()
 
     def __post_init__(self):
         check_signer(self.signer)
         if (not _is_str(self.issuer) or not _is_str(self.audience) or not _is_int(self.ttl)
                 or not RUN_MIN_TTL <= self.ttl <= RUN_MAX_TTL
-                or not isinstance(self.runtime_staff_id, str)
-                or not isinstance(self.control_staff_ids, frozenset)
-                or not all(_is_str(v) for v in self.control_staff_ids)):
+                or not isinstance(self.runtime_staff_id, str)):
             raise IdentityError("IDN-051")
 
     def audience_for(self, tenant_id: str) -> str:
@@ -70,10 +66,13 @@ class AgentGrant:
     max_data_class: str
     owner_id: str
     expires_at: int  # Unix seconds; every grant has one (agent-least-privilege section 7)
+    # role, tools, scope, caps and the other fields of section 4.2, as canonical JSON. Identity keeps it with the version and
+    # does not read it: OPR-007 fills it, OPR-004 enforces it
+    terms: str = "{}"
 
     def __post_init__(self):
         if (not all(_is_str(v) for v in (self.tenant_id, self.agent_id, self.grant_id, self.owner_id))
-                or not _is_int(self.expires_at)
+                or not _is_int(self.expires_at) or not _is_str(self.terms)
                 or not _is_int(self.version) or self.version < 1
                 or not isinstance(self.active, bool)
                 or self.max_data_class not in DATA_CLASSES):
@@ -248,10 +247,11 @@ def _sign_run_token(cfg: AgentRunConfig, grants, repo, *, tenant: str, agent_id:
     return signing_input + "." + _b64e(sig), exp
 
 
-def verify_run_token(token, cfg: AgentRunConfig, grants, repo, *, now: int,
+def verify_run_token(token, cfg: AgentRunConfig, grants, runs, repo, *, now: int,
                      tenant: str) -> AgentRunClaims:
-    """Header match, then signature, then claims, tenant, time, then the live grant
-    and on-behalf-of checks. Nothing in the payload is read before the signature."""
+    """Header match, then signature, then claims, tenant, time, then the live grant,
+    on-behalf-of and run checks: the token of a run that has ended is refused at
+    once. Nothing in the payload is read before the signature."""
     if not isinstance(cfg, AgentRunConfig) or not _is_int(now) or not _is_str(tenant):
         raise IdentityError("IDN-051")
     if not isinstance(token, str) or not 0 < len(token) <= MAX_TOKEN_LEN:
@@ -296,5 +296,7 @@ def verify_run_token(token, cfg: AgentRunConfig, grants, repo, *, now: int,
     if grant.max_data_class != c["dcl"]:
         raise IdentityError("IDN-077")
     _check_principal(repo, tenant, c["obo"], c["osv"])
+    check_open(runs, tenant, c["rid"], agent_id=c["agt"], grant_id=c["gid"], grant_version=c["gver"],
+               on_behalf_of=c["obo"], thread_id=c["thid"], obo_session_version=c["osv"])
     return AgentRunClaims(c["tid"], c["agt"], c["gid"], c["gver"], c["rid"], c["obo"],
                           c["osv"], c["thid"], c["dcl"], c["iat"], c["exp"], c["jti"])

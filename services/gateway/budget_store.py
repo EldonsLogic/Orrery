@@ -96,8 +96,8 @@ class Spend:
 @dataclass(frozen=True)
 class OldestItem:
     """The oldest owed item (`item_id` the owed id, `kind` its kind), the oldest due release (`item_id` its operation
-    id, `kind` "release", `hold_id` its hold) or the oldest due charge (`item_id` its charge id, `kind` its stage,
-    "commit" or "stuck"): ids and its age in seconds only (the housekeeper's alarm, slice D)."""
+    id, `kind` "release", `hold_id` its hold) or the oldest unsettled charge still due (`item_id` its charge id, `kind`
+    its stage, "commit", "stuck" or "meter"): ids and its age in seconds only (the housekeeper's alarm, slice D)."""
 
     item_id: str
     kind: str
@@ -114,7 +114,7 @@ class Backlog:
     releases_due: int
     oldest_owed: OldestItem | None
     oldest_release: OldestItem | None
-    charges_due: int = 0  # unsettled charges not known to have landed (`charge_due`), stuck ones included
+    charges_due: int = 0  # unsettled charges still due, the charge or its usage event (any stage, stuck included)
     oldest_charge: OldestItem | None = None
 
 
@@ -178,7 +178,9 @@ class BudgetStore(ABC):
     def sweep(self) -> tuple[str, ...]:
         """End holds past their TTL: an unsent one ends free, a sent one is charged its estimate once and owes one
         unclaimed `estimate_charged` alert in the same step (`OwedItem`). Returns their ids. Caps do not depend on it:
-        a sent hold counts at its estimate until it is charged or committed."""
+        a sent hold counts at its estimate until it is charged or committed. A store may fail a call
+        (BudgetStoreUnavailable) and then charge nothing in it, for example while it keeps a release it could not write
+        down yet (the PostgreSQL store)."""
 
     @abstractmethod
     def attribution(self, tenant_id: str) -> AttributionSummary: ...
@@ -228,9 +230,9 @@ class BudgetStore(ABC):
 
     @abstractmethod
     def backlog(self) -> Backlog:
-        """How many owed items (held or not), written-down releases still due and unsettled charges still due the whole
-        store has, and the oldest of each, aged from when it was owed or written down, never from its last try. Changes
-        nothing."""
+        """How many owed items (held or not), written-down releases still due and unsettled charges still due (the
+        charge or its usage event) the whole store has, and the oldest of each, aged from when it was owed or written
+        down, never from its last try. Changes nothing."""
 
 
 def _over_cap(policy: BudgetPolicy, cur_cost: int, cur_tokens: int, add_cost: int,
@@ -500,10 +502,10 @@ class LocalBudgetStore(BudgetStore):
             oldest = min(self._owed, key=lambda k: (self._owed_at.get(k, now), k), default=None)
             item = None if oldest is None else OldestItem(oldest[0], oldest[1], self._owed[oldest][0].tenant_id,
                                                           now - self._owed_at.get(oldest, now))
-            due = [c for c in self._unsettled.values() if c.charge_due]
+            due = [c for c in self._unsettled.values() if c.charge_due or c.event_due]
             first = min(due, key=lambda c: (self._recorded_at.get(c.charge_id, now), c.charge_id), default=None)
-            charge = None if first is None else OldestItem(
-                first.charge_id, first.stage, first.tenant_id, max(0.0, now - self._recorded_at.get(first.charge_id, now)))
+            charge = None if first is None else OldestItem(first.charge_id, first.stage, first.tenant_id,
+                                                           max(0.0, now - self._recorded_at.get(first.charge_id, now)))
             return Backlog(len(self._owed), 0, item, None, len(due), charge)
 
     def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int, now: float) -> CommitOutcome:

@@ -3,9 +3,9 @@ the gateway process, and raises an alarm when something it owes or has due grows
 
 Per store and pass, each step on its own, so one that fails never skips the next: `settle_all()` (writes down the
 charges this process kept and replays the due charges of every tenant of the store, with their own operation ids, so a
-due commit lands before the sweep could charge its hold's estimate), then `sweep()` (writes down the releases this
-process kept, retries written-down ones, prunes, ends holds past their TTL and charges sent ones their estimate, each
-charge owing its alert), then `router.deliver_owed(store)` for every tenant of the store, then `backlog()` for the
+due commit lands before the sweep could charge its hold's estimate), then `sweep()` (tries once to write down each
+release this process kept and charges nothing in a pass that leaves one kept, then retries written-down ones, prunes,
+ends holds past their TTL and charges sent ones their estimate, each charge owing its alert), then `router.deliver_owed(store)` for every tenant of the store, then `backlog()` for the
 alarm. It is off until it is configured and started: every value has to be given, and nothing runs before `start()`.
 It never raises into the gateway, and no call waits for it or for an outage it meets (a call may wait only for the
 sweep's short layer locks, as for any sweep): one daemon thread per store, so one region's outage or hanging alert sink
@@ -36,9 +36,9 @@ class HousekeeperConfig:
 
     `interval_s`: between passes of one store. `owed_alarm_s`: an owed event or alert older than this raises the
     alarm. `release_alarm_s`: so does a written-down release still due. `charge_alarm_s`: so does an unsettled charge
-    still due (one that waits for an administrator too). `stale_alarm_s`: so does a step that has not succeeded for
-    longer than this. `settle_limit`: tenants whose due charges are replayed per pass and store (1 to 1000).
-    `delivery_limit`: owed items sent per pass and store. `delivery_deadline_s`: no new
+    still due, the charge or its usage event (one that waits for an administrator too). `stale_alarm_s`: so does a
+    step that has not succeeded for longer than this. `settle_limit`: tenants whose due charges are replayed per pass
+    and store (1 to 1000). `delivery_limit`: owed items sent per pass and store. `delivery_deadline_s`: no new
     item is claimed after this many seconds of a pass (a send that hangs is bounded only by the sink's own timeout,
     which must stay well under the store's `owed_lease_s`). `max_backoff_s`: the longest wait of a step after it failed
     (each step backs off on its own)."""

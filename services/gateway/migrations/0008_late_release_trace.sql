@@ -5,12 +5,14 @@
 --     (`settle_releases`) or was the gateway's own (`release_hold` now writes that row). `sweep` never prunes a row
 --     with a trace. A release whose hold record is gone still ends 'missing', with no amount (it is not known).
 -- (2) `write_off_release`: an administrator ends one due release by hand; who and why are required and kept with the
---     row, with the time. The release is not applied: its hold then follows the usual rule at its TTL. The gateway's
---     login cannot run it.
+--     row, with the time and the login that ran it. An open hold ends free in the same transaction, as its release
+--     would have (a call that never left costs nothing, Q-1040); it refuses while a charge or an owed item of that hold
+--     shows the call left. A hold already charged keeps its charge and one trace (Q-1042). The gateway's login cannot
+--     run it.
 -- (3) `due_tenants` lists the tenants of the region with a charge due, waiting longest first, so the budget
 --     housekeeper replays each with `settle_due` (unchanged: the same operation ids, so a charge lands once).
---     `backlog_age` also counts the charges due and names the oldest (charge id, tenant, whether it waits for a person,
---     age from when it was written down), never an amount.
+--     `backlog_age` also counts the unsettled charges still due, a charge or its usage event, and names the oldest
+--     (charge id, tenant, stage, age from when it was written down), never an amount.
 -- Run after 0007 by an administrator, stopping at the first error (psql -v ON_ERROR_STOP=1). It refuses a database that
 -- is not at version 7, and runs in one transaction, so a run that breaks leaves version 7 as it was and can be run
 -- again. Stop every gateway of the region first. The gateway's login gains `due_tenants`; `backlog_age` gains columns.
@@ -29,9 +31,10 @@ ALTER TABLE gateway_budget.unsettled DROP CONSTRAINT unsettled_release_end_check
   ADD CONSTRAINT unsettled_release_end_check
     CHECK (release_end IN ('released', 'too_late', 'ended', 'missing', 'written_off')),
   ADD CHECK (release_end IS DISTINCT FROM 'written_off' OR written_off_at IS NOT NULL),
-  ADD COLUMN charged_at timestamptz,  -- when the hold of a 'too_late' release was charged its estimate
-  ADD CHECK (charged_at IS NULL OR release_end = 'too_late');
-CREATE INDEX unsettled_charge_age ON gateway_budget.unsettled (recorded_at) WHERE charge_due;
+  ADD COLUMN charged_at timestamptz,  -- when the hold of a 'too_late' or 'written_off' release was charged its estimate
+  ADD COLUMN written_off_login text,  -- the login that ran write_off_release (session_user), beside who decided
+  ADD CHECK (charged_at IS NULL OR coalesce(release_end IN ('too_late', 'written_off'), false));
+CREATE INDEX unsettled_due_age ON gateway_budget.unsettled (recorded_at) WHERE charge_due OR event_due;
 
 -- The trace of a release that came after its hold `h` (locked by the caller) was charged its estimate, on the row
 -- p_op; written once per hold, so one charge is never traced twice. Internal: release_hold and settle_releases.
@@ -64,7 +67,7 @@ BEGIN
         charge_due, event_due, release_end)
       SELECT p_op, p_tenant, p_hold_id, 0, 0, 0, 0, false, false, false, 'too_late'
       WHERE NOT EXISTS (SELECT FROM gateway_budget.unsettled z WHERE z.hold_id = p_hold_id AND z.tenant_id = p_tenant
-                        AND z.release_end = 'too_late')
+                        AND (z.release_end = 'too_late' OR z.charged_at IS NOT NULL))
       ON CONFLICT DO NOTHING;
     PERFORM gateway_budget.trace_too_late(p_op, h);
   END IF;
@@ -108,54 +111,93 @@ BEGIN
 END $$;
 
 -- Administrators only (README): ends one due release by hand, never granted to the gateway's role. Who decided and why
--- are required and kept with the row, with the time, and the hold's amount and ids while its record exists. The
--- release is not applied: the hold keeps counting and is charged its estimate at its TTL if it was sent, or ends free
--- if not, as any hold. A release that has landed or ended meanwhile is left as it is (done false). The row is never pruned (written_off_at), like any decision by hand.
-CREATE FUNCTION gateway_budget.write_off_release(p_region text, p_op text, p_by text, p_reason text, OUT done boolean)
+-- are required and kept with the row, with the time, the login that ran it (session_user) and the hold's amount and ids
+-- while its record exists; the row is never pruned (written_off_at). One transaction: the release row, then its hold,
+-- never waited for (a hold another transaction holds is an error 55P03: run it again). By the state of the hold:
+-- open: it ends free with this release's operation id, as the release would have (so a repeat of that release answers
+-- released), unless a charge or an owed item of that hold shows its call left (error 55000, nothing changes);
+-- already charged its estimate: the charge stays (nothing is given back, Q-1042) and the row keeps the trace, once per
+-- hold; ended otherwise: nothing changes; no record: nothing to change. Answers released, charged, ended or missing,
+-- and not_due when the release is not due (landed, ended or written off meanwhile), which changes nothing.
+CREATE FUNCTION gateway_budget.write_off_release(p_region text, p_op text, p_by text, p_reason text, OUT outcome text)
 LANGUAGE plpgsql SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
-DECLARE h gateway_budget.hold;
+DECLARE u gateway_budget.unsettled; h gateway_budget.hold;
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
   IF coalesce(btrim(p_by), '') = '' OR coalesce(btrim(p_reason), '') = '' THEN
     RAISE EXCEPTION 'write_off_release needs who decided and why';
   END IF;
-  SELECT k.* INTO h FROM gateway_budget.unsettled y
-    JOIN gateway_budget.hold k ON k.hold_id = y.hold_id AND k.tenant_id = y.tenant_id
-    WHERE y.charge_id = p_op;
+  SELECT * INTO u FROM gateway_budget.unsettled x WHERE x.charge_id = p_op AND x.release_due FOR UPDATE;
+  IF NOT FOUND THEN
+    outcome := 'not_due';
+    RETURN;
+  END IF;
+  SELECT * INTO h FROM gateway_budget.hold x WHERE x.hold_id = u.hold_id AND x.tenant_id = u.tenant_id
+    FOR UPDATE NOWAIT;
+  IF NOT FOUND THEN
+    outcome := 'missing';
+  ELSIF h.state = 'open' THEN
+    IF EXISTS (SELECT FROM gateway_budget.unsettled z WHERE z.hold_id = h.hold_id AND z.tenant_id = h.tenant_id
+               AND NOT z.release_due AND z.release_end IS NULL)
+       OR EXISTS (SELECT FROM gateway_budget.owed o WHERE o.owed_id = h.hold_id AND o.tenant_id = h.tenant_id) THEN
+      RAISE EXCEPTION 'the hold has a charge or an owed item, so its call left' USING ERRCODE = '55000';
+    END IF;
+    IF NOT (SELECT r.released FROM gateway_budget.release_hold(p_region, h.hold_id, h.tenant_id, p_op) r) THEN
+      RAISE EXCEPTION 'the open hold was not released';
+    END IF;
+    outcome := 'released';
+  ELSIF h.state = 'released' AND h.op_id = p_op THEN
+    outcome := 'released';  -- this release had landed, its answer lost
+  ELSIF h.state = 'expired' AND h.sent_at IS NOT NULL THEN
+    outcome := 'charged';
+  ELSE
+    outcome := 'ended';
+  END IF;
   UPDATE gateway_budget.unsettled x SET release_due = false, release_end = 'written_off',
       written_off_at = clock_timestamp(), written_off_by = p_by, written_off_reason = p_reason,
+      written_off_login = session_user,
       est_cost = coalesce(h.cost, x.est_cost), est_tokens = coalesce(h.tokens, x.est_tokens),
-      agent_id = coalesce(h.agent_id, x.agent_id), grant_id = coalesce(h.grant_id, x.grant_id)
-    WHERE x.charge_id = p_op AND x.release_due;
-  done := FOUND;
+      agent_id = coalesce(h.agent_id, x.agent_id), grant_id = coalesce(h.grant_id, x.grant_id),
+      charged_at = CASE WHEN outcome = 'charged' AND NOT EXISTS (
+          SELECT FROM gateway_budget.unsettled z WHERE z.hold_id = h.hold_id AND z.tenant_id = h.tenant_id
+          AND z.charged_at IS NOT NULL) THEN h.ended_at END
+    WHERE x.charge_id = p_op;
 END $$;
 
 -- Up to p_limit tenants of the region with a charge due that does not wait for a person (hold_missing), those with a
--- row never tried first, then the longest since a try, then the oldest. Rows a replay holds right now are skipped.
--- Gives tenant ids only; the caller replays each tenant with settle_due, each in its own transaction.
+-- row never tried first, then the longest since a try, then the oldest, over every due row of the region. A tenant
+-- whose due rows a replay holds right now is skipped, never waited for. Gives tenant ids only; the caller replays each
+-- tenant with settle_due, each in its own transaction.
 CREATE FUNCTION gateway_budget.due_tenants(p_region text, p_limit integer) RETURNS SETOF text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
+DECLARE t record; v_n integer := 0;
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
   IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
     RAISE EXCEPTION 'bad limit' USING ERRCODE = '22023';
   END IF;
-  RETURN QUERY SELECT t.tenant_id FROM (
-      SELECT y.tenant_id, y.tried_at, y.recorded_at FROM gateway_budget.unsettled y
-      WHERE y.charge_due AND NOT y.hold_missing
-      ORDER BY y.tried_at NULLS FIRST, y.recorded_at, y.charge_id LIMIT 1000 FOR KEY SHARE SKIP LOCKED) t
-    GROUP BY t.tenant_id
-    ORDER BY bool_or(t.tried_at IS NULL) DESC, min(t.tried_at), min(t.recorded_at), t.tenant_id LIMIT p_limit;
+  FOR t IN SELECT y.tenant_id FROM gateway_budget.unsettled y WHERE y.charge_due AND NOT y.hold_missing
+           GROUP BY y.tenant_id
+           ORDER BY bool_or(y.tried_at IS NULL) DESC, min(y.tried_at), min(y.recorded_at), y.tenant_id LOOP
+    PERFORM FROM gateway_budget.unsettled y WHERE y.tenant_id = t.tenant_id AND y.charge_due AND NOT y.hold_missing
+      LIMIT 1 FOR KEY SHARE SKIP LOCKED;
+    IF FOUND THEN
+      RETURN NEXT t.tenant_id;
+      v_n := v_n + 1;
+      EXIT WHEN v_n >= p_limit;
+    END IF;
+  END LOOP;
 END $$;
 
--- As in 0007, plus the charges due: how many, and the oldest by when it was written down (never by a try), with
--- whether it waits for a person (hold_missing). Ids, ages and counts only, of any tenant of the region.
+-- As in 0007, plus the unsettled charges still due (a charge, or its usage event): how many, and the oldest by when it
+-- was written down (never by a try), with its stage: stuck (it waits for a person, hold_missing), commit (the charge is
+-- due) or meter (only its usage event is due). Ids, ages, counts and stages only, of any tenant of the region.
 DROP FUNCTION gateway_budget.backlog_age(text);
 CREATE FUNCTION gateway_budget.backlog_age(p_region text, OUT owed bigint, OUT owed_age_s double precision,
     OUT owed_id text, OUT owed_kind text, OUT owed_tenant text, OUT releases_due bigint,
     OUT release_age_s double precision, OUT release_op text, OUT release_hold text, OUT release_tenant text,
     OUT charges_due bigint, OUT due_age_s double precision, OUT due_charge text, OUT due_tenant text,
-    OUT due_stuck boolean)
+    OUT due_stage text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
@@ -167,10 +209,11 @@ BEGIN
   SELECT extract(epoch FROM clock_timestamp() - u.recorded_at), u.charge_id, u.hold_id, u.tenant_id
     INTO release_age_s, release_op, release_hold, release_tenant
     FROM gateway_budget.unsettled u WHERE u.release_due ORDER BY u.recorded_at, u.charge_id LIMIT 1;
-  SELECT count(*) INTO charges_due FROM gateway_budget.unsettled u WHERE u.charge_due;
-  SELECT extract(epoch FROM clock_timestamp() - u.recorded_at), u.charge_id, u.tenant_id, u.hold_missing
-    INTO due_age_s, due_charge, due_tenant, due_stuck
-    FROM gateway_budget.unsettled u WHERE u.charge_due ORDER BY u.recorded_at, u.charge_id LIMIT 1;
+  SELECT count(*) INTO charges_due FROM gateway_budget.unsettled u WHERE u.charge_due OR u.event_due;
+  SELECT extract(epoch FROM clock_timestamp() - u.recorded_at), u.charge_id, u.tenant_id,
+      CASE WHEN u.hold_missing THEN 'stuck' WHEN u.charge_due THEN 'commit' ELSE 'meter' END
+    INTO due_age_s, due_charge, due_tenant, due_stage
+    FROM gateway_budget.unsettled u WHERE u.charge_due OR u.event_due ORDER BY u.recorded_at, u.charge_id LIMIT 1;
 END $$;
 
 -- As in 0006, with one condition added (marked 0008): a row that keeps a trace (charged_at) is never pruned.
@@ -200,6 +243,7 @@ BEGIN
             AND NOT EXISTS (SELECT FROM gateway_budget.unsettled u WHERE u.tenant_id = y.tenant_id
                             AND u.hold_id = y.hold_id AND u.release_due)
           ORDER BY y.expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) x;
+  -- 0006: each sent hold charged below owes its alert, before any layer lock is taken (same transaction).
   PERFORM gateway_budget.owe_estimate_charged(v_sent);
   FOR l IN SELECT * FROM (SELECT DISTINCT y.kind, y.owner_id, y.layer_id FROM gateway_budget.hold_layer y
                           WHERE y.hold_id = ANY (v_sent)) z
@@ -215,6 +259,7 @@ BEGIN
     FROM gateway_budget.hold x CROSS JOIN LATERAL (VALUES ('agent', x.agent_id), ('grant', x.grant_id)) AS d (dim, id)
     WHERE x.hold_id = ANY (v_sent) AND d.id IS NOT NULL GROUP BY 1, 2, 3
     ON CONFLICT (tenant_id, dim, id) DO UPDATE SET cost = a.cost + excluded.cost, tokens = a.tokens + excluded.tokens;
+  -- Charged: they stop counting as held. The rows stay for a late commit, which locks their layers.
   UPDATE gateway_budget.hold_layer y SET expires_at = x.expires_at FROM gateway_budget.hold x
     WHERE x.hold_id = y.hold_id AND y.hold_id = ANY (v_sent);
   RETURN QUERY UPDATE gateway_budget.hold d SET state = 'expired', ended_at = v_now WHERE d.hold_id = ANY (v_ids)

@@ -179,6 +179,19 @@ class PassTests(Setup):
                       line)
         self.assertNotIn("987654", line)
 
+    def test_the_local_store_forgets_when_a_charge_was_written_down_once_it_is_settled(self) -> None:
+        store = LocalBudgetStore(clock=Clock())
+        landed = UnsettledCharge(new_op_id(), "t_b", None, 7, 1, layers=layers("t_b"), attribution=WHO)
+        event = UnsettledCharge(new_op_id(), "t_b", None, 0, 0, layers=layers("t_b"), attribution=WHO,
+                                charge_due=False, event_due=True)
+        store.record_unsettled(landed)
+        store.record_unsettled(event)
+        self.assertEqual(set(store._recorded_at), {landed.charge_id, event.charge_id})
+        store.settle_all(10)
+        self.assertEqual(set(store._recorded_at), {event.charge_id})
+        self.assertTrue(store.mark_event_written("t_b", event.charge_id, "ev_1"))
+        self.assertEqual(store._recorded_at, {})
+
     def test_a_failing_step_never_skips_the_next_and_logs_its_class_only(self) -> None:
         clock, alerts = Clock(), []
         store = LocalBudgetStore(clock=clock)

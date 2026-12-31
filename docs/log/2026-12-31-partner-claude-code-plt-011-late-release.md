@@ -42,6 +42,17 @@ due. Built on part 3 (the housekeeper, migration 0007), which is still in review
 - Not built: a count of releases kept in a process's memory in the alarm read (optional item): the read itself fails
   while the database is out, which is when such releases exist, so it would show nothing.
 
+## Fix round 1 (first read of #1245)
+Claude Opus 5.5 (Claude Code). Findings 1 to 6 of the first read: `write_off_release` now ends an open hold free in the
+same transaction (Q-1040: a call that never left costs nothing), refuses while a charge or an owed item of that hold
+exists, keeps a charged hold's charge and one trace (Q-1042), records the login that ran it, and answers `released`,
+`charged`, `ended`, `missing` or `not_due`; raced against a live sweep, a live commit and a second step, both orders;
+`due_tenants` groups by tenant before it takes any row lock; one tenant's failure of any kind never ends the settle
+step; a test for each of the eight guards the read found untested; the two `sweep` comments marked as in 0006. Also:
+the alarm counts unsettled charges whose usage event is due as well (stage `meter`), and the housekeeper's sweep tries
+once to write down each release its process kept and charges nothing in a pass that leaves one kept, with a bound of
+three failed writes while the database answers. README and ADR-0138 decision 4 say what is true now.
+
 ## Checks
 See the pull request text for the commands and counts of the final run.
 

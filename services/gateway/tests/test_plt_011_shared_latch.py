@@ -231,12 +231,23 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
         first, second = owed(self.sent(store)), owed(cost=7, tokens=1, tenant="t_b", layers=LAYERS_B)
         store.record_unsettled(first)
         store.record_unsettled(second)
-        store.record_unsettled(owed(cost=1, tokens=1, charge_due=False, event_due=True))
+        store.record_unsettled(owed(cost=1, tokens=1, charge_due=False, event_due=True))  # its usage event is due
         backlog = store.backlog()
         self.assertEqual((backlog.charges_due, backlog.oldest_charge.item_id, backlog.oldest_charge.kind,
                           backlog.oldest_charge.tenant_id, backlog.oldest_charge.hold_id),
-                         (2, first.charge_id, "commit", "t_a", None))
+                         (3, first.charge_id, "commit", "t_a", None))
         self.assertEqual((backlog.owed, backlog.releases_due, backlog.oldest_release), (0, 0, None))
+
+    def test_the_backlog_counts_a_charge_whose_usage_event_stays_due_after_it_lands(self) -> None:
+        store = self.store()
+        both = owed(self.sent(store), event_due=True)  # its usage event could not be built
+        store.record_unsettled(both)
+        self.assertEqual((store.backlog().charges_due, store.backlog().oldest_charge.kind), (1, "commit"))
+        self.assertEqual([c.charge_id for c in store.settle_all(10)], [both.charge_id])  # the charge landed
+        backlog = store.backlog()
+        self.assertEqual((backlog.charges_due, backlog.oldest_charge.item_id, backlog.oldest_charge.kind,
+                          backlog.oldest_charge.tenant_id), (1, both.charge_id, "meter", "t_a"))
+        self.assertEqual(self.totals(store, TENANT)[0], [50, 5])
 
 
 class UnsettledRouterTests(StoreHooks, unittest.TestCase):

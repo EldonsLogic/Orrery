@@ -56,6 +56,17 @@ ADAPTER_VERSION = "0.1.0"
 # 0.3 (ADR-0106, ERP-046): component eligibility (4.4) and the 9.4 reorder key check. 0.2 stays unlisted (BPL-050).
 CONTRACT_VERSIONS = ["0.1.2", "0.3.0"]
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.3.0"]
+# BPL-050 fix round 2: the phase of each step kind in the artifact schemas this adapter takes (0.1.0 to 0.3.0:
+# compiled-artifact `$defs.phasesV1`, contract 9.4 item 2), kept here so the order check needs no schema at run time
+STEP_PHASES_V1: dict[str, int] = {
+    "settings.set": 1, "component.enable": 2, "component.configure": 2, "location.upsert": 3, "entity.add": 4,
+    "field.add": 5, "relation.add": 5, "option.add": 5, "binding.add": 5,
+    "entity.set_property": 6, "field.set_property": 6, "relation.set_property": 6, "binding.set_property": 6,
+    "field.reorder": 6, "option.reorder": 6, "role.upsert": 7, "workflow.upsert": 8, "approval.upsert": 9,
+    "report.upsert": 10, "report.disable": 11, "approval.disable": 12, "workflow.disable": 13, "role.disable": 14,
+    "binding.disable": 15, "option.quarantine": 15, "relation.quarantine": 15, "field.quarantine": 15,
+    "entity.quarantine": 16, "location.disable": 17, "component.disable": 18,
+}
 PRE_BINDING_SCHEMAS = ("0.1.0", "0.2.0")
 # The input key holding the artifact each operation runs (rollback runs the inverse of `forwardArtifact`). Every check
 # reads the artifact through this map, never `artifact or forwardArtifact` (RULES 42 H1 on ERP-046).
@@ -944,6 +955,11 @@ class ChangeEngineAdapter:
             artifact = inp.get(key)
             if not isinstance(artifact, dict):
                 raise AdapterError("invalid_request", {"fields": [f"/input/{key}"]})
+            inverse = artifact.get("inverse")
+            if isinstance(inverse, dict) and inverse and inverse.get("artifactSchema") != artifact.get("artifactSchema"):
+                # BPL-050 (#348 re-review): an embedded inverse has its forward's schema (compiled-artifact allOf). The
+                # same answer as the schema validator gives (invalid_request).
+                raise AdapterError("invalid_request", {"fields": [f"/input/{key}/inverse/artifactSchema"]})
             claimed = artifact.get("artifactId")
             audit["artifactId"] = claimed if isinstance(claimed, str) else None
             try:
@@ -1336,10 +1352,10 @@ class ChangeEngineAdapter:
                 type_changed_pointers.add(s["pointer"])
         no_write: frozenset[str] = frozenset()
         if self.frappe_backend is not None and self._production:
-            # Eldon M1 on #837: the option kinds write, so this adapter's own lock covers them too (not only the backend's)
-            from change_engine.adapter.frappe_backend import ENGINE_NO_WRITE_KINDS, ENGINE_OPTION_KINDS
+            # Eldon's lock (#674 item 9). BPL-050: the option kinds left it after their bench proof (they write on the engine)
+            from change_engine.adapter.frappe_backend import ENGINE_NO_WRITE_KINDS
 
-            no_write = ENGINE_NO_WRITE_KINDS | ENGINE_OPTION_KINDS
+            no_write = ENGINE_NO_WRITE_KINDS
         # Eldon H1 on #837 (option b): the engine cannot put a restored option back at its former index without a later
         # reorder of its list, and the compiler derives none for the restore in the inverse of a single removal. On the
         # engine such a forward would apply and then never roll back, so it never plans. Fails closed: an inverse whose
@@ -1379,20 +1395,42 @@ class ChangeEngineAdapter:
             if callable(order_refusals) and any(isinstance(s, dict) and s.get("kind") == "field.reorder"
                                                 for s in [*artifact["steps"], *inv_list]) else {}
         )
+        # BPL-050 L1, L3: every option step read on the engine as the earlier steps leave its list, and the stored inverse
+        # on the lists the forward leaves, so a plan never approves an option step that apply or its undo refuses
+        option_reads = getattr(self.frappe_backend, "option_refusals", None) if self.frappe_backend is not None else None
+        bad_options: dict[int, str] = (
+            dict(option_reads(site.tenant_id, artifact["steps"], inv_list))
+            if callable(option_reads) and self._engine_runs("option.add") and any(
+                isinstance(s, dict) and str(s.get("kind")).startswith("option.") for s in [*artifact["steps"], *inv_list])
+            else {}
+        )
+        unpaired = self._unpaired_reorders(artifact) if forward else set()
+        # BPL-050 fix round 2 (contract 9.4 items 1, 2 and 6): in an artifact with an order step (a field reorder or an
+        # option step, forward or inverse), steps out of the contract's phase order never plan, the forward's nor (on
+        # apply) the stored inverse's: a reorder runs after the additions and before the removals
+        ordered = any(
+            isinstance(s, dict) and (s.get("kind") == "field.reorder" or str(s.get("kind")).startswith("option."))
+            for s in [*artifact["steps"], *inv_list])
+        out_of_order = self._out_of_phase(artifact["steps"]) if ordered else set()
+        inverse_out_of_order = bool(forward and ordered and self._out_of_phase(inv_list))
         for index, step in enumerate(artifact["steps"]):
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
             if index in bad_defaults and disp in ("ok", "gated"):
                 disp, reason = "blocked", "unsupported_value_type"
+            if index in bad_options and disp in ("ok", "gated"):
+                disp, reason = "blocked", bad_options[index]
+            if (index in unpaired or index in out_of_order) and disp in ("ok", "gated"):
+                disp, reason = "blocked", "definition_conflict"
             if index in bad_orders and disp in ("ok", "gated"):
-                # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict
+                # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict;
+                # BPL-050 fix round 1: an `order` that does not list the active keys is a conflict first (contract 9.4 item 6)
                 disp, reason = "blocked", (bad_orders[index] if bad_orders[index] in ("subject_missing", "protected_subject")
-                                           else "definition_conflict")
+                                           and self._order_is_active(trial, step) else "definition_conflict")
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
-            # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs
-            # an option step (and its `order` check above). On the engine the option kinds (`option.add`,
-            # `option.quarantine`, `option.reorder`) run in dev and test only (slice 5 B: `field.reorder` has its write):
-            # the check below refuses whatever the backend does not run, so a real site never reports `applied`.
+            # Eldon F4 on ERP-046, BPL-050: `_exec` keys options by `value`, so the in-memory adapter runs an option step
+            # (and its `order` check above); on the engine the option kinds and `field.reorder` have their writes. The
+            # check below refuses whatever the backend does not run, so a real site never reports `applied`.
             # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
             # `applied`.
             if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):
@@ -1430,6 +1468,10 @@ class ChangeEngineAdapter:
             self._refuse_flow_gaps(site, artifact["steps"], steps, trial)
             self._refuse_unenforced(site, artifact["steps"], steps, trial)
             whole_refused = self._refuse_loose_inverse(site, artifact, steps)
+        if inverse_out_of_order:
+            whole_refused = True  # an empty forward is refused too
+            if steps and steps[0]["disposition"] in ("ok", "gated"):
+                steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
         if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
             # no forward option step of that list to name: block the first step, so the forward never plans (fail closed)
             steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
@@ -1456,6 +1498,66 @@ class ChangeEngineAdapter:
             "verdict": verdict,
             "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic},
         }
+
+    @staticmethod
+    def _out_of_phase(steps: Any) -> set[int]:
+        """BPL-050 fix round 2: the indices of the steps that leave the contract's order (9.4 items 1 and 2, schema
+        x-validator-rules): `seq` other than its place (1..n), a `phase` other than its kind's (`STEP_PHASES_V1`, so a
+        false number does not pass when no schema validator runs), or a phase below an earlier step's. A kind outside the
+        table is left to the kind checks. Steps that cannot be read are judged elsewhere."""
+        if not isinstance(steps, list):
+            return set()
+        bad, highest = set(), 0
+        for i, step in enumerate(steps):
+            if not isinstance(step, dict):
+                continue
+            phase = STEP_PHASES_V1.get(step.get("kind")) if isinstance(step.get("kind"), str) else None
+            if step.get("seq") != i + 1:
+                bad.add(i)
+            if phase is None:
+                continue
+            if step.get("phase") != phase or phase < highest:
+                bad.add(i)
+            highest = max(highest, phase)
+        return bad
+
+    def _unpaired_reorders(self, artifact: dict[str, Any]) -> set[int]:
+        """BPL-050 (#348 re-review, fix round 1): the forward steps to block because a reorder has no partner. A
+        compensation undoes each executed forward step with the inverse step at the same pointer (`_undo_for`); the
+        compiler derives a reorder for a collection in both directions or in neither (compiled-artifact
+        x-validator-rules), and turns a reorder op into a reorder step in both directions:
+        - a forward derived reorder, and on the engine any forward reorder, with no inverse reorder of the same kind at
+          its pointer is blocked itself (its undo has no step to pair with). The in-memory adapter (no engine, no real
+          site) keeps the derived rule only;
+        - on the engine, an inverse option reorder (derived or not) with no forward reorder at its pointer (a
+          compensation pairs undo steps by pointer, so the engine's order would not come back): the first forward step on
+          that list is blocked, else step 0.
+        On the engine, a change from a base with no inverse at all (`null`; the schema validator, when present, refuses
+        it first) leaves every forward reorder without a partner, so each is blocked; an initial build is not judged here.
+        An inverse whose steps cannot be read is judged by the other inverse checks, not here."""
+        inverse = artifact.get("inverse")
+        fwd, inv = artifact.get("steps"), inverse.get("steps") if isinstance(inverse, dict) else None
+        engine = self.frappe_backend is not None
+        blueprint = artifact.get("blueprint")
+        if (engine and inverse is None and isinstance(fwd, list) and isinstance(blueprint, dict)
+                and blueprint.get("base") is not None):
+            return {i for i, s in enumerate(fwd) if isinstance(s, dict) and s.get("kind") in ("field.reorder", "option.reorder")}
+        if not isinstance(fwd, list) or not isinstance(inv, list) or not all(isinstance(s, dict) for s in [*fwd, *inv]):
+            return set()
+
+        def reorders(steps: list[dict[str, Any]]) -> set[tuple[Any, Any]]:
+            return {(s.get("kind"), s.get("pointer")) for s in steps if s.get("kind") in ("field.reorder", "option.reorder")}
+
+        held_back, held_fwd = reorders(inv), reorders(fwd)
+        blocked = {i for i, s in enumerate(fwd) if s.get("kind") in ("field.reorder", "option.reorder")
+                   and (s.get("derivedFrom") or engine) and (s.get("kind"), s.get("pointer")) not in held_back}
+        if engine:
+            for kind, pointer in sorted(held_back - held_fwd, key=str):
+                if kind != "option.reorder":
+                    continue  # the option case is the one shown to misplace a restore (BPL-050 test)
+                under = str(pointer) + "/"
+                blocked.add(next((i for i, s in enumerate(fwd) if str(s.get("pointer") or "").startswith(under)), 0))
+        return blocked
 
     def _refuse_unenforced(self, site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
                            trial: SiteRecord | None) -> None:

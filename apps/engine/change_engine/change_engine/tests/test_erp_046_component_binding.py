@@ -631,7 +631,7 @@ def _option_values(a):
 def test_the_in_memory_adapter_runs_option_steps_keyed_by_value(steps, expected, build):
     a = ChangeEngineAdapter(test_hooks=True)
     _at_rev1_with_options(a)
-    art = _option_variant(*steps)
+    art = _paired(_option_variant(*steps))
     for op in ("plan", "preview"):
         r = call(a, op, art)
         assert r["ok"] and r["result"]["verdict"] != "rejected", r
@@ -653,6 +653,24 @@ def test_an_option_reorder_must_list_exactly_the_active_values(order, build):
     assert out["ok"] and out["result"]["status"] == "rejected" and snapshot(a) == before, out
 
 
+def _paired(art):
+    """BPL-050: a forward reorder needs an inverse reorder at its pointer (the compiler emits one both ways, derived
+    or not); each one gets it here, its order the forward's with the added keys last (they leave in a later phase), and
+    the inverse keeps the contract's phase order."""
+    art = copy.deepcopy(art)
+    added = {s["pointer"].rsplit("/", 1)[1] for s in art["steps"] if s["kind"] in ("field.add", "option.add")}
+    for s in art["steps"]:
+        if s["kind"] in ("field.reorder", "option.reorder"):
+            order = s["params"]["order"]
+            back = [k for k in order if k not in added] + [k for k in order if k in added]
+            art["inverse"]["steps"].append({**copy.deepcopy(s), "seq": len(art["inverse"]["steps"]) + 1,
+                                            "params": {"order": back, "previousOrder": order}})
+    # in the contract's phase order (9.4 item 2), as the compiler sorts it
+    ordered = sorted(art["inverse"]["steps"], key=lambda step: step["phase"])
+    art["inverse"]["steps"] = [dict(step, seq=i) for i, step in enumerate(ordered, 1)]
+    return _seal(art)
+
+
 def test_a_field_add_with_its_derived_reorder_still_applies():
     """In memory, the compiler's shape for an added field (field.add, then a derived field.reorder) plans and applies; on
     the engine too since BPL-033 slice 5 B (test_on_the_engine_backend_a_field_reorder_...)."""
@@ -666,7 +684,7 @@ def test_a_field_add_with_its_derived_reorder_still_applies():
                "reversible": True, "params": {"order": keys, "previousOrder": keys}, "sourceOps": [],
                "derivedFrom": [add["pointer"]]}
     art["steps"], art["postConditions"] = [dict(add, seq=1), reorder], []
-    out = apply(a, _seal(art))
+    out = apply(a, _paired(art))
     assert out["ok"] and out["result"]["status"] == "applied", out
 
 
@@ -674,7 +692,7 @@ def test_a_field_add_with_its_derived_reorder_still_applies():
 # A kind the engine backend has no branch for (and that is not on its named no-write list) is refused at plan on the
 # engine adapter and by `execute_step` itself, so it never reports `applied` (`make_frappe_adapter(simulated=True)` is
 # the real backend on the simulated runtime).
-# BPL-050 slice 2a: the option kinds have an engine write now, in dev and test only (until slice 2b's bench proof).
+# BPL-050: the option kinds have an engine write, in every environment since their bench proof.
 # BPL-033 slice 5 B: `field.reorder` writes the type's field order now; no listed kind is left without a branch.
 _REFUSED_ON_ENGINE: tuple[str, ...] = ()
 _OPTION_KINDS = ("option.add", "option.reorder", "option.quarantine")
@@ -706,7 +724,8 @@ def test_on_the_engine_backend_an_option_step_on_a_native_field_never_applies(va
     first = call(a, "plan", art)["result"]
     before = snapshot(a)
     out = call(a, "apply", art, token=first["planToken"])
-    assert out["ok"] and out["result"]["status"] in ("failed_clean", "compensated"), out
+    assert first["verdict"] == "rejected", first  # BPL-050 L3: refused at plan, never approved and then refused by apply
+    assert out["ok"] and out["result"]["status"] == "rejected", out
     reason = "definition_conflict" if len(steps) == 1 and steps[0]["kind"] == "option.add" else "protected_subject"
     assert out["result"]["error"]["details"]["reasonCode"] == reason, out
     assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
@@ -795,7 +814,7 @@ def _field_steps(shape):
     else:
         art["steps"] = [dict(reorder, seq=1, sourceOps=["/entities/customer/fields"])]
     art["postConditions"] = []
-    return _seal(art)
+    return _paired(art)
 
 
 @pytest.mark.parametrize("shape", ["reorder_alone", "add_and_derived_reorder"])
@@ -942,7 +961,7 @@ def test_in_production_the_engine_backend_runs_only_the_kinds_it_writes(monkeypa
     backend = FrappeRuntimeBackend(frappe_factory=lambda: SimulatedFrappeRuntime())
     listed = {k for k, v in STEP_KINDS.items() if v != "unsupported"}
     assert {k for k in listed if backend.accepts_step_kind(k)} == (
-        listed - set(_REFUSED_ON_ENGINE) - set(_NO_WRITE) - set(_OPTION_KINDS))
+        listed - set(_REFUSED_ON_ENGINE) - set(_NO_WRITE))  # BPL-050: the option kinds run in production since their bench proof
     assert set(_NO_WRITE) == set(engine_backend.ENGINE_NO_WRITE_KINDS)
 
 

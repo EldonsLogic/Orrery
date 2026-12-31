@@ -220,6 +220,8 @@ class ServiceFilterTests(unittest.TestCase):
         for key in parts | {'pick-suites'}:
             self.assertNotIn('if', head(found[key]), key)
         self.assertNotIn('continue-on-error', ''.join(found.values()))
+        # one spelling of the key only, so that every check here for a condition sees it
+        self.assertNotRegex(''.join(found.values()), r'''["']if["'] *:|\bif +:''')
 
     def test_the_required_check_passes_only_when_every_part_has_passed(self):
         job, passed = jobs()['python-tests'], {'result': 'success', 'outputs': {}}

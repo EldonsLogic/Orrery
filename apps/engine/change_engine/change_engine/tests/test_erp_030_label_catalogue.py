@@ -67,8 +67,8 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:c9b1c9bc6b6549272ed7a4d304d9b8cfb2edef798e318c46101f3ed1cb545b15",
-                        "sha256:3abe6294d8dd93b3dc67f2837df392c381f6fca6f5c124b6ec8649cc552411c3"),
+    "DOCUMENT_LABELS": ("sha256:8e379fae6d4cc2687077ff507cee71d351b5a01750a09321391ccfa5986d2499",
+                        "sha256:c6d0a8e188e045ab81de9ade5dd0e67d73d5d7207340c9085d262b95253a1b0e"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email
@@ -81,8 +81,8 @@ LABEL_HASHES = {
 # headings and what a posted invoice can still do) less the one they replace, and the two of the plain page's
 # line amount and exemption reason (PR 1186 review Low 2), and the two of its line below zero and its price or share
 # with more than 2 decimals (PR 1193 review Low 3), and the two posting refusals of ADR-0188 (a rounded total, a
-# discount after VAT): 198 labels).
-DOCUMENT_KEYS_HASH = "sha256:a584af82f504bdadf3deda91291c6e69c072a0036ae148d773013df908c17ed6"
+# discount after VAT), and the one naming the answers asked again (ADR-0142 addendum 2): 199 labels).
+DOCUMENT_KEYS_HASH = "sha256:1d7843c6e4ad3c2df269ab8e1503ef6508170fdde7ce238aa9b30628e30cdb00"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()

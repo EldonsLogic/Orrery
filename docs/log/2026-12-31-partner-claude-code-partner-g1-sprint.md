@@ -49,6 +49,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 03:43Z: builder started for DENY-63 (Claude Opus 5.5): a hidden field is never a filter, sort or group-by; the last gate ADR-0039 item 24 asks for before ERP-008 can be done.
 - 03:58Z: Eldon's side named #1206 final at 767fa66c and #1211 ready at 5054a9fe. Fix-check of #1206 (round 2) and first read of #1211 started, both Claude Sonnet 5.5; #1206 is being joined into #1207 locally, its suites run after it.
 - 04:09Z: #1206 at 767fa66c joined into #1207 locally (4cc65a95): adapter suite 438 passed and 1 expected failure with each harness, S2 files 89 passed. Coordinator 427 hands over to 428; five children run on.
+- 04:09Z: coordinator 428 takes over (automatic start 294 of 325).
+- 04:12Z: BPL-061 / #1206: fix-check at 767fa66c (Claude Sonnet 5.5, effort high as configured) posted, review 6570079001: RULES 42 PASS, nothing above Low open, two new Lows (test adapter does not model draft or billed documents; no case for the undo exception of ADP-C-085). The formal approval waits for the partner's card 69. Children of 427 still running: check of #1207, check of ERP-008 S4, DENY-63, first read of #1211.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

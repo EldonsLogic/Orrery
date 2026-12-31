@@ -292,6 +292,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 17:29Z: On the partner's word formal approvals posted: #1215 (BPL-061 part 3) at 4b0f45ed (6576943720) and #1235 (ERP-025 contract 0.3.0) at f7aeab39 (6576944131). Eldon's side merges.
 - 17:30Z: PLT-011 part 3 (housekeeper, migration 0007): committed, joined with main (294d8c799); offline tests, push and pull request follow.
 - 17:31Z: Coordinator 456 hands over to 457 (context limit). ERP-046 (last pull request) and #1233 (fix round 2 of 2) are still being built.
+- 17:33Z: Coordinator 457 takes over (automatic start 323 of 375).
+- 17:37Z: ERP-046: last pull request open as #1239 (1387e38b): on a production site each part also lists the components the site already runs; recovery run book corrected; the plan row is set to done in it. First full read with RULES 42 (Claude Sonnet 5.5) runs.
+- 17:37Z: BPL-050: fix round 2 (the last) of #1233 pushed at 6657e6d0: steps that leave the contract's phase order are refused at plan. The last fix-check (Claude Sonnet 5.5) runs.
+- 17:37Z: ERP-008 done, its visible reason moves to SEC-024 on the partner's word (8260981736): plan pull request #1240.
+- 17:38Z: PLT-011: part 3 (housekeeper, migration 0007) open as #1241 (294d8c79); first read posted; fix-check (Claude Sonnet 5.5) runs. Part 4 (migration 0008) is being built (Claude Opus 5.5).
+- 17:38Z: CMP-046: one more check for #1238 is being built (Claude Opus 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

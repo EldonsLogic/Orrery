@@ -109,8 +109,7 @@ def test_what_cannot_be_read_withdraws_nothing(w):
 
 def test_nobody_withdraws_the_invite_of_another_company(w):
     secret = invite(w)
-    hold_b = w.resolver.roles
-    hold_b[("t-b", "p-acct")] = (OWNER,)
+    w.resolver.roles[("t-b", "p-acct")] = (OWNER,)
     c = w.claims("p-acct", "t-b")
     assert code(lambda: w.invites.withdraw(c, "t-b", secret_hash(secret))) == "IDN-031"
     assert w.audit.events()[-1].tenant == "t-b" and "p-owner" not in why(w)[3]
@@ -205,6 +204,26 @@ def test_the_store_asks_again_whether_the_person_left_since(w):
     w.repo.remove_membership_recording_version("p-new", "t-a", at=100)
     assert w.repo.insert_membership(m, invited_at=100) is False
     assert w.repo.insert_membership(m, invited_at=101) is True
+
+
+def test_somebody_who_joins_and_is_removed_while_an_older_invite_is_used_stays_out(w):
+    secret, used = invite(w), w.repo.mark_invite_used
+
+    def late(*a):
+        ok = used(*a)  # another invite brings them in and they are removed, before this one writes the membership
+        w.repo.insert_membership(Membership("p-new", "t-a", session_version=1))
+        w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
+        return ok
+    w.repo.mark_invite_used = late
+    w.idn.next_session_version = lambda *a: 9  # so that only the time of leaving can refuse it
+    assert code(lambda: accept(w, secret)) == "IDN-034" and w.repo.get_membership("p-new", "t-a") is None
+
+
+def test_the_store_too_withdraws_only_in_the_company_that_asks(w):
+    secret = invite(w)
+    c = w.claims("p-acct", "t-b")
+    assert w.repo.withdraw_invite(secret_hash(secret), "t-b", w.clock(), c) is False
+    accept(w, secret)
 
 
 def test_leaving_another_company_changes_nothing_here(w):

@@ -18,7 +18,7 @@ Invites: only a role for the whole company may invite, an open invite can be wit
 - ADR-0159, "When an invite ends" (Proposed). The choices of the writer are listed there for both founders.
 
 ## Checks
-- Tests first, seen red. Identity 1594 passed, members 65 passed, on the Mac. 25 conditions removed or weakened once each; a test failed every time.
+- Tests first, seen red. Identity 1596 passed, members 65 passed, on the Mac. 25 conditions removed or weakened once each; a test failed every time.
 - Not run: the web tests (`liveUsers.test.tsx`, `httpPort.test.ts`); this worktree has no web packages. GitHub runs them after the push.
 
 ## Tokens or cost

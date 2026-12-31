@@ -89,6 +89,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 09:27Z to 09:29Z: #1189, #1190, #1191 and #1171 merged. 09:29Z: note to Eldon's side on the order of the joins (#950 8250132035).
 - #1199 joined with main at b0e14f9f (pushed), a short join read and a new approval asked for.
 - coordinator 433 takes over (automatic start 299 of 325).
+- 09:40Z coordinator 433 took over from 432 (context reset, same log). #1192 (09:41Z) and #1210 merged by Eldon's side. Eldon's side joins its seven pull requests as one chain (8250423796).
+- 09:45Z four builders started (Opus 5.5, effort as configured), one for each row: BPL-033 (an approval rule replaced in one step), ERP-025 (customer statements as PDF with both founders' limits), CMP-046 (the answers on the exact totals, on top of #1199), SEC-024 (ADR-0185 with both founders' answers, text only). Results in the coordinator's state folder.
+- 09:46Z PLT-028: the plan change that closes the row is written (parts move to PLT-032 and SEC-011 on the partner's answer of 09:22Z, 8250066667); tested against 15 open pull requests, no new conflict. #950 told; card on the real engine test sent to Eldon's side.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

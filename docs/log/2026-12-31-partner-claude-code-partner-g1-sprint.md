@@ -160,6 +160,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:30Z ERP-008: join reads of #1212 at 59d421d2 and #1214 at 2fdc6b85 posted (Sonnet 5.5 high): both joins clean, RULES 42 PASS, one Low; the real-engine runs were still going.
 - 12:30Z CMP-046: fix-check of #1219 at 0da1cd32 is written (round 2 of 2, no Blocker, High or Medium), posted by the next coordinator when its reader has ended; one bullet of the PR text shortened.
 - 12:32Z coordinator 440 retires at the context limit; coordinator 441 continues this log. #1220 (engine image, DevOps thread) is merged at 116c9b50. #1200 has a new head e2c31881: short fix-check next.
+- 12:30Z (2026-12-31) Coordinator 441 (Claude Opus 5.6) took over from 440. Automatic start 307 of 325.
+- 12:31Z ERP-013: **#1223 merged** (11a373c1d) at e5cae5dd on Eldon's side's approval 6574066620 (Claude Sonnet 5.6, RULES 42 PASS, two Lows; merge yes on Eldon's general word of 30 December, ADR-0164; not recorded as Eldon's own read). Its two Lows went to the builder of part 3. #1226 has the base `main` now.
+- 12:32Z CMP-046: fix-check of #1219 at 0da1cd32 (round 2 of 2, Claude Sonnet 5.5) posted as 6574097804: every finding fixed, one new Low (D1), RULES 42 PASS. Title corrected (it promised more than the code does). Named to Eldon's side in #950 8254066076.
+- 12:32Z QA-018: fix-check of Eldon's new head e2c31881 on #1200 started (Claude Sonnet 5.5).
+- 12:38Z ERP-008: #1207 has all 8 required checks green at ceb0daac; #1212 and #1214 still run.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

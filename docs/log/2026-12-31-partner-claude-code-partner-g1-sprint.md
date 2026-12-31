@@ -337,6 +337,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 19:26Z: coordinator 462 hands over to 463 (context limit). Merged on 31 December so far: 49 (ours 32).
 - 19:30Z coordinator 463 took over from 462. BPL-050: our first full read of #1244 (round 1 of 2, Claude Sonnet 5.5, not the author's model) posted: approve, RULES 42 PASS, five Lows (review 6577975614); one merge card given to the partner. PLT-056: fix-check of #1229 at 6c6f5158 started (Sonnet 5.5, round 2 of 2, RULES 42). INF-006: first read of #1246 (four web development packages) started (Sonnet 5.5). CMP-046: builder started (Opus 5.5) for the messages of the UAE invoice facts in Arabic.
 - 19:54Z ERP-046: #1239 merged at 60cea591 (0c01d7eab) on Eldon's side's approval (review 6578189365; Eldon by button, 8263954902); the row is done; R-036 stays open on Eldon's word. INF-006: read of #1246 posted (6578029028, approve, no findings). PLT-011: first full read of #1245 posted (6578152858: RULES 42 PASS, one Medium), fix round started (Opus 5.5). WEB-062: Eldon's side named the next demo version #1247 at 5269de01 (8263604426), passed on to the DevOps session. WEB-011: Eldon answered who gets in before roles exist (8263955427); the partner has the question.
+- 19:55Z coordinator 463 hands over to 464 (context limit). Running: fix-check of #1229, fix round of #1245, builders of CMP-046 and BPL-050. The computer restarted at 19:50Z; all four went on by themselves.
+- 19:57Z coordinator 464 took over (automatic start 330 of 375). No new founder answer in threads 456 to 463; fourteen cards open. Four children of 462 and 463 still run.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -331,6 +331,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 19:14Z (coordinator 462, Claude Opus 5.6, took over from 461 at 19:10Z): **#1233 (BPL-050, choice lists on live sites) and #1238 (CMP-046, UAE tax answers asked again) MERGED** at 6657e6d0 and d4486ea0, on Eldon's own answers by button (#950 comments 8263182697 and 8263182342) and the formal approvals at these heads (6577816339, 6577816004). Both are Tier 3 under ADR-0164: two reads each by models other than the author's (Sonnet 5.5 ours, Sonnet 5.6 theirs), RULES 42 PASS in both, the eight required checks green. Eldon's answers are clicks, not a line-by-line read.
 - 19:14Z: Q-1039, first half: Eldon by button "Yes, a person checks first" (8263183074); the partner had said yes (8260981736). Their side writes the record.
 - 19:15Z: BPL-050, the pull request that closes the row: builder started (Claude Opus 5.5, high, task type security, base main 4d29848e). The bench case for the single removal waits for #1244.
+- 19:16Z: fix-checks posted by Claude Sonnet 5.5 (round 2 of 2, both approve, RULES 42 PASS): #1242 at c8d74903 (6577860117) and #1237 at 5af6e836 (6577860711). The formal approvals wait for the partner's yes to their cards.
+- 19:25Z: #1239 (ERP-046, last pull request of the row): fix-check posted at 60cea591 (6577939377, approve, RULES 42 PASS), two lines of its text corrected, named to Eldon's side (8263454117).
+- 19:26Z: first full reads of #1244 and #1245 are written; they are posted when the readers have ended. #1245 has one Medium (Q-1040), its fix round is prepared.
+- 19:26Z: coordinator 462 hands over to 463 (context limit). Merged on 31 December so far: 49 (ours 32).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

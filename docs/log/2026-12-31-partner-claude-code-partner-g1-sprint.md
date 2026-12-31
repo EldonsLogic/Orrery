@@ -110,6 +110,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 10:31Z the seven joined heads of Eldon's side read by Claude Sonnet 5.5: clean, RULES 42 PASS, six Lows. The formal approvals follow when python-tests has ended.
 - BPL-033: the builder has built the one-step replacement of an approval rule; follow-up started so that the row can close with this one pull request.
 - 10:31Z coordinator 434 hands over to 435 (context limit).
+- 10:33Z the computer restarted. 434 checked the worktrees and the object store at 10:40Z: nothing lost, two empty remote references fetched again; the five running builders and readers were resumed. Test runs from before the restart do not count unless a result says they were run again.
+- 10:42Z coordinator 435 took over (Claude Opus 5.6, extra high effort). ERP-008, CMP-046, SEC-024, BPL-033 and ERP-025 are active (5 of 8).
+- 10:46Z ERP-008: the prepared approval text for #1208 now names all eight wording Lows of the final join read (Claude Sonnet 5.5) instead of four; the seven approvals (#1198, #1206, #1202, #1197, #1204, #1205, #1208) follow in that order, each when its eight required checks are green.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

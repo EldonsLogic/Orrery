@@ -227,6 +227,13 @@
       return [el('dt', { text: p[0] }), el('dd', { class: p[2] || '', text: p[1], dir: p[2] ? 'ltr' : null })];
     })));
   }
+  function whyRefused(error) {
+    if (!has('reason.' + error.reasonCode)) return [];
+    if (error.reasonCode !== 'module_off') return [t('reason.' + error.reasonCode)];
+    return (error.moduleOff || []).map(function (w) {
+      return t('reason.module_off', { role: loc(w.role), entity: loc(w.entity), module: t('module.' + w.module) });
+    });
+  }
   function renderApply() {
     var r = data.apply, list = $('stages'), out = $('applyResult');
     var stages = (r && r.stages) || [], byName = {};
@@ -274,7 +281,7 @@
       [t('apply.predicted'), r.predictedExportHash, 'mono'], [t('apply.hashAfter'), r.exportHashAfter, 'mono'],
       [t('apply.hashMatch'), r.status === 'compensated' ? (r.exportHashAfter === r.exportHashBefore ? t('apply.restored') : t('no')) : (r.exportHashMatches ? t('yes') : t('no'))]
     ];
-    var why = r.isRollback && !r.ok && r.error && has('reason.' + r.error.reasonCode) ? el('p', { class: 'err', text: t('reason.' + r.error.reasonCode) }) : null;
+    var why = r.isRollback && !r.ok && r.error ? el('div', {}, whyRefused(r.error).map(function (text) { return el('p', { class: 'err', text: text }); })) : null;
     var done = r.isRollback && r.ok ? el('p', { class: 'hint', text: t('apply.rolledBack') }) : null;
     fill(out, head, why, done, kv(rows));
   }

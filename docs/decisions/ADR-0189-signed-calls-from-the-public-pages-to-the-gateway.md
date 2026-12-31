@@ -27,13 +27,13 @@ The page checks the link's signature, purpose and expiry and sends the ref and t
 - The id of the key that signed the link (`link_kid`) is what the page says. It helps to list what a leaked link key accepted; it proves nothing against someone who holds this secret.
 - What must limit the damage, and is for the gateway's half to build: refs are random (at least 128 bits) and cannot be listed through these calls, a request that names a tenant is refused, and every effect is written to the audit trail in the same transaction.
 
-What follows from point 7: no real link is sent before the check and the part that issues links are both in. The issuer gets the ref and the nonce from the gateway's list and signs the link with them. The gateway's run of the conformance suite has to put the suite's link numbers in the list first, and gets a test of its own for a number nobody issued.
+What follows from point 7: no real link is sent before the check and the part that issues links are both in. The issuer gets the ref and the nonce from the gateway's list and signs the link with them. `signToken` (`web/public/src/tokens.mjs`) as PR #1197 has it makes a nonce of its own, and the gateway would refuse such a link; the last PR of WEB-061 (#1205) changes it to take the gateway's nonce and to sign nothing without one. The gateway's run of the conformance suite has to put the suite's link numbers in the list first, and gets a test of its own for a number nobody issued.
 
 ## Open before acceptance
 Both founders must accept this record, and the partner must answer the question of point 7. If the partner prefers that the gateway takes the page's word, the founders settle it before anything goes live.
 
 ## Alternatives rejected
-- Taking the page's word for the link: nothing more to build, but this secret alone could then accept a document or opt a contact out, with a nonce made up on the spot. Single use does not stop that, because a new nonce counts as a new link.
+- Taking the page's word for the link (not chosen by Eldon; the partner decides, point 7): nothing more to build, but this secret alone could then accept a document or opt a contact out, with a nonce made up on the spot. Single use does not stop that, because a new nonce counts as a new link.
 - A plain bearer token: one leaked log line could be used again and again.
 - Mutual TLS: stronger against a stolen secret, but it depends on hosting that is not chosen. It can be added on top.
 - Sending the whole link to the gateway, which checks it again: the link would travel and could be logged in a second place, and the agreed port contract and its suite would change. It stays possible later: the gateway will hold the link keys anyway once it issues links.

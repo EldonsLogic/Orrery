@@ -561,7 +561,9 @@ class TestRound2EitherMomentGivesItBack(_Site):
         self.assertFalse([w for w in NEUTRAL if w in said[0].lower()], said[0])
 
     def test_an_unreadable_saved_read_keeps_it_hidden(self) -> None:
-        """A row of the apply's intents that does not read as written, next to the good one: none is used."""
+        """A row of the apply's intents that does not read as written, next to the good one: none is used. Since fix round
+        1 of #1188 (Medium 1, contract 5.7) a row that does not parse, or is no document, refuses the rollback before any
+        write, as the record the apply kept for its undo cannot be read either."""
         bad = ("not json", "[]", {"closedReads": "x"}, {"closedReads": [["clerk", "customer"]]},
                {"closedReads": [["clerk", "customer", 3]]}, {"closedReads": None})
         for shape in bad:
@@ -573,6 +575,13 @@ class TestRound2EitherMomentGivesItBack(_Site):
                 self.adapter.store.conn.execute(
                     "INSERT INTO adapter_prepare_intents (operation_id, tenant_id, artifact_id, payload_json, status)"
                     " VALUES (?, ?, ?, ?, 'PREPARED')", ("op_damaged", bpl027.TENANT, self.fwd["artifactId"], raw))
+                if isinstance(shape, str):
+                    out = self.rollback(self.fwd, "idemp_c356_bad_back")
+                    self.assertEqual((out["status"], out["error"]["code"], out["error"]["details"]["reasonCode"],
+                                      out["site"]["state"]), ("rejected", "rollback_not_possible", "undo_incomplete",
+                                                              "ready"), out)
+                    self.assertFalse(can_read(self.eng, "bp-clerk", "Customer", "custom_secret"), "nothing was written")
+                    continue
                 with self.assertLogs("change_engine.adapter.engine", "WARNING"):
                     self.back("idemp_c356_bad_back", read=False)
 

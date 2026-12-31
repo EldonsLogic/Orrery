@@ -28,9 +28,10 @@ def test_adp_c_013_capabilities_lists_every_kind_sorted_and_stable(h):
     kinds = json.loads((CONTRACTS / "compiled-artifact.schema.json").read_text())["$defs"]["stepKind"]["enum"]
     first = h.call("capabilities", t.ctx("platform"), {})["result"]
     second = h.call("capabilities", t.ctx("t_alpha"), {})["result"]
+    modules = "0.5.0" in first["artifactSchemaVersions"]  # the module kinds and key came with 0.5.0 (5.1, ADR-0187)
     listed = [k["kind"] for k in first["stepKinds"]]
-    assert listed == sorted(kinds) and len(set(listed)) == len(listed)
-    assert set(first["exportedProperties"]) == EXPORTED_KEYS  # section 5.1 fixes the key names
+    assert listed == sorted(k for k in kinds if modules or not k.startswith("module."))
+    assert set(first["exportedProperties"]) == EXPORTED_KEYS | ({"module"} if modules else set())  # 5.1 fixes the key names
     assert canon(first) == canon(second)
     assert first["features"]["previewPredictsExport"] is True  # required of the fake (ADP-C-032)
 

@@ -220,6 +220,8 @@ class ServiceFilterTests(unittest.TestCase):
         for key in parts | {'pick-suites'}:
             self.assertNotIn('if', head(found[key]), key)
         self.assertNotIn('continue-on-error', ''.join(found.values()))
+        # one spelling of the key only, so that every check here for a condition sees it
+        self.assertNotRegex(''.join(found.values()), r'''["']if["'] *:|\bif +:''')
 
     def test_the_required_check_passes_only_when_every_part_has_passed(self):
         job, passed = jobs()['python-tests'], {'result': 'success', 'outputs': {}}
@@ -244,6 +246,8 @@ class ServiceFilterTests(unittest.TestCase):
                 before, step = found[key].split(f'      - name: {name}\n')
                 self.assertTrue(step.startswith('        id: filter\n        env:\n          SUITES: ${{ needs.pick-suites.outputs.suites }}\n'))
                 self.assertNotIn('steps.filter', before)
+                # with a condition on it this step could be skipped, and every suite of the part with it
+                self.assertNotRegex(before + re.split(r'(?m)^      - ', step)[0], r'(?m)^ +(- )?if:')
                 code, handed_on = run_step(found[key], name, SUITES=json.dumps(choice))
                 self.assertEqual((code, dict(line.split('=', 1) for line in handed_on.splitlines())), (0, choice))
                 for lost in ('', '{}', 'null', json.dumps(choice | {'studio': ''}), json.dumps(choice | {'studio': None}),

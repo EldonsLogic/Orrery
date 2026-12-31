@@ -30,13 +30,31 @@ def test_every_seeded_fault_is_caught(fault):
     assert any(ta.run_all(fault=fault).values()), fault
 
 
-def test_golden_path_matches_the_spec_trial_balance():
-    t = next(t for t in TENANTS if t["id"] == "golden_sar")
-    port = ta.ReferencePort(2)
+def ledger_of(tenant_id):
+    t = next(t for t in TENANTS if t["id"] == tenant_id)
+    port = ta.ReferencePort(t["exponent"])
     ta.run_tenant(t, port)
-    tb = ta.trial_balance(port.snapshot()["postings"])
-    assert tb["Inventory"] == 90000 and tb["Accounts receivable"] == 15000
-    assert tb["Cost of goods sold"] == 10000 and tb["Sales"] == -15000 and tb["Opening equity"] == -100000
+    return port.snapshot()["postings"]
+
+
+def test_golden_path_matches_the_spec_trial_balance():
+    rows = [r for r in ledger_of("golden_sar") if r[0] in ("OPEN-1", "DN-1", "SI-1")]  # the steps of the spec
+    assert ta.trial_balance(rows) == {"Inventory": 90000, "Accounts receivable": 15000, "Cost of goods sold": 10000,
+                                      "Sales": -15000, "Opening equity": -100000}
+
+
+def test_a_total_that_is_no_whole_riyal_is_owed_in_full():
+    rows = ledger_of("golden_sar")  # 7 x 15.05 = 105.35
+    assert ["SI-3", "Accounts receivable", 10535, 0] in rows and ["SI-3", "Sales", 0, 10535] in rows
+    assert ta.trial_balance(rows) == {"Inventory": 83000, "Accounts receivable": 25535, "Cost of goods sold": 17000,
+                                      "Sales": -25535, "Opening equity": -100000}
+
+
+def test_a_second_lot_joins_the_first_at_the_average_cost():
+    rows = ledger_of("discount_sar")  # 90 at 10.00 and 30 at 14.00: 1320.00 / 120 = 11.00, and 20 x 11.00 = 220.00
+    assert ["DN-2", "Cost of goods sold", 22000, 0] in rows and ["DN-2", "Inventory", 0, 22000] in rows
+    assert ta.trial_balance(rows) == {"Inventory": 110000, "Accounts receivable": 13500, "Cost of goods sold": 32000,
+                                      "Sales": -13500, "Opening equity": -142000}
 
 
 def test_duplicate_delivery_posts_once():

@@ -1,4 +1,5 @@
-"""ERP-025 slices 7b part 2 and 7c: the receipt PDF through an accepted proof on the real engine image, over raw HTTP.
+"""ERP-025 slices 7b part 2 and 7c: the receipt and statement PDFs through an accepted proof on the real engine image,
+over raw HTTP.
 
 Runs inside the pinned bench through the CE-SEC-005 live connection (`RealBenchTestCase`): with
 `CE_SEC_005_REAL_BENCH=1` a missing engine or site fails closed; offline it skips. The engine on port 8000 takes a
@@ -235,7 +236,7 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
     def values(lines, name):
         return [line.split(":", 1)[1].strip() for line in lines if line.split(":", 1)[0].strip().lower() == name.lower()]
 
-    def assert_pdf(self, answer):
+    def assert_pdf(self, answer, entries=0):
         from pypdf import PdfReader
 
         status, lines, body, closed_after = answer
@@ -243,7 +244,7 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
         self.assertEqual(self.values(lines, "Content-Type"), ["application/pdf"])
         self.assertEqual(self.values(lines, "Content-Length"), [str(len(body))])
         self.assertEqual(self.values(lines, "Transfer-Encoding"), [])
-        self.assertEqual(self.values(lines, "X-Document-Entries"), ["0"])
+        self.assertEqual(self.values(lines, "X-Document-Entries"), [str(entries)])
         pdf = PdfReader(io.BytesIO(body))
         self.assertGreaterEqual(len(pdf.pages), 1)
         self.assertEqual(self.values(lines, "X-Document-Pages"), [str(len(pdf.pages))])
@@ -290,9 +291,31 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
         for _ in range(3):  # with 2 slots per site, the third prints only if each render gave its slot back
             self.assert_pdf(self.raw(self.own))
 
-    def test_05_statement_and_a_body_off_its_form_are_refused_in_the_200_form(self):
-        statement = b'{"customer":"C","from_date":"2026-01-01","kind":"customer_statement","to_date":"2026-01-31"}'
-        self.assert_refusal(self.raw(self.own, statement), b'{"code": "document_kind_unsupported"}')
+    def statement(self, customer=OWN_CUSTOMER, **change):
+        from change_engine.adapter.record_events import _live_subject_id
+
+        frappe.set_user("Administrator")
+        body = {"customer": _live_subject_id(frappe.db, "customer", customer), "kind": "customer_statement",
+                "from_date": _e37.POSTING_DATE[:8] + "01", "to_date": _e37.POSTING_DATE, **change}
+        return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+
+    def test_05_own_statement_is_the_pdf_form_with_its_entry_count_and_a_body_off_its_form_is_refused(self):
+        """Cards 25 and 32: the statement prints through the method with our record ids; its entries are the
+        ledger's rows of the period (the invoice and the payment)."""
+        from change_engine.adapter.record_events import _live_subject_id
+
+        company = _live_subject_id(frappe.db, "company", _e37.KSA["company"])
+        for change in ({}, {"company": company}):
+            with self.subTest(change=change):
+                text = self.assert_pdf(self.raw(self.own, self.statement(**change)), entries=2)
+                self.assertIn(self.payment, "".join(text.split()))  # a long number wraps in its narrow column
+                self.assertIn("749.75", text)  # the amount owed: 1,000.00 invoiced, 250.25 paid
+        self.assert_refusal(self.raw(self.own, self.statement(to_date="2026-13-01")),
+                            b'{"code": "document_request_invalid"}')
+        missing = json.dumps({"customer": "rec_01KDQ0V3C70R0000000007B2ZZ", "from_date": "2026-01-01",
+                              "kind": "customer_statement", "to_date": "2026-01-31"}, sort_keys=True,
+                             separators=(",", ":")).encode()
+        self.assert_refusal(self.raw(self.own, missing), NOT_AVAILABLE)
         extra = json.dumps({"company": _e37.KSA["company"], "kind": "payment_receipt", "name": self.payment},
                            sort_keys=True, separators=(",", ":")).encode()
         self.assert_refusal(self.raw(self.own, extra), b'{"code": "document_request_invalid"}')
@@ -320,11 +343,14 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
             act_as_hook.LEASE_STORE.release(lease)
         self.assert_pdf(self.raw(self.own))
 
-    def test_08_four_held_slots_on_this_host_refuse_every_site(self):
-        held = [self.hold(act_as_hook.LEASE_STORE, f"t-hold-{i}.example", 1)[0] for i in range(4)]
+    def test_08_the_hosts_held_slots_refuse_every_site(self):
+        slots = render_leases.host_slots()  # card 32: never more than this container's processors, at most 4
+        self.assertTrue(1 <= slots <= min(4, len(os.sched_getaffinity(0))), slots)
+        held = [self.hold(act_as_hook.LEASE_STORE, f"t-hold-{i}.example", 1)[0] for i in range(slots)]
         self.assertTrue(all(held))
         host_key = "seshna_render_lease:host:" + socket.gethostname()  # by its literal name: no site prefix
-        self.assertEqual(self.plain_redis().zcard(host_key), 4)
+        self.assertEqual(self.plain_redis().zcard(host_key), slots)
+        self.assertIsNone(act_as_hook.LEASE_STORE.acquire("t-hold-extra.example"))
         self.assert_refusal(self.raw(self.own), b'{"code": "document_render_limit"}')
 
     def test_09_eight_at_once_on_one_site_give_exactly_two_slots(self):

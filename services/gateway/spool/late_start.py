@@ -39,7 +39,7 @@ from .file_guard import changed, identity, look_all, ro_uri, wal_walk, why_not_o
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
 
 _RO = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC  # never blocks, never follows a link
-_CLASSES = ("write_through", "ordinary")  # TX10 writes held write outcomes and buffered records only
+_CLASSES = ("write_through", "security", "ordinary")  # TX10: held write outcomes (Q-910 (a)) and buffered records
 
 
 class LateRefused(Exception):

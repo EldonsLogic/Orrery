@@ -83,7 +83,8 @@ class SliceTwoWrites:
         `record_security_refusal`, which sends the request's own refusal whatever is raised here. `counted` on the
         error says whether it is already in `refusal_counts()`. A token is not given back if the write then fails.
 
-        An id that already has an intent is refused; how the caller records a refusal found after TX1 is open (#825 L3).
+        An id that already has an intent is refused: a refusal found after TX1 goes to `record_outcome` with its code,
+        which writes a `security` outcome (Q-910 (a), #825 L3).
         The id of a read that `begin_read` holds for this tenant is taken over, as path R does (fix round 1, H1; (P),
         Q-938): the commit ends that read and frees its place, and TX3 then refuses the id. `record_security_refusal`
         ends the read also when nothing is written.

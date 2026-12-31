@@ -623,7 +623,10 @@ class TestN4AQuarantinedRuledFieldStaysHidden(_RoleSite):
     def test_a_role_the_rule_lists_is_given_as_written(self) -> None:
         owner = role("owner", "customer", scope="company")
         art = self.plan_art([role_up(1, owner), QUARANTINE])
-        self.assertEqual(self.spy_roles(art, "idemp_c347_n4_listed")[0], [owner])
+        # held point 2: this test's inverse leaves the new role `owner` in place (wider than before), so the forward no
+        # longer plans; switched off here, the test is about the role the engine is given
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: None):
+            self.assertEqual(self.spy_roles(art, "idemp_c347_n4_listed")[0], [owner])
 
     def test_a_compensation_gives_the_engine_the_role_with_the_hide(self) -> None:
         """The record held `mgr` without the hide (the field quarantined by an earlier plan); a later plan that fails

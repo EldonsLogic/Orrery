@@ -25,8 +25,10 @@ or the same file changed are refused by name.
 
 Our readings, provisional (P), the strict side where the founders' answer is silent: the signers are a fixed list in
 code; one writing signed by both is refused; a release is good for `RELEASE_MAX_AGE` from its older signature for a
-run that still finds the main file (a run after the main file is gone is bound by the marker instead). Both founders'
-answer (7.4 step 3a): a file never drained, and any file with entries that may be unread, may only be released with a
+run that still finds the main file (a run after the main file is gone is bound by the marker instead); a note covers
+`log_tail:no_commit` and `late_log_tail:no_commit` (every entry still there was read, a copy keeps nothing more); a
+resumed run of a release kept as a sealed copy is refused while the storage is missing. Both founders' answer (7.4
+step 3a): a file never drained, and any file with entries that may be unread, may only be released with a
 sealed copy, since it may hold undelivered rows of tenants that have not left; until the storage for such a copy
 exists (`SEALED_COPY_STORAGE`), every release kept as a sealed copy is refused (`release_no_sealed_copy_storage`).
 """
@@ -50,9 +52,9 @@ _TIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z"  # `
 _HEX = r"[0-9a-f]{64}"
 _AGREED = ("instance_id", "stream", "file_name", "sha256", "gaps", "kept", "copy_reference", "copy_sha256", "folder")
 FOLDER_MAX_CHARS = 4096
-# The one table of what a note covers (7.4 step 3a; both founders: a note only when every entry was read): nothing
-# after the last commit to keep (`no_commit`), or `corrupt` beside a finished drain that read every entry (never
-# drained, it comes with `not_drained`). Every other gap, and a name not here, needs a sealed copy (fail closed).
+# The one table of what a note covers (7.4 step 3a; both founders: a note only when every entry was read): `corrupt`
+# beside a finished drain that read every entry (never drained, it comes with `not_drained`), and, our reading (P),
+# nothing after the last commit to keep (`no_commit`). Every other gap, and a name not here, needs a sealed copy.
 NOTE_COVERS = frozenset({"log_tail:no_commit", "late_log_tail:no_commit", "corrupt"})
 # Both founders: until the protected storage for a sealed copy exists, the software refuses a release kept as one. No
 # market has it yet. No argument, setting or caller opens this; a change is a reviewed code change (as RELEASE_SIGNERS).

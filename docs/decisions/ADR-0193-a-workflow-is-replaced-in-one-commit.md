@@ -4,9 +4,9 @@ Status: Proposed
 Owner: partner
 Approved by: pending for this text. The behaviour follows the founders' answers: card 52, the partner, 2026-12-31, "A as
 recommended for all" ([PR #950, comment 8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667));
-Eldon's side answered on Eldon's general word of 2026-12-30
-([comment 8235789904](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8235789904)), approved on
-recommendation. Q-961 option 1, both founders 2026-12-24 (see `docs/open-questions.md`). Neither founder has read this
+Eldon's side: #1171 point 4, "build the one-step swap now"
+([PR #950, comment 8236842663](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236842663)), taken by
+Eldon's side on Eldon's general word; Eldon has not read it. Q-961 option 1, both founders 2026-12-24 (see `docs/open-questions.md`). Neither founder has read this
 text. Tier 3 (security, ADR-0164): two separate model reads, a RULES 42 security read, and the other side's approval of
 the final head.
 
@@ -34,16 +34,23 @@ the site before it (ADR-0186 item 3).
    none. Counted today: a role written (its grants and record scope), a workflow or an approval written or switched off,
    a report written, a record type added or changed, a component step, and a field property that is not on the short list
    below (so `visibleToRoles`, `readOnly`, `hidden`, a link's target and a computed value count). The refusal is the
-   existing one (`rollback_not_possible`, `undo_incomplete`, the pointers in `details.fields`). Not counted: a role or a
-   report switched off; a location; a field, an option or a relation brought back, put aside or reordered; a relation's
-   property; a record type put aside; the settings; and a field's labels, required, default, options, type, unique,
-   length, precision, minimum and maximum. A field or a relation brought back must equal the one put aside, which its
-   own plan checks (`definition_conflict`).
+   existing one (`rollback_not_possible`, `undo_incomplete`, the pointers in `details.fields`). An undo step that brings
+   back a field, an option, a relation or another element that an earlier change put aside (not this change) counts too.
+   Not counted: a role or a report switched off; a location (unless an earlier change put it aside); a field, an
+   option or a relation that this change put aside brought back, or one put aside; a field or an option reordered; a relation's property; a record type put aside;
+   the settings; and a field's labels, required, default, options, type, unique, length, precision, minimum and maximum.
+   A field or a relation brought back must equal the one put aside, which its own plan checks (`definition_conflict`).
+   So without the record a wrong undo step of a kind not counted, at the right pointer or as an extra step, is not
+   caught. The price: for some old changes the owner asks for a new change instead of one undo step.
 6. A workflow step on a record type where the engine has a workflow on that the record does not hold live (made by hand
    or by another module) is refused at plan and on the engine before any write (`protected_subject`). It is read again
    in the transaction of the switch; one that appears only then stops the switch, and the run is held for a person
    (`recovery_required`). The adapter reads the names of the active workflows through its own engine session, not with the
    caller's rights; the caller gets only the refusal's code. A read that fails refuses.
+7. The check on workflows that are not ours also looks at the name of a workflow step on every record type, on or off:
+   the engine's workflow of that name must be one the record holds, live or put aside, on the type the record holds it
+   on, with exactly that name. Otherwise the step is refused (`protected_subject`) at plan, on the engine before any
+   write, and in the write's own transaction before its first write. A read that fails refuses.
 
 ## Alternatives rejected
 - Change the guarded workflow engine itself: it serves other paths and its own recovery rule; the adapter holds the
@@ -58,7 +65,12 @@ the site before it (ADR-0186 item 3).
 - A failed switch ends `recovery_required` with the old workflow active. Its outcome names the new definition left saved
   switched off, and says the old one is still on only when a read after the rollback shows it. The revert engine's
   switch-offs are written as before.
-- The guarantee of items 1 to 3 is for plans applied through the engine adapter.
+- The guarantee of items 1 to 3 is for plans applied through the engine adapter. A single step that moves a workflow to
+  another record type leaves the first type with none, as before.
+- A run stopped by a crash before the switch, or by a switch that failed, leaves the new definition saved switched off,
+  which the record does not hold. A later step with that name is refused (item 7) until a person has removed it and
+  settled the site (adapter README); the next run then applies. A workflow put aside by a compensation, a rollback or a
+  replacement stays the record's.
 - A simulated test file observes every commit; a real-engine module reads each commit from a second connection.
 - An apply that kept no record and whose undo holds a step that item 5 counts is not rolled back by the adapter; a
   person makes a new change instead. This includes an apply that only added a workflow or an approval.

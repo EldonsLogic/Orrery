@@ -2237,6 +2237,42 @@ class ChangeEngineAdapter:
                                            cls._live(rec).get(step.get("pointer"))) if isinstance(d, dict)}
         return out
 
+    @classmethod
+    def _own_flows(cls, rec: Any) -> dict[str, str]:
+        """M1 of the second read of #1222: each workflow id the record holds, live or put aside, with the engine type it
+        holds it on. The engine's workflow of a workflow step's name, on any type, on or off, must be one of these and on
+        that type (`_unheld_flow_name`)."""
+        out: dict[str, str] = {}
+        for ptr, kept in rec.retained.items() if isinstance(rec.retained, dict) else ():
+            defn = kept.get("definition") if isinstance(kept, dict) else None
+            if isinstance(ptr, str) and ptr.startswith("/workflows/") and isinstance(defn, dict):
+                out[ptr[len("/workflows/"):]] = cls._flow_type(defn)
+        for ptr, node in cls._live(rec).items():
+            if ptr.startswith("/workflows/"):
+                out[node["id"]] = cls._flow_type(node)
+        return out
+
+    def _unheld_flow_name(self, site: SiteRecord, step: dict[str, Any]) -> bool:
+        """M1 of the second read of #1222: the engine holds a workflow under the name of a `workflow.upsert` or
+        `workflow.disable`, on any type, on or off, that the record does not hold there (`_own_flows`): the step is
+        refused at plan (`protected_subject`). The engine finds the row as its database compares names; the stored name is then
+        compared exactly. Read through the adapter's own engine session; a failed read raises (the plan fails closed).
+        False with no engine backend."""
+        from change_engine.adapter.frappe_backend import flow_row_ours
+        read = getattr(self.frappe_backend, "workflow_named", None) if self.frappe_backend is not None else None
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        defn = params.get("definition")
+        if not callable(read):
+            return False
+        if step.get("kind") == "workflow.upsert" and isinstance(defn, dict):
+            name = str(defn.get("id") or "workflow")
+        elif step.get("kind") == "workflow.disable" and isinstance(step.get("pointer"), str):
+            name = step["pointer"].rsplit("/", 1)[-1]
+        else:
+            return False
+        row = read(site.tenant_id, name)
+        return row is not None and not flow_row_ours(row, name, self._own_flows(site))
+
     def _unheld_flow_on(self, site: SiteRecord, step: dict[str, Any]) -> bool:
         """M1 of the first read of #1222 (option a): the engine has a workflow on, on a type this workflow step acts on,
         that the record does not hold live (made by hand or by another module). A switch would take it off and nothing
@@ -2819,8 +2855,9 @@ class ChangeEngineAdapter:
         engine_reason = self._engine_field_reason(site, step) if kind.endswith(("set_property", "quarantine")) else None
         if engine_reason:
             return engine_reason[0], engine_reason[1], ddl
-        if kind in ("workflow.upsert", "workflow.disable") and self._unheld_flow_on(site, step):
-            return "blocked", "protected_subject", ddl  # M1 of the first read of #1222
+        if kind in ("workflow.upsert", "workflow.disable") and (self._unheld_flow_on(site, step)
+                                                               or self._unheld_flow_name(site, step)):
+            return "blocked", "protected_subject", ddl  # M1 of the first and the second read of #1222
         if ddl == "semantic":
             return "gated", "storage_not_additive", ddl
         if support == "gated":
@@ -3031,8 +3068,9 @@ class ChangeEngineAdapter:
                 guard()
             back = self._flow_fallback(site, pointer) if kind == "workflow.disable" else None
             # M1 of the first read of #1222: a workflow step carries the ids the record holds live on its type
-            flows = {"held_flows": self._held_flow_ids(site, step)} if kind in ("workflow.upsert", "workflow.disable") \
-                else {}
+            # and (second read) the ids it holds live or put aside, each with its engine type
+            flows = {"held_flows": self._held_flow_ids(site, step), "own_flows": self._own_flows(site)} \
+                if kind in ("workflow.upsert", "workflow.disable") else {}
             if legacy_report is not None:  # slice 3, fix round 1 (M1): compared with the engine row at the write
                 self.frappe_backend.execute_step(site.tenant_id, backend_step or step, legacy_report=legacy_report)
             elif back is not None:  # card 52: the other live workflow on the type goes on as this one goes off
@@ -4036,9 +4074,10 @@ class ChangeEngineAdapter:
         not read as written: every pointer the forward touched (never empty), since none can be shown back. An apply from
         before this rule kept nothing; then a forward step counts as left when no inverse step names its pointer (a
         setting by pointer and property), and an inverse step that may give access (`_may_give`) counts as left too,
-        since without the record nothing shows it gives no more than before the forward (fail closed, BPL-033). Another
-        wrong undo step at the right pointer is not caught then. This compares the adapter's record, not a read of the
-        engine."""
+        since without the record nothing shows it gives no more than before the forward (fail closed, BPL-033), and so
+        does an undo step that brings back an element an earlier change put aside (`_brought_back_from_earlier`). A wrong
+        undo step of a kind known to give none, at the right pointer or as an extra step, is not caught then. This compares
+        the adapter's record, not a read of the engine."""
         steps = inverse.get("steps") if isinstance(inverse.get("steps"), list) else []
         base = self._saved_baseline(site.tenant_id, forward["artifactId"])
 
@@ -4052,7 +4091,8 @@ class ChangeEngineAdapter:
             named = {key(s) for s in steps if isinstance(s, dict)}
             return list(dict.fromkeys([*(f"{ptr}{prop or ''}" for ptr, prop in map(key, forward["steps"])
                                          if (ptr, prop) not in named),
-                                       *(f"{ptr}{prop or ''}" for ptr, prop in map(key, filter(self._may_give, steps)))]))
+                                       *(f"{ptr}{prop or ''}" for ptr, prop in map(key, filter(self._may_give, steps))),
+                                       *self._brought_back_from_earlier(site, forward, steps)]))
         trial = copy.deepcopy(site)
         for step in steps:
             try:
@@ -4062,6 +4102,17 @@ class ChangeEngineAdapter:
         moved = frozenset(s["pointer"] for s in forward["steps"]
                           if s.get("kind") in ("field.reorder", "option.reorder") and not s.get("derivedFrom"))
         return self._left_behind(base, self._undo_baseline(trial), self._undo_baseline(site), moved)
+
+    @staticmethod
+    def _brought_back_from_earlier(site: SiteRecord, forward: dict[str, Any], steps: list[Any]) -> list[str]:
+        """L3 of the second read of #1222 (an apply with no saved record): the pointers of undo steps that bring back an
+        element the record holds put aside (`retained`) that no step of this forward put aside, so an earlier change did.
+        Each counts as left: without the record nothing shows that the forward's undo should bring it back."""
+        aside = {s.get("pointer") for s in forward["steps"]
+                 if isinstance(s, dict) and str(s.get("kind") or "").endswith((".quarantine", ".disable"))}
+        return [s["pointer"] for s in steps if isinstance(s, dict) and isinstance(s.get("pointer"), str)
+                and str(s.get("kind") or "").endswith((".add", ".upsert", ".enable"))
+                and s["pointer"] in site.retained and s["pointer"] not in aside]
 
     # L2 of the first read of #1222: the undo step kinds known to give no access (`_may_give`); every other kind counts.
     _GIVES_NONE = frozenset({
@@ -4079,9 +4130,10 @@ class ChangeEngineAdapter:
         later, or one this list does not know, counts (fail closed). Known to give access: a role (its grants and record
         scope), a workflow or an approval (a guard), a report (its readers), an entity (its fields' rules are judged on a
         forward run only), a component. Switching a role or a report off gives none. A field or relation brought back
-        (`.add`) is not counted: a restore must equal the definition it was put aside with, else its own plan refuses it
-        (`definition_conflict`). A `field.set_property` counts unless its property is known to give none
-        (`_PROPERTIES_GIVE_NONE`). A step that does not read as a step counts."""
+        (`.add`) is not counted here: a restore must equal the definition it was put aside with, else its own plan refuses
+        it (`definition_conflict`); one an earlier change put aside counts in `_brought_back_from_earlier`. A
+        `field.set_property` counts unless its property is known to give none (`_PROPERTIES_GIVE_NONE`). A step that does
+        not read as a step counts."""
         if not isinstance(step, dict) or not isinstance(step.get("kind"), str):
             return True
         kind, params = step["kind"], step.get("params") if isinstance(step.get("params"), dict) else {}

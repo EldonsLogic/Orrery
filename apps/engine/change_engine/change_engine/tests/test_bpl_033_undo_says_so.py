@@ -506,6 +506,20 @@ class TestAnApplyWithNoRecordAndAccess(_Undo):
         label["seq"], label["params"]["before"] = 2, (SECRET.get("labels") or {}).get("en")
         self.refused_with_no_record([label], [rule], "idemp_c437_l2_prop", "/entities/customer/fields/secret")
 
+    def test_an_undo_that_brings_back_what_an_earlier_change_put_aside_is_refused(self) -> None:
+        """L3 of the second read of #1222: with no saved record, an undo step for something an earlier change put aside
+        is refused before any write."""
+        self.apply(self.forward([QUARANTINE], [field_add(1)]), "idemp_c443_l3_earlier")
+        self.refused_with_no_record([], [field_add(2)], "idemp_c443_l3", "/entities/customer/fields/secret")
+        self.assertIn("/entities/customer/fields/secret", self.record().retained)
+
+    def test_the_plain_undo_of_a_later_change_still_rolls_back(self) -> None:
+        self.apply(self.forward([QUARANTINE], [field_add(1)]), "idemp_c443_l3_plain_earlier")
+        fwd = self.forward([LOC_C], [LOC_C_OFF])
+        self.apply(fwd, "idemp_c443_l3_plain_fwd")
+        self.no_record(fwd)
+        self.assertEqual(left(self.rollback(fwd, "idemp_c443_l3_plain_rb")), ("applied", None, None))
+
     def test_a_ruled_field_brought_back_as_it_was_still_rolls_back(self) -> None:
         fwd = self.forward([QUARANTINE], [field_add(1)])
         self.apply(fwd, "idemp_c434_restore_fwd")

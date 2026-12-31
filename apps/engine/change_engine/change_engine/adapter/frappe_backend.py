@@ -557,6 +557,24 @@ def active_workflows(f: Any, doctype: Any, lock: bool = False) -> list[str]:
     return sorted(str(r[0]) for r in rows or [])
 
 
+def workflow_named(f: Any, name: str, lock: bool = False) -> tuple[str, str] | None:
+    """M1 of the second read of #1222: (stored name, engine type) of the engine's workflow found under `name` on any type,
+    on or off, or None when there is none. The engine's database finds it as it compares names (the engine matches names
+    without case); the caller compares the stored name exactly (`flow_row_ours`). A failed read raises; it is never taken
+    as "none". `lock`: a locking read in the caller's transaction."""
+    row = f.db.get_value("Workflow", str(name), ["name", "document_type"], for_update=lock)
+    if not row or not row[0]:
+        return None
+    return str(row[0]), str(row[1] or "")
+
+
+def flow_row_ours(row: tuple[str, str], name: str, own: dict[str, str]) -> bool:
+    """M1 of the second read of #1222: the engine's workflow `row` found under `name` is one the adapter's record holds
+    (live or put aside): the stored name is exactly `name`, and the record holds it on the type the row is on."""
+    stored, doctype = row
+    return stored == name and name in own and own[name] == doctype
+
+
 class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     """BPL-033 fix round 2: the deployment adapter this backend writes through. The final outcome of a field deployment
     (`dep_cf_`) that created its Custom Field (`APPLIED`) also stores that field's exact `creation`, read back on the same
@@ -650,6 +668,10 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     # for a workflow step; None for any other caller). Every workflow the engine has on is one of them, read again as a
     # locking read just before the switch; any other one refuses the switch before it is written.
     held_flows: frozenset[str] | None = None
+    # M1 of the second read of #1222: the workflow ids the record holds live or put aside, each with its engine type (set
+    # by `execute_step` for a workflow step; None for any other caller). The engine's workflow of the name being written,
+    # on any type, on or off, is read again as a locking read before the first write of `apply_workflow`.
+    own_flows: dict[str, str] | None = None
     # L3 of the same read: a replacement that did not finish (for its outcome): the new workflow, the one it was to
     # replace, the engine type, and whether the new definition was already committed (saved switched off).
     _unswitched: tuple[str, str, str, bool] | None = None
@@ -677,6 +699,8 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
             if not self.in_memory and self.held_flows is not None and \
                     set(active_workflows(self._frappe, doctype, lock=True)) - self.held_flows:
                 raise RefusedBeforeWrite("the engine has a workflow on the type that the adapter's record does not hold")
+            if not self.in_memory:
+                self._refuse_unheld_name(str(workflow_data.get("workflow_name") or ""))
             return super().apply_workflow(doctype, workflow_data)
         self._require_guarded_write()
         self.apply_called = True
@@ -684,6 +708,7 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
         self._unswitched = (name, displaced, str(doctype), False)
         if not name or name == displaced:
             raise DurableEvidenceError("the workflow to replace is the one being written")
+        self._refuse_unheld_name(name)  # before the first phase writes anything
         data = {**workflow_data, "is_active": 0}
         if f.db.exists("Workflow", name):
             doc = f.get_doc("Workflow", name)
@@ -708,6 +733,16 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
         self._require_guarded_write()
         self._commit_durable()
         self._unswitched = None
+
+    def _refuse_unheld_name(self, name: str) -> None:
+        """M1 of the second read of #1222: in the write's own transaction, before its first write, the engine's workflow
+        of `name` (any type, on or off) is read as a locking read; one the record does not hold there refuses the write.
+        A failed read raises too (the engine rolls back; never taken as "none")."""
+        if self.own_flows is None:
+            return
+        row = workflow_named(self._frappe, name, lock=True)
+        if row is not None and not flow_row_ours(row, name, self.own_flows):
+            raise RefusedBeforeWrite("the engine holds a workflow of this name that the adapter's record does not hold")
 
     def get_report(self, report_name: str) -> dict[str, Any] | None:
         try:
@@ -2801,7 +2836,8 @@ class FrappeRuntimeBackend:
         return None
 
     def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None,
-                     workflow_fallback: dict[str, Any] | None = None, held_flows: Any = None) -> None:
+                     workflow_fallback: dict[str, Any] | None = None, held_flows: Any = None,
+                     own_flows: Any = None) -> None:
         """`legacy_report`: for a `report.upsert` that fixes a legacy report in place, the record's no-entity definition
         the engine row must still match at the write (slice 3, M1). `workflow_fallback`: for a `workflow.disable`, the one
         other workflow the record holds live on the same type (card 52): when the engine has the disabled one on, that one
@@ -2908,6 +2944,11 @@ class FrappeRuntimeBackend:
                         self._refuse_unheld_flows(f, entity_to_doctype(str(defn.get("entity") or "sales_order")), held)
                         if isinstance(dep, _FieldDeploymentAdapter):
                             dep.held_flows = held
+                    own = self._own_flows_arg(own_flows)
+                    if own is not None:  # second read: the engine's workflow of this name, before any write
+                        self._refuse_unheld_flow_name(f, str(defn.get("id") or "workflow"), own)
+                        if isinstance(dep, _FieldDeploymentAdapter):
+                            dep.own_flows = own
                     self._deploy_workflow(f, dep, tenant_id, defn)
 
                 elif kind == "workflow.disable":
@@ -2919,9 +2960,16 @@ class FrappeRuntimeBackend:
                             self._refuse_unheld_flows(f, wf_dt, held, lock=True)
                             if isinstance(dep, _FieldDeploymentAdapter):
                                 dep.held_flows = held
+                        if own_flows is not None:  # second read: the one switched off is ours, on its type
+                            self._refuse_unheld_flow_name(f, wf_id, self._own_flows_arg(own_flows) or {}, lock=True)
                         if isinstance(workflow_fallback, dict) and wf_dt and str(wf_dt) == entity_to_doctype(str(
                                 workflow_fallback.get("entity") or "sales_order")) and str(
                                 f.db.get_value("Workflow", wf_id, "is_active")) in ("1", "True"):
+                            own = self._own_flows_arg(own_flows)
+                            if own is not None:  # second read: the one written back is ours, before any write
+                                self._refuse_unheld_flow_name(f, str(workflow_fallback.get("id") or "workflow"), own)
+                                if isinstance(dep, _FieldDeploymentAdapter):
+                                    dep.own_flows = own
                             self._deploy_workflow(f, dep, tenant_id, workflow_fallback)  # the other on, this one off
                         f.db.set_value("Workflow", wf_id, "is_active", 0)
                         if hasattr(f.db, "commit"):
@@ -4366,6 +4414,31 @@ class FrappeRuntimeBackend:
         if set(on) - held:
             logger.warning("workflow step refused: the engine has a workflow on %s the record does not hold", doctype)
             raise self._refuse("protected_subject")
+
+    @staticmethod
+    def _own_flows_arg(own_flows: Any) -> dict[str, str] | None:
+        """`own_flows` as the engine passes it (id -> engine type), or None when the caller passed none."""
+        if own_flows is None:
+            return None
+        return {str(k): str(v) for k, v in dict(own_flows).items()}
+
+    def _refuse_unheld_flow_name(self, f: Any, name: str, own: dict[str, str], lock: bool = False) -> None:
+        """M1 of the second read of #1222: refuse, before any write, a workflow write when the engine holds a workflow of
+        that name, on any type, on or off, that the adapter's record does not hold there (`flow_row_ours`). A failed
+        read raises (fail closed)."""
+        try:
+            row = workflow_named(f, name, lock=lock)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if row is not None and not flow_row_ours(row, name, own):
+            logger.warning("workflow step refused: the engine holds a workflow of this name the record does not hold")
+            raise self._refuse("protected_subject")
+
+    def workflow_named(self, tenant_id: str, name: str) -> tuple[str, str] | None:
+        """M1 of the second read of #1222: for the plan, the engine's workflow found under `name` (`workflow_named`), read
+        in the adapter's own engine session. A failed read raises."""
+        with self._site_session(tenant_id) as (f, _site_name):
+            return workflow_named(f, name)
 
     def active_workflows(self, tenant_id: str, doctype: str) -> list[str]:
         """M1 of the first read of #1222: for the plan, the workflows the engine has on for `doctype`, read in the

@@ -295,6 +295,25 @@ class TestBpl033RuleSwapAdapterOnBench(TestBpl033RuleSwapOnBench):
         frappe.db.commit()
         self.assertEqual(self.active(), [old])
 
+        # M1 of the second read: the engine's workflow of the name a step writes, under another letter case and off,
+        # is found as the database compares names, and its stored name is not the step's: the plan refuses it.
+        third = f"bpl033swap_third_{self._run_tag}"
+        spelled = "B" + third[1:]
+        self.by_hand.append(spelled)
+        doc = frappe.copy_doc(frappe.get_doc("Workflow", old))
+        doc.workflow_name, doc.is_active = spelled, 0
+        doc.insert(ignore_permissions=True)
+        frappe.db.commit()
+        self.assertEqual(frappe.db.get_value("Workflow", third, "name"), spelled, "the engine finds it in any letter case")
+        other = self.art([self.wf(1, "workflow.upsert", third), self.wf(2, "workflow.disable", old)],
+                         [self.wf(1, "workflow.upsert", old), self.wf(2, "workflow.disable", third)])
+        plan = self.call("plan", {"artifact": other}, "c443_case_plan")
+        self.assertEqual(plan["verdict"], "rejected", plan)
+        self.assertIn("protected_subject", [s.get("reasonCode") for s in plan["steps"]], plan)
+        frappe.delete_doc("Workflow", spelled, ignore_permissions=True, force=True)
+        frappe.db.commit()
+        self.assertEqual(self.active(), [old])
+
         real = FrappeRuntimeBackend.execute_step
 
         def dies_at_step_2(backend, tenant, step, **kw):

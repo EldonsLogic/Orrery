@@ -608,6 +608,62 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     # clean refusal of a later write in the same step is never reported as side-effect free (`execute_step`).
     wrote: bool = False
 
+    # BPL-033, card 52 (the partner, 2026-12-31): a workflow that replaces the one active on its type goes on in the same
+    # commit in which the old one goes off. The engine's switch-off of the old one (its step 7) is only noted here, and
+    # `apply_workflow` writes it with the new one. Only inside a workflow deployment whose intent is written: any other
+    # switch-off (the revert engine) is written as before.
+    _displaced: str | None = None
+    _workflow_intent: bool = False
+
+    def persist_prepare_and_audit_intent(self, record: dict[str, Any]) -> None:
+        self._workflow_intent = False
+        super().persist_prepare_and_audit_intent(record)
+        self._workflow_intent = isinstance(record, dict) and record.get("deployment_type") == "workflow"
+
+    def set_workflow_active(self, workflow_name: str, is_active: int) -> None:
+        if self.in_memory or is_active not in (0, False) or not self._workflow_intent:
+            return super().set_workflow_active(workflow_name, is_active)
+        self._require_guarded_write()
+        self._displaced = str(workflow_name)  # written by `apply_workflow`, in one commit with the new one
+
+    def apply_workflow(self, doctype: str, workflow_data: dict[str, Any]) -> None:
+        """Card 52: with a workflow to replace (`set_workflow_active` noted it), first the new definition is saved switched
+        off and committed (the engine's own checks, its states and its state field; the old one still guards the type),
+        then, in one transaction, the new one goes on and every other one on the type goes off; it is read back as the one
+        active workflow of the type before that single commit. Anything else raises before that commit: the engine rolls
+        the transaction back and the old one stays on. An update in place or a first workflow keeps the engine's path."""
+        displaced, self._displaced, self._workflow_intent = self._displaced, None, False
+        if self.in_memory or displaced is None:
+            return super().apply_workflow(doctype, workflow_data)
+        self._require_guarded_write()
+        self.apply_called = True
+        f, name = self._frappe, str(workflow_data.get("workflow_name") or "")
+        if not name or name == displaced:
+            raise DurableEvidenceError("the workflow to replace is the one being written")
+        data = {**workflow_data, "is_active": 0}
+        if f.db.exists("Workflow", name):
+            doc = f.get_doc("Workflow", name)
+            doc.update(data)
+            doc.is_active = 0
+            doc.save(ignore_permissions=True)
+        else:
+            f.get_doc(data).insert(ignore_permissions=True)
+        self._require_guarded_write()
+        self._commit_durable()
+
+        def active() -> list[str]:
+            rows = f.db.get_values("Workflow", {"document_type": doctype, "is_active": 1}, ["name"], for_update=True)
+            return sorted(str(r[0]) for r in rows or [])
+
+        for other in active():
+            if other != name:
+                f.db.set_value("Workflow", other, "is_active", 0)
+        f.db.set_value("Workflow", name, "is_active", 1)
+        if active() != [name]:
+            raise DurableEvidenceError("the type does not read back with the new workflow as its one active workflow")
+        self._require_guarded_write()
+        self._commit_durable()
+
     def get_report(self, report_name: str) -> dict[str, Any] | None:
         try:
             # slice 5 A: the base read raises on a failed read (None only when the engine says there is no report); it is
@@ -2699,9 +2755,12 @@ class FrappeRuntimeBackend:
                 return ("blocked", str(exc.details.get("reasonCode") or exc.code))
         return None
 
-    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None) -> None:
+    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None,
+                     workflow_fallback: dict[str, Any] | None = None) -> None:
         """`legacy_report`: for a `report.upsert` that fixes a legacy report in place, the record's no-entity definition
-        the engine row must still match at the write (slice 3, M1)."""
+        the engine row must still match at the write (slice 3, M1). `workflow_fallback`: for a `workflow.disable`, the one
+        other workflow the record holds live on the same type (card 52): when the engine has the disabled one on, that one
+        is written back first and goes on in the same commit in which the disabled one goes off."""
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
             raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
@@ -2802,6 +2861,10 @@ class FrappeRuntimeBackend:
                     wf_id = str(subject.get("id") or segs[-1])
                     if hasattr(f.db, "exists") and f.db.exists("Workflow", wf_id):
                         wf_dt = f.db.get_value("Workflow", wf_id, "document_type") if hasattr(f.db, "get_value") else None
+                        if isinstance(workflow_fallback, dict) and wf_dt and str(wf_dt) == entity_to_doctype(str(
+                                workflow_fallback.get("entity") or "sales_order")) and str(
+                                f.db.get_value("Workflow", wf_id, "is_active")) in ("1", "True"):
+                            self._deploy_workflow(f, dep, tenant_id, workflow_fallback)  # the other on, this one off
                         f.db.set_value("Workflow", wf_id, "is_active", 0)
                         if hasattr(f.db, "commit"):
                             f.db.commit()

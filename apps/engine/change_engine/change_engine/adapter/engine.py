@@ -1424,6 +1424,7 @@ class ChangeEngineAdapter:
             self._refuse_aliases(site, artifact["steps"], steps, trial)
             self._refuse_column_aliases(site, artifact["steps"], steps, trial)
             self._refuse_flow_pairs(site, artifact["steps"], steps, trial)
+            self._refuse_flow_gaps(site, artifact["steps"], steps, trial)
             self._refuse_unenforced(site, artifact["steps"], steps, trial)
             whole_refused = self._refuse_loose_inverse(site, artifact, steps)
         if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
@@ -1497,6 +1498,14 @@ class ChangeEngineAdapter:
                         read_widens(held_roles.get(segs[1]), defn, {"entities": ents}, {e for _, e, _ in mine})
                         or self._gives_first_read(site, segs[1], defn, {(e, f) for _, e, f in mine if e not in children},
                                                   added, new_types)))
+                elif kind == "report.upsert" and len(segs) > 1:
+                    # Q-961 option 1: nothing applies a report's filters (`_deploy_report` writes none), so a report
+                    # that opens without them would show more rows than asked. One the site already holds with these
+                    # same filters (live or put aside) opens nothing new, so a site from before this rule is not stuck.
+                    filters = defn.get("filters") if isinstance(defn, dict) else None
+                    held = site.retained.get(step["pointer"], {}).get("definition") \
+                        if step["pointer"] in site.retained else self._live(site).get(step["pointer"])
+                    gap = bool(filters) and not (isinstance(held, dict) and held.get("filters") == filters)
                 else:
                     gap = False
                 if gap:
@@ -2209,15 +2218,37 @@ class ChangeEngineAdapter:
                 out[kind] = out.get(kind, frozenset()) | {ptr[len("/workflows/"):]}
         return out
 
+    @classmethod
+    def _flow_fallback(cls, rec: Any, pointer: str) -> dict[str, Any] | None:
+        """Card 52 (the partner, 2026-12-31): for a `workflow.disable` of `pointer`, the one other workflow the record holds
+        live on the same engine type (None when there is none, or more than one). A disable of the workflow the engine has
+        on writes that one back first, in the same commit (`FrappeRuntimeBackend.execute_step`): the type is never left
+        with none while the record still names a live workflow on it (the stop between the two steps of a replacement)."""
+        live = cls._live(rec)
+        node = live.get(pointer)
+        if not isinstance(node, dict):
+            return None
+        kind = cls._flow_type(node)
+        others = [n for p, n in live.items() if p.startswith("/workflows/") and p != pointer and isinstance(n, dict)
+                  and cls._flow_type(n) == kind]
+        return copy.deepcopy(others[0]) if len(others) == 1 else None
+
     def _sim(self, rec: Any, step: dict[str, Any]) -> None:
         """`_exec` on a copy (no engine, no storage), with the engine's one active workflow per type kept beside it:
         `_deploy_workflow` switches off the workflow active on the type it deploys to (`execute_workflow_deployment`,
-        step 7) and takes it off the type it left, and `workflow.disable` switches its own off and no other on."""
+        step 7) and takes it off the type it left, and `workflow.disable` switches its own off and no other on, except
+        (card 52) when it is the one active there and the record holds one other live workflow on the type
+        (`_flow_fallback`): that one is then the active one."""
         slots = dict(self._flow_slots(rec))
+        back = self._flow_fallback(rec, step["pointer"]) if step["kind"] == "workflow.disable" else None
         self._exec(rec, step, persist_storage=False)
         if step["kind"] in ("workflow.upsert", "workflow.disable"):
             wid = _segs(step["pointer"])[-1]
-            slots = {d: (ids - {wid}) | {None} if wid in ids else ids for d, ids in slots.items()}
+            kind = self._flow_type(back) if back is not None else None
+            if back is not None and slots.get(kind) == frozenset({wid}):
+                slots[kind] = frozenset({back["id"]})
+            else:
+                slots = {d: (ids - {wid}) | {None} if wid in ids else ids for d, ids in slots.items()}
             node = self._live(rec).get("/workflows/" + wid) if step["kind"] == "workflow.upsert" else None
             if node is not None:
                 slots[self._flow_type(node)] = frozenset({wid})
@@ -2362,6 +2393,29 @@ class ChangeEngineAdapter:
                 if step.get("kind") == "workflow.upsert" and len(sg) == 2 and sg[1] in ids \
                         and steps[index]["disposition"] in ("ok", "gated"):
                     steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "definition_conflict"}
+
+    def _refuse_flow_gaps(self, site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
+                          trial: SiteRecord | None) -> None:
+        """Card 52 (the partner, 2026-12-31): a workflow is replaced in one plan, the new one first; there is never a
+        moment with no workflow on its type. A plan in which a step leaves an engine type with no active workflow
+        (`_flow_slots`) and a later step brings one on that type is refused at plan, `definition_conflict` on the step
+        that leaves it with none. A plan that only switches a workflow off is not refused here."""
+        kinds = {s.get("kind") for s in art_steps}
+        if trial is None or not {"workflow.upsert", "workflow.disable"} <= kinds:
+            return
+        rec, none = copy.deepcopy(site), frozenset({None})
+        gaps: dict[str, int] = {}  # engine type -> the step that left it with none
+        for index, step in enumerate(art_steps):
+            before = self._flow_slots(rec)
+            self._sim(rec, step)  # the trial ran every step (`trial` is not None)
+            after = self._flow_slots(rec)
+            if step["kind"] == "workflow.disable":
+                gaps |= {k: index for k, ids in after.items() if None in ids and None not in before.get(k, none)}
+            elif step["kind"] == "workflow.upsert":
+                node = self._live(rec).get(step["pointer"])
+                at = gaps.pop(self._flow_type(node), None) if isinstance(node, dict) else None
+                if at is not None and steps[at]["disposition"] in ("ok", "gated"):
+                    steps[at] = {**steps[at], "disposition": "blocked", "reasonCode": "definition_conflict"}
 
     @staticmethod
     def _column_members(rec: SiteRecord | None) -> set[tuple[str, str, str]]:
@@ -2942,8 +2996,11 @@ class ChangeEngineAdapter:
             # the site to recovery_required rather than hiding engine-side writes).
             if guard is not None:
                 guard()
+            back = self._flow_fallback(site, pointer) if kind == "workflow.disable" else None
             if legacy_report is not None:  # slice 3, fix round 1 (M1): compared with the engine row at the write
                 self.frappe_backend.execute_step(site.tenant_id, backend_step or step, legacy_report=legacy_report)
+            elif back is not None:  # card 52: the other live workflow on the type goes on as this one goes off
+                self.frappe_backend.execute_step(site.tenant_id, backend_step or step, workflow_fallback=back)
             else:
                 self.frappe_backend.execute_step(site.tenant_id, backend_step or step)
         cfg = site.config
@@ -3942,8 +3999,10 @@ class ChangeEngineAdapter:
         there; the rollback's own plan refuses that first, so this is a fail-closed backstop). A kept record that does
         not read as written: every pointer the forward touched (never empty), since none can be shown back. An apply from
         before this rule kept nothing; then a forward step counts as left when no inverse step names its pointer (a
-        setting by pointer and property); a wrong undo step at the right pointer is not caught then. This compares the
-        adapter's record, not a read of the engine."""
+        setting by pointer and property), and an inverse step that may give access (`_may_give`) counts as left too,
+        since without the record nothing shows it gives no more than before the forward (fail closed, BPL-033). Another
+        wrong undo step at the right pointer is not caught then. This compares the adapter's record, not a read of the
+        engine."""
         steps = inverse.get("steps") if isinstance(inverse.get("steps"), list) else []
         base = self._saved_baseline(site.tenant_id, forward["artifactId"])
 
@@ -3955,8 +4014,9 @@ class ChangeEngineAdapter:
             return list(dict.fromkeys(f"{ptr}{prop or ''}" for ptr, prop in map(key, forward["steps"]))) or ["/"]
         if base is None:
             named = {key(s) for s in steps if isinstance(s, dict)}
-            return list(dict.fromkeys(f"{ptr}{prop or ''}" for ptr, prop in map(key, forward["steps"])
-                                      if (ptr, prop) not in named))
+            return list(dict.fromkeys([*(f"{ptr}{prop or ''}" for ptr, prop in map(key, forward["steps"])
+                                         if (ptr, prop) not in named),
+                                       *(f"{ptr}{prop or ''}" for ptr, prop in map(key, filter(self._may_give, steps)))]))
         trial = copy.deepcopy(site)
         for step in steps:
             try:
@@ -3966,6 +4026,23 @@ class ChangeEngineAdapter:
         moved = frozenset(s["pointer"] for s in forward["steps"]
                           if s.get("kind") in ("field.reorder", "option.reorder") and not s.get("derivedFrom"))
         return self._left_behind(base, self._undo_baseline(trial), self._undo_baseline(site), moved)
+
+    @staticmethod
+    def _may_give(step: Any) -> bool:
+        """An undo step that may give access, in the elements `_wider` judges: a role (its grants and record scope), a
+        workflow or an approval (a guard), a report (its readers), a field's `visibleToRoles` or `readOnly` set by
+        property. Switching a role or a report off gives none. A field brought back (`field.add`) is not counted: a
+        restore must equal the definition the field was put aside with, else its own plan refuses it
+        (`definition_conflict`). A step that does not read as a step counts (fail closed)."""
+        if not isinstance(step, dict) or not isinstance(step.get("kind"), str):
+            return True
+        kind, params = step["kind"], step.get("params") if isinstance(step.get("params"), dict) else {}
+        if kind in ("role.upsert", "workflow.upsert", "workflow.disable", "approval.upsert", "approval.disable",
+                    "report.upsert"):
+            return True
+        if kind == "field.set_property":
+            return _property_head(params.get("property")) in (None, "visibleToRoles", "readOnly")
+        return False
 
     @staticmethod
     def _clamp_reads(step: dict[str, Any], before: tuple[set[tuple[str, str]], set[tuple[str, str, str]]] | None,

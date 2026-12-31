@@ -415,7 +415,7 @@ in the list, so a new setting fails the test until it is classified. The list to
   point 1), or, in the undo of a removal,
   a single reference the engine still holds as `relation.add` wrote it (nothing is written again), and `kind`, `labels`,
   `pluralLabels`, `numbering`, `components` and `workflow` (a workflow is written by its own steps);
-- a `report.upsert`: `kind`, `labels`, `schedule`, `filters` (written empty, so nothing applies them; see below), and of
+- a `report.upsert`: `kind`, `labels`, `schedule`, `filters` (written empty; a new filter is refused, see below), and of
   each metric only `groupBy` (its `ref` and `display` are not written; a report with no `groupBy` gets only the ID column);
 - a location: branch and department (no engine record, contract open question 11), and a warehouse's `labels`, `city`
   and `parent`;
@@ -438,7 +438,7 @@ no step kind (a plan cannot point there), so the list cannot name them. Not in t
 type that cannot be submitted, and a grant withheld because a hidden field cannot be masked or a child table is involved
 (`_role_grants`). The `field.reorder` note stands on every reorder of a built-in type, not only on a real swap.
 
-**Refused when nothing enforces it** (slice C, Q-961 option 1), as `unsupported_value_type`, on a forward run only: at plan,
+**Refused when nothing enforces it** (slice C, Q-961 option 1; a report's `filters` below), as `unsupported_value_type`, on a forward run only: at plan,
 at preview and at the apply's own plan check (before readiness and before any write). A rollback or a compensation is never refused
 for it: it puts back what the record held before.
 - A field's `visibleToRoles` (in `field.add` or `entity.add`, mapped or not) that a role outside the list would read,
@@ -504,13 +504,30 @@ rule, R a role that reads its type, H a field with no rule.
 | a restore of an element held aside with another definition than the one held (H1 of Eldon's review of #1171) | refused before any write, `definition_conflict` (contract 5.6 restore rule) |
 | a stored inverse that would leave part of the change: an element added still live, a part not back (High of review 6553914842) | the rollback is refused before any write, `undo_incomplete`, with what is left (contract 5.7) |
 | a second workflow live on a type that holds one, in the plan's end state or in an inverse | refused at plan, `definition_conflict` (M1 of review 6552261300) |
-| a workflow replaced by one of another id on the same type in one plan (the compiler's swap: upsert, then disable) | refused at plan: replace it in two plans. The engine switches the old one off when the new one is written, and a compensation could not switch it back (M1 (a)) |
+| a workflow replaced by one of another id on the same type in one plan (the compiler's swap: upsert, then disable) | plans (card 52): the new one goes on in the commit in which the old one goes off; a stop between the two steps writes the old one back in the commit that switches the new one off |
+| the old workflow switched off, then another (or the same one) brought on that type in one plan | refused at plan, `definition_conflict` on the disable (`_refuse_flow_gaps`): a moment with none |
 
-Replacing a workflow by one with another id takes two plans, in this order: first the plan that switches the old one off,
-then the plan that brings the new one. Between the two the record type has no workflow. The other order (the new one
-first) is refused at plan, as is the swap in one plan.
-Words that tell a Studio user to use two plans (English and Arabic) are ready as a patch and wait for Eldon's yes,
-because that folder is his lane.
+**A workflow is replaced in one plan, the new one first** (card 52; the partner, 2026-12-31, "A as recommended for all",
+PR #950 comment 8250066667; Eldon's side on Eldon's general word of 2026-12-30, comment 8235789904). There is never a
+moment with no workflow on its type:
+- On the engine (`_FieldDeploymentAdapter`): the adapter takes the workflow engine's switch-off of the old one into one
+  transaction with the new one. It notes that switch-off; it saves the new definition switched off (the engine's checks, its
+  states and state field; the old one still guards), then in one transaction switches the new one on and every other one
+  on the type off, reads back exactly one active workflow, and commits once. Anything else raises before that commit and
+  the old one stays on (the workflow engine then holds the deployment for recovery, the old one active). An update in
+  place and a first workflow keep the engine's path, and so does any switch-off outside a workflow deployment whose
+  intent is written (the revert engine).
+- A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
+  holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
+  and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). The
+  plan check counts the same (`_sim`). On a type with two live in the record (a site from before M1 (a)) the plan check
+  does not know which one the engine has on and counts a disable as maybe none (so what could leave none is refused);
+  when such a disable runs, the engine's active one is switched off with the other written back, never none.
+- The other order, the old one off first, is refused at plan (above). A plan that only switches a workflow off still plans.
+- A crash in the middle leaves one workflow on: before the switch the old one, after it the new one; the apply then ends
+  `recovery_required` for a person (`recover_interrupted`), never a second blind run.
+Tests: `tests/test_bpl_033_rule_swap.py` (simulated engine, every commit observed) and
+`tests/test_bpl_033_rule_swap_real_bench.py` (pinned bench, a second connection reads each commit).
 
 **An undo that leaves something behind may not say "done"** (contract 5.7 since 0.4.3, ADR-0186; both founders, comments
 8202827930 and 8202925967). Each apply of an artifact with an inverse keeps the record before it with its prepare intent
@@ -529,8 +546,11 @@ refused the same way with every pointer the change touched (`_saved_baseline`, f
 record of an apply already marked undone still decides when no other is left (the mark is written just before the
 rollback's last write of the site). Limits: this compares the adapter's record, not a read of the engine (the engine
 checks above stay); an apply from before this rule kept no record (no row of it carries one; a row that is gone or lost
-its record reads the same), and then a forward step counts as left only when no inverse step names its pointer, so a
-wrong undo step at the right pointer passes (and a split or detached step of a new entity, which this adapter does not
+its record reads the same), and then a forward step counts as left only when no inverse step names its pointer, and
+every undo step that may give access counts as left too (a role written, a workflow or an approval written or switched
+off, a report written, a field's `visibleToRoles` or `readOnly` set by property; ADR-0193 item 5; switching a role or a
+report off does not, and a field brought back must equal the one put aside), so another wrong undo step at the right
+pointer passes (and a split or detached step of a new entity, which this adapter does not
 plan yet, would count as left); an undo that puts a moved list in a third order (neither as before nor as the change
 left it) is not reported; the record is kept per apply with an inverse, also after it is undone (size not measured). A forward whose inverse can never run (a restore with another definition, a
 reorder of other keys) still plans; its rollback refuses it before any write (`definition_conflict`). Refusing it at plan
@@ -696,8 +716,9 @@ undo its own way and can still go back clean; that is left for the next part of 
   it in that moment read the column before the plan already. The engine's hidden mark stops no record read: shown on the
   real bench (`TestBpl033HiddenMarkOnLevel0` in `test_bpl_068_real_bench.py`, green in CI).
 
-**A report's `filters`: refusal decided, not in this code.** Both founders chose to refuse them too (Q-961 option 1, 2026-12-24):
-the engine gets them written empty and our own report builder refuses a filter. The refusal is written as a patch kept
-outside this repository (slice C2); nothing in this code refuses a filter. It waits until the example Blueprint, its sealed samples and the trading template carry no filters: the
-example's `sales_overview` and all six reports of the template (and of its fixture copy) have them, so switching it on now
-would refuse them. Until then the list above names them.
+**A report's `filters` are refused** (Q-961 option 1, both founders 2026-12-24; card 52 round of BPL-033). Nothing applies
+them (the engine gets them written empty), so a `report.upsert` whose definition carries a filter is refused at plan,
+preview and the apply's own plan check, `unsupported_value_type` (`_refuse_unenforced`), as a forward step only. Not
+refused: no filters or an empty list, and a report the site already holds with the same filters, live or put aside (a site
+from before this rule is not stuck; a changed filter is refused). The example Blueprint, its sealed samples and the trading
+template lost their filters in WEB-062 (#1174). The list above still names `report_filters` for such an older report.

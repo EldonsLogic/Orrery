@@ -13,6 +13,7 @@ from change_engine.importer import ImportFailure, OpeningImporter, SQLiteImportB
 from change_engine.importer import backend as backend_module
 from change_engine.importer.entry import call
 from change_engine.importer.validation import prepare_parts, stage_part
+from change_engine.tests.test_erp_013_offline_answers import session_body
 from change_engine.tests.test_erp_013_opening_importer import batch
 from change_engine.tests.test_erp_013_opening_parts import CLAIM, COMPANIES, code_of, part, post, posted, small
 
@@ -65,7 +66,8 @@ def test_part_preview_shows_the_pairs_by_list_field_and_rows_never_the_names(sto
     assert [{k: g[k] for k in ("list", "field", "rows")} for g in shown["name_groups"]] == [
         {"list": "Customer", "field": "customer_name", "rows": [1, 2]}]
     assert len(shown["part_hash"]) == 64 and not any(n in json.dumps(shown, ensure_ascii=False) for n in NAMES)
-    raw = call(importer, "preview_part", json.dumps(near_parts()[1], ensure_ascii=False).encode())
+    store._session = lambda: {**session(), "companies": ["Synthetic Trading"]}  # point 10: one company to fill in
+    raw = call(importer, "preview_part", session_body(near_parts()[1]))
     assert raw["name_groups"] == shown["name_groups"] and raw["part_hash"] == shown["part_hash"]
     assert importer.preview_part(small()[1])["ok"] and importer.preview_part(small()[1])["name_groups"] == []
 
@@ -79,8 +81,8 @@ def test_confirmed_part_is_stored_with_who_and_when_and_the_claim_posts(store):
     shown = importer.preview_part(parts[1])
     assert confirm(importer, parts[1], shown)["status"] == "staged"
     assert importer.stage(parts[1])["status"] == "already_staged"
-    assert call(importer, "confirm_part", json.dumps(parts[1], ensure_ascii=False).encode(),
-                confirmed_by="reviewer", part_hash=shown["part_hash"],
+    store._session = lambda: {**session(), "companies": ["Synthetic Trading"]}  # point 10: one company to fill in
+    assert call(importer, "confirm_part", session_body(parts[1]), part_hash=shown["part_hash"],
                 owner_confirmed_distinct=[shown["name_groups"][0]["id"]])["status"] == "already_staged"
     importer.stage(parts[2])
     row = store.conn.execute("SELECT staged_by, confirmed_groups_json, confirmed_by, confirmed_at "
@@ -322,10 +324,10 @@ def test_exactly_max_rows_is_accepted_and_one_more_is_refused(store):
                  "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "10.00", "credit": "0"},
                                   {"account": "3000", "account_type": "Other", "debit": "0", "credit": "10.00"}]}, 1, 2)
     two = part({"Customer": [{"customer_code": "C1", "customer_name": "Alpha"}],
-                "AR": [{"customer": "C1", "amount": "10.00"}]}, 2, 2)
+                "AR": [{"customer": "C1", "amount": "10.00", "due_date": "2026-03-31"}]}, 2, 2)
     three = part({"Customer": [{"customer_code": "C1", "customer_name": "Alpha"},
                                {"customer_code": "C2", "customer_name": "Beta"}],
-                  "AR": [{"customer": "C1", "amount": "10.00"}]}, 2, 2)
+                  "AR": [{"customer": "C1", "amount": "10.00", "due_date": "2026-03-31"}]}, 2, 2)
     importer.stage(four)
     assert code_of(importer.stage, three).code == "IMP-LIMIT"
     assert importer.stage(two)["status"] == "staged"

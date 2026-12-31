@@ -38,8 +38,8 @@ def opening_details(amount="100.00"):
         "Supplier": [{"supplier_code": "S1"}],
         "Item": [{"item_code": "I1"}],
         "Warehouse": [{"warehouse_name": "W1"}],
-        "AR": [{"customer": "C1", "amount": amount}],
-        "AP": [{"supplier": "S1", "amount": amount}],
+        "AR": [{"customer": "C1", "amount": amount, "due_date": "2026-03-31"}],
+        "AP": [{"supplier": "S1", "amount": amount, "due_date": "2026-03-31"}],
         "Stock": [{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "100.00"}],
     }
 
@@ -264,7 +264,7 @@ def test_master_change_between_preview_and_apply_requires_new_approval(backend):
 def test_control_without_subledger_or_subledger_without_control_is_rejected(backend, kind):
     source = batch()
     if kind != "AR":
-        source["datasets"][kind] = ([{"supplier": "S1", "amount": "0.3"}] if kind == "AP" else
+        source["datasets"][kind] = ([{"supplier": "S1", "amount": "0.3", "due_date": "2026-03-31"}] if kind == "AP" else
                                     [{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "0.3"}])
         source["datasets"]["Supplier"] = [{"supplier_code": "S1", "supplier_name": "Vendor"}]
         source["datasets"]["Item"] = [{"item_code": "I1"}]
@@ -292,7 +292,7 @@ def test_control_without_subledger_or_subledger_without_control_is_rejected(back
 def test_unknown_detail_master_reference_fails_closed(backend, entity, field):
     source = batch()
     if entity == "AP":
-        source["datasets"].update(Supplier=[{"supplier_code": "S1"}], AP=[{"supplier": "S1", "amount": "0"}])
+        source["datasets"].update(Supplier=[{"supplier_code": "S1"}], AP=[{"supplier": "S1", "amount": "0", "due_date": "2026-03-31"}])
     if entity == "Stock":
         source["datasets"].update(Item=[{"item_code": "I1"}], Warehouse=[{"warehouse_name": "W1"}],
                                   Stock=[{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "1.00"}])  # never 0 (#967 M5)

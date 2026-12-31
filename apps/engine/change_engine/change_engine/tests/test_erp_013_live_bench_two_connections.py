@@ -224,7 +224,7 @@ class TestErp013BenchTwoConnections(_sec005.RealBenchTestCase):
                                       "credit": "0"},
                                      {"account": f"{prefix}4000", "account_type": "Other", "debit": "0",
                                       "credit": "10.00"}],
-                    "AR": [{"customer": f"{prefix}C1", "amount": "10.00"}]}
+                    "AR": [{"customer": f"{prefix}C1", "amount": "10.00", "due_date": "2026-03-31"}]}
         frappe.set_user(_b.USER)
         apply = _import(company, self._source(company, prefix, "opening", datasets), gate, "commit")
         frappe.set_user("Administrator")

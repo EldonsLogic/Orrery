@@ -558,6 +558,31 @@ def read_field_order(f: Any, doctype: Any, for_update: bool = False) -> str | No
     return str(value)
 
 
+def active_workflows(f: Any, doctype: Any, lock: bool = False) -> list[str]:
+    """BPL-033 (M1 of the first read of #1222): the names of the workflows the engine has on for `doctype`, sorted. A failed
+    read raises; it is never taken as "none". `lock`: a locking read in the caller's transaction."""
+    rows = f.db.get_values("Workflow", {"document_type": str(doctype), "is_active": 1}, ["name"], for_update=lock)
+    return sorted(str(r[0]) for r in rows or [])
+
+
+def workflow_named(f: Any, name: str, lock: bool = False) -> tuple[str, str] | None:
+    """M1 of the second read of #1222: (stored name, engine type) of the engine's workflow found under `name` on any type,
+    on or off, or None when there is none. The engine's database finds it as it compares names (the engine matches names
+    without case); the caller compares the stored name exactly (`flow_row_ours`). A failed read raises; it is never taken
+    as "none". `lock`: a locking read in the caller's transaction."""
+    row = f.db.get_value("Workflow", str(name), ["name", "document_type"], for_update=lock)
+    if not row or not row[0]:
+        return None
+    return str(row[0]), str(row[1] or "")
+
+
+def flow_row_ours(row: tuple[str, str], name: str, own: dict[str, str]) -> bool:
+    """M1 of the second read of #1222: the engine's workflow `row` found under `name` is one the adapter's record holds
+    (live or put aside): the stored name is exactly `name`, and the record holds it on the type the row is on."""
+    stored, doctype = row
+    return stored == name and name in own and own[name] == doctype
+
+
 class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     """BPL-033 fix round 2: the deployment adapter this backend writes through. The final outcome of a field deployment
     (`dep_cf_`) that created its Custom Field (`APPLIED`) also stores that field's exact `creation`, read back on the same
@@ -568,6 +593,9 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
 
     def persist_final_outcome_and_audit(self, deployment_id: str, outcome_record: dict[str, Any]) -> None:
         outcome = outcome_record.get("outcome") if isinstance(outcome_record, dict) else None
+        if not self.in_memory and isinstance(outcome, dict) and outcome.get("status") != "APPLIED" \
+                and self._unswitched is not None:
+            outcome_record = {**outcome_record, "outcome": self._unswitched_outcome(outcome)}
         if (not self.in_memory and isinstance(outcome, dict) and outcome.get("status") == "APPLIED"
                 and str(deployment_id).startswith(FIELD_DEPLOYMENT_PREFIX)):
             target = self._intent_context.get(deployment_id) or {}
@@ -585,6 +613,28 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
                 raise DurableEvidenceError("no place for the field order stamp")
             outcome_record = {**outcome_record, "outcome": {**outcome, FIELD_ORDER_SEQ_KEY: self.field_order_seq}}
         super().persist_final_outcome_and_audit(deployment_id, outcome_record)
+
+    def _unswitched_outcome(self, outcome: dict[str, Any]) -> dict[str, Any]:
+        """L3 of the first read of #1222: the outcome of a replacement that did not finish. The engine's own text says
+        the previous workflow was switched off; here it is only written off in the switch's one commit. The type is read
+        again after the engine rolled back: only when that read shows the previous one as the one active workflow does
+        the reason say it is still on; otherwise it claims neither. A new definition already committed is named
+        (`unswitched_workflow`) for a person; one that never got that far is not. The status stays as the engine set it
+        (held for recovery)."""
+        name, displaced, doctype, saved = self._unswitched or ("", "", "", False)
+        self._unswitched = None
+        try:
+            still_on = active_workflows(self._frappe, doctype) == [displaced]
+        except Exception:  # noqa: BLE001 - an unreadable type is never reported as "still on"
+            still_on = False
+        stored = f" The new definition is stored as {name}." if saved else ""
+        logger.warning("workflow replacement by %s did not finish on %s (stored: %s)", name, doctype, saved)
+        reason = (f"The new workflow did not go on; the previous one is still on.{stored} The deployment is held for "
+                  f"recovery." if still_on else
+                  f"The replacement did not finish cleanly and which workflow is on could not be confirmed.{stored} The "
+                  f"deployment is held for recovery.")
+        out = {**outcome, "reason": reason, "previous_still_on": still_on}
+        return {**out, "unswitched_workflow": name} if saved else out
 
     # BPL-033 slice 5 B: set by `_write_field_order` before it calls the guarded writer. The check runs under the locks
     # after the writer's baseline read (a refusal there writes nothing); the base is what the backend read first, read
@@ -615,6 +665,92 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     # BPL-033 slice 4: set once this step committed a write through this adapter (one adapter per `execute_step`), so a
     # clean refusal of a later write in the same step is never reported as side-effect free (`execute_step`).
     wrote: bool = False
+
+    # BPL-033, card 52 (the partner, 2026-12-31): a workflow that replaces the one active on its type goes on in the same
+    # commit in which the old one goes off. The engine's switch-off of the old one (its step 7) is only noted here, and
+    # `apply_workflow` writes it with the new one. Only inside a workflow deployment whose intent is written: any other
+    # switch-off (the revert engine) is written as before.
+    _displaced: str | None = None
+    _workflow_intent: bool = False
+    # M1 of the first read of #1222: the workflows the adapter's record holds live on the type (set by `execute_step`
+    # for a workflow step; None for any other caller). Every workflow the engine has on is one of them, read again as a
+    # locking read just before the switch; any other one refuses the switch before it is written.
+    held_flows: frozenset[str] | None = None
+    # M1 of the second read of #1222: the workflow ids the record holds live or put aside, each with its engine type (set
+    # by `execute_step` for a workflow step; None for any other caller). The engine's workflow of the name being written,
+    # on any type, on or off, is read again as a locking read before the first write of `apply_workflow`.
+    own_flows: dict[str, str] | None = None
+    # L3 of the same read: a replacement that did not finish (for its outcome): the new workflow, the one it was to
+    # replace, the engine type, and whether the new definition was already committed (saved switched off).
+    _unswitched: tuple[str, str, str, bool] | None = None
+
+    def persist_prepare_and_audit_intent(self, record: dict[str, Any]) -> None:
+        self._workflow_intent = False
+        super().persist_prepare_and_audit_intent(record)
+        self._workflow_intent = isinstance(record, dict) and record.get("deployment_type") == "workflow"
+
+    def set_workflow_active(self, workflow_name: str, is_active: int) -> None:
+        if self.in_memory or is_active not in (0, False) or not self._workflow_intent:
+            return super().set_workflow_active(workflow_name, is_active)
+        self._require_guarded_write()
+        self._displaced = str(workflow_name)  # written by `apply_workflow`, in one commit with the new one
+
+    def apply_workflow(self, doctype: str, workflow_data: dict[str, Any]) -> None:
+        """Card 52: with a workflow to replace (`set_workflow_active` noted it), first the new definition is saved switched
+        off and committed (the engine's own checks, its states and its state field; the old one still guards the type),
+        then, in one transaction, the new one goes on and every other one on the type goes off; it is read back as the one
+        active workflow of the type before that single commit. Anything else raises before that commit: the engine rolls
+        the transaction back and the old one stays on. An update in place or a first workflow keeps the engine's path."""
+        displaced, self._displaced, self._workflow_intent = self._displaced, None, False
+        self._unswitched = None
+        if self.in_memory or displaced is None:
+            if not self.in_memory and self.held_flows is not None and \
+                    set(active_workflows(self._frappe, doctype, lock=True)) - self.held_flows:
+                raise RefusedBeforeWrite("the engine has a workflow on the type that the adapter's record does not hold")
+            if not self.in_memory:
+                self._refuse_unheld_name(str(workflow_data.get("workflow_name") or ""))
+            return super().apply_workflow(doctype, workflow_data)
+        self._require_guarded_write()
+        self.apply_called = True
+        f, name = self._frappe, str(workflow_data.get("workflow_name") or "")
+        self._unswitched = (name, displaced, str(doctype), False)
+        if not name or name == displaced:
+            raise DurableEvidenceError("the workflow to replace is the one being written")
+        self._refuse_unheld_name(name)  # before the first phase writes anything
+        data = {**workflow_data, "is_active": 0}
+        if f.db.exists("Workflow", name):
+            doc = f.get_doc("Workflow", name)
+            doc.update(data)
+            doc.is_active = 0
+            doc.save(ignore_permissions=True)
+        else:
+            f.get_doc(data).insert(ignore_permissions=True)
+        self._require_guarded_write()
+        self._commit_durable()
+
+        self._unswitched = (name, displaced, str(doctype), True)
+        on = active_workflows(f, doctype, lock=True)
+        if self.held_flows is not None and set(on) - self.held_flows:
+            raise DurableEvidenceError("the engine has a workflow on the type that the adapter's record does not hold")
+        for other in on:
+            if other != name:
+                f.db.set_value("Workflow", other, "is_active", 0)
+        f.db.set_value("Workflow", name, "is_active", 1)
+        if active_workflows(f, doctype, lock=True) != [name]:
+            raise DurableEvidenceError("the type does not read back with the new workflow as its one active workflow")
+        self._require_guarded_write()
+        self._commit_durable()
+        self._unswitched = None
+
+    def _refuse_unheld_name(self, name: str) -> None:
+        """M1 of the second read of #1222: in the write's own transaction, before its first write, the engine's workflow
+        of `name` (any type, on or off) is read as a locking read; one the record does not hold there refuses the write.
+        A failed read raises too (the engine rolls back; never taken as "none")."""
+        if self.own_flows is None:
+            return
+        row = workflow_named(self._frappe, name, lock=True)
+        if row is not None and not flow_row_ours(row, name, self.own_flows):
+            raise RefusedBeforeWrite("the engine holds a workflow of this name that the adapter's record does not hold")
 
     def get_report(self, report_name: str) -> dict[str, Any] | None:
         try:
@@ -2734,9 +2870,16 @@ class FrappeRuntimeBackend:
                 return ("blocked", str(exc.details.get("reasonCode") or exc.code))
         return None
 
-    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None) -> None:
+    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None,
+                     workflow_fallback: dict[str, Any] | None = None, held_flows: Any = None,
+                     own_flows: Any = None) -> None:
         """`legacy_report`: for a `report.upsert` that fixes a legacy report in place, the record's no-entity definition
-        the engine row must still match at the write (slice 3, M1)."""
+        the engine row must still match at the write (slice 3, M1). `workflow_fallback`: for a `workflow.disable`, the one
+        other workflow the record holds live on the same type (card 52): when the engine has the disabled one on, that one
+        is written back first and goes on in the same commit in which the disabled one goes off. `held_flows`: for a
+        workflow step, the ids of the workflows the record holds live on its type (M1 of the first read of #1222): a step
+        on a type where the engine has any other workflow on is refused before any write (`protected_subject`), and read
+        again as a locking read just before the switch (`_FieldDeploymentAdapter.apply_workflow`)."""
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
             raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
@@ -2831,12 +2974,38 @@ class FrappeRuntimeBackend:
 
                 elif kind == "workflow.upsert":
                     defn = params.get("definition") or {}
+                    held = None if held_flows is None else frozenset(str(x) for x in held_flows)
+                    if held is not None:
+                        self._refuse_unheld_flows(f, entity_to_doctype(str(defn.get("entity") or "sales_order")), held)
+                        if isinstance(dep, _FieldDeploymentAdapter):
+                            dep.held_flows = held
+                    own = self._own_flows_arg(own_flows)
+                    if own is not None:  # second read: the engine's workflow of this name, before any write
+                        self._refuse_unheld_flow_name(f, str(defn.get("id") or "workflow"), own)
+                        if isinstance(dep, _FieldDeploymentAdapter):
+                            dep.own_flows = own
                     self._deploy_workflow(f, dep, tenant_id, defn)
 
                 elif kind == "workflow.disable":
                     wf_id = str(subject.get("id") or segs[-1])
                     if hasattr(f.db, "exists") and f.db.exists("Workflow", wf_id):
                         wf_dt = f.db.get_value("Workflow", wf_id, "document_type") if hasattr(f.db, "get_value") else None
+                        if held_flows is not None:  # in the transaction that writes the switch-off, before any write
+                            held = frozenset(str(x) for x in held_flows)
+                            self._refuse_unheld_flows(f, wf_dt, held, lock=True)
+                            if isinstance(dep, _FieldDeploymentAdapter):
+                                dep.held_flows = held
+                        if own_flows is not None:  # second read: the one switched off is ours, on its type
+                            self._refuse_unheld_flow_name(f, wf_id, self._own_flows_arg(own_flows) or {}, lock=True)
+                        if isinstance(workflow_fallback, dict) and wf_dt and str(wf_dt) == entity_to_doctype(str(
+                                workflow_fallback.get("entity") or "sales_order")) and str(
+                                f.db.get_value("Workflow", wf_id, "is_active")) in ("1", "True"):
+                            own = self._own_flows_arg(own_flows)
+                            if own is not None:  # second read: the one written back is ours, before any write
+                                self._refuse_unheld_flow_name(f, str(workflow_fallback.get("id") or "workflow"), own)
+                                if isinstance(dep, _FieldDeploymentAdapter):
+                                    dep.own_flows = own
+                            self._deploy_workflow(f, dep, tenant_id, workflow_fallback)  # the other on, this one off
                         f.db.set_value("Workflow", wf_id, "is_active", 0)
                         if hasattr(f.db, "commit"):
                             f.db.commit()
@@ -4266,6 +4435,51 @@ class FrappeRuntimeBackend:
                 f.db.set_value("System Settings", "System Settings", "time_zone", defaults["timezone"])
         if hasattr(f.db, "commit"):
             f.db.commit()
+
+    def _refuse_unheld_flows(self, f: Any, doctype: Any, held: frozenset[str], lock: bool = False) -> None:
+        """M1 of the first read of #1222: refuse, before any write, a workflow step on a type where the engine has a
+        workflow on that the adapter's record does not hold live (made by hand or by another module): a switch would
+        take it off and nothing could put it back. A failed read raises (fail closed)."""
+        if not doctype:
+            return
+        try:
+            on = active_workflows(f, doctype, lock=lock)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if set(on) - held:
+            logger.warning("workflow step refused: the engine has a workflow on %s the record does not hold", doctype)
+            raise self._refuse("protected_subject")
+
+    @staticmethod
+    def _own_flows_arg(own_flows: Any) -> dict[str, str] | None:
+        """`own_flows` as the engine passes it (id -> engine type), or None when the caller passed none."""
+        if own_flows is None:
+            return None
+        return {str(k): str(v) for k, v in dict(own_flows).items()}
+
+    def _refuse_unheld_flow_name(self, f: Any, name: str, own: dict[str, str], lock: bool = False) -> None:
+        """M1 of the second read of #1222: refuse, before any write, a workflow write when the engine holds a workflow of
+        that name, on any type, on or off, that the adapter's record does not hold there (`flow_row_ours`). A failed
+        read raises (fail closed)."""
+        try:
+            row = workflow_named(f, name, lock=lock)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if row is not None and not flow_row_ours(row, name, own):
+            logger.warning("workflow step refused: the engine holds a workflow of this name the record does not hold")
+            raise self._refuse("protected_subject")
+
+    def workflow_named(self, tenant_id: str, name: str) -> tuple[str, str] | None:
+        """M1 of the second read of #1222: for the plan, the engine's workflow found under `name` (`workflow_named`), read
+        in the adapter's own engine session. A failed read raises."""
+        with self._site_session(tenant_id) as (f, _site_name):
+            return workflow_named(f, name)
+
+    def active_workflows(self, tenant_id: str, doctype: str) -> list[str]:
+        """M1 of the first read of #1222: for the plan, the workflows the engine has on for `doctype`, read in the
+        caller's session (`active_workflows`). A failed read raises."""
+        with self._site_session(tenant_id) as (f, _site_name):
+            return active_workflows(f, doctype)
 
     # ------------------------------------------------------------------ roles and permission rules (SEC-022, BPL-032)
     @staticmethod

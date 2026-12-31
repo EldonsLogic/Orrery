@@ -563,6 +563,44 @@ class ReadBackOnATransactionalEngine(_Base):
         self.assertGreaterEqual(lvl, 1)
         self.assertEqual((self.granted("bp-reader", "Widget", lvl), self.granted("bp-hider", "Widget", lvl)), ({"read"}, set()))
 
+    def test_another_role_s_row_added_after_the_plan_refuses(self):
+        # fix round 2: a managed row of another role that was not there when the write planned, at a level it does not set
+        def stray(plan):
+            if plan["doctype"] == "Customer":
+                self.assertNotIn(("bp-other", 0), plan["target"])
+                self.engine.get_doc({"doctype": "Custom DocPerm", "parent": "Customer", "role": "bp-other", "permlevel": 0,
+                                     "read": 1}).insert(ignore_permissions=True)
+        with self.with_after_write(stray):
+            self.refused_and_put_back(lambda: self.upsert(role("clerk", [grant("customer", "read")])))
+
+    def test_another_role_s_cleared_row_left_set_refuses(self):
+        # fix round 2: unhiding a field frees its level; the reader's old level row is cleared by the plan and must stay 0
+        self.add_entity("widget", "cost", "note")
+        self.upsert(role("reader", [grant("widget", "read")]))
+        self.upsert(role("hider", [grant("widget", "read", hidden=("cost",))]))
+        lvl = self.level("Widget", "custom_cost")
+        self.assertEqual(self.granted("bp-reader", "Widget", lvl), {"read"})
+
+        def set_back(plan):
+            if plan["doctype"] == "Widget":
+                self.assertIn(("bp-reader", lvl), {(r["role"], int(r["permlevel"])) for r in plan["clear"]})
+                for r in self.doc_rows().values():
+                    if r.get("role") == "bp-reader" and int(r.get("permlevel") or 0) == lvl:
+                        r["read"] = 1
+        with self.with_after_write(set_back):
+            self.refused_and_put_back(lambda: self.upsert(role("hider", [grant("widget", "read")])))
+        self.upsert(role("hider", [grant("widget", "read")]))  # allowed control
+        self.assertEqual((self.level("Widget", "custom_cost"), self.granted("bp-reader", "Widget", lvl)), (0, set()))
+
+    def test_a_select_set_on_a_planned_row_refuses(self):
+        # fix round 2: `select` is one of the rule columns read back (B1 of review 6567903311)
+        def select(plan):
+            for r in self.doc_rows().values():
+                if r.get("role") == "bp-clerk":
+                    r["select"] = 1
+        with self.with_after_write(select):
+            self.refused_and_put_back(lambda: self.upsert(role("clerk", [grant("customer", "read")])))
+
     def test_each_written_user_is_cleared_after_the_commit(self):
         self.upsert(role("sales_rep", [grant("customer", "read")]))
         self.engine.log.clear()
@@ -590,6 +628,172 @@ class ReadBackOnATransactionalEngine(_Base):
         self.assertNotIn("commit", log)
         self.assertIn(("clear", shadow_user_email("m_aaaa0001")), log[log.index("rollback"):])
         self.assertNotIn(shadow_user_email("m_aaaa0001"), {u["name"] for u in self.engine.rows("User")}, "rolled back")
+
+
+class FailedCommitOnATransactionalEngine(_Base):
+    """Fix round 2 (the Medium of review round 2): the engine's `commit()` runs queued after-commit jobs after the SQL
+    commit, so it can raise when the rows are already kept, or raise before keeping them. Either way no user this call
+    wrote stays enabled without the store knowing it, and the same call again brings everyone back. The engine's
+    rollback drops the jobs still queued, as this test engine does."""
+
+    OLD, NEW = "m_old00001", "m_new00001"
+
+    def setUp(self):
+        super().setUp()
+        self.engine = _TxEngine("ci.localhost")
+        self.upsert(role("sales_rep", [grant("customer", "read")]))
+        self.listed = {r: {"status": "active", "roleIds": ["sales_rep"]} for r in (self.OLD, self.NEW)}
+        self.sync({self.OLD: self.listed[self.OLD]})
+        self.jobs, self.before, self.raised = [], False, []
+        keep, put_back = self.engine.db.commit, self.engine.db.rollback
+
+        def commit():
+            if self.before:
+                self.before = False
+                self.raised.append(RuntimeError("before the commit"))
+                raise self.raised[-1]
+            keep()
+            while self.jobs:  # one queued after-commit job per saved user, the first that raises stops the run
+                self.raised.append(RuntimeError(f"after-commit job {self.jobs.pop(0)}"))
+                raise self.raised[-1]
+
+        def rollback():
+            self.jobs.clear()
+            put_back()
+        self.engine.db.commit, self.engine.db.rollback = commit, rollback
+
+    def sync(self, listed):
+        self.backend.sync_members(TENANT, [{"memberRef": r} for r in listed], "delta", listed)
+
+    def enabled(self):
+        """`enabled` as the database holds it once this session ends: what was not committed is gone."""
+        self.engine.db.rollback()
+        users = {u["name"]: int(u["enabled"]) for u in self.engine.rows("User")}
+        return {r: users.get(shadow_user_email(r)) for r in (self.OLD, self.NEW)}
+
+    def failed_sync(self):
+        with self.assertRaises(FrappeBackendError) as err:
+            self.sync(self.listed)
+        self.assertEqual(err.exception.code, "engine_unavailable")
+        return err.exception
+
+    def test_a_commit_that_raises_after_keeping_the_rows_leaves_every_written_user_disabled(self):
+        self.jobs[:] = [1, 2]  # the second job is still queued after the first raised
+        self.engine.log.clear()
+        self.failed_sync()
+        self.assertEqual(self.engine.log.count("commit"), 2, "the failed commit, then the disabling's")
+        self.assertEqual(len(self.raised), 1, "the rollback dropped the job still queued")
+        self.assertEqual(self.enabled(), {self.OLD: 0, self.NEW: 0})
+        self.sync(self.listed)  # the same call again brings everybody back
+        self.assertEqual(self.enabled(), {self.OLD: 1, self.NEW: 1})
+
+    def test_when_every_commit_raises_after_keeping_the_disabling_is_kept_and_the_first_error_raised(self):
+        jobs = self.jobs
+        keep = self.engine.db.commit
+
+        def always():
+            jobs[:] = ["again"]
+            keep()
+        self.engine.db.commit = always
+        err = self.failed_sync()
+        self.assertEqual(self.enabled(), {self.OLD: 0, self.NEW: 0})
+        self.assertEqual(len(self.raised), 2)
+        self.assertIn(self.raised[0], (err.__cause__, err.__context__))
+
+    def test_a_failed_commit_then_a_failed_clear_raises_the_commit_s_error(self):
+        self.jobs[:] = [1]
+        real = self.engine.clear_cache
+
+        def clear(user=None, doctype=None):
+            if "@" in str(user):
+                raise RuntimeError("cache down")
+            return real(user, doctype)
+        with mock.patch.object(self.engine, "clear_cache", clear):
+            err = self.failed_sync()
+        self.assertIs(err.__cause__ or err.__context__, self.raised[0])
+        self.assertEqual(self.enabled(), {self.OLD: 0, self.NEW: 0})
+
+    def test_a_commit_that_raises_before_keeping_anything_keeps_no_new_user_and_disables_the_others(self):
+        self.before = True
+        self.failed_sync()
+        # the new user's rows were never kept; the member who was right before is switched off (fail safe)
+        self.assertEqual(self.enabled(), {self.OLD: 0, self.NEW: None})
+        self.sync(self.listed)  # the same call again brings everybody back
+        self.assertEqual(self.enabled(), {self.OLD: 1, self.NEW: 1})
+
+
+class FailedRoleCommitOnATransactionalEngine(_Base):
+    """Fix round 2: a role write whose commit raises (kept or not) leaves the role with all-zero rules, so no holder keeps
+    a right the store does not show; a later write of the role writes them again. A refused read-back zeroes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine = _TxEngine("ci.localhost")
+        self.upsert(role("clerk", [grant("customer", "read")]))
+        self.fault, self.down = None, set()
+        keep, clear = self.engine.db.commit, self.engine.clear_cache
+
+        def commit():
+            fault, self.fault = self.fault, None
+            if fault == "before":
+                raise RuntimeError("before the commit")
+            keep()
+            if fault == "after":
+                raise RuntimeError("after-commit job")
+            if fault == "clear":
+                self.down.add("Customer")
+
+        def clear_cache(user=None, doctype=None):
+            clear(user, doctype)  # logged first, so the attempt shows
+            if doctype in self.down:
+                raise RuntimeError("cache down")
+        self.engine.db.commit, self.engine.clear_cache = commit, clear_cache
+        self.wider = role("clerk", [grant("customer", "read", "create"), grant("item", "read")])
+
+    def kept_rules(self):
+        self.engine.db.rollback()
+        return {(k[1], k[2]): {f for f, v in row.items() if v} for k, row in self.rules("bp-clerk").items()}
+
+    def test_a_commit_that_raises_after_keeping_a_wider_rule_leaves_the_role_with_no_right(self):
+        self.fault = "after"
+        self.engine.log.clear()
+        with self.assertRaises(Exception):
+            self.upsert(self.wider)
+        log = self.engine.log
+        last = len(log) - 1 - log[::-1].index("commit")
+        self.assertEqual(log.count("commit"), 2, "the failed commit, then the zeroing's")
+        self.assertTrue({("clear", "Customer"), ("clear", "Item")} <= set(log[last:]), "cleared after the zeroing")
+        rules = self.kept_rules()
+        self.assertIn(("Item", 0), rules, "the wider rows were kept by the commit")
+        self.assertEqual(set().union(*rules.values()), set())
+        self.upsert(self.wider)  # a later write of the role writes its rules again
+        self.assertEqual((self.granted("bp-clerk", "Customer"), self.granted("bp-clerk", "Item")),
+                         ({"read", "create"}, {"read"}))
+
+    def test_a_failed_type_clear_after_the_commit_leaves_the_role_with_no_right(self):
+        self.fault = "clear"  # the commit keeps the wider rows, then every clear of Customer fails
+        self.engine.log.clear()
+        with self.assertRaises(Exception):
+            self.upsert(self.wider)
+        log = self.engine.log
+        last = len(log) - 1 - log[::-1].index("commit")
+        self.assertEqual(log.count("commit"), 2, "the write's commit, then the zeroing's")
+        self.assertIn(("clear", "Item"), log[last:], "the other type is cleared although Customer's clear fails")
+        self.assertEqual(set().union(*self.kept_rules().values()), set())
+
+    def test_a_commit_that_raises_before_keeping_takes_the_old_rule_away_too(self):
+        self.fault = "before"
+        with self.assertRaises(Exception):
+            self.upsert(self.wider)
+        rules = self.kept_rules()
+        self.assertNotIn(("Item", 0), rules, "nothing of the failed write was kept")
+        self.assertEqual(rules[("Customer", 0)], set(), "fail safe: the old read is taken away as well")
+
+    def test_a_refused_read_back_zeroes_nothing(self):
+        with mock.patch.object(FrappeRuntimeBackend, "_write_rules", lambda self, f, plan: None):
+            with self.assertRaises(FrappeBackendError):
+                self.upsert(self.wider)
+        self.assertEqual(self.kept_rules(), {("Customer", 0): {"read"}})
 
 
 class FailedClearAtTheAdapter(unittest.TestCase):

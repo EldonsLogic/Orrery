@@ -8,10 +8,10 @@ from test_plt034 import code
 from test_sec026_caller_checks import ACTS, pay, refused, run, s, unspent  # noqa: F401  (s is a fixture)
 from test_sec026_reasons_and_roles import INTENT, change, store, take, told
 from test_sec026_role_scope import hold
-from test_sec026_tenant_suspension import WHY, ask, failing
+from test_sec026_tenant_suspension import WHY, approve, ask, failing, suspended
 from test_sec026_tenant_suspension import s as admins  # noqa: F401  (a fixture)
 
-from identity import RoleInfo
+from identity import IdentityError, RoleInfo
 from identity.bindings import ROLE_GRANT, ROLE_REMOVE, role_change_digest
 from identity.errors import public_text
 
@@ -227,15 +227,74 @@ def test_no_suspension_waits_for_a_second_admin_without_its_line(admins):  # noq
     assert not admins.repo._tenant_changes
 
 
-def test_the_line_of_a_request_names_it_also_when_the_store_fails(admins):  # noqa: F811
+def fails(w, save, err):
+    """The store of the requests answers with `err`, after it has saved the row or without."""
+    real = w.repo.put_tenant_change
+
+    def put(change):
+        if save:
+            real(change)
+        raise err
+    w.repo.put_tenant_change = put
+
+
+def test_the_line_of_a_request_names_it_with_its_reason(admins):  # noqa: F811
     cid = ask(admins)
     line = admins.audit.events()[-1]
     assert (line.decision, line.detail, line.reason) == ("allow", f"tenant=t-a change={cid}", WHY)
-    admins.repo.put_tenant_change = lambda change: (_ for _ in ()).throw(RuntimeError("down"))
-    with pytest.raises(RuntimeError):
-        ask(admins)
+
+
+@pytest.mark.parametrize("save", [True, False], ids=["saved, answer lost", "not saved"])
+@pytest.mark.parametrize("suspend", [True, False], ids=["suspend", "lift"])
+def test_a_request_whose_store_fails_is_unknown_and_never_logged_as_refused(admins, suspend, save):  # noqa: F811
+    """If the row was saved, a second admin can still approve it: a refusal in the log would be wrong then."""
+    if not suspend:
+        approve(admins, ask(admins))
+    before = len(admins.audit.events())
+    fails(admins, save, RuntimeError("down"))
+    assert code(lambda: ask(admins, suspend)) == "IDN-087"
+    act = "tenant.suspend.request" if suspend else "tenant.lift.request"
+    line, then = admins.audit.events()[before:]
+    assert (line.action, line.decision, line.code) == (act, "allow", "OK")
+    assert (then.action, then.decision, then.code) == (f"{act}.outcome_unknown", "allow", "IDN-087")
+    assert then.detail == line.detail and then.tenant is None and not then.reason
+    waiting = admins.idn.waiting_tenant_changes(admins.staff_claims("s-admin2"))
+    assert [f"tenant=t-a change={c.change_id}" for c in waiting] == ([line.detail] if save else [])
+    if save:
+        approve(admins, waiting[0].change_id)
+        assert suspended(admins) is suspend
+
+
+def test_a_request_that_the_store_itself_refuses_is_a_refusal(admins):  # noqa: F811
+    fails(admins, False, IdentityError("IDN-085", "change_exists"))
+    assert code(lambda: ask(admins)) == "IDN-085"
     first, then = admins.audit.events()[-2:]
-    assert (first.decision, then.decision, then.code) == ("allow", "deny", "ERROR") and first.detail == then.detail
+    assert (first.decision, then.decision, then.code) == ("allow", "deny", "IDN-085")
+    assert then.detail == f"reason=change_exists {first.detail}"
+
+
+def test_the_text_for_an_unknown_result_helps_the_one_who_asked_too():
+    assert "waiting requests" in public_text("IDN-087") and "send it again" in public_text("IDN-087")
+    assert "الطلبات المنتظرة" in public_text("IDN-087", "ar") and "فأرسله مرة أخرى" in public_text("IDN-087", "ar")
+
+
+@pytest.mark.parametrize("action", [ROLE_GRANT, ROLE_REMOVE])
+@pytest.mark.parametrize("who, pid, want", [("p-acct", "p-clerk", "IDN-080"), ("p-owner", "p-clerk", "IDN-012"),
+                                            ("p-owner", "p-owner", "IDN-090")])
+def test_a_role_name_is_logged_only_if_the_company_defines_it(s, action, who, pid, want):  # noqa: F811
+    """The name comes from the caller: any text would stand in the company's own log otherwise."""
+    made_up = RoleInfo("x tenant=t-b approved_by=p-owner2", scope_type="y role=owner")
+    assert code(lambda: change(s, action, s.claims(who), pid, made_up)) == want
+    event = s.audit.events()[-1]
+    assert (event.action, event.decision, event.code, event.tenant) == (action, "deny", want, "t-a")
+    assert event.detail.endswith(f"person={pid}") and "role=" not in event.detail and "x tenant" not in event.detail
+
+
+def test_a_refusal_after_the_role_was_found_names_it(s):  # noqa: F811
+    c = s.claims("p-owner")
+    for action, pid, role in ((ROLE_GRANT, "p-acct", SALES), (ROLE_REMOVE, "p-clerk", SALES)):
+        assert code(lambda: change(s, action, c, pid, role, None)) == "IDN-065"
+        assert s.audit.events()[-1].detail.endswith(f"person={pid} role=sales scope=branch")
 
 
 def test_a_staff_role_whose_last_line_fails_is_not_confirmed_and_a_second_call_finishes_it(admins):  # noqa: F811

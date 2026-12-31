@@ -103,8 +103,9 @@ PUBLIC_TEXT = {
                "platform admin to send a new request.",
     "IDN-086": "A second person has to approve this. Ask another platform admin; a second account "
                "of the same person does not count.",
-    "IDN-087": "We could not confirm that this was saved and logged. Wait a minute, check the "
-               "status of the company, then approve the same request again to finish it.",
+    "IDN-087": "We could not confirm that this was saved and logged. Wait a minute, then check the status of the "
+               "company and the list of waiting requests. If you approved a request, approve the same one again to "
+               "finish it. If you made a request and it is not in the list, send it again.",
     "IDN-088": "This request was already carried out and logged. Nothing more is needed. The status "
                "of the company shows how it stands now.",
     "IDN-089": "Write why this company should be suspended: 10 to 500 characters of plain text without line breaks. "
@@ -132,7 +133,7 @@ PUBLIC_TEXT_AR = {
     "IDN-084": "لا يمكن إيقاف هذه الشركة أو إعادة فتحها الآن. راجع حالتها، فقد تكون موقوفة أو أُعيد فتحها أو أُغلقت.",
     "IDN-085": "لم يعد هذا الطلب مفتوحًا. راجع حالة الشركة ثم اطلب من أحد مشرفي المنصة إرسال طلب جديد.",
     "IDN-086": "يجب أن يوافق شخص ثانٍ. اطلب ذلك من مشرف آخر للمنصة، ولا يُحتسب حساب آخر للشخص نفسه.",
-    "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة وراجع حالة الشركة، ثم وافق على الطلب نفسه مرة أخرى لإكماله.",
+    "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة، ثم راجع حالة الشركة وقائمة الطلبات المنتظرة. إذا كنت قد وافقت على طلب، فوافق عليه نفسه مرة أخرى لإكماله. وإذا كنت قد أرسلت طلبًا ولم تجده في القائمة، فأرسله مرة أخرى.",
     "IDN-088": "نُفّذ هذا الطلب وسُجّل من قبل، ولا يلزم شيء آخر. راجع حالة الشركة لمعرفة وضعها الآن.",
     "IDN-089": "اكتب سبب إيقاف هذه الشركة في 10 إلى 500 حرف من نص عادي دون فواصل أسطر. لا تُحتسب المسافات الزائدة ولا علامات التشكيل ضمن الحد الأدنى (10 أحرف). ثم أرسل الطلب مرة أخرى.",
     "IDN-090": "لا يستطيع أحد أن يمنح نفسه دورًا أو أن يزيل أحد أدواره بنفسه. اطلب ذلك من مالك آخر أو مشرف آخر للشركة كلها. إذا كنت مالكًا أو كان الأمر يخص دور المالك، فاطلبه من مالك آخر للشركة كلها. وإذا كنت المالك الوحيد، فيصبح هذا ممكنًا عندما يكون للشركة كلها مالك آخر.",

@@ -120,8 +120,7 @@ class IdentityService(Revocation):
             return  # the caller wrote this allow itself, inside its lock (ADR-0110 step 4)
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
                           realm=realm.value, subject=ctx.get("subject", subject),
-                          tenant=ctx.get("tenant", tenant), detail=ctx.get("detail", detail),
-                          reason=ctx.get("reason", ""))
+                          tenant=ctx.get("tenant", tenant), detail=ctx.get("detail", detail))
 
     def active_membership(self, person_id, tenant_id) -> Membership:
         person = self.repo.get_person(person_id)

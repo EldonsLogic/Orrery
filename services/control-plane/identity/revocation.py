@@ -155,9 +155,9 @@ class Revocation:
             if not self.repo.remove_membership_recording_version(person_id, tenant_id, caller, owners):
                 raise IdentityError("IDN-083")
 
-    def _ending(self, action, caller, person_id, more=""):
+    def _ending(self, action, caller, person_id):
         return self.decision(action, Realm.CUSTOMER, getattr(caller, "subject", None), own_tenant(caller),
-                             f"person={person_id}{more}")
+                             f"person={person_id}")
 
     def _pay_to_end(self, action, caller, person_id, tenant_id, ticket):
         """The answer: the other owners, for the write. It asks for them also when the member is no owner: they may
@@ -172,6 +172,7 @@ class Revocation:
         return self._pay(check, caller, ticket, action, person_id, member_act_digest(action, tenant_id, person_id))
 
     # -- roles in a tenant: asked right before the tenant's role store is written ----------------
+    # An owner or an admin of the whole company starts; the second person approves in the role store (ADR-0194).
     # Never for oneself, neither giving nor taking (ADR-0060 item 6). `role` is the tenant's own definition from that
     # store, and both checks compare it. The ticket is `ROLE_GRANT` or `ROLE_REMOVE`, the person id and
     # `role_change_digest(...)`.
@@ -179,13 +180,14 @@ class Revocation:
         """An owner or admin gives a role; only an owner gives an owner role. A role that needs MFA needs an
         enrolled person: the membership is flagged and its sessions end, so tokens without MFA stop at once.
         Any other role changes nothing on the row, but the store asks for the caller all the same."""
-        with self._role_change(ROLE_GRANT, caller, person_id, role):
+        with self._role_change(ROLE_GRANT, caller, person_id, role) as name_it:
             strong = role_requires_mfa(role)
 
             def check():
                 self._may_act_on(caller, person_id, tenant_id, giving=(role,))
                 if role not in defined_roles(self.roles, tenant_id):
                     raise IdentityError("IDN-012", "role_not_defined")  # it could hide that it is an owner role
+                name_it()
                 self.active_membership(person_id, tenant_id)
                 if strong and not self.repo.get_person(person_id).mfa_enrolled:
                     raise IdentityError("IDN-014")
@@ -203,11 +205,12 @@ class Revocation:
         owner who stays, for anyone, until it is given again; another such role of theirs still does. An owner role
         for a part of the company never did, so it is neither noted nor cleared. The orders of acts that the note
         does not cover are in ADR-0118 ("The last owner")."""
-        with self._role_change(ROLE_REMOVE, caller, person_id, role):
+        with self._role_change(ROLE_REMOVE, caller, person_id, role) as name_it:
             def check():
                 self._may_act_on(caller, person_id, tenant_id)
                 if role not in resolve_roles(self.roles, tenant_id, person_id):
                     raise IdentityError("IDN-012")  # another definition could hide that it is the owner role
+                name_it()
                 if not is_company_owner((role,)):
                     return None
                 owners = self._other_owners(tenant_id, person_id)
@@ -222,13 +225,14 @@ class Revocation:
 
     @contextmanager
     def _role_change(self, action, caller, person_id, role):
-        named = f" role={getattr(role, 'name', None)} scope={getattr(role, 'scope_type', None)}"
-        with self._ending(action, caller, person_id, named):
+        """The answer: call it once the role is the store's own. Until then its name is the caller's text, and the
+        log of the company does not get it."""
+        with self._ending(action, caller, person_id) as ctx:
             if getattr(caller, "subject", None) == person_id:
                 raise IdentityError("IDN-090")
             if not well_formed(role):
                 raise IdentityError("IDN-012")
-            yield
+            yield lambda: ctx.update(detail=f"person={person_id} role={role.name} scope={role.scope_type}")
 
     # -- staff sessions ----------------------------------------------------------------------
     def revoke_staff_sessions(self, caller, staff_id, step_up_ticket=None) -> None:
@@ -367,7 +371,14 @@ class Revocation:
             # the line first: no request waits for a second admin without one
             self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK", realm=Realm.STAFF.value,
                               subject=caller.subject, tenant=None, detail=ctx["detail"], reason=reason)
-            self.repo.put_tenant_change(change)
+            try:
+                self.repo.put_tenant_change(change)
+            except IdentityError:
+                raise  # nothing was written
+            except Exception:  # it may be saved, and a second admin could approve it: never logged as a refusal
+                ctx["no_deny"] = True
+                self._record(ALLOW, f"{action}.outcome_unknown", caller.subject, ctx["detail"], "IDN-087")
+                raise IdentityError("IDN-087") from None
             ctx["recorded"] = True
             return change.change_id
 

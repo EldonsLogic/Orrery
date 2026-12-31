@@ -282,6 +282,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 16:43Z: #1238: addition to our first read posted (8259922769): one more Low on a citation; corrected in the worktree, goes with the next push.
 - 16:51Z: ERP-046, last pull request: the builder's result is taken over; the coordinator decided one more rule for the component check, the same builder (Claude Opus 5.5 at high) adds it before the pull request opens. The two jobs left from ADR-0106 are already on ERP-053 (8258661285) and Eldon's side takes them (8259503754), so the row can close with this pull request.
 - 16:57Z: Coordinator 455 hands over to 456 (context limit).
+- 16:53Z: Coordinator 456 (Claude Opus 5.6) starts, continues from 455; no new founder answer in threads 452 to 455, eight cards stay open there.
+- 16:57Z: #1235 (ERP-025, Eldon's side): new head f7aeab39 with Lows 2 to 6 of our read; fix-check (round 2 of 2) started by Claude Sonnet 5.5 at high.
+- 16:57Z: #1233 (BPL-050): fix-check (Claude Sonnet 5.5 at high) posted, review 6576588335: every named finding fixed, but RULES 42 FAIL for one sibling case of the Medium; the head is not named to Eldon's side.
+- 16:58Z: #1233: second and last fix round started by the same builder (Claude Opus 5.5): the engine enforces the contract's step order (engine-adapter.md 9.4) at plan. No founder decision is needed, the rule exists already.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

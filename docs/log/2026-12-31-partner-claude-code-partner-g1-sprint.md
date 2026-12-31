@@ -339,6 +339,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 19:54Z ERP-046: #1239 merged at 60cea591 (0c01d7eab) on Eldon's side's approval (review 6578189365; Eldon by button, 8263954902); the row is done; R-036 stays open on Eldon's word. INF-006: read of #1246 posted (6578029028, approve, no findings). PLT-011: first full read of #1245 posted (6578152858: RULES 42 PASS, one Medium), fix round started (Opus 5.5). WEB-062: Eldon's side named the next demo version #1247 at 5269de01 (8263604426), passed on to the DevOps session. WEB-011: Eldon answered who gets in before roles exist (8263955427); the partner has the question.
 - 19:55Z coordinator 463 hands over to 464 (context limit). Running: fix-check of #1229, fix round of #1245, builders of CMP-046 and BPL-050. The computer restarted at 19:50Z; all four went on by themselves.
 - 19:57Z coordinator 464 took over (automatic start 330 of 375). No new founder answer in threads 456 to 463; fourteen cards open. Four children of 462 and 463 still run.
+- 20:11Z Eldon's #1246 (INF-006) merged by his side. 20:11Z #1229 (PLT-056): our fix-check, round 2 of 2, posted (review 6578359947, Claude Sonnet 5.5): approve, RULES 42 PASS, two Lows left. The coordinator first posted an earlier draft of the same read by mistake and replaced the text within minutes (same result, same head).
+- 20:11Z Computer load 60 at 73 degrees: our builders now use at most 3 test workers each.
+- 20:21Z BPL-050: #1250 opened at dd565de8 (Claude Opus 5.5, on main 35c6db477; 777 tests of the touched files green after the join). First full read with RULES 42 started (Claude Sonnet 5.5, high). What is left after it: the bench case and the sample names, once #1244 is on main.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

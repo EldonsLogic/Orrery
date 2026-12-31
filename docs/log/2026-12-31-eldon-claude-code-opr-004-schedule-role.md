@@ -26,3 +26,7 @@ Unknown.
 
 ## Next step
 OPR-004 stays `doing`. A scheduled run has no session of its person, so its calls stay refused until the run token of PLT-056 is wired for tool calls and for the on/off flag. The source of tasks reads the stored grant once PLT-056 is on `main`.
+
+## Later the same day: the engine port's fix round merged in
+- `opr-004-engine-port` is merged into this branch. `tests/toolapi/test_engine_port_agent.py` (new) holds both together: an agent's write reaches the store with its one role, and a record named in a field is judged with that role too, also when it moves before the write.
+- Merged code, local, Python 3.12: `tests/toolapi` 2430 passed, `tests/agentdefs` and `tests/agui` 957 (22 skipped), `test_redact.py`, `test_practice_plan_tools.py` and the blueprint engine guard 483, `marketing_guards` 1581. The store behind the port is still a made-up one.

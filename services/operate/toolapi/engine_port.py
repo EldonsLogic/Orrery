@@ -77,9 +77,9 @@ class RecordStore(RecordReader, Protocol):
         something it cannot translate into the plan's words, raises."""
 
     def write_if(self, order: RecordWrite) -> Written | NotWritten:
-        """Lock the record and every record in `order.named`, compare with `order.expect`, `order.named` and
-        `order.plan_revision`, and write what the order carries and nothing else, in one transaction that no other writer can
-        come between. An error means that the outcome is not known."""
+        """Lock the record, every record in `order.named` and the applied plan revision until the commit, compare with
+        `order.expect`, `order.named` and `order.plan_revision`, and carry out the order's action and nothing else, in one
+        transaction that no other writer can come between. An error means that the outcome is not known."""
 
 
 class _Unproven(Exception):

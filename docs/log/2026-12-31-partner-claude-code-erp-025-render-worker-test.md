@@ -12,7 +12,11 @@ reading it: Linux then answers the read with "No such process" (`ProcessLookupEr
 (run 52904022493, first attempt), which does not touch this code. Now both answers mean "gone".
 
 A new test ends a real process at exactly that moment: red before the fix (`ProcessLookupError` at the same line as in the
-job), green after it. The whole file: 32 passed, 2 skipped (they need WeasyPrint).
+job), green after it. The whole file: 33 passed, 2 skipped (they need WeasyPrint).
+
+From the first review (Claude Sonnet 5.5): a process that is just being reaped can show state "X (dead)" for a moment, and
+the helper counted only "Z". The callers ask twice, so the second question could fail the test. Now both states count, with
+a test.
 
 ## Files touched
 - `apps/engine/change_engine/change_engine/tests/test_erp_025_render_worker.py`: the helper and its test

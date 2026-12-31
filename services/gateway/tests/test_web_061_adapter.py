@@ -2,10 +2,12 @@
 What the store itself guarantees is in test_web_061_postgres.py."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
+import threading
 import unittest
 import uuid
 
@@ -217,6 +219,36 @@ class AdapterCase(unittest.TestCase):
                     self.call("pay-start")
                 self.assertNotIn("pay.internal", str(caught.exception))
                 self.assertEqual(self.store.names(), ["claim_request", "pay_begin", "pay_failed"])
+
+    def test_only_so_many_calls_wait_for_the_payments_service_at_once(self):
+        inside, go = threading.Event(), threading.Event()
+
+        class Slow(FakePayments):
+            def checkout(self, **kw):
+                if not go.is_set():
+                    inside.set()
+                    go.wait(10)
+                return super().checkout(**kw)
+        self.make(FakeStore(pay_failed=True), Slow(), most_waiting=1)
+        with ThreadPoolExecutor(1) as pool:
+            first = pool.submit(self.call, "pay-start")
+            try:
+                self.assertTrue(inside.wait(10))
+                with self.assertRaises(PublicLinksUnavailable):
+                    self.call("pay-start")
+                self.assertIn(("note_refusal", RID, "pay-start", "payments_unavailable", REF), self.store.calls)
+                self.assertNotIn("pay_failed", self.store.names())  # not asked, so it does not count as a failure
+                self.assertEqual(self.alerts, [])
+                self.assertEqual(self.call("unsubscribe"), {"status": "ok"})
+            finally:
+                go.set()
+            self.assertEqual(first.result(10)["status"], "ok")
+        self.payments.answer = TimeoutError()
+        for _ in range(2):  # a fault gives its place back
+            with self.assertRaises(PublicLinksUnavailable):
+                self.call("pay-start")
+        self.payments.answer = paying()
+        self.assertEqual(self.call("pay-start")["status"], "ok")
 
     def test_a_checkout_of_24_hours_is_taken_also_when_the_clocks_are_a_little_apart(self):
         for minutes in (0, 4):

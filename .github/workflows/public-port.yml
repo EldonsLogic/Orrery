@@ -1,12 +1,14 @@
 name: Public links store
 
-# WEB-061: the store behind the public links on a real PostgreSQL. REQUIRE_PG_TESTS=1 turns a missing server or driver
-# into a failure; the gateway step in tests.yml has no server and skips these tests.
+# WEB-061: the store, the adapter and the signed route of the public links on a real PostgreSQL, and the port conformance
+# suite of web/public over all of them through the page's real client. REQUIRE_PG_TESTS=1 turns a missing server, driver or
+# node into a failure; the gateway step in tests.yml has no server and skips these tests.
 on:
   pull_request:
     paths:
       - "services/gateway/public_links/**"
       - "services/gateway/tests/test_web_061_*"
+      - "web/public/src/**"
       - "services/gateway/requirements.txt"
       - ".github/workflows/public-port.yml"
   push:
@@ -15,6 +17,7 @@ on:
     paths:
       - "services/gateway/public_links/**"
       - "services/gateway/tests/test_web_061_*"
+      - "web/public/src/**"
       - "services/gateway/requirements.txt"
       - ".github/workflows/public-port.yml"
   workflow_dispatch:
@@ -38,9 +41,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
       - name: Install the driver
         run: pip install -r services/gateway/requirements.txt
-      - name: Store tests (none may skip)
+      - name: Store, route and conformance tests (none may skip)
         env:
           REQUIRE_PG_TESTS: "1"
           PYTHONPATH: services

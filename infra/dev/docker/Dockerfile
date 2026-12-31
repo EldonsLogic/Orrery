@@ -57,8 +57,8 @@ RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/0c/27/855f823c6d03844599493065fe6128070150f623bd009eb1cb6c5aa9f7b3/pypdf-7.3.1-py3-none-any.whl#sha256=2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3'
 
 # INF-006: Frappe pins pyarrow 25.0, whose bundled Brotli decoder GHSA-9v8h-qqgm-4m35 (Critical, on CISA's list of exploited flaws)
-# affects; only 26.0.1 and later are fixed. Only Frappe's DuckDB modules use pyarrow, and we do not. Remove this step
-# once the base image ships 26.0.1 or later.
+# affects; only 26.0.1 and later are fixed. Frappe uses pyarrow only for its optional DuckDB copy of the ledger, which
+# we do not switch on. Remove this step once the base image ships 26.0.1 or later; Frappe v15 has not moved its pin.
 RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/e6/87/6bf528898ef82dc3e8d762cbec7b42ae127a543895cc78c5df26a1f497f5/pyarrow-26.0.1-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=39cb0f2418282c24bea6ceda77b03e5a8f0a5766b63a8bf194d4e2a2c423548c'
 

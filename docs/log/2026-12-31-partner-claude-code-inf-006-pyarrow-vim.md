@@ -26,11 +26,16 @@ The engine image scan has been red on every pull request since 2026-12-29, with 
 - OpenSSL: open. The partner has been asked for an exception of 30 days.
 
 ## Tests
-- Headless image built here. pyarrow 26.0.1 and DuckDB 1.4.5 work together (a query over a table, a Brotli round trip), and the three Frappe modules that use pyarrow import. Our own code uses neither.
+- Headless image built here. pyarrow 26.0.1 and DuckDB 1.4.5 work together (a query over a table, a Brotli round trip), and the three Frappe modules that use pyarrow import. Our own code uses neither. Frappe needs them only for its optional DuckDB copy of the ledger, which some ERPNext reports can read when it is switched on; we do not switch it on.
 - In the image: no vim, vi, curl or git. `pip check` reports that Frappe asks for pyarrow 25.0 and pypdf 6.21.4; that is expected.
 - `smoke_headless_engine.py` on the new image: ALL PASSED.
 - `infra/dev/docker/tests` (271 tests), the scan, licence gate, licence inventory and pin copy tests: OK.
 - Not run here: the scan itself and the real bench (CI runs both).
+
+## Review (Claude Sonnet 5.5, same vendor, a different model, at 6c3ef780): PASS, RULES 42 PASS
+- No Blocker, High or Medium. CI's scan of the headless image: 0 Critical, 3 High, all three OpenSSL. The other four lines are gone.
+- Low: the report on the development image names vim again, because its waivers are gone and that image keeps vim. That report never fails the job.
+- Corrected after it: the first text said that only Frappe's own DuckDB modules use pyarrow; four ERPNext reports can read that copy too.
 
 ## Tokens or cost
 Unknown.

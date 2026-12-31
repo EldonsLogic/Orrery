@@ -299,6 +299,34 @@ def test_a_refusal_after_the_role_was_found_names_it(s):  # noqa: F811
         assert s.audit.events()[-1].detail.endswith(f"person={pid} role=sales scope=branch")
 
 
+@pytest.mark.parametrize("action", [ROLE_GRANT, ROLE_REMOVE])
+@pytest.mark.parametrize("who, pid, role, want", [("p-admin", "p-clerk", OWNER, "IDN-081"), ("p-admin", "p-owner", SALES, "IDN-081"),
+                                                  ("p-acct", "p-clerk", SALES, "IDN-080"), ("p-owner", "p-owner", OWNER, "IDN-090")])
+def test_a_refused_try_names_the_role_the_company_defines(s, action, who, pid, role, want):  # noqa: F811
+    """An admin who tries to make somebody an owner looks different in the log from one who gives an owner a sales role."""
+    if action == ROLE_REMOVE and role is OWNER and pid == "p-clerk":
+        hold(s, pid, OWNER)
+    assert code(lambda: change(s, action, s.claims(who), pid, role)) == want
+    event = s.audit.events()[-1]
+    assert (event.decision, event.code, event.tenant) == ("deny", want, "t-a")
+    assert event.detail.endswith(f"person={pid} role={role.name} scope={role.scope_type}")
+
+
+def test_the_log_asks_only_the_company_it_belongs_to_about_a_role(s):  # noqa: F811
+    """The log of one company must not tell what another one defines, and a sign-in of our staff has no company."""
+    s.resolver.role_definitions = {"t-a": (SALES,), "t-b": (ADMIN,)}.get
+    for c, tenant, want in ((s.claims("p-owner"), "t-b", "IDN-006"), (s.claims("p-acct"), "t-a", "IDN-080"),
+                            (s.staff_claims(), "t-b", "IDN-006")):
+        assert code(lambda: change(s, ROLE_GRANT, c, "p-clerk", ADMIN, tenant=tenant)) == want
+        assert "person=p-clerk" in s.audit.events()[-1].detail and "role=" not in s.audit.events()[-1].detail
+
+
+def test_a_store_that_cannot_say_its_roles_changes_no_refusal(s):  # noqa: F811
+    no_answer(s)
+    assert code(lambda: change(s, ROLE_GRANT, s.claims("p-admin"), "p-clerk", OWNER)) == "IDN-081"
+    assert s.audit.events()[-1].detail == "person=p-clerk"
+
+
 def test_a_staff_role_whose_last_line_fails_is_not_confirmed_and_a_second_call_finishes_it(admins):  # noqa: F811
     calls, real = store(admins), admins.audit.record
     failing(admins, lambda kw: kw["action"] == "staff.role.remove")

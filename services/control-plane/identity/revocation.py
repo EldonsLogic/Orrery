@@ -225,14 +225,20 @@ class Revocation:
 
     @contextmanager
     def _role_change(self, action, caller, person_id, role):
-        """The answer: call it once the role is the store's own. Until then its name is the caller's text, and the
-        log of the company does not get it."""
+        """The log names a role only if it is one of the company's own: before the checks, so that a refusal says which
+        role was meant, or once a check has matched it, which is what the answer is for. Any other name is the
+        caller's text. The company asked is the one whose log it is, never the one that the call names."""
         with self._ending(action, caller, person_id) as ctx:
+            def name_it():
+                ctx["detail"] = f"person={person_id} role={role.name} scope={role.scope_type}"
+            mine = own_tenant(caller)
+            if mine and well_formed(role) and self._answer(lambda: role in defined_roles(self.roles, mine)):
+                name_it()
             if getattr(caller, "subject", None) == person_id:
                 raise IdentityError("IDN-090")
             if not well_formed(role):
                 raise IdentityError("IDN-012")
-            yield lambda: ctx.update(detail=f"person={person_id} role={role.name} scope={role.scope_type}")
+            yield name_it
 
     # -- staff sessions ----------------------------------------------------------------------
     def revoke_staff_sessions(self, caller, staff_id, step_up_ticket=None) -> None:

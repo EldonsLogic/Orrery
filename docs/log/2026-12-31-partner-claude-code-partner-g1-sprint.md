@@ -100,6 +100,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 10:04Z correction to `2026-12-31-partner-claude-code-plt-028-row-done.md` (read of #1217, 8250788889): the closing scope of PLT-028 is the partner's answer (8151770593), not an answer of both founders; and each company's share of the security reserve is a request of Eldon's side written under Eldon's answer (8235453173), not Eldon's own answer.
 - 10:07Z CMP-046: the builder has ended (both founders' answers in ADR-0188, one stricter rule at posting, 542 tests pass); to be joined with main, read by a second model and published.
 - 10:08Z coordinator 433 hands over to 434 (context limit). Two builders go on: BPL-033 and ERP-025.
+- 10:05Z #1218 opened (SEC-024): ADR-0185 with both founders' answers, stays Proposed; merges after #1208.
+- 10:07Z CMP-046: the builder has ended (both founders' answers in ADR-0188, one stricter rule at posting, 542 tests pass).
+- 10:14Z coordinator 434 (Claude Opus 5.6) takes over from 433 (context limit). Two builders of 433 go on: BPL-033 and ERP-025.
+- 10:15Z Eldon's side named the seven joined heads (8250966604, 8251083478). Three reads started, all Claude Sonnet 5.5 at high effort: the seven joins with their text commits, the first full read of #1046 (SEC-026), and #1218 (RULES 42).
+- 10:17Z CMP-046 joined with main 11bdc03a (six lines in PLAN, INDEX, Q-1029, the UAE tax invoice page and a docstring now carry both founders' answers), 542 tests pass again; pull request being opened.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

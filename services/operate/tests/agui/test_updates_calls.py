@@ -302,10 +302,11 @@ def test_after_a_burst_only_a_few_threads_are_kept_for_the_next_calls():
 
 
 def test_a_pool_that_nobody_holds_any_more_ends_its_threads():
-    """Each thread reserves a whole stack: a process that keeps those of dropped pools can at last not fork any more."""
-    calls, over, threads = BoundedCalls(), threading.Event(), []
+    """Each thread reserves a whole stack, so those of dropped pools must not pile up in a process."""
+    calls, began, over, threads = BoundedCalls(), threading.Event(), threading.Event(), []
     with pytest.raises(CallRefused):
-        calls.run("k", 0.02, lambda: (threads.append(threading.current_thread()), over.wait(20)))
+        calls.run("k", 0.02, lambda: (threads.append(threading.current_thread()), began.set(), over.wait(20)))
+    assert began.wait(5)
     threads.append(calls.run("k", 5, threading.current_thread))
     del calls
     gc.collect()

@@ -151,6 +151,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:08Z: PLT-011: first full read of #1224 posted (6573920459, Claude Sonnet 5.5 high): RULES 42 PASS, 3 Medium, 7 Low, tests-services red at that head; fix round 1 of 2 runs (Claude Opus 5.5).
 - 12:11Z: BPL-033: fix round 1 of 2 of #1222 with a join of main (head 4359cfaf); coordinator 439 brought the text of ADR-0193 item 5 in line with the code (still Proposed). 284 related tests passed, 33 real-engine tests skipped locally. The fix-check runs (Claude Sonnet 5.5 at high effort, round 2 of 2).
 - 12:15Z: SEC-004: Eldon's side merged #1202. Coordinator 439 retires at its context limit; 440 takes over.
+- 12:14Z coordinator 440 took over from 439 (same live log). Eldon's side merged all seven approved pull requests (#1198, #1206, #1202, #1197, #1204, #1205, #1208; `main` 5f136d60) and named our turn (#950 8253665247): Q-904 and Q-906 = A on Eldon's general word; Q-922, Q-955 and the reads of ADR-0138, ADR-0045, ADR-0046 wait for Eldon; the plan has 618 rows against Eldon's limit of 616, so we add no row without naming it first.
+- 12:17Z ERP-013: first full read of #1226 at dac81803 posted (6573986224, Sonnet 5.5 high, author Opus 5.5): no Blocker, High or Medium, RULES 42 PASS, four Lows and two nits. Next part (due dates, entry point from the trusted session, these Lows) delegated to the row's builder (Opus 5.5).
+- 12:17Z ERP-008: #1212 joined with #1207 and main (59d421d2), #1214 with its follow-up commit 6d7eca40 and the same join (2fdc6b85); only the decision index was resolved by hand; related tests green before each push (#1212: 136 + 50 + 110, #1214: 154 + 50 + 35); base of both is now main. Join reads delegated (Sonnet 5.5 high). Join read of #1207 at ceb0daac posted (6574008233): RULES 42 PASS, one process Low.
+- 12:16Z SEC-024: #1218 joined with main; last text push of ADR-0185 delegated (Opus 5.5): citations of ADR-0184, four Lows, the partner's two answers of 8253059538.
+- 12:19Z heads named to Eldon's side on #950 (8253781888): #1207, #1212, #1214, #1221, #1223, #1226; #1218, #1222 and #1224 are not final yet.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

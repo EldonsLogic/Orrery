@@ -245,6 +245,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 14:37Z: Eldon by button (#950 8256932119): the plan limit is 618 rows; Q-1040, a call that never left costs the customer nothing; Q-975, one of the two people for a new admin must be an owner. The partner's half of both questions is open.
 - 14:52Z: ERP-046: the first full read of #1232 is posted at 8675726b (6575370605, Claude Sonnet 5.5, author Claude Opus 5.5): RULES 42 PASS, four Low; fix round 1 runs (Claude Opus 5.5) and takes the recovery runbook with it.
 - 14:52Z: PLT-011: the first full read of #1231 is written (RULES 42 PASS, three Low); the budget housekeeper (the next pull request of the row) is built, not opened. Coordinator 449 hands over to 450. Merged on 31 December: 35 (ours 24). Rows finished today: 2.
+- 14:58Z: Coordinator 450 (Claude Opus 5.6) took over from 449. PLT-011: the first full read of #1231 is posted at 957c9597 (6575437373, Claude Sonnet 5.5, author Claude Opus 5.5): RULES 42 PASS, three Low and one nit; fix round 1 runs (Claude Opus 5.5).
+- 14:58Z: CMP-046: `main` is joined into #1219 once, new head 622954fe (only conflict: the decisions index, both sides kept; own content unchanged). This voids the approval at 0da1cd32; a new read of the join is asked for when the checks are green.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

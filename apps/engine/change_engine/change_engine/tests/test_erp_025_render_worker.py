@@ -15,6 +15,7 @@ import ast
 import ctypes
 import errno
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -56,11 +57,11 @@ def run_child(line: str, timeout: float = 60):
 
 
 def gone(pid: int) -> bool:
-    """No such process, or only a zombie that nobody has reaped yet."""
+    """No such process, a zombie that nobody has reaped yet (Z), or one that is being reaped (X)."""
     try:
         with open(f"/proc/{pid}/status") as handle:
-            return any(line.startswith("State:") and "Z" in line for line in handle)
-    except FileNotFoundError:
+            return any(line.startswith("State:") and line.split()[1] in ("Z", "X") for line in handle)
+    except (FileNotFoundError, ProcessLookupError):  # the second when it ends between open and read
         return True
 
 
@@ -326,6 +327,26 @@ class ParentTests(unittest.TestCase):
         self.assertIsNotNone(proc.returncode)  # reaped
         with self.assertRaises(ProcessLookupError):
             os.killpg(proc.pid, 0)
+
+    def test_a_process_that_ends_while_its_state_is_read_counts_as_gone(self):
+        proc = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(proc.stdin.close)
+        real_open = open
+
+        def open_then_end(*args, **kwargs):
+            handle = real_open(*args, **kwargs)
+            proc.kill()
+            proc.wait()
+            return handle
+
+        with mock.patch.dict(globals(), open=open_then_end):
+            self.assertTrue(gone(proc.pid))
+
+    def test_only_a_dead_state_counts_as_gone(self):
+        for state, dead in (("Z (zombie)", True), ("X (dead)", True), ("R (running)", False), ("S (sleeping)", False)):
+            status = f"Name:\tZX\nState:\t{state}\n"
+            with self.subTest(state), mock.patch.dict(globals(), open=lambda *_: io.StringIO(status)):
+                self.assertEqual(gone(1), dead)
 
     def test_the_pdf_cap_and_at_most_one_byte_more_is_read(self):
         read, real_read = [], os.read

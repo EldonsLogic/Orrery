@@ -759,6 +759,7 @@ class FixRound1Tests(Case):
             s.write_intent("w0", "t1", FIELDS)
             s.write_outcome("w0", OK)
             s._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            s._resee()  # README 20 (a): a checkpoint outside the spool's calls is recorded as its own are
             s.write_intent("w2", "t2", FIELDS)
             s.write_intent("w1", "t1", FIELDS)
             s.write_outcome("w1", OK)

@@ -498,14 +498,92 @@ rule, R a role that reads its type, H a field with no rule.
 | `role.disable` R, then R as before / wider | passes / refused (the reviewer's runs) |
 | R without the hide, then `field.quarantine` F (either order) | passes; the engine is given R with the hide of F, so R does not read the column the engine keeps (N4 of #1118, below) |
 | `field.set_property /visibleToRoles` | refused at plan: this backend does not write it |
+| `field.add` F_ (or a reference of id F) beside F on one type, live or put aside | refused at plan, `definition_conflict` (held point 1) |
+| any step, with a stored inverse that would leave R wider than before (a rollback or a compensation) | the forward is refused at plan, `definition_conflict` (held point 2) |
+| an inverse with no steps after a forward that widens R; a forward with no steps whose inverse widens R | refused at plan / the plan is rejected (H2 of Eldon's review of #1171) |
+| a restore of an element held aside with another definition than the one held (H1 of Eldon's review of #1171) | refused before any write, `definition_conflict` (contract 5.6 restore rule) |
+| a stored inverse that would leave part of the change: an element added still live, a part not back (High of review 6553914842) | the rollback is refused before any write, `undo_incomplete`, with what is left (contract 5.7) |
+| a second workflow live on a type that holds one, in the plan's end state or in an inverse | refused at plan, `definition_conflict` (M1 of review 6552261300) |
+| a workflow replaced by one of another id on the same type in one plan (the compiler's swap: upsert, then disable) | refused at plan: replace it in two plans. The engine switches the old one off when the new one is written, and a compensation could not switch it back (M1 (a)) |
+
+Replacing a workflow by one with another id takes two plans, in this order: first the plan that switches the old one off,
+then the plan that brings the new one. Between the two the record type has no workflow. The other order (the new one
+first) is refused at plan, as is the swap in one plan.
+Words that tell a Studio user to use two plans (English and Arabic) are ready as a patch and wait for Eldon's yes,
+because that folder is his lane.
+
+**An undo that leaves something behind may not say "done"** (contract 5.7 since 0.4.3, ADR-0186; both founders, comments
+8202827930 and 8202925967). Each apply of an artifact with an inverse keeps the record before it with its prepare intent
+(`configBefore`: every setting document and every element, without an element's `provenance`, which no step carries;
+the glossary and `_` keys stay, as only a hand-made step changes them). A rollback, after its plan checks and before any write, runs the inverse on a copy of
+the record and compares the end with that record (`_undo_leaves`, `_left_behind`). What differs is refused: outcome
+`rejected`, `rollback_not_possible`, `undo_incomplete`, the pointers in `details.fields` (an element added and still live,
+one gone, one changed; inside an entity the field or relation; at most 32) and their number in `details.actual`. Nothing is
+written, the site stays on the change and open, and a person makes a new change that takes the rest away. What the undo
+puts aside (`retained`) is not left behind. Order counts only for a field or option list the change moved with its own
+reorder (not a derived one) that the undo leaves as the change left it; a restored field at its former index is no
+leftover (#985 H2). Lists whose order gives no step (role permissions, relations, transitions and their guards,
+conditions, filters, an entity's components) are compared sorted by key. A row of the apply that does not read as
+written, a record of another shape, two records that differ, or a record kept only by an apply that did not finish, is
+refused the same way with every pointer the change touched (`_saved_baseline`, fix round 1 of #1188, Medium 1); the
+record of an apply already marked undone still decides when no other is left (the mark is written just before the
+rollback's last write of the site). Limits: this compares the adapter's record, not a read of the engine (the engine
+checks above stay); an apply from before this rule kept no record (no row of it carries one; a row that is gone or lost
+its record reads the same), and then a forward step counts as left only when no inverse step names its pointer, so a
+wrong undo step at the right pointer passes (and a split or detached step of a new entity, which this adapter does not
+plan yet, would count as left); an undo that puts a moved list in a third order (neither as before nor as the change
+left it) is not reported; the record is kept per apply with an inverse, also after it is undone (size not measured). A forward whose inverse can never run (a restore with another definition, a
+reorder of other keys) still plans; its rollback refuses it before any write (`definition_conflict`). Refusing it at plan
+would turn about 30 existing tests red that apply such forwards on purpose to test the compensation, which picks each
+undo its own way and can still go back clean; that is left for the next part of BPL-033.
 
 **What this rule does not cover yet** (said openly; fix round 2, Low 3). Each open one is for slice D2 of BPL-033.
 - Closed on the engine (round 2 of the fix of Medium 1 of #1128): a rollback and a compensation are not judged at plan,
   so a hand-made inverse (checked by its hash only) can put a role in the record without a hide, for example an inverse
   whose role step drops it. On the engine both are held to what each role read (the two bullets below): such a role reads
-  the field there only if it read it right before the run, or, for a rollback, right before the plan it undoes. Left for
-  D2, the record only: the record can show such a role without the hide; D2 checks that the inverse puts back the stored
-  base configuration.
+  the field there only if it read it right before the run, or, for a rollback, right before the plan it undoes. The
+  record too since held point 2 of BPL-033 (`_refuse_loose_inverse`): on a forward run, before any write, the stored
+  inverse is run on copies of the record, whole (as a rollback runs it) and walked back from every step (as a
+  compensation picks its undo, `_undo_for`); no state on the way may give access the record before the forward did not
+  give, except what the forward gave at that point (`_wider`: an element live that was not, a role with a wider scope, a
+  grant, action or flag it did not have, or a hidden or read-only field dropped; a field rule that names more roles or is
+  gone; a workflow with a move or a role on a move it did not allow, or a state that no longer locks editing; a
+  report with more readers or columns; an approval changed; a workflow or approval gone counts as a guard gone, a new one
+  as no widening). A workflow is judged on what the engine writes of it (`_flow_view`: the first state, each state's
+  `doc_status` and its edit role, a state gone), and on the one workflow the engine keeps active on a type
+  (`_deploy_workflow` switches off the one active there before): a type left with none, or with another one, is wider
+  (fix round 1 of #1171, M1). Site settings are not judged, and that includes the compliance settings: an inverse may
+  set the compliance country, VAT registration or e-invoicing under a rollback approval alone (Low 3 of Eldon's review
+  of #1171; a rollback of settings stays the founders' call). An inverse with no steps is judged as a rollback that runs
+  nothing, and a forward with no steps whose inverse would widen is rejected whole (H2 of that review); only a first
+  build may carry no inverse, and on a site that holds anything a missing one is judged as a compensation. The check
+  runs element by element (M2): each element's states are copied and judged only for the steps that name it: a step
+  runs three times on a copy (forward, rollback, its compensation) with about eight judgements, counted in the tests.
+  Many steps on one element (fix round 2): each state of the element is kept once by its content, each undo of a kept
+  state runs once and each state is judged once, so the walks back from every step share their states. On the
+  simulated engine, 500 forward and 500 inverse steps spread over many elements take about 0.4 s of checking (before:
+  about 111 s); on one element (one role, one workflow, an entity's own properties, the fields of an entity whose label
+  is set or whose fields are reordered in full) about 0.6 to 0.9 s of checking and 2 to 3 s through a whole plan
+  (before: 155 s for 499 steps on one entity). A seeded comparison with the full walk on whole copies of the record keeps
+  the two equal. An entity stays one part when a step changes it as a whole (added or put aside, a reorder that leaves
+  out a key its list may hold, a property outside the allow list); a step or put-aside entry that may place an element
+  under another id than its pointer's makes the whole record one part. Known gap: for one such part, the check still
+  grows about with the cube of its steps when the walks share no state (an inverse that changes every field: 200 field
+  steps under an entity kept whole take about 33 s of checking, 17 s before fix round 2; the record as one part, 200
+  steps about 7 s), and 500 such steps that do share them take about 4 s of checking; the founders are asked about it. Where a whole undo ends (a rollback, or a compensation that undid every
+  step), nothing that was there before the forward may be left wider, and what the forward only added may be left (a
+  missing or wrong inverse step; contract 5.6) only if nothing is then wider than the state the undo started from
+  (`_ends_wider`). Where a compensation stops early (no undo step, or a removal that cannot run), it may leave the
+  forward's own state but nothing wider than it (`_stops_wider`). A leftover within these limits does not stop the plan:
+  a compensation ends `recovery_required`, and a rollback is refused before any write (`undo_incomplete`, the next
+  section; before contract 0.4.3 it answered `applied` and left the added element live). Else the forward does not plan
+  (`definition_conflict`). The artifact id
+  is the hash of the whole artifact, inverse included, so a rollback runs only the inverse judged at its apply. Not
+  covered: a forward applied before this check (its rollback is held on the engine only, as above); an inverse that
+  narrows passes (a narrower record is no widening, and the compensation's own record check still fails it closed).
+- Closed (H1 of Eldon's review of #1171): a restore of an element held aside takes the definition held. After every
+  step the record and the engine hold one definition of an element: the contract 5.6 restore rule (`definition_conflict`)
+  holds before any write (`_exec`), for every kind, at the plan of a forward and of a rollback.
 - Closed (N4 of #1118): a quarantined field with a rule keeps its column on the engine, so every role written to the
   engine (forward, readiness, rollback, compensation) is given the hide of each such field on its type that its rule does
   not list it for (`_engine_role_step`), also once the Blueprint drops the hide with the field (the validator asks it to,
@@ -531,7 +609,8 @@ rule, R a role that reads its type, H a field with no rule.
   before the first write, the adapter reads on the engine, for each role the site holds or the plan names, the types it
   holds a rule on and the ruled fields outside its rule it reads (`_closed_reads`: a rule of the role on the level the
   field's engine field sits on; a field of a child entity counts as read by a reader of an entity holding it; a type or
-  column the engine does not hold is read by nobody; a read that fails ends the run `failed_clean`,
+  column the engine does not hold is read by nobody, also through a holder (held point 3: a child field whose column
+  is not there yet is no read a rollback could give back); a read that fails ends the run `failed_clean`,
   `engine_unavailable`, before any write). Every role write of the compensation (the undo of a role step and
   `_rehide_added`) is then held to it, per grant (`_clamp_reads`, on the engine's step only; the record keeps the role as
   written): a grant on a type where the role held no rule before the run is left out, so the role again holds none there;
@@ -588,6 +667,14 @@ rule, R a role that reads its type, H a field with no rule.
   (`unsupported_value_type`, fix round 1, L4). Not refused: its restore, an `entity.add` of a mapped type that carries it,
   and a site that already holds one; there every role outside the rule that hides it has no access to that type, and
   nothing tells the owner (fail closed). D2.
+- Closed (held point 1 of BPL-033, Low 3 of the read of #1128): two field or relation ids of one engine type that the
+  engine stores in one field (`secret` and `secret_` are one `custom_secret`; a field and a relation of one id; a field
+  and the contract's native field it maps to) are refused at plan (`definition_conflict`, `_refuse_column_aliases`), on
+  the same terms as the types below: live or put aside on the site, in the artifact's end state, or named by its steps;
+  a pair the site already holds both of is not refused, except inside an entity put aside: its fields are not counted
+  as held, so an older site whose type holds such a pair cannot restore that entity (`definition_conflict`; fails
+  closed, Low 1 of Eldon's review of #1171). Roles, workflow states, reports and workflows need no such check:
+  each is named on the engine by its own id (a role or a state with the `bp-` prefix), so two ids never share a name.
 - Closed (N1 of #1118): two Blueprint ids that the engine names as one type (`widget` and `widget_`) are refused at plan
   (`definition_conflict`), on any step that names one of them (pointer, a grant, a report's or workflow's entity, a
   relation target), also when one is on the site, held or put aside, and the other comes in the plan. A pair a site
@@ -600,10 +687,14 @@ rule, R a role that reads its type, H a field with no rule.
 - Inside one apply, the steps are written one by one and record reads do not wait for the apply (no site-state check on
   the record path: `execute_action`, the action policy, `_execute_as_caller`; by reading), so a reader can see the state
   between two steps. If a later step fails and its compensation fails too, the site stays `recovery_required` and that
-  state stays until a person fixes it. After `field.add` F and before the role
-  step that hides it, F sits on level 0: a new column is empty (a default is in the Blueprint, not data), but a restored
-  field still holds its old values, and a value written in that moment can be read. (The window between R dropping the
-  hide and `field.quarantine` F is closed: R is given the hide while a step of the plan quarantines F.) D2.
+  state stays until a person fixes it. After a first-time `field.add` F and before the role
+  step that hides it, F sits on level 0: a new column is empty (a default is in the Blueprint, not data), and a value
+  written in that moment can be read (D2). A restored ruled field does not: it keeps the level the added hides (N4)
+  kept it on while it was put aside, so no role outside its rule reads it between the two steps, nor after a stop
+  between them, compensated or not (held point 5, `test_bpl_033_held_points.py`). Where a restored field sits on level 0
+  (a field with no rule whose only hide went with it, or a site whose roles were written before N4), the roles that read
+  it in that moment read the column before the plan already. The engine's hidden mark stops no record read: shown on the
+  real bench (`TestBpl033HiddenMarkOnLevel0` in `test_bpl_068_real_bench.py`, green in CI).
 
 **A report's `filters`: refusal decided, not in this code.** Both founders chose to refuse them too (Q-961 option 1, 2026-12-24):
 the engine gets them written empty and our own report builder refuses a filter. The refusal is written as a patch kept

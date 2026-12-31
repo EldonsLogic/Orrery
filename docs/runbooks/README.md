@@ -19,6 +19,7 @@ Empty until gate G1; each runbook is written when the process first exists, test
 | Gateway audit spool marker or page (`.corrupt`, `.failed`, `main_file_unseen`) | G1 | [gateway-audit-spool-markers.md](gateway-audit-spool-markers.md), PLT-028, keep the evidence, never delete a marker |
 | Rotate secrets and keys | G1 | Includes ZATCA key handling, gateway keys |
 | Public link signing keys (pay, accept, unsubscribe) | G2 | [public-link-keys.md](public-link-keys.md), WEB-056, per-purpose keys, rotation and leak response |
+| Secret between the public pages and the gateway | G2 | [public-gateway-keys.md](public-gateway-keys.md), WEB-061, setup, change and leak response |
 | Public pages flood limit (WAF rule, optional shared store) | G2 | [public-rate-limit.md](public-rate-limit.md), WEB-055, failure modes, store setup, alarms |
 | Customer onboarding | G2 | Discovery to go-live checklist |
 | Offboard, export and delete tenant | G3 | SLAs TBD ([../security/hosting-rules.md](../security/hosting-rules.md)); rules in [../security/data-retention.md](../security/data-retention.md) |

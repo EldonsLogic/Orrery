@@ -42,6 +42,7 @@ class BlockedForEveryoneTests(unittest.TestCase):
         "/sitemap.xml", "/assets/frappe/js/x.js", "/files/x.png", "/private/files/x.pdf", "/backups",
         "/printview", "/api/method/login", "/api/method/logout", "/api/method/frappe.auth.get_logged_user",
         "/api/method/frappe.client.get_list", "/api/method/frappe.desk.search.search_link",
+        "/api/method/frappe.client.validate_link",
         "/api/method/upload_file", "/api/method/change_engine.api.endpoints.not_listed",
         "/api/method/change_engine.api.endpoints", "/api/method/ping/", "/api/method/ping/x",
         "/api/method/ping%2f", "/api/method/ping/../login", "/api/method/./ping", "//api/method/ping",

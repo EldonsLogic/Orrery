@@ -2,9 +2,11 @@
 never holds up a stream and is called a limited number of times (ADR-0097 item 9)."""
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
+import agui.alerts
 from agui.alerts import Alerts
 
 from conftest import make  # noqa: F401  (make is a fixture)
@@ -211,13 +213,18 @@ def test_a_wide_outage_does_not_hide_a_foreign_item_or_a_given_up_one():
     assert soon(lambda: len(seen) == 31)
 
 
-def test_a_hook_that_hangs_costs_one_thread_and_a_bounded_queue(caplog):
-    entered, over = threading.Event(), threading.Event()
+def test_a_hook_that_hangs_costs_one_thread_and_a_bounded_queue(caplog, monkeypatch):
+    entered, over, started = threading.Event(), threading.Event(), []
+
+    class Thread(threading.Thread):  # only those of the alerts: threads of earlier tests may end at any moment
+        def start(self):
+            started.append(self)
+            super().start()
+    monkeypatch.setattr(agui.alerts, "threading", SimpleNamespace(**vars(threading) | {"Thread": Thread}))
     alerts = Alerts(lambda *a: (entered.set(), over.wait(20)), waiting=2, per_minute=100)
     alerts.send("a", "t_0")
     assert entered.wait(5)
-    before = threading.active_count()
     for i in range(1, 50):
         alerts.send("a", f"t_{i}")
-    assert threading.active_count() == before and alerts.held_back == 47 and "not keeping up" in caplog.text
+    assert len(started) == 1 and alerts.held_back == 47 and "not keeping up" in caplog.text
     over.set()

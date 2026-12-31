@@ -21,7 +21,7 @@ Second part, after the join with main (#1215): both founders' answers on ADR-016
 ## Decisions
 Four answers of both founders (Eldon by button, #950 comment 8258964210; the partner, comment 8258661285). They answer four questions and are no read of the records.
 
-The writer's choices, on no founder's card: what the fingerprint is made of, the order of the list, who builds it, where it is kept, how a reader checks it, what a missing list means, and that the drift check may read the lists. Also the reading of the second answer: the damaged line is one that a later line points back to (ADR-0185 1.5 row 3).
+The writer's choices, on no founder's card: what the fingerprint is made of, the order of the list, who builds it, where it is kept, how a reader checks it, what a missing list means, and that the drift check may read the lists. The reading of the second answer (the damaged line is one that a later line points back to, ADR-0185 1.5 row 3) was confirmed by Eldon by button later that day (last section).
 
 Second part: the partner in #950 comment 8260981736, Eldon by button in comment 8261240465. The paragraph "What this asks of the wiring" in ADR-0160 is the writer's reading: one entry for Egypt in `MARKET_APPROVALS` would open the scheduler too, and `actor_kind` stops telling a chat run from a scheduled one once ADR-0120 applies.
 
@@ -34,7 +34,6 @@ ADR-0160: the chat runtime and the scheduler call the same `check_market` (`agui
 - Q-661, both founders: the repair rule, the older confirm, and a company with no first Owner that a false line closes.
 - ADR-0121: a security read by a second model that wrote none of it, and Eldon's yes to the record as a whole.
 - ADR-0121, step 1 of the cost price order (the adapter's own hide rule) and the adapter's consent check stand in no plan row yet; both belong in BPL-056, the partner's row.
-- ADR-0184 and ADR-0185 1.5 row 3: which damaged line Eldon's second answer means waits for Eldon's answer.
 - Q-1039: whether new e-invoices are signed while a site is being changed, for both founders.
 
 - ADR-0160: Eldon's yes to the record as a whole. `contracts/model-call.md` is not touched, because #1229 holds it; its sentences are still true.
@@ -49,7 +48,10 @@ A RULES 42 read by a different model.
 
 ## After the first review (review of b4594291, Claude Sonnet 5.6: RULES 42 pass, fix first)
 Text only, after a join with main (#1235, #1240).
-- ADR-0184 and ADR-0185: the reason for the reading of the second answer is corrected and the point waits for Eldon; the partner's conditional yes to ADR-0185 is recorded; the limit of the drift check is back; the encoding of the fingerprint is stated; the rule on a log that cannot be read is marked as the writer's choice.
+- ADR-0184 and ADR-0185: the reason for the reading of the second answer is corrected and the point went back to Eldon (answered, last section); the partner's conditional yes to ADR-0185 is recorded; the limit of the drift check is back; the encoding of the fingerprint is stated; the rule on a log that cannot be read is marked as the writer's choice.
 - ADR-0160: what was written after the partner's yes is marked; the limit to tagged fields is the record's own; the scheduler's `thread_id` cannot tell a chat run (`schedule.py`).
 - ADR-0121 and the BPL-047 row: the order and its condition, the consent check. The row count stays 618.
 - `contracts/engine-adapter.md` 5.6.7, ADR-0192 and Q-1039: "no e-invoice is sent", and new e-invoices during a change as an open point of Q-1039.
+
+## Eldon's answer on the damaged newest line (#950 comment 8262608794, by button)
+Written into ADR-0184 (Answers on record, section 5), ADR-0185 (Answers on record, 1.5 rows 3 and 9) and Q-661: both founders may sign a damaged newest line, on which nothing rests, as false. The comparison with the audit export stood in ADR-0087:187 and as an explanation in ADR-0184 section 5; it is now a condition in the row that reopens the company, in both records, with two tests. That an export which cannot be read refuses the step is the writer's reading. The limit stays: a step that was never exported is not seen by the comparison.

@@ -173,7 +173,8 @@ class DiscoveryRuntime:
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
             amounts, waiting = not waiting and bool(session.offers), waiting or bool(session.offers)  # `amounts`: the question about one is on the screen
-            listed = VAT_NUMBER in self.lists.open(session)
+            listed, had = VAT_NUMBER in self.lists.open(session), self.lists.listed(session)
+            answers = {q: dict(a) for q, a in session.answers.items()}
             fresh = self.talk and not session.answers
             parts += [words["number_personal"]] if personal else []
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
@@ -259,9 +260,10 @@ class DiscoveryRuntime:
             self._sessions[key] = (session, ctx.thread_id)
             session.language = lang  # the screen language decides, not the language of one answer
             prompt = self.interviewer.prompt(session)
-            shown = self.lists.summary(session, lang, words)
+            shown = self.lists.summary(session, lang, words, had)
             if shown:  # nothing else is asked until the owner has checked these
                 return parts + self.lists.later(session, words) + shown + ([] if self.talk or self.lists.doubted(session) else [words["say_no"]])
+            parts += self.lists.as_before(session, text, answers, words, lang) if not session.offers else []
             if session.offers:
                 return parts + [self.lists.ask_limit(session, words, lang)]
             if prompt is None:

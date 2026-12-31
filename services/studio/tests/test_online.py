@@ -20,6 +20,7 @@ from services.studio.online_store import Limits, Store
 from services.studio import apphost, sector
 from services.studio.server import StudioConfigError
 from services.studio.talk import NAMES, _norm, plain_yes_no
+from limit_rewordings import PRIVATE
 from test_apphost_number_marks import SAMPLE
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
@@ -1156,6 +1157,24 @@ def test_an_open_question_about_an_amount_is_stored_with_phones_hidden_and_comes
     b.app = make(Provider())
     b.answers()  # the saved chat opens again
     assert next(iter(next(iter(b.app.spaces._open.values()))._sessions.values()))[0].offers[limit]["values"] == [90000]
+
+
+@pytest.mark.parametrize("text", PRIVATE)
+def test_a_private_number_beside_a_limit_is_in_no_reply_and_in_nothing_that_is_saved(make, tmp_path, text):
+    """End to end: typed beside the list, below the question which amount holds and after the yes, then looked for in the database file, however it is grouped."""
+    language, digits = ("ar" if any("\u0600" < c < "\u06ff" for c in text) else "en"), "".join(str(int(c)) for c in text if c.isdigit())
+    b, replies = Browser(make(stand_in)).sign_in(), []
+
+    def say(words):
+        replies.append("".join(json.loads(x[6:]).get("delta", "") for x in b.send(words, HTTP_ACCEPT_LANGUAGE=language).raw.decode().splitlines() if x.startswith("data: ")))
+    for words in (SAMPLE[language], text, "I'd be happier with 90,000", text, "keep it", "yes", text):
+        say(words)
+    space = next(iter(b.app.spaces._open.values()))
+    saved = json.dumps(b.app.store.load(space.sid), ensure_ascii=False, default=str) + "".join(replies)
+    saved += "".join(f.read_bytes().decode("utf-8", "ignore") for f in tmp_path.glob("d.sqlite*"))
+    plain = re.sub(r"(?<=\d)[,. \u066c\u00a0-](?=\d)", "", saved.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")))
+    assert "75,000" in saved and digits not in plain and f"{int(digits):,}" not in saved
+    assert b.answers()["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 75000}
 
 
 def test_registration_numbers_are_answers_and_stay_as_typed(make):

@@ -20,7 +20,7 @@ from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, instantiate_module, strip_marks, validate_values, without_personal
 from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, long_number, over, parse_deterministic, stated, unclear_number
-from .limits import LIMITS, left_over, limits_in, said
+from .limits import LIMITS, left_over, limits_in, nudge, said
 from .number_words import number_values, read
 from .session import MAX_OFFERED, MAX_QUOTE, Session
 
@@ -429,12 +429,18 @@ def _doubt(s: Session, qid: str, words) -> list:
     return s.doubts[qid]
 
 
-def hold(s: Session, text: str, placed: set = frozenset()) -> dict:
+def hold(s: Session, text: str, placed: set = frozenset(), before: Optional[dict] = None) -> dict:
     """The rule that stands behind every reader (WEB-062): an amount written beside a list of limits, which is not in it and which nothing `placed`, holds the
-    next yes until the owner says which number counts (`Talk._settle`). It needs no AI, no name of a limit and no word that corrects."""
+    next yes until the owner says which number counts (`Talk._settle`). It needs no AI, no name of a limit and no word that corrects. So does "double it".
+    `before`: the listed limits before this message; one that it changed took its number, and the old one is off the list."""
     now = {q: (s.pending.get(q) or s.answers[q]["values"])[q] for q in LIMITS if q in s.pending or s.answers.get(q, {}).get("status") == "proposed"}
+    before = now if before is None else before
+    moved = {v for q in {*now, *before} if now.get(q) != before.get(q) for v in (now.get(q), before.get(q))}
     about = {q: v for q, v in now.items() if q in s.doubts} or now
-    return {q: _doubt(s, q, words) for q, words in left_over(text, {*placed, *now.values()}, about).items()}
+    found = left_over(text, {*placed, *moved}, about, now)
+    if not (found or moved) and (words := nudge(text)):
+        found = {q: [words] for q in now}
+    return {q: _doubt(s, q, words) for q, words in found.items()}
 
 
 def _offer(q: Question, seen: dict, text: str, mask, open_: Optional[dict] = None) -> dict:
@@ -477,7 +483,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         """The amounts that nothing placed (`hold`). Below a question about an amount they go into that question."""
         if not limits_too:
             return
-        out.unplaced.update(hold(s, text, placed))
+        out.unplaced.update(hold(s, text, placed, {q: v for q, v in given.items() if q in listed}))
         if not waiting and open_ in s.offers:
             more = left_over(text, {*placed, *s.offers[open_]["values"]}, {open_: None}).get(open_, ())
             if seen := {w: next((p.value for p in read(w)[1]), None) for w in more if read(w)[1]}:
@@ -597,7 +603,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     if limits_too:
         facts_now = [v for q in (*out.understood, *out.changed) if q not in LIMITS for v in (s.pending.get(q) or s.answers[q]["values"]).values()]
         words = [w for q in (*out.asked, *out.unplaced) for w in unsure[q]]
-        placed = {*words, *(p.value for w in words for p in read(w)[1]), *(given[q] for q in given if q in listed),
+        placed = {*words, *(p.value for w in words for p in read(w)[1]), *(value for value, _ in limits.values()),
                   *(x for v in facts_now for x in (number_values(v) if isinstance(v, str) else v if isinstance(v, (list, tuple)) else (v,)))}
         left(placed)
     shown = (*out.limits, *(q for _, _, q, _ in kept.get(REGISTRATION[1], ())), *(w for rows in (*unsure.values(), *out.unplaced.values()) for w in rows))

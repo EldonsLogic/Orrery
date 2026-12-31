@@ -125,8 +125,37 @@ LATER_HARMLESS += [
 ]
 NEEDLESS = {
     "we have 14 vans", "a pallet costs 1,450", "we sold for 640,000 this year", "سعر الكرتون 1,450", "please change the company name, we have 2",
-    "we have 3 warehouses and 25 drivers", "I have 2 questions", "is this step 2?", "my son is 12", "we ordered 5 laptops", "عندنا 25 سواق", "نشتغل من 8 الصبح إلى 5",
-    "thanks, that was quick, 5 stars", "we use 2 currencies", "call me at 5", "we have 6 delivery routes", "version 2 of the plan", "can you explain step 3?", "our bank is ADCB, 2 accounts", "عندنا 6 خطوط توصيل",
+    "we have 3 warehouses and 25 drivers", "I have 2 questions", "my son is 12", "we ordered 5 laptops", "عندنا 25 سواق", "نشتغل من 8 الصبح إلى 5",
+    "thanks, that was quick, 5 stars", "we use 2 currencies", "call me at 5", "we have 6 delivery routes", "our bank is ADCB, 2 accounts", "عندنا 6 خطوط توصيل",
 }
 # Found when the code was read again: the count of the second number was given to the first one too.
 LATER += ["we have 3 branches, and 90,000 and 2 signatures would do", "90,000 and 3 branches", "90 ألف و3 فروع", "put sales order 92750 there", "the number 92750 is right"]
+
+# ---- Round 8, written before the code: the sentences of the review of 33b28c4a (first line of each table) and 30 of my own, half of them Arabic.
+# The list has sales orders at 75,000 and, in the state with two limits, purchase orders at 20,000.
+SWAPPED = [  # the number of the other limit, which the owner wants for this one
+    "I'd rather have 20,000", "I think 20,000 is better", "we changed it to 20,000", "it should be 20k, not what you wrote", "only 20,000", "بل 20,000",
+    "20,000 suits me better", "go with 20k", "hmm, 20,000 maybe", "purchases are fine, but I'd rather have 20,000", "20,000 for sales too",
+    "أفضل 20 ألف", "٢٠ ألف أنسب لي", "يعني عشرين ألف", "المحاسب قال 20 ألف", "20 ألف للبيع كمان",
+]
+OWN_NUMBER = [  # the number of the other limit, for that other limit: nothing to ask
+    "20,000 for purchases is fine", "purchase orders over 20,000 is right", "the purchases are 20,000, yes", "٢٠ ألف للمشتريات تمام", "المشتريات ٢٠ ألف صح",
+]
+BESIDE_A_COUNT = [  # a change without an amount, beside a number that is about something else or says how many times
+    "make it ten times that", "make it 10 times higher", "raise it 2 times", "9000 approvals", "make it 5,000 time", "double it, we have 3 branches", "raise it, we have 45 staff",
+    "too low. we have 12 managers", "زودها، عندنا ٣ فروع",
+    "triple it, there are 4 of us", "it's too high, we are 12 people", "bump it up, we do 300 orders a month", "three times that would be right", "lower it please, we opened in 2019",
+    "ضاعفها، عندنا 12 موظف", "ارفعها، نفتح الساعة 9", "قليل، عندنا ٣ فروع", "خليها ثلاث أضعاف", "نزلها شوي، عندنا فرعين",
+]
+NOT_UNDERSTOOD = [  # no reader has a word for these: nothing is changed, and the reply says what stays
+    "that's wrong", "75,000 is wrong", "change it", "add a zero", "add another zero", "a lot more", "غلط", "مش صح", "غير الرقم",
+    "hmm, I don't like that one", "other way round", "you misread me", "let me think about the amount", "not what we agreed",
+    "مو كذا", "هذا مو اللي قلته", "شيل صفر", "أكثر بكثير", "راجع الرقم مرة ثانية",
+]
+EASED = ["step 3 looks fine", "payroll goes out on day 27", "المستودع رقم 2 في جدة", "استنى ٥ دقايق"]
+KEEPS = ["ok keep 75k", "stay with 75,000", "ابقي على ٧٥ ألف", "yes, leave it at 75,000", "طيب خليها على 75 ألف"]
+PRIVATE = [  # an id, a phone or a card: never named back as an amount
+    "my id number 1010123400", "call 971501234500", "my card is 4111 1111 1111 1100", "card 4111-1111-1111-1100", "whatsapp 0501234500", "id 2345678900", "971 501 234 500", "1010123400", "55123400 is my phone",
+    "هويتي 1010123400", "جوالي 971501234500", "بطاقتي 4111 1111 1111 1100", "كلمني على 0501234500", "رقم هويتي ١٠١٠١٢٣٤٠٠",
+]
+ROUND_8 = [*SWAPPED, *OWN_NUMBER, *BESIDE_A_COUNT, *NOT_UNDERSTOOD, *EASED, *KEEPS, *PRIVATE]

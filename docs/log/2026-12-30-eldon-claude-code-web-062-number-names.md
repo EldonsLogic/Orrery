@@ -134,6 +134,20 @@ The four Lows of the last read of #1174 (1da031800..4643d050b), on top of that h
 - Files: `limits.py`, `free_text.py`; `services/studio/`: `talk.py`, `apphost.py`, `online.py`, `apphost_labels.json`, `README.md`; tests `limit_rewordings.py`, `test_apphost_limit_rewordings.py` (new), `test_online.py`.
 - Not tried: a browser, a real AI, Docker, the demo build. The Arabic was not read by a native speaker.
 
+## Ninth round: the read of 33b28c4a (2 Medium, 4 Low, 2 Info), 2026-12-31
+- **The tables came first** (07:50, red at 07:51: 262 of 660 cases): 33 sentences of the review and 49 of my own (23 of them Arabic), in `ROUND_8` of `tests/limit_rewordings.py`. Each runs beside a list with one limit and with two, with an AI that finds nothing, is down, is too slow, and with no AI.
+- **The floor.** After every message that leaves a listed limit as it was and is no yes or no, the reply names that limit with its number, says how to change it and only then asks (`Talk._unchanged`). It compares the list before and after the message; it uses no AI and no list of words. "I didn't find a new fact" is gone beside a list with a limit. When the message changed something else, the limits that stay are named too.
+- **Medium 1:** the number of a listed limit is known for that limit alone (`left_over`). "I'd rather have 20,000" is asked about for sales; "20,000 for purchases is fine" is not asked about; "20,000 for purchases, sales too" is.
+- **Medium 2:** a change without an amount is looked for on its own (`nudge`), whatever number stands beside it, unless the message has just changed a limit. "9000 approvals" and "make it 5,000 time" are no counts any more.
+- **Low 3:** closed by the floor. **Low 4:** "step 3", "day 27", «رقم 2» and «٥ دقايق» ask nothing; needless questions in the tables went from 20 to 17 of 170.
+- **Low 5:** seven digits or more in one run that is no round amount are never an amount in question, whatever stands beside them (`_LONG`; it takes the place of the old phone pattern). 14 messages with an id, a phone or a card run through the hosted demo: the digits are in no reply and in nothing in the database file. Seven digits as the plain answer stay an amount.
+- **Low 6:** the same sentence serves confirmed limits (`Talk.as_before`, eight lines). **Low 8:** "ok keep 75k", "stay with 75,000" and «ابقي على ٧٥ ألف» keep the listed number.
+- **The reader** has 312 lines, as before, and 34,119 bytes (33,502 before). The two loops over the numbers of a message are one; the phone pattern, the separate pattern for «قليل» and the comma filter are gone.
+- **Changed expectations:** "is this step 2?", "version 2 of the plan" and "can you explain step 3?" left the list of needless questions (this PR's own table). No other older expectation changed.
+- Files: `limits.py`, `free_text.py`; `services/studio/`: `talk.py`, `apphost.py`, `apphost_labels.json`, `README.md`; tests `limit_rewordings.py`, `test_apphost_limit_rewordings.py`, `test_online.py`.
+- Checks: `services/studio` 12,709 passed on the final code, and five tests added after it pass in their file (1,876); `services/discovery` 3,853 passed, 5 expected failures. A yes that stored a number the last answer did not name: 0 of 656 (before, 416 were stored with the number only on its list line), and 0 of 480 with 60 more sentences written after the code. 25 new parts were taken out one at a time: 21 turned a test red, four got a test and are red now; two more were surplus and are gone. 19 older parts: 17 red, one got a test, one only makes a pattern stricter. Own security read of the diff: nothing open.
+- Not tried: a browser, a real AI, Docker, the demo build. The Arabic was not read by a native speaker.
+
 ## Limits
 - In English "commercial" anywhere before the number still refuses it ("Noor Commercial Company 300012345600003").
 - A sentence such as "our CR number is 1010123456" is still asked for on its own.

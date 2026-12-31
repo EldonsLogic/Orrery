@@ -13,7 +13,7 @@ from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_u
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
 from interview.free_text import REGISTRATION, hide_registration, hold, named_number, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
-from interview.limits import LIMITS, limits_in, said
+from interview.limits import LIMITS, left_over, limits_in, said
 from interview.number_words import number_values, read
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
@@ -253,6 +253,10 @@ class Talk:
         """Question ids waiting for the owner's yes."""
         return [q for q, a in s.answers.items() if a["status"] == "proposed"] + list(s.pending)
 
+    def listed(self, s) -> dict:
+        """What the list that waits for a yes has now."""
+        return {q: s.pending.get(q) or s.answers[q]["values"] for q in self.open(s)}
+
     def doubted(self, s) -> list:
         """The limits on the list for which the owner wrote another amount, which is not in it."""
         return [q for q in s.doubts if q in self.open(s)]
@@ -361,7 +365,8 @@ class Talk:
         if q and not waiting and q.id in REGISTRATION and not about_chat(text):  # "our accountant keeps it": there is no usual setting to take
             s.retries[q.id] = s.retries.get(q.id, 0) + 1
             self.iv.advance(s)
-        return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
+        # beside a list with a limit, the sentence below the list says what stays (`_unchanged`)
+        return [] if any(x in LIMITS for x in self.open(s)) else [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
 
     @staticmethod
     def _country(s):
@@ -493,9 +498,9 @@ class Talk:
             return []
         return [words[again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
 
-    def summary(self, s, lang: str, words: dict) -> list:
+    def summary(self, s, lang: str, words: dict, had: dict) -> list:
         """What is waiting for a yes, in the order of the questions, each with the owner's words (`_Quotes`). A choice or a yes/no
-        that code could not read in the quoted words asks the owner to check it; a changed one always does."""
+        that code could not read in the quoted words asks the owner to check it; a changed one always does. `had`: the list before this message."""
         lines, currency, before, quotes = [], _currency(s, waiting=True), _currency(s), _Quotes()
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
@@ -506,7 +511,30 @@ class Talk:
             elif a and a["status"] == "proposed":
                 line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]
                 lines.append(line.format(label=NAMES[lang][q.id], value=_value(q, a["values"], lang, currency), quote=quotes.of(a)))
-        return ["\n".join([words["understood"], *lines]), self._which(s, words, lang) if self.doubted(s) else words["check"]] if lines else []
+        return ["\n".join([words["understood"], *lines]), self._which(s, words, lang) if self.doubted(s) else self._unchanged(s, had, words, lang)] if lines else []
+
+    def _unchanged(self, s, had: dict, words: dict, lang: str) -> str:
+        """The question below the list. It first names each limit that the message left as it was, with its number, whatever the message said: the owner
+        may have asked for a change in words that nobody understood, and a yes has to be about a number that they have just read."""
+        now = self.listed(s)
+        limits = [q for q in LIMITS if q in now]
+        same = {q: now[q] for q in limits if had.get(q) == now[q]}
+        if not same:
+            return words["check"]
+        return " ".join([*([words["limit_same"]] if now == had else []), self._above(s, same, words, lang, "limit_still"),
+                         words["limit_new"] if len(limits) == 1 else words["limit_new_one"].format(example=words[f"limit_example_{next(iter(same))}"]), words["check"]])
+
+    def as_before(self, s, text: str, had: dict, words: dict, lang: str) -> list:
+        """Without a list: an amount that changed no answer (`had`) gets the confirmed limits with their numbers, so nobody takes it for a new limit."""
+        limits = {q: s.answers[q]["values"] for q in LIMITS if s.answers.get(q, {}).get("status") == "confirmed"}
+        if had != s.answers or not limits or not left_over(clean_untrusted(text, MAX_OWNER_TEXT)[0], set(), {q: v[q] for q, v in limits.items()}):
+            return []
+        return [self._above(s, limits, words, lang, "limit_as_before")]
+
+    def _above(self, s, limits: dict, words: dict, lang: str, line: str) -> str:
+        """`line` with these limits and their numbers: "sales orders above AED 75,000"."""
+        return words[line].format(limits=self._joined([words["limit_above"].format(limit=words[f"limit_{q}"], value=_value(self.iv.catalog.get(q), v, lang, _currency(s, waiting=True)))
+                                                       for q, v in limits.items()], words))
 
     def _which(self, s, words: dict, lang: str) -> str:
         """The question below a list with an amount that the owner has questioned: which one holds, and how to keep the one, take the other or drop the list."""

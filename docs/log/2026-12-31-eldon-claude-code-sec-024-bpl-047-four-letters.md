@@ -3,32 +3,44 @@
 Date: 2026-12-31
 Author: eldon
 Tool and model: claude-code / claude-opus-5-6
-Plan IDs: SEC-024, BPL-047
+Plan IDs: SEC-024, BPL-047, OPR-045, BPL-061
 
 ## Summary
 The four answers both founders gave on 2026-12-31 on the outside log of the role store are written into ADR-0184, ADR-0185 and the open questions, with what #1227 still owed. ADR-0121 has the corrections of the partner's side. Text only; every record stays Proposed.
+
+Second part, after the join with main (#1215): both founders' answers on ADR-0160 (Egypt, codes in place of sensitive details), and the partner's answers on Q-1039 and ADR-0192.
 
 ## Files touched
 - `docs/decisions/ADR-0184`: answers, 1.3, 3.9, section 5 and what follows from the fingerprint in sections 6, 8, 9, Supersedes and the last paragraph.
 - `docs/decisions/ADR-0185` (the partner's record): two answer rows, 1.3, 1.5 row 3, row 9 and the naming rule, 1.11, 2.3, Consequences, Supersedes.
 - `docs/decisions/ADR-0121`: Approved by, points 1, 4 and 5, Consequences. `contracts/engine-mapping.md` and `engine-mapping.schema.json`: one description each, "confirmed by the partner"; no rule and no version changes.
-- `docs/open-questions.md`: Q-1041 answered; Q-661 has both founders as owner.
+- `docs/open-questions.md`: Q-1041 answered; Q-661 has both founders as owner; Q-1039 answered; Q-891 has a dated note.
+- `docs/decisions/ADR-0160`: Approved by, both open points answered, what the chat-only limit asks of the wiring, Consequences. ADR-0122, the real-data checklist (EG-RD1) and the text of the OPR-045 row follow it; no status changes.
+- `docs/decisions/ADR-0192`: Approved by, points 9 and 11, who said yes, Open. `contracts/engine-adapter.md`: "billed", 5.6.7 and the list of 0.5.0. No adapter that a customer uses lists 0.5.0, so the version stays.
 
 ## Decisions
 Four answers of both founders (Eldon by button, #950 comment 8258964210; the partner, comment 8258661285). They answer four questions and are no read of the records.
 
 The writer's choices, on no founder's card: what the fingerprint is made of, the order of the list, who builds it, where it is kept, how a reader checks it, what a missing list means, and that the drift check may read the lists. Also the reading of the second answer: the damaged line is one that a later line points back to (ADR-0185 1.5 row 3).
 
+Second part: the partner in #950 comment 8260981736, Eldon by button in comment 8261240465. The paragraph "What this asks of the wiring" in ADR-0160 is the writer's reading: one entry for Egypt in `MARKET_APPROVALS` would open the scheduler too, and `actor_kind` stops telling a chat run from a scheduled one once ADR-0120 applies.
+
 ## Checked against the code
 Every correction to ADR-0121: `CMP-MAP-010` runs on every compile, the engine adapter lists artifacts 0.1.0 and 0.3.0 and has no concept code, `GOLDEN_EXCEPTION` covers cost and selling price, and the three mapping files hold both fields.
+
+ADR-0160: the chat runtime and the scheduler call the same `check_market` (`agui_adapter.py`, `schedule.py`), which knows the market only; the chat gives `actor_kind` `user` (`gateway_port.py`), the scheduler `agent`; no rule uses the difference.
 
 ## Open
 - Q-661, both founders: the repair rule, the older confirm, and a company with no first Owner that a false line closes.
 - ADR-0121: a security read by a second model that wrote none of it, and Eldon's yes to the record as a whole.
 - The plan row BPL-047 does not carry the order for the cost price exception yet; ADR-0121 does.
 
+- ADR-0160: Eldon's yes to the record as a whole. `contracts/model-call.md` is not touched, because #1229 holds it; its sentences are still true.
+- Q-1039: no answer of Eldon's side is recorded on "after a restore nothing is sent until a person has checked", and ADR-0042 section 6 item 4 names no person.
+- ADR-0192: the credit note, the opened field and the jobs of one site stay open; Eldon has read none of the points.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-SEC-024: join main after #1215, push, and a RULES 42 read by a different model.
+A RULES 42 read by a different model.

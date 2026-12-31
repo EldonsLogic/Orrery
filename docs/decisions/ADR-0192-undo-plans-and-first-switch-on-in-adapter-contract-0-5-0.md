@@ -5,7 +5,8 @@ Owner: eldon
 Approved by: pending. No founder has read this text. It says what the two coordinators agreed in comments on
 [PR #950](https://github.com/EldonsLogic/Orrery/pull/950). For points 1 to 8 that was Eldon's side on his general word of
 2026-12-30 and the partner's side as its technical view. Points 9 and 10 have the partner's own answer (below, 2026-12-31).
-Point 11 is new and nobody has agreed to its text yet.
+The partner has also said yes to the rules in points 3, 4 and 11 and to "billed" = on a submitted invoice (point 9),
+with "The record stays Proposed until its open points are settled" ([#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736)).
 Eldon has not read any of the eleven. Tier 3 (`/contracts`): both founders accept, and a security review by
 a different model (RULES 42).
 
@@ -47,8 +48,8 @@ it in the points named here.
 9. **The billing of `projects` cannot be turned off while there are unbilled hours** (Q-1038; goes further than ADR-0187 open
    point 4). A `module.configure` whose `before` has `timesheets.billable` true and whose `after` does not is refused with
    `subject_in_use`, in a rollback as well. The undo of a failed run is never refused. The company bills those hours or
-   marks them as not billable. An hour is billed only on a submitted invoice, and an adapter that cannot tell refuses. That
-   sentence is the author's; no founder has read it.
+   marks them as not billable. An hour is billed only on a submitted invoice, and an adapter that cannot tell refuses. The
+   partner said yes to "billed" = on a submitted invoice (below); the sentence is the author's, and Eldon has not read it.
 10. **Team review without a module change** (ADR-0187 open point 2, answer (a); amends its decisions 3 and 6). While
     `manufacturing` is on, a plan that reaches one of its entities asks for a team review, whatever its version. So such a
     plan does not keep its exact bytes: the two flags change, and with them its hash. Every other plan keeps its bytes.
@@ -57,13 +58,19 @@ it in the points named here.
     names the undo of a failed run). `keptDocuments` is there for a plan and a rollback that ended `applied` too, and for the
     unbilled hours when the billing of `projects` ended. A run that cannot write the record of them does not stand. Asked for by
     the partner's side in its review of [#1215](https://github.com/EldonsLogic/Orrery/pull/1215#pullrequestreview-6574558800)
-    (findings 1 to 3, with the version rule in point 3 and the question in point 4). The wording is the author's; no founder has read it.
+    (findings 1 to 3, with the version rule in point 3 and the question in point 4). The partner said yes to the
+    rule (below); the wording is the author's, and Eldon has not read it.
 
 Who said yes to points 9 and 10: the partner, typed by the partner on 2026-12-31, "A as recommended for all"
 ([comment 8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667), cards 44 and 74). For Eldon's side
 the coordinator, on Eldon's general word of 2026-12-30: point 10 with ADR-0187
 ([8236432489](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236432489)), point 9 in
 [8248115460](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8248115460). Eldon has not read them one by one.
+
+Who said yes to points 3, 4 and 11 and to "billed": the partner, typed on 2026-12-31, "A as recommended for the opened cards";
+for this record the comment says: "yes to the rules in points 3, 4 and 11 and to "billed" = on a submitted invoice. The record stays
+Proposed until its open points are settled" ([#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736)).
+No answer of Eldon on point 11 or on the meaning of "billed" is recorded.
 
 The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3, 5.4, 5.6, 5.6.4, 5.6.6, 5.6.7, 5.7, 5.9, 9.4 to
 9.6 and ADP-C-086 to ADP-C-090.
@@ -105,12 +112,15 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
 
 ## Open
 All of these are to be answered before an adapter for a real engine lists 0.5.0. None can happen today.
-- Are e-invoices that are already signed still sent while a site is being changed ([Q-1039](../open-questions.md))?
 - A credit note reverses the invoice of a billed hour. Is the hour unbilled again, and does it then hold the billing on? Today it
   counts as billed, because its invoice is submitted.
 - A field setting that opens a field, such as `readOnly` taken away, passes while the module of its entity is off. 5.6.6 speaks
   of role steps only, and a role that may change the record can then change that field as well. Should it wait like a right?
 - Can a real engine hold or end the jobs of one site (5.6.7)? UNVERIFIED.
+
+Answered on 2026-12-31: e-invoices that are already signed are still sent while a site is being changed, and after a restore nothing
+is sent until a person has checked ([Q-1039](../open-questions.md); the partner in [#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736);
+Eldon's side by the coordinator on Eldon's general word, for the first half only, not read by Eldon).
 
 ## Supersedes
 none (amends ADR-0187, Proposed, in the points named above)

@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Needs both founders (the partner runs the gateway that would accept these items) and the security review by a different model (RULES 42).
+Approved by: pending. The partner accepts the record as a whole, with the limit that only AI runs that a person starts in the chat take this route ([#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736), 2026-12-31). Eldon gave the same limit and the highest data class by button on 2026-12-31 ([#950, comment 8261240465](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8261240465)); that is no yes to the record as a whole and no read of it, so Eldon's yes is still missing. It also needs the security review by a different model (RULES 42).
 
 ## Context
 [ADR-0122](ADR-0122-egypt-placeholders-amend-q880-q881.md) lets a model call leave Egypt once only highly sensitive details are hidden: national id and passport numbers, bank details, salaries and the legally sensitive categories. Names and ordinary business details may leave. The step that swaps and restores them exists (`services/operate/privacy/placeholder.py`, OPR-045) and no model call uses it.
@@ -30,7 +30,15 @@ Recommendation: A. The gap of A and B is the same, and it is closed in Operate, 
 - Eldon, by button, asked "Before an AI request leaves Egypt, our program swaps sensitive details for codes. Names stay, and it can't prove that none was missed. May the request still be sent (#1053)?", answered "Yes, after own checks (Recommended)" ([#1053](https://github.com/EldonsLogic/Orrery/pull/1053#issuecomment-8230222575)). The rest of that comment is a note of the coordinator (an AI model) and no part of the clicked answer: Egypt only, from our chat only, and that Eldon was told that a missed salary could leave the country.
 - The partner answered "A" to the same question ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)).
 
-**Open point of this record: chat runs and scheduled runs.** "From our chat only" stands in the coordinator's note and in neither founder's answer. Option A says "Operate's verified service identity", which covers a chat run and a scheduled run alike, and `purpose` is `agent` for both. The verified caller differs today (`actor_kind` is `user` in a chat run and `agent` in a scheduled run), but no rule uses that. Before a gateway accepts a placeholder item, this record must say whether scheduled runs may take the route, and what tells the two apart. It is not decided here.
+**Chat runs and scheduled runs (answered by both founders on 2026-12-31): only AI runs that a person starts in the chat.** Option A alone did not settle it: "Operate's verified service identity" covers a chat run and a scheduled run alike.
+- The partner, typed on 2026-12-31, "A as recommended for the opened cards"; for this record the comment says: "only for AI runs that a person starts in the chat; with that limit the partner accepts the record as a whole" ([#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736)).
+- Eldon, by button on 2026-12-31, asked "which AI work may use the route where listed sensitive details are swapped for codes: only what a person starts in the chat, or also jobs that run by themselves on a schedule", answered "Only what a person starts (Recommended)" ([#950, comment 8261240465](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8261240465)).
+
+**What this asks of the wiring** (the writer's reading, on no founder's card):
+- **A scheduled run for an Egyptian company stays refused**, also after this record is accepted and the chat is wired. The same holds for every other run that no person started in the chat, such as one that an event starts.
+- **The market gate needs two answers for Egypt.** Today the chat runtime and the scheduler ask the same `check_market`, and it knows the market only. One entry for Egypt in `MARKET_APPROVALS` (`services/operate/privacy/policy.py`) would open both. So the wiring opens the chat path alone, and a test holds that a scheduled run for an Egyptian company still ends with `market_not_approved` while the chat path is open.
+- **What tells the two apart comes from the verified caller, never from the request.** `purpose` is `agent` for both and cannot do it. Today `actor_kind` can: it is `user` in a chat run and `agent` in a scheduled run, and no rule uses it yet. [ADR-0120](ADR-0120-agent-run-tokens.md) (Proposed) gives every run pass the kind `agent`, a chat run's too. From then on the thread id in the verified pass has to tell it, which is null for a scheduled run and a run that an event starts. The runtime names that id itself when the pass is made, so its source has to be settled before it counts as proof. No code outside the tests asks for such a pass yet.
+- **A run that cannot show that a person started it in the chat is refused.** The gateway checks this for a placeholder item as well.
 
 ## Founder question 2 (answered 2026-12-30): may the route be used before a lawyer confirms the law?
 **The law is not confirmed.** Whether such a text is still personal data under Law 151/2020, and whether this route is allowed, is UNVERIFIED (CMP-019, LEG-022). For model calls only, the [real-data checklist](../compliance/real-data-and-live-posting-checklists.md) (EG-RD1, O9) lets both founders record that they accept the legal risk before counsel answers. Both chose that on 2026-12-30, against the advice given with the question (wait for a lawyer):
@@ -39,11 +47,13 @@ Recommendation: A. The gap of A and B is the same, and it is closed in Operate, 
 
 Eldon's answer is about the time: now, and not only after a lawyer confirms. The question named company records and chat messages and no data class. Two comments add the limits: AI model calls after the placeholder step only, and no uploaded files, scans or inbound customer messages (the coordinator's note under Eldon's answer, and the partner's comment). Nothing is switched on by this, and the answers to both questions do not accept this record as a whole. EG-RD1 and O9 of the checklist name the acceptance.
 
-**Open point of this record: the highest data class.** "Up to C3" stands in the partner's comment only; Eldon was not asked about a class.
+**The highest data class (answered by both founders): up to C3**, for records with tagged fields and the turns of the conversation, never for uploaded files, scans or inbound customer messages.
+- The partner, 2026-12-30: "It covers AI model calls after the placeholder step only, up to C3, no uploaded files, scans or incoming customer messages" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)).
+- Eldon, by button on 2026-12-31, asked "which data may go out this way, told that a detail typed into the chat that no record in that request lists can be missed and goes out as typed", answered "Records and chat, up to most sensitive (Recommended)" ([#950, comment 8261240465](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8261240465)). The comment says that this is "up to C3", and that the button also said that uploaded files, scans and customers' messages never go this way and that nothing is switched on.
 
-Recommendation: up to C3, in the same policy entry. The four hidden kinds of values are C3 themselves ([data-classification](../security/data-classification.md)), and mixed content takes the highest class, so a limit of C2 would leave the route without use.
+Why C3: the four hidden kinds of values are C3 themselves ([data-classification](../security/data-classification.md)), and mixed content takes the highest class, so a limit of C2 would leave the route without use. The limit stands in the same policy entry.
 
-C3 is also the label of content that nobody has classified yet, and the step cannot find an unlisted value in free text. So the recommendation has a second half: only records with tagged fields and the turns of the conversation itself become placeholder items. Uploaded files, scans and inbound customer messages do not take this route.
+Why the second half: C3 is also the label of content that nobody has classified yet, and the step cannot find an unlisted value in free text. So only records with tagged fields and the turns of the conversation itself become placeholder items.
 
 Only Operate can enforce this second half; the gateway cannot check it. The swap replaces the `transform` label, so `ocr` or `parse` is gone, and a pasted text looks like any turn of the user.
 
@@ -68,14 +78,14 @@ Open for the partner (gateway): the router copies `trace.audit_id` of the usage 
 - The gateway swaps: clear values and the map would then be in the gateway, which never redacts (PLT-043).
 
 ## Consequences
-- **Partner, after a yes (PLT-043):** support for `0.7.0`, the policy entry for Egypt, and the checks of option A. The number and IBAN rules must come from one reviewed source, as with `redact`; Operate supplies a check that loads on its own.
+- **Partner, after a yes (PLT-043):** support for `0.7.0`, the policy entry for Egypt (up to C3, only for a run that a person started in the chat), and the checks of option A. The number and IBAN rules must come from one reviewed source, as with `redact`; Operate supplies a check that loads on its own.
 - **Rules the gateway's own check must hold (same row).** `services/gateway/redact_check.py` is a hand-written part of the schema, so a change of the schema does not reach it:
   - all or nothing: beside a `placeholder` item only `placeholder` and `redact` items;
   - a `placeholder` item only under `0.7.0`, with `pd`, without `pd_none`, with a parent, and with exactly `placeholder:highly_sensitive.v1` at the end of `source`;
   - `redact` allowed under `0.7.0` too (today 0.4.0 only), and in a call with a `placeholder` item every `redact` item must pass its check, otherwise the call is refused.
-- **Eldon, after that (OPR-045):** the wiring under the rules of ADR-0122. One of them needs a guard of its own: `restore_value` puts values back in every text field of the arguments it is given, so the wiring calls it only for the tools and fields that may receive such a value, and a test holds that list. The Egypt market gate in `services/operate/privacy/market.py` stays closed until then.
+- **Eldon, after that (OPR-045):** the wiring under the rules of ADR-0122. One of them needs a guard of its own: `restore_value` puts values back in every text field of the arguments it is given, so the wiring calls it only for the tools and fields that may receive such a value, and a test holds that list. The Egypt market gate in `services/operate/privacy/market.py` stays closed until then, and after that it opens for the chat only: a scheduled run for an Egyptian company stays refused (question 1). The one place that builds the placeholder items takes no uploaded file, scan or inbound customer message (question 2).
 - **Limits to know:**
-  - A salary, a passport number or a diagnosis that a person types in the chat is hidden only if a record in the same call lists it.
+  - A salary, a passport number or a diagnosis that a person types in the chat is hidden only if a record in the same call lists it. Otherwise it goes out as typed; Eldon was told this with the question of 2026-12-31.
   - The provider sees the kind of each hidden value and which ones are equal.
   - A reply is compared with its `output_schema` as it came. A field that must be a number fails when the model answers with a placeholder.
   - The restore knows which placeholders the call issued and nothing about where they belong. The model can put an issued placeholder in any text field of a tool's arguments, or on another person's line, and the restore fills in the real value there.

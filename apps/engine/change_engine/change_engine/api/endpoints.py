@@ -72,6 +72,7 @@ from change_engine.guarded_apply.property_setter_engine import execute_property_
 from change_engine.guarded_apply.rollback_engine import (
     AUTHORIZED_ROLLBACK_ROLES,
     adapter_made,
+    direct_workflow_closed,
     execute_rollback,
     inspection_failed as rollback_inspection_failed,
 )
@@ -3421,6 +3422,21 @@ def apply_workflow_change(
                                                               doctype=doctype)
     if site_rejection:
         return site_rejection
+
+    if direct_workflow_closed(_in_frappe_request()):
+        # BPL-050: on a site that is not a dev or test machine a workflow changes only through the adapter, whatever
+        # the caller passes; nothing is written here
+        return {
+            "deployment_id": deployment_id,
+            "status": "REJECTED",
+            "success": False,
+            "stage": "VALIDATE",
+            "disposition": "DIRECT_WORKFLOW_CLOSED",
+            "reason_code": "adapter_only",
+            "reason": "A workflow is changed through the adapter on this site, not by this endpoint.",
+            "doctype": doctype,
+            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+        }
 
     forward_kwargs = dict(kwargs)
     forward_kwargs.pop("user_roles", None)

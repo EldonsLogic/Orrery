@@ -521,6 +521,10 @@ through the adapter there is never a moment with no workflow on its type:
   the empty states of that type's documents, as on every earlier deployment; after a failed switch those states stay. An
   update in place and a first workflow keep the engine's path, and so does any switch-off outside a workflow deployment whose
   intent is written (the revert engine).
+- The direct workflow endpoints (`apply_workflow_change`, also reached through `apply_configuration_change`, and the
+  revert of a workflow deployment) refuse inside the engine unless `CHANGE_ENGINE_ENV` names a dev or test machine (unset
+  or unknown counts as production; a check that cannot be read refuses): `DIRECT_WORKFLOW_CLOSED` before any write, and
+  `adapter_rollback_only` before the revert's hold (BPL-050). On such a site a workflow changes only through the adapter.
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
   and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). It
@@ -789,7 +793,14 @@ a fault, each read on the engine itself. Before any write:
   or stored inverse), a step whose `seq` is not its place, whose `phase` is not its kind's, or whose phase is below an
   earlier step's is blocked (`definition_conflict`) on both adapters, so a reorder runs after the additions and before
   the removals. The phase comes from the kind (`STEP_PHASES_V1`, the schema's `phasesV1`), so it holds without the
-  schema validator too;
+  schema validator too. An artifact with no field reorder and no option step, in the forward or the stored inverse, is not
+  judged by this rule;
+- on a production adapter, a bound artifact that adds a new field to a type the site's record already holds carries the
+  `field.reorder` of that type (the compiler derives one for every add since schema 0.2.0), else the add is blocked
+  (`definition_conflict`), at plan and at apply; with it, the engine holds the record's field order. A restore of a
+  removed field and a field of a type the same artifact adds are not judged; neither are pre-binding artifacts nor an
+  adapter that is not production (for those, the field order section above says how the engine places a field until the
+  first reorder of its type);
 - a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
   a Blueprint field the engine no longer holds stays `subject_missing`;
 - an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.
@@ -801,3 +812,7 @@ Known limits:
   It lifts when the compiler derives the option reorder in both directions for every change of an option list;
 - a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
   is refused until a person picks one of the offered values (seen on the bench).
+- a choice order set by hand on the engine is not noticed: a reorder checks which values the engine holds, not their order,
+  so an apply writes its own order over it and a rollback writes the earlier Blueprint order. The field order is refused in
+  that case because the adapter keeps a witness of the order it wrote last (`_field_order_last`); option lists have no such
+  witness yet, and adding one (a stored stamp, a locking re-read before the write, a plan read) is a change of its own.

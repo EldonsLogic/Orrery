@@ -872,6 +872,19 @@ def _no_write_artifact(kind, inverse_kind=None):
     return _seal(art)
 
 
+def _with_derived_reorder(art):
+    """BPL-050: the forward's field.add followed by the reorder the compiler derives for it (the added key last)."""
+    art = copy.deepcopy(art)
+    add = next(s for s in art["steps"] if s["kind"] == "field.add")
+    keys = ["customer_name", "vat_number", "phone", "credit_limit", add["subject"]["id"]]
+    art["steps"].append({"seq": len(art["steps"]) + 1, "phase": 6, "kind": "field.reorder",
+                         "subject": {"kind": "entity", "id": "customer", "parents": []},
+                         "pointer": "/entities/customer/fields", "impact": "cosmetic", "ddlImpact": "none",
+                         "reversible": True, "params": {"order": keys, "previousOrder": keys[:-1]}, "sourceOps": [],
+                         "derivedFrom": [add["pointer"]]})
+    return _seal(art)
+
+
 def _seed_widgets(a, tenant="t_alpha"):
     """Through the store: a component and an approval to configure or disable (only the adapter's document holds them)."""
     site = a.store.get_site(tenant)
@@ -981,14 +994,15 @@ def test_on_production_a_rollback_whose_inverse_carries_a_no_write_kind_is_refus
     a = _PRODUCTION_BUILDS["production"](_engine_backend())
     at_rev1(a, initial=bound_initial())
     _seed_widgets(a)
-    art = _no_write_artifact(None, inverse_kind="component.disable")
+    # BPL-050: in production a new field on a held type comes with its derived reorder, as the compiler emits it
+    art = _paired(_with_derived_reorder(_no_write_artifact(None, inverse_kind="component.disable")))
     assert apply(a, art)["result"]["status"] == "applied"  # the forward is a field add the engine writes
     before, events = snapshot(a), len(a.events())
     out = call(a, "rollback", art)
     assert out["ok"] and out["result"]["status"] == "rejected", out
     err = out["result"]["error"]
     assert (err["code"], err["stage"], err["retryable"], err["details"]) == (
-        "plan_rejected", "inspect", False, {"stepSeq": 1, "reasonCode": "unsupported_step_kind"}), err
+        "plan_rejected", "inspect", False, {"stepSeq": 2, "reasonCode": "unsupported_step_kind"}), err
     assert all(s["status"] == "not_run" for s in out["result"]["steps"]), out
     assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
 

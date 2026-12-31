@@ -120,6 +120,24 @@ def adapter_made(deployment_id: Any) -> bool:
     return isinstance(deployment_id, str) and _ADAPTER_ID.fullmatch(deployment_id.strip()) is not None
 
 
+def direct_workflow_closed(in_engine: Optional[bool] = None) -> bool:
+    """BPL-050: True where the direct workflow endpoints (deploy and revert) are closed, so a workflow on such a site
+    changes only through the adapter. Inside the engine (a Frappe session or site; `in_engine` when the caller already
+    knows) they run only on a dev or test machine (`is_production`: unset or unknown counts as production). Outside the
+    engine (unit tests, no HTTP surface) they run. Anything that cannot be read closes them."""
+    try:
+        if in_engine is None:
+            in_engine = frappe is not None and bool(getattr(getattr(frappe, "session", None), "user", None)
+                                                    or getattr(getattr(frappe, "local", None), "site", None))
+        if not in_engine:
+            return False
+        from change_engine.adapter.store_api import is_production
+
+        return is_production(False) is not False
+    except Exception:  # noqa: BLE001 - fail closed
+        return True
+
+
 def inspection_failed(deployment_id: Any, start_time: float) -> Dict[str, Any]:
     """The fixed answer for a revert that failed before its first write: no exception text (CE-SEC-016 review)."""
     return {
@@ -640,6 +658,19 @@ def execute_rollback(
 
         kind = ("report" if is_report else "workflow" if is_workflow
                 else "property_setter" if is_property_setter else "custom_field")
+        if kind == "workflow" and direct_workflow_closed():
+            # BPL-050: on a site that is not a dev or test machine a workflow goes back only through the adapter
+            return {
+                "deployment_id": deployment_id,
+                "status": "REJECTED",
+                "success": False,
+                "stage": "INSPECT",
+                "disposition": "DEPLOYMENT_NOT_REVERTIBLE",
+                "reason_code": "adapter_rollback_only",
+                "reason": "A workflow is taken back by the change's own rollback, not by this endpoint.",
+                "doctype": doctype,
+                "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+            }
         if not all(callable(getattr(db, name, None)) for name in _REVERT_MUTATORS[kind]):
             return engine_refusal(MUTATOR_MISSING, deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
 

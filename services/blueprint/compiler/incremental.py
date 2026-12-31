@@ -17,6 +17,8 @@ Rules beyond the initial build (open points, conservative reading; see the BPL-0
   direction (prepend, rename in the middle, several removals whose rollback cannot restore order), both the forward
   and the inverse carry a derived reorder (ADR-0072, BPL-045): `sourceOps` empty, `derivedFrom` the add and remove ops
   of that collection, `impact` the highest of theirs. A position change with no membership op is still refused.
+- An option list has no prediction (ADR-0196, BPL-050): every change of its members, a single removal too, carries the
+  derived reorder in both directions, because an adapter may not be able to put a restored option back at its old index.
 - A precision change is refused (CMP-ART-001) until the engine adapter supports it (BPL-039 review, partner).
 - Only the declared Blueprint provenance paths are skipped (`provenance` of a component, entity, workflow, role,
   approval, report, integration or assistant); a `provenance` key inside ordinary data (a JSON default) is compiled.
@@ -196,7 +198,8 @@ def _reaches(before: list, after: list, restores: bool) -> bool:
 
 
 def _reconcile_order(by_key: dict, ops: list, frm: dict, to: dict, restores: bool) -> list[Issue]:
-    """Finish reorder steps and add a derived reorder (ADR-0072) where the adapter cannot reach the order alone."""
+    """Finish reorder steps and add a derived reorder (ADR-0072) where the adapter cannot reach the order alone, and for
+    every change of an option list's members (ADR-0196)."""
     issues = []
     for path, kind in _collections(frm, to):
         before, after = _keys(frm, path), _keys(to, path)
@@ -210,10 +213,11 @@ def _reconcile_order(by_key: dict, ops: list, frm: dict, to: dict, restores: boo
         if step is not None:
             step["params"] = params
             continue
-        # Derived in both directions or neither, so compensation finds the inverse step at the same pointer.
-        if _reaches(before, after, restores) and _reaches(after, before, not restores):
-            continue
         members = [op for op in ops if op["op"] in ("add", "remove") and op["path"][:-1] == path]
+        # Derived in both directions or neither, so compensation finds the inverse step at the same pointer.
+        if not (members and kind == "option.reorder") and \
+                _reaches(before, after, restores) and _reaches(after, before, not restores):
+            continue
         if not members:  # a position change with no membership change and no reorder op: nothing to derive from
             noun = "field" if kind == "field.reorder" else "option"
             issues.append(Issue("CMP-ART-001", pointer, f"{noun} order change with no reorder or membership op"))

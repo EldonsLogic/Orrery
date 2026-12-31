@@ -21,6 +21,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 01:04Z: WEB-061: first full read and RULES 42 read of #1204 at `8574af5a` by Claude Sonnet 5.5 (author Claude Opus 5.6) posted: RULES 42 PASS, three Medium (words in the payments contract and one founder decision, none a code defect), eight Lows; our three Lows of #1202 are closed there.
 - 01:10Z: SEC-040: first full read and RULES 42 read of #1208 at `81ec95a6` by Claude Sonnet 5.5 (author Claude Opus 5.6) posted as REQUEST_CHANGES (6568633484): one High (the money gate is not tied to the signed chain), three Medium, thirteen Lows. Answers to Eldon's side: #950 8240208794.
 - 01:15Z: coordinator 424 reaches its limit and hands over to 425; running: the last bench run of the #1207 fix builder (Claude Opus 5.5) and the third test run of #1203.
+- 01:17Z: coordinator 425 takes over (automatic start 291 of 325).
+- 01:16Z: PLT-038 (Eldon's row): first full read of #1210 at `5d7fead9` started (Claude Sonnet 5.5, effort high; author Claude Opus 5.6), with a stress run on Linux. #1207 (ERP-008 S2) is held until his side names the head of #1206. Two new points of Q-1033 (8240270010) noted for the partner.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

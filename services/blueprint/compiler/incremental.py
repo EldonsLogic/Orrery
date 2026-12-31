@@ -31,6 +31,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from . import modules
 from ._deps import bpdiff
 from .components import touches_ledger_or_tax
 from .result import Issue
@@ -57,6 +58,8 @@ SEMANTIC = {"field.set_property": {"/type", "/unique", "/precision", "/maxLength
 def irreversible_reason(step: dict) -> str | None:
     """Stable reason code when the inverse of `step` cannot restore the exact prior state, data included (9.5)."""
     kind, params = step["kind"], step["params"]
+    if kind.startswith("module."):
+        return modules.irreversible_reason(step)
     prop, before, after = params.get("property"), params.get("before", MISSING), params.get("after", MISSING)
     if kind == "field.set_property" and prop == "/type":
         return "type_change"
@@ -242,14 +245,19 @@ def _coalesce(step: dict, path: list, spec: tuple, base: dict, target: dict, pro
 
 
 def steps_from_diff(d: dict, base: dict, target: dict, *, restores: bool = False,
-                    backward: bool = False) -> tuple[list[dict], list[dict], list[Issue]]:
+                    backward: bool = False, with_modules: bool = False) -> tuple[list[dict], list[dict], list[Issue]]:
     """(steps sorted and numbered, skippedOps sorted, issues). Ops with the same (kind, pointer) coalesce into one step
     whose sourceOps lists them all (settings.set: same property). `restores` is true for an inverse, whose adds bring
-    back what the forward quarantined."""
+    back what the forward quarantined. `with_modules`: the ops at or below /modules compile to 0.5.0 steps (modules.py,
+    ADR-0187); without it they are refused."""
     by_key: dict[tuple, dict] = {}
     prop_of: dict[tuple, tuple] = {}
     skipped, issues, refused = [], [], set()
+    if with_modules:
+        own, skipped, issues = modules.steps_from_ops(d["ops"], base, target)
     for op in d["ops"]:
+        if with_modules and op["path"][:1] == ["modules"]:
+            continue
         c = _classify(op, base, target)
         if isinstance(c, str):
             if c.startswith("skip:"):
@@ -289,6 +297,8 @@ def steps_from_diff(d: dict, base: dict, target: dict, *, restores: bool = False
     steps.sort(key=lambda s: (s["phase"], s["pointer"], s["kind"], s["params"].get("property", "")))
     steps, cycles = order_by_links(steps, restores=restores, backward=backward)  # BPL-051: targets added first, dependants removed first
     issues += cycles
+    if with_modules:
+        steps = modules.weave(steps, own, target)
     for i, s in enumerate(steps, 1):
         s["seq"] = i
         s["sourceOps"].sort()

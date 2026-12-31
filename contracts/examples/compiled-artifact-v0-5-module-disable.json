@@ -1,0 +1,361 @@
+{
+  "artifactId": "art_d3b3ab8663319bdea37921e2a9239745",
+  "artifactSchema": "0.5.0",
+  "blueprint": {
+    "base": {
+      "hash": "sha256:da6b4566c7700e451d2a3bba3606cad0ebe2fa129ba66ef26f53f4724414d3f0",
+      "revision": 2
+    },
+    "diffHash": "sha256:8f1ba9359b56744bb4fbf2a252a0ec9d595131748f97738f8fc4d5288b15215c",
+    "id": "example-modules-001",
+    "target": {
+      "hash": "sha256:59a1b22cf148bd0a9d1ad59128d8f030faaa29bac1f6e17da0b2b021f8c27941",
+      "revision": 3
+    }
+  },
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "components": [
+    {
+      "certificationLevel": "tested",
+      "id": "core.customer",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.item",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.supplier",
+      "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "crm.core",
+      "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "manufacturing.core",
+      "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "marketing.core",
+      "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "projects.core",
+      "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "purchasing.purchase_order",
+      "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+      "version": "0.1.0"
+    }
+  ],
+  "engineTarget": {
+    "adapter": "change_engine",
+    "versionSet": "set-example"
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:d3b3ab8663319bdea37921e2a9239745b72c69464044417d3de61d4001a2724b",
+    "signature": null
+  },
+  "inverse": {
+    "artifactId": "art_09fa5ec11866d5c51bd872156a79531a",
+    "artifactSchema": "0.5.0",
+    "blueprint": {
+      "base": {
+        "hash": "sha256:59a1b22cf148bd0a9d1ad59128d8f030faaa29bac1f6e17da0b2b021f8c27941",
+        "revision": 3
+      },
+      "diffHash": "sha256:182811e7eb34ab377150ef38d63f5bdd594b8e26c64978f71035c47f86bc366a",
+      "id": "example-modules-001",
+      "target": {
+        "hash": "sha256:da6b4566c7700e451d2a3bba3606cad0ebe2fa129ba66ef26f53f4724414d3f0",
+        "revision": 2
+      }
+    },
+    "compiler": {
+      "name": "bpl-compiler",
+      "version": "0.1.0"
+    },
+    "components": [
+      {
+        "certificationLevel": "tested",
+        "id": "core.customer",
+        "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.item",
+        "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.supplier",
+        "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "crm.core",
+        "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "manufacturing.core",
+        "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "marketing.core",
+        "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "projects.core",
+        "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "purchasing.purchase_order",
+        "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+        "version": "0.1.0"
+      }
+    ],
+    "engineTarget": {
+      "adapter": "change_engine",
+      "versionSet": "set-example"
+    },
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:09fa5ec11866d5c51bd872156a79531add6cde5251b66c53e9c348cf33e4582c",
+      "signature": null
+    },
+    "inverse": null,
+    "kind": "inverse",
+    "postConditions": [
+      {
+        "check": "count_equals",
+        "expected": 2,
+        "id": "pc_001",
+        "pointer": "/modules"
+      },
+      {
+        "check": "exists",
+        "id": "pc_002",
+        "pointer": "/modules/manufacturing"
+      }
+    ],
+    "risk": {
+      "counts": {
+        "access": 0,
+        "branding": 0,
+        "compliance": 1,
+        "config": 0,
+        "cosmetic": 1,
+        "data_shape": 0,
+        "destructive": 0
+      },
+      "irreversibleSteps": 0,
+      "maxImpact": "compliance",
+      "needsDdlPlanGate": true,
+      "requiresTeamReview": true,
+      "total": 2,
+      "touchesAccess": true,
+      "touchesCompliance": true,
+      "touchesLedgerOrTax": true
+    },
+    "skippedOps": [
+      {
+        "pointer": "/meta/revision",
+        "reason": "meta"
+      }
+    ],
+    "steps": [
+      {
+        "ddlImpact": "additive",
+        "impact": "compliance",
+        "kind": "module.enable",
+        "params": {
+          "definition": {
+            "batchFromWorkOrder": false,
+            "bom": {
+              "multiLevel": true,
+              "withOperations": true
+            },
+            "component": "manufacturing.core",
+            "entities": {
+              "bom": "bom",
+              "item": "item",
+              "job_card": "job_card",
+              "operation": "operation",
+              "routing": "routing",
+              "subcontracting_order": "subcontracting_order",
+              "subcontracting_receipt": "subcontracting_receipt",
+              "work_order": "work_order",
+              "workstation": "workstation"
+            },
+            "materialTransfer": "job_card",
+            "operations": {
+              "enabled": true,
+              "jobCards": true
+            },
+            "provenance": {
+              "humanEdited": false,
+              "ref": "manufacturing_starter@0.1.0",
+              "source": "template"
+            },
+            "roles": {
+              "manage": [
+                "owner"
+              ]
+            },
+            "subcontracting": {
+              "enabled": true
+            },
+            "warehouses": {
+              "finishedGoods": "fg_store",
+              "workInProgress": "wip_store"
+            }
+          }
+        },
+        "phase": 11,
+        "pointer": "/modules/manufacturing",
+        "reversible": true,
+        "seq": 1,
+        "sourceOps": [
+          "/modules/manufacturing"
+        ],
+        "subject": {
+          "id": "manufacturing",
+          "kind": "module",
+          "parents": []
+        }
+      }
+    ]
+  },
+  "kind": "forward",
+  "postConditions": [
+    {
+      "check": "count_equals",
+      "expected": 1,
+      "id": "pc_001",
+      "pointer": "/modules"
+    },
+    {
+      "check": "disabled",
+      "id": "pc_002",
+      "pointer": "/modules/manufacturing"
+    }
+  ],
+  "risk": {
+    "counts": {
+      "access": 0,
+      "branding": 0,
+      "compliance": 0,
+      "config": 0,
+      "cosmetic": 1,
+      "data_shape": 0,
+      "destructive": 1
+    },
+    "irreversibleSteps": 0,
+    "maxImpact": "destructive",
+    "needsDdlPlanGate": true,
+    "requiresTeamReview": true,
+    "total": 2,
+    "touchesAccess": false,
+    "touchesCompliance": false,
+    "touchesLedgerOrTax": true
+  },
+  "skippedOps": [
+    {
+      "pointer": "/meta/revision",
+      "reason": "meta"
+    }
+  ],
+  "steps": [
+    {
+      "ddlImpact": "none",
+      "impact": "destructive",
+      "kind": "module.disable",
+      "params": {
+        "definition": {
+          "batchFromWorkOrder": false,
+          "bom": {
+            "multiLevel": true,
+            "withOperations": true
+          },
+          "component": "manufacturing.core",
+          "entities": {
+            "bom": "bom",
+            "item": "item",
+            "job_card": "job_card",
+            "operation": "operation",
+            "routing": "routing",
+            "subcontracting_order": "subcontracting_order",
+            "subcontracting_receipt": "subcontracting_receipt",
+            "work_order": "work_order",
+            "workstation": "workstation"
+          },
+          "materialTransfer": "job_card",
+          "operations": {
+            "enabled": true,
+            "jobCards": true
+          },
+          "provenance": {
+            "humanEdited": false,
+            "ref": "manufacturing_starter@0.1.0",
+            "source": "template"
+          },
+          "roles": {
+            "manage": [
+              "owner"
+            ]
+          },
+          "subcontracting": {
+            "enabled": true
+          },
+          "warehouses": {
+            "finishedGoods": "fg_store",
+            "workInProgress": "wip_store"
+          }
+        }
+      },
+      "phase": 14,
+      "pointer": "/modules/manufacturing",
+      "reversible": true,
+      "seq": 1,
+      "sourceOps": [
+        "/modules/manufacturing"
+      ],
+      "subject": {
+        "id": "manufacturing",
+        "kind": "module",
+        "parents": []
+      }
+    }
+  ]
+}

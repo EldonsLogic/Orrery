@@ -1,0 +1,57 @@
+name: Public links store
+
+# WEB-061: the store behind the public links on a real PostgreSQL. REQUIRE_PG_TESTS=1 turns a missing server or driver
+# into a failure; the gateway step in tests.yml has no server and skips these tests.
+on:
+  pull_request:
+    paths:
+      - "services/gateway/public_links/**"
+      - "services/gateway/tests/test_web_061_*"
+      - "services/gateway/requirements.txt"
+      - ".github/workflows/public-port.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "services/gateway/public_links/**"
+      - "services/gateway/tests/test_web_061_*"
+      - "services/gateway/requirements.txt"
+      - ".github/workflows/public-port.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-port-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  public-links-store:
+    name: Public links store on PostgreSQL 17
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the driver
+        run: pip install -r services/gateway/requirements.txt
+      - name: Store tests (none may skip)
+        env:
+          REQUIRE_PG_TESTS: "1"
+          PYTHONPATH: services
+          PG_IMAGE: postgres@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205 # 17.12
+        run: |
+          set -euo pipefail
+          PUBLIC_LINKS_PG_PASSWORD="$(openssl rand -hex 16)"
+          export PUBLIC_LINKS_PG_PASSWORD
+          trap 'docker rm -fv web061-pg >/dev/null 2>&1 || true' EXIT
+          docker run -d --name web061-pg --memory 512m -e POSTGRES_PASSWORD="$PUBLIC_LINKS_PG_PASSWORD" -p 127.0.0.1::5432 "$PG_IMAGE"
+          PUBLIC_LINKS_PG_PORT="$(docker port web061-pg 5432/tcp | head -n 1 | sed 's/.*://')"
+          export PUBLIC_LINKS_PG_PORT
+          timeout 90 bash -c 'until docker exec web061-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.5; done'
+          python3 -m unittest discover -s services/gateway/tests -p 'test_web_061_*.py' -v

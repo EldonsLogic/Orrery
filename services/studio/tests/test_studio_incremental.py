@@ -1,9 +1,16 @@
 """BPL-039 slice 2: edit, incremental apply and a real rollback through the Studio session (synthetic fixture only)."""
+import json
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
 from studio_testlib import STATIC
+from services.studio import session
+
+COMPILER_MODULES = Path(session.__file__).resolve().parents[1] / "blueprint/compiler/modules.py"
 
 
 def _field(s, eid, fid):
@@ -205,4 +212,80 @@ def test_the_screen_shows_what_stays_and_both_refusals_have_words():
     src, app = ((STATIC / f).read_text(encoding="utf-8") for f in ("i18n.js", "app.js"))
     for key in ("reason.undo_incomplete", "reason.workflow_replaced", "apply.left", "apply.leftMore", "apply.leftAll"):
         assert len(re.findall(r"'%s':" % re.escape(key), src)) == 2, key
-    assert app.count("whyRefused(r)") >= 2  # the rollback card and the refused plan
+    assert app.count("refusal(r)") >= 3  # its definition, the rollback card and the refused plan
+
+
+def test_every_reason_of_a_module_change_that_cannot_be_undone_has_words():
+    """The table of reasons in app.js looks up `reason.<code>`; the codes come from the compiler."""
+    codes = set(re.findall(r'"(module_[a-z_]+_change)"', COMPILER_MODULES.read_text(encoding="utf-8")))
+    assert codes == {"module_component_change", "module_concept_change", "module_stage_kind_change", "module_status_change"}
+    src = (STATIC / "i18n.js").read_text(encoding="utf-8")
+    for code in codes:
+        en, ar = re.findall(r"'reason\.%s': '([^']+)'," % code, src)
+        assert re.search("[\u0621-\u064a]", ar) and not re.search("[\u0621-\u064a]", en), code
+        for text in (en, ar):  # what changed, why it cannot be undone exactly, what the owner can do
+            assert len(re.findall(r"[.](?: |$)", text)) == 3, (code, text)
+            assert not re.search("frappe|erpnext|doctype|engine", text, re.I), code
+
+
+def test_the_refusal_because_a_module_is_off_names_role_entity_module_and_both_ways_out():
+    """engine-adapter.md 5.6.6: the parameters are those of `moduleOff` in the plan."""
+    en, ar = re.findall(r"'reason\.module_off': '([^']+)',", (STATIC / "i18n.js").read_text(encoding="utf-8"))
+    for text in (en, ar):
+        assert set(re.findall(r"\{(\w+)\}", text)) == {"role", "entity", "module"}
+    assert "Switch the module on" in en and "take away" in en and "nothing was changed" in en
+    assert "in a change of its own" in en and "في تغيير مستقل" in ar  # the person may have switched it on in this very change
+
+
+def test_a_refused_rollback_names_the_role_the_entity_and_the_module(client, s, monkeypatch):
+    """The words of `module_off` are filled from `moduleOff` of the refused step. No adapter gives it yet, so the answers are made here."""
+    assert client.post("/api/apply", {})[1]["ok"]
+    role = s.blueprint["roles"][0]
+    client.put("/api/blueprint/entities/customer/labels", {"en": "Client", "ar": "عميل"})
+    assert client.post("/api/apply", {})[1]["ok"]
+    waits = [{"role": role["id"], "entity": "customer", "module": "crm"}, {"role": role["id"], "entity": "not_there", "module": "projects"}]
+    real, refused = s._call, {"code": "plan_rejected", "stage": "inspect", "details": {"stepSeq": 2, "reasonCode": "module_off"}}
+
+    def call(operation, payload, where):
+        if operation == "plan":
+            return {"verdict": "rejected", "steps": [{"seq": 1, "disposition": "ok"},
+                                                     {"seq": 2, "disposition": "blocked", "reasonCode": "module_off", "moduleOff": waits}]}
+        return {"status": "rejected", "error": refused} if operation == "rollback" else real(operation, payload, where)
+
+    monkeypatch.setattr(s, "_call", call)
+    answer = client.post("/api/rollback")[1]
+    assert answer["ok"] is False and answer["error"]["reasonCode"] == "module_off"
+    assert answer["error"]["moduleOff"] == [
+        {"role": role["labels"], "entity": {"en": "Client", "ar": "عميل"}, "module": "crm"},
+        {"role": role["labels"], "entity": {"en": "not_there", "ar": "not_there"}, "module": "projects"}]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to run the script")
+@pytest.mark.parametrize("lang,module", [("en", "Sales pipeline"), ("ar", "مسار المبيعات")])
+def test_the_words_of_a_refusal_have_no_braces_left(lang, module):
+    """Runs `whyRefused` of app.js, with its own `tIn`, on what the session answers."""
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    parts = [re.search(r"\n  function %s\(.*?(?:\n  \}|\})(?=\n)" % name, app, re.S).group(0) for name in ("tIn", "t", "has", "loc", "whyRefused")]
+    error = {"reasonCode": "module_off", "moduleOff": [
+        {"role": {"en": "Sales rep", "ar": "مندوب مبيعات"}, "entity": {"en": "Client", "ar": "عميل"}, "module": "crm"}]}
+    script = ("var window = {}; %s; var I18N = window.STUDIO_I18N, ui = {lang: %s}; %s\n"
+              "process.stdout.write(JSON.stringify([whyRefused(%s), whyRefused({reasonCode: 'not_latest'}), whyRefused({reasonCode: 'module_off'}), whyRefused({})]))"
+              % ((STATIC / "i18n.js").read_text(encoding="utf-8"), json.dumps(lang), "".join(parts), json.dumps(error)))
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    [[words], [plain], bare, none] = json.loads(out)
+    assert module in words and error["moduleOff"][0]["entity"][lang] in words and error["moduleOff"][0]["role"][lang] in words
+    assert "{" not in words + plain and bare == [] and none == []
+
+
+def test_a_change_is_compiled_with_the_mapping_its_base_was_applied_with(client, s, monkeypatch):
+    """engine-mapping.md rule 11: the compiler cannot tell where the base mapping comes from, so the caller gives it."""
+    seen = []
+    real = session.compile_blueprint
+    monkeypatch.setattr(session, "compile_blueprint", lambda *a, **kw: seen.append((a[2], kw)) or real(*a, **kw))
+    assert client.post("/api/apply", {})[1]["ok"]
+    assert seen and all(kw["base"] is None and kw["base_mapping"] is None for _, kw in seen)
+    applied_with = seen[-1][0]  # the engine form, the one that reached the site
+    seen.clear()
+    client.put("/api/blueprint/entities/customer/labels", {"en": "Client", "ar": "عميل"})
+    assert client.post("/api/apply", {})[1]["ok"]
+    assert seen and all(kw["base"] is not None for _, kw in seen) and seen[-1][1]["base_mapping"] == applied_with

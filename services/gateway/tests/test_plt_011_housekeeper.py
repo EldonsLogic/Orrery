@@ -20,6 +20,7 @@ if str(GATEWAY_PARENT) not in sys.path:
 from test_plt_011_budget_store import _regional, _regional_meter, _transport  # noqa: E402
 from gateway import Attribution, BudgetLayer, BudgetPolicy, LocalBudgetStore  # noqa: E402
 from gateway.budget_store import RegionalBudgetStores, Spend, UnsettledCharge, new_op_id  # noqa: E402
+from gateway import housekeeper  # noqa: E402
 from gateway.housekeeper import BudgetHousekeeper, HousekeeperConfig  # noqa: E402
 
 WHO = Attribution("ag", "gr")
@@ -70,6 +71,15 @@ class ConfigTests(Setup):
                           ("settle_limit", 1001), ("settle_limit", True)):
             with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
                 HousekeeperConfig(**{**CONFIG, name: bad})
+
+    def test_the_interval_and_the_longest_wait_have_bounds(self) -> None:
+        for kw in (dict(interval_s=0.5), dict(interval_s=3601, max_backoff_s=3601), dict(interval_s=1e10),
+                   dict(max_backoff_s=86_401), dict(max_backoff_s=1e10)):
+            with self.subTest(**kw), self.assertRaises(ValueError):
+                HousekeeperConfig(**{**CONFIG, **kw})
+        for kw in (dict(interval_s=1, max_backoff_s=1), dict(interval_s=3600, max_backoff_s=86_400)):
+            with self.subTest(**kw):
+                HousekeeperConfig(**{**CONFIG, **kw})
 
     def test_it_is_off_until_configured_and_started(self) -> None:
         store = LocalBudgetStore()
@@ -328,6 +338,11 @@ class PassTests(Setup):
 
 
 class ThreadTests(Setup):
+    def setUp(self) -> None:
+        patch = mock.patch.object(housekeeper, "_MIN_INTERVAL_S", 0.001)  # fast passes for these tests only
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_one_store_that_hangs_never_holds_up_another(self) -> None:
         a, b = LocalBudgetStore(), LocalBudgetStore()
         router = self.router(a)
@@ -441,6 +456,121 @@ class ThreadTests(Setup):
         t0 = time.monotonic()
         self.assertTrue(slow.stop(5))
         self.assertLess(time.monotonic() - t0, 1.0)
+
+
+class EndedThreadTests(Setup):
+    """A store's thread or the watcher that ends without stop() raises the alarm, and nothing prints an error's text."""
+
+    def setUp(self) -> None:
+        patch = mock.patch.object(housekeeper, "_MIN_INTERVAL_S", 0.001)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.seen: list[str] = []
+        handler = logging.Handler(logging.ERROR)
+        handler.emit = lambda record: self.seen.append(record.getMessage())
+        logging.getLogger("gateway.housekeeper").addHandler(handler)
+        self.addCleanup(logging.getLogger("gateway.housekeeper").removeHandler, handler)
+        hook = mock.patch.object(threading, "excepthook")
+        self.hook = hook.start()
+        self.addCleanup(hook.stop)
+
+    def wait_for(self, text: str) -> None:
+        deadline = time.monotonic() + 5
+        while not any(text in line for line in self.seen) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(any(text in line for line in self.seen), self.seen)
+
+    def test_a_sink_that_raises_outside_exception_ends_the_thread_and_the_watcher_raises_the_alarm(self) -> None:
+        import asyncio
+
+        clock = Clock()
+        store = LocalBudgetStore(clock=clock)
+        crash_charge(store, clock)
+
+        def sink(alert):
+            raise asyncio.CancelledError("text that must not be printed")
+        keeper = self.keeper(self.router(store, sink=sink), interval_s=0.01, max_backoff_s=0.01)
+        keeper.start()
+        self.wait_for("budget housekeeping alarm: thread ended: region=r1")
+        self.assertIn("budget housekeeping thread ended: thread=r1 error=CancelledError", self.seen)
+        self.assertFalse(any("must not" in line for line in self.seen))
+        self.hook.assert_not_called()  # Python's thread hook never ran, so it printed nothing
+        self.assertTrue(keeper.stop(5))
+        self.seen.clear()
+        keeper.check_running()
+        self.assertEqual(self.seen, [])  # stopped: no alarm
+
+    def test_a_watcher_that_ends_is_named_by_every_store_thread(self) -> None:
+        import asyncio
+
+        keeper = self.keeper(self.router(LocalBudgetStore()), interval_s=0.01, max_backoff_s=0.01)
+        with mock.patch.object(keeper, "check_running", side_effect=asyncio.CancelledError("hidden")):
+            keeper.start()
+            self.wait_for("budget housekeeping alarm: thread ended: region=r1 thread=watch")
+        self.assertIn("budget housekeeping thread ended: thread=watch error=CancelledError", self.seen)
+        self.hook.assert_not_called()
+        self.assertTrue(keeper.stop(5))
+
+    def test_a_thread_that_ends_after_a_stop_that_timed_out_is_no_alarm(self) -> None:
+        store = LocalBudgetStore()
+        gate, entered = threading.Event(), threading.Event()
+
+        def sweep():
+            entered.set()
+            gate.wait(10)
+            return ()
+        keeper = self.keeper(self.router(store), interval_s=0.01, max_backoff_s=0.01)
+        with mock.patch.object(store, "sweep", side_effect=sweep):
+            keeper.start()
+            self.assertTrue(entered.wait(5))
+            self.assertFalse(keeper.stop(0.05))  # the sweep still runs
+            gate.set()
+            deadline = time.monotonic() + 5
+            while any(t.is_alive() for t in keeper._regions.values()) and time.monotonic() < deadline:
+                time.sleep(0.01)
+        keeper.check_running()  # the thread has ended after the stop: not an alarm
+        self.assertEqual([line for line in self.seen if "alarm" in line], [])
+        self.assertTrue(keeper.stop(5))
+
+    def test_a_stop_is_never_taken_for_an_ended_thread(self) -> None:
+        keeper = self.keeper(self.router(LocalBudgetStore()), interval_s=0.01, max_backoff_s=0.01)
+        keeper.start()
+        time.sleep(0.05)
+        self.assertTrue(keeper.stop(5))
+        keeper.check_running()
+        self.assertEqual([line for line in self.seen if "alarm" in line], [])
+
+
+class RefusedChargeAlarmTests(Setup):
+    def test_a_charge_the_store_refused_raises_the_alarm_at_once_by_ids_also_while_the_store_is_out(self) -> None:
+        from gateway.budget_store import OldestItem
+
+        store = LocalBudgetStore()
+        keeper = self.keeper(self.router(store))
+        self.assertEqual(store.refused_charges(), (0, None))  # the in-process store never refuses one
+        first = OldestItem("op_c1", "refused", "t_a", 4.0)
+        with mock.patch.object(store, "refused_charges", return_value=(2, first)), \
+                mock.patch.object(store, "backlog", side_effect=OSError("the store is out")), \
+                self.assertLogs("gateway.housekeeper", logging.WARNING) as logs:
+            self.assertEqual(keeper.run_once("r1"), ("backlog",))
+        self.assertIn("budget housekeeping alarm: charge refused by the store: region=r1 charge=op_c1 tenant=t_a "
+                      "age_s=4 refused=2", [r.getMessage() for r in logs.records])
+        with self.assertNoLogs("gateway.housekeeper", logging.ERROR):
+            keeper.run_once("r1")  # nothing refused: no line
+
+    def test_it_is_named_on_every_scheduled_pass_also_while_the_backlog_read_waits_out_its_backoff(self) -> None:
+        from gateway.budget_store import OldestItem
+
+        store, clock = LocalBudgetStore(), Clock()
+        keeper = self.keeper(self.router(store), clock=clock)
+        first = OldestItem("op_c1", "refused", "t_a", 4.0)
+        with mock.patch.object(store, "refused_charges", return_value=(1, first)), \
+                mock.patch.object(store, "backlog", side_effect=OSError("the store is out")) as backlog, \
+                self.assertLogs("gateway.housekeeper", logging.WARNING) as logs:
+            self.assertEqual(keeper.run_due("r1"), ("backlog",))
+            self.assertEqual(keeper.run_due("r1"), ())  # the read waits out its backoff
+        self.assertEqual(backlog.call_count, 1)
+        self.assertEqual(sum("charge refused by the store" in r.getMessage() for r in logs.records), 2)
 
 
 class ProxyCloseTests(unittest.TestCase):

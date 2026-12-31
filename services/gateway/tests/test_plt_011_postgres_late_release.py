@@ -816,7 +816,7 @@ class KeptReleaseSweepTests(Case):
             self.assertEqual(store.sweep(), (crash.hold_id,))
         self.assertEqual(store._releases, {})
 
-    def test_a_release_that_keeps_failing_while_the_database_answers_stops_holding_back_after_three_sweeps(self) -> None:
+    def test_a_release_that_keeps_failing_while_the_database_takes_writes_goes_on_at_the_third_counted_sweep(self) -> None:
         store = self.open()
         (hold,) = self.kept(store, 1)
         with self.failing(store, {"op_k0"}):
@@ -826,12 +826,12 @@ class KeptReleaseSweepTests(Case):
                     store.sweep()
             self.assertEqual(spent("t_a"), [0, 0])
             with self.assertLogs("gateway.budget_postgres", logging.ERROR) as logs:
-                self.assertEqual(store.sweep(), (hold.hold_id,))  # the third charges: the usual rule at its TTL
-        self.assertIn(f"no longer holds back the sweep, still kept: tenant=t_a hold={hold.hold_id} tries=3",
-                      "\n".join(logs.output))
-        self.assertEqual((spent("t_a"), list(store._releases)), ([10, 1], ["op_k0"]))  # still kept and retried
+                self.assertEqual(store.sweep(), (hold.hold_id,))  # the third goes on: the usual rule at its TTL
+        self.assertIn(f"budget sweep goes on with releases still kept in this process: region=r1 kept=1 tenant=t_a "
+                      f"hold={hold.hold_id} sweeps=3", "\n".join(logs.output))
+        self.assertEqual((spent("t_a"), list(store._releases), store._held_sweeps), ([10, 1], ["op_k0"], 0))
         store.sweep()
-        self.assertEqual((store._releases, store._release_fails), ({}, {}))  # written down: too late, with a trace
+        self.assertEqual(store._releases, {})  # written down: too late, with a trace
         self.assertEqual(len(traces(hold.hold_id)), 1)
 
     def test_an_outage_never_uses_up_the_waits(self) -> None:
@@ -842,7 +842,7 @@ class KeptReleaseSweepTests(Case):
                 with self.assertLogs("gateway.budget_postgres", logging.WARNING), \
                         self.assertRaises(BudgetStoreUnavailable):
                     store.sweep()
-        self.assertEqual((store._release_fails, spent("t_a")), ({}, [0, 0]))
+        self.assertEqual((store._held_sweeps, spent("t_a")), (0, [0, 0]))
         self.assertEqual(store.sweep(), ())  # back: written down, the hold ends free
         self.assertEqual((rows("SELECT state FROM gateway_budget.hold"), spent("t_a")), ([("released",)], [0, 0]))
 

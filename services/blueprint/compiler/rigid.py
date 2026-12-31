@@ -84,7 +84,7 @@ RESERVED_KEYS = frozenset({"doctype", "parenttype", "parentfield", "parent", "do
 ENGINE_FLAGS = {("Lead", "unsubscribed"), ("Contact", "unsubscribed")}
 CONSENT_FIELDS = frozenset(field for _, field in ENGINE_FLAGS)
 CONSENT = "a consent flag, which only the platform's consent records change"
-SWITCH = "a field that switches on sending, an outside sync or access"  # the list's `switchFields`
+SWITCH = "a field that switches on sending, an outside sync, access or a job or valuation rule of the engine"  # the list's `switchFields`
 
 
 @lru_cache(maxsize=1)

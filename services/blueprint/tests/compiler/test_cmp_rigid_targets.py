@@ -546,7 +546,7 @@ REFUSED_RECORDS = [name for key in REFUSED_KEYS for name in RIGID_LIST.get(key, 
 def test_l5_the_ledger_records_come_from_the_rigid_list():
     assert RIGID_LIST["ledgerRecords"] == ["GL Entry", "Stock Ledger Entry", "Payment Ledger Entry",
                                            "Advance Payment Ledger Entry", "Bin", "Account Closing Balance",
-                                           "Loyalty Point Entry"]
+                                           "Loyalty Point Entry", "Leave Ledger Entry"]
     assert RIGID_LIST["ledgerRepostRecords"] == ["Repost Item Valuation", "Repost Accounting Ledger",
                                                  "Repost Payment Ledger", "Ledger Merge", "Transaction Deletion Record",
                                                  "Unreconcile Payment", "Process Payment Reconciliation",

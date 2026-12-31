@@ -62,11 +62,12 @@ Reposting Settings; Appointment Booking Settings; Support Settings; Video Settin
 Exchange Settings; Supplier Scorecard Standing; Supplier Scorecard Criteria; Supplier Scorecard Variable;
 Supplier Scorecard Period; PWA Notification; HR Settings; Payroll Settings; Leave Application; Expense
 Claim; Shift Request; Salary Slip; Payroll Entry; Interview; Exit Interview; Employee Onboarding; Employee
-Separation
+Separation; Material Request; Training Event; Training Result; Retention Bonus; Video
 """)
 SCHEDULED = _split("""
 Subscription; Subscription Settings; Asset; Asset Depreciation Schedule; Fiscal Year; Quality Goal; Shift
-Type; Shift Schedule Assignment; Leave Policy Assignment
+Type; Shift Schedule Assignment; Leave Policy Assignment; Leave Policy; Leave Type; Leave Allocation; Shift
+Schedule; Shift Assignment; Employee Checkin; Ledger Health Monitor
 """)
 CONFIGURES = _split("""
 Company; Global Defaults; Accounts Settings; Selling Settings; Buying Settings; CRM Settings; Inventory
@@ -78,6 +79,10 @@ Rename Tool; BOM Update Tool; BOM Update Log; Opening Invoice Creation Tool; Cha
 Import Supplier Invoice; Bulk Transaction Log; Bulk Transaction Log Detail; Payment Reconciliation; Bank
 Reconciliation Tool; Bank Clearance; Employee Attendance Tool; Leave Control Panel; Shift Assignment Tool;
 Upload Attendance; Bulk Salary Structure Assignment
+""")
+EVALUATED = _split("""
+Appraisal; Appraisal Cycle; Contract Template; Dunning Type; Pricing Rule; Quality Inspection; Quality
+Inspection Template; Salary Component; Salary Structure; Terms and Conditions
 """)
 ROWS = _split("""
 Accounting Dimension Detail; Appointment Booking Slots; Asset Maintenance Task; BOM Update Batch; Bank
@@ -92,11 +97,19 @@ Goal Objective; Repost Accounting Ledger Items; Repost Allowed Types; Repost Pay
 for Quotation Item; Request for Quotation Supplier; SLA Fulfilled On Status; Salary Slip Leave; Salary Slip
 Timesheet; Service Day; Service Level Priority; Subscription Plan Detail; Supplier Scorecard Scoring
 Criteria; Supplier Scorecard Scoring Standing; Supplier Scorecard Scoring Variable; Support Search Source;
-Transaction Deletion Record Details; Transaction Deletion Record Item; Unreconcile Payment Entries
+Transaction Deletion Record Details; Transaction Deletion Record Item; Unreconcile Payment Entries;
+Appraisal Goal; Appraisal KRA; Appraisee; Contract Template Fulfilment Terms; Dunning Letter Text; Item
+Quality Inspection Parameter; Leave Policy Detail; Ledger Health Monitor Company; Material Request Item;
+Quality Inspection Reading; Salary Component Account; Salary Detail; Training Event Employee; Training
+Result Employee
 """)
-NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *ROWS]
-SWITCHES = {"Bank": ["plaid_access_token"], "Contact": ["google_contacts", "sync_with_google_contacts"],
+
+NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *ROWS]
+SWITCHES = {"Bank": ["plaid_access_token"], "Bank Account": ["integration_id"],
+            "Contact": ["google_contacts", "sync_with_google_contacts"],
             "Customer": ["portal_users"], "Event": ["google_calendar", "send_reminder", "sync_with_google_calendar"],
+            "Manufacturing Settings": ["add_corrective_operation_cost_in_finished_good_valuation",
+                                       "update_bom_costs_automatically"],
             "Project": ["collect_progress", "users"], "Supplier": ["portal_users"]}
 PAIRS = [(record, field) for record, fields in SWITCHES.items() for field in fields]
 

@@ -348,6 +348,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 20:38Z PLT-011: the fix round of #1245 ended (Opus 5.5) and is pushed at 721bb5b5; answers to the six findings posted (8264880268); fix-check round 2 of 2 with RULES 42 started (Sonnet 5.5, high). Thread 463 settled.
 - 20:50Z CMP-046: first full read of #1251 posted (Sonnet 5.5, RULES 42 PASS, one Medium: a new real-engine case fails because the engine refuses that save itself); fix round 1 started (Opus 5.5).
 - 20:50Z BPL-050: first full read of #1250 posted (Sonnet 5.5, RULES 42 PASS, one Blocker: a test file that runs alone in CI meets the new gate without an environment; five Lows); fix round 1 started (Opus 5.5).
+- 20:50Z coordinator 465 hands over to 466 (context limit). Running: fix-check of #1245, fix rounds of #1250 and #1251.
+- 20:52Z coordinator 466 (Claude Opus 5.6, extra high effort) takes over from 465: automatic start 332 of 375. No new founder answer in the last two coordinator threads; fifteen cards stay open.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -252,6 +252,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 15:20Z: OPR-045 (#1053, Eldon's side): new head 60fcd315 answers our round 1; our fix-check runs (Claude Sonnet 5.5). PLT-056 (#1229, Eldon's side): ready at bf9b772f; our first full read with the RULES 42 check runs (Claude Sonnet 5.5). CMP-046: the join note of #1219 is posted at 622954fe. ERP-046: #1232 is final at 222afa56.
 - 15:20Z: Coordinator 450 hands over to 451 (context limit).
 - 15:32Z: Coordinator 451 (Claude Opus 5.6) took over from 450. No open card is answered yet. PLT-011: the four findings on #1231 are fixed and pushed (5b93ee74); the fix-check (Claude Sonnet 5.5) runs. The first read of the budget housekeeper (Claude Sonnet 5.5) ended with one Medium and seven Lows; its fix round (Claude Opus 5.5) runs. OPR-045 (#1053, Eldon's side): the fix-check is posted (6575694664): all points fixed, RULES 42 pass; the approval waits for the partner. BPL-050: the build is written, the builder ends; the pull request follows.
+- 15:45Z: PLT-011: the fix-check of #1231 is posted (6575760000): four findings fixed, RULES 42 pass; one Low goes into the next PLT-011 pull request. CMP-046: Eldon's side approved the joined head of #1219 (6575783880); the merge waits for the partner. BPL-061 (#1215, Eldon's side): final at 7c0451d7; our fix-check (Claude Sonnet 5.5) runs.
+- 16:00Z: PLT-056 (#1229, Eldon's side): our first full read is posted: RULES 42 pass, eight Lows, none above. BPL-050: pull request #1233 opened at a12e2c13 (option steps in every environment after the real-engine proof); the first full read (Claude Sonnet 5.5) runs.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

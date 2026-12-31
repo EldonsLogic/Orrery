@@ -82,6 +82,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 08:31Z: the 60 minute limit of python-tests: Eldon's side reports four more stopped runs and recommends the split (8248671879); same as our open card 98, answered on #950, the partner decides (BPL-061, ERP-008 wait on such runs).
 - 08:32Z: coordinator 431 retires near its limit: #1214 green and approved, all open decisions of the partner on one page, contract points and the slow test job answered; everything left waits for the partner. Next: coordinator 432 (automatic start 298 of 325).
 - 08:32Z: coordinator 432 takes over (automatic start 298 of 325).
+- 09:22Z: the partner answered every open card, verbatim "A as recommended for all" (thread of coordinator 432, after the full list); posted on #950 as 8250066667.
+- 09:25Z: the five first merges tested as one tree (309 parts, 42,155 tests, 14 document checks): sound; what was red is red with the same tests on main, or passes in a real checkout.
+- 09:26Z: #1180 merged; #1189, #1190, #1191 and #1171 follow one after the other. 09:27Z: formal approvals of #1192 (6572547862) and #1210 (6572547871).
+- 09:26Z: the split of the slow test job (card 98) given to the DevOps thread.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

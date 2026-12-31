@@ -148,7 +148,7 @@ def test_checker_refuses_tampered_or_unverifiable_component(bp):
 
 def test_real_compiled_artifact_example_resolves():
     from toolapi.provenance import resolved_components
-    art = json.loads((OPERATE.parents[1] / "contracts/examples/compiled-artifact-add-field.json").read_text("utf-8"))
+    art = json.loads((OPERATE.parents[1] / "contracts/examples/compiled-artifact-v0-1-add-field.json").read_text("utf-8"))
     resolved, issues = resolved_components(art, art["blueprint"]["id"], art["blueprint"]["target"]["revision"])
     assert issues == [] and resolved == {c["id"]: c["version"] for c in art["components"]}
     assert resolved_components(art, art["blueprint"]["id"], art["blueprint"]["base"]["revision"])[1]  # base, not target

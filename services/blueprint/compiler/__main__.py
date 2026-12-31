@@ -5,7 +5,8 @@
 
 `python3 -m services.blueprint.compiler ...` from the repo root works too. Exit 0 when an artifact was written,
 1 on a refusal or unreadable input (each reason printed as `ERROR <code> <pointer>: <fact>`, nothing written).
-The default environment is production, so a sandbox compile has to be asked for.
+The default environment is production, so a sandbox compile has to be asked for. In both the artifact has schema 0.3.0:
+each component carries its certification level and manifest digest (ADR-0106).
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ if __package__ in (None, ""):  # run as a script: make the package importable
     __package__ = "compiler"
 
 from ._deps import Registry  # noqa: E402
-from .artifact import to_bytes  # noqa: E402
+from .artifact import BOUND_SCHEMA, to_bytes  # noqa: E402
 from .core import compile_blueprint  # noqa: E402
 from .plan import plan_view  # noqa: E402
 
@@ -43,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, RecursionError) as exc:
         print(f"ERROR CMP-INPUT-002 /: cannot read input ({type(exc).__name__})")
         return 1
-    result = compile_blueprint(blueprint, registry, mapping, environment=args.environment)
+    result = compile_blueprint(blueprint, registry, mapping, environment=args.environment, artifact_schemas=[BOUND_SCHEMA])
     if not result.ok:
         for issue in result.errors:
             print(f"ERROR {issue}")

@@ -147,7 +147,7 @@ def test_determinism_across_processes_with_different_hash_seeds(tmp_path):
                         str(H.REGISTRY_DIR), "--environment", "sandbox", "--out", str(out)], check=True, env=env,
                        cwd=H.REPO, capture_output=True)
         outs.append(out.read_bytes())
-    assert outs[0] == outs[1] == to_bytes(_art())
+    assert outs[0] == outs[1] == to_bytes(H.compile_fixture(artifact_schemas=["0.3.0"]).artifact)  # the form the command line names
 
 
 def test_idempotent_compile_and_plan_view():

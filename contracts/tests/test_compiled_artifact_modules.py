@@ -244,7 +244,7 @@ def test_ordinary_links_and_long_text_stay_allowed_in_a_module():
 @pytest.mark.parametrize("version", ["0.1.0", "0.3.0", "0.4.0", "0.5.0"])
 @pytest.mark.parametrize("prop", ["/modules", "/modules/crm", "/modules/crm/pipeline"])
 def test_a_module_change_cannot_travel_as_a_component_setting(version, prop):
-    name = {"0.1.0": "compiled-artifact-add-field.json", "0.3.0": "compiled-artifact-v0-3-add-field.json",
+    name = {"0.1.0": "compiled-artifact-v0-1-add-field.json", "0.3.0": "compiled-artifact-v0-3-add-field.json",
             "0.4.0": "compiled-artifact-v0-4-add-workflow-with-approvals.json"}.get(version)
     art = load(name) if name else sample("configure")
     s = {"seq": 1, "phase": 2, "kind": "component.configure", "impact": "config", "pointer": "/components/crm.core",

@@ -47,6 +47,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 03:33Z: the gap is closed locally by a new builder (Claude Opus 5.5, advisor twice): commit c2842374, S2 file 65 passed, adapter suite 432 twice; real bench not run yet. The check of this commit, with a real bench run, has started (Claude Sonnet 5.5).
 - 03:42Z: fix round 1 of ERP-008 S4 committed locally (df5e94ac; S4 file 47 passed, real engine 198 passed and the S4 class 7 of 7), #1207's last step joined (6773d69a). Its fix-check has started (Claude Sonnet 5.5).
 - 03:43Z: builder started for DENY-63 (Claude Opus 5.5): a hidden field is never a filter, sort or group-by; the last gate ADR-0039 item 24 asks for before ERP-008 can be done.
+- 03:58Z: Eldon's side named #1206 final at 767fa66c and #1211 ready at 5054a9fe. Fix-check of #1206 (round 2) and first read of #1211 started, both Claude Sonnet 5.5; #1206 is being joined into #1207 locally, its suites run after it.
+- 04:09Z: #1206 at 767fa66c joined into #1207 locally (4cc65a95): adapter suite 438 passed and 1 expected failure with each harness, S2 files 89 passed. Coordinator 427 hands over to 428; five children run on.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

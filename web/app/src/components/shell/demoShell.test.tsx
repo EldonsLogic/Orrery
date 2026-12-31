@@ -36,6 +36,8 @@ import RemindersPage from '../../app/(app)/reminders/page';
 import { AppShell } from './AppShell';
 import { GroupNotice } from './GroupNotice';
 import { SessionProvider, useSession } from './SessionProvider';
+import { readPlan } from '../../access/plan';
+import { samplePlan } from '../../access/sample';
 import { SideNav } from './SideNav';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
@@ -43,6 +45,7 @@ vi.mock('./BrandLockup', () => ({ BrandLockup: () => null })); // the build read
 vi.mock('next/navigation', () => ({ usePathname: () => path.now, useSearchParams: () => new URLSearchParams(), notFound: () => { throw new Error('not found'); } }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const plan = { status: 'ready' as const, plan: readPlan(samplePlan)! };
 const claims = { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 };
 const session = { status: 'ready' as const, displayName: '', claims, memberships: [{ tenantId: 'demo', name: '', status: 'active' as const }] };
 const replace = vi.fn();
@@ -179,7 +182,7 @@ describe('menu', () => {
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       return this.getAttribute('aria-current') === 'page' ? rect(1000, 36) : rect(100, 700);
     });
-    await mount(<SessionProvider><div id="app-nav"><SideNav claims={claims} onNavigate={() => undefined} /></div></SessionProvider>);
+    await mount(<SessionProvider><div id="app-nav"><SideNav access={plan} claims={claims} onNavigate={() => undefined} /></div></SessionProvider>);
     expect(host.querySelector('[aria-current=page]')).not.toBeNull();
     expect(host.querySelector('#app-nav')!.scrollTop).toBe(0);
     vi.restoreAllMocks();
@@ -187,7 +190,7 @@ describe('menu', () => {
   it('is unchanged without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
     const c = fixtureSession.status === 'ready' ? fixtureSession.claims : claims;
-    await mount(<SessionProvider><SideNav claims={c} onNavigate={() => undefined} /></SessionProvider>);
+    await mount(<SessionProvider><SideNav access={plan} claims={c} onNavigate={() => undefined} /></SessionProvider>);
     expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual(['Workspace', 'Records']);
     expect(links()).toEqual([
       '/home/', '/chat/', '/departments/sales/', '/reports/', '/crm/', '/inbox/', '/marketing/', '/projects/', '/manufacturing/', '/payroll/', '/blueprint/', '/settings/users/', '/settings/branding/', '/settings/documents/',

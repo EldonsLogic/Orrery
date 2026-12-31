@@ -1,0 +1,13 @@
+/* WEB-011: the page that says a page is closed, and the start page made of links. Foundation roles only. */
+.closed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); max-inline-size: var(--measure); }
+.closed h1, .closed p { margin: 0; overflow-wrap: anywhere; }
+.heading { font-family: var(--font-heading); font-size: var(--text-h1-fluid); line-height: var(--text-h1-line); font-weight: var(--text-h1-weight); }
+:lang(ar) .heading { line-height: var(--text-h1-line-ar); }
+.link { display: inline-flex; align-items: center; min-block-size: var(--touch-target); color: var(--color-primary); }
+.intro { margin: 0; color: var(--color-text-muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: var(--space-2); margin: 0; margin-block-start: var(--space-2); padding: 0; list-style: none; }
+.tile { display: flex; align-items: center; gap: var(--space-1_5); box-sizing: border-box; block-size: 100%; min-block-size: var(--space-8); padding: var(--space-2); background: var(--color-surface); border: var(--hairline); border-radius: var(--radius-md); color: var(--color-text); font-weight: var(--text-label-weight); text-decoration: none; overflow-wrap: anywhere; }
+.tile > span { min-inline-size: 0; }
+.tile:hover { background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface)); }
+.tileIcon { flex: none; color: var(--color-primary); }
+.link:focus-visible, .tile:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }

@@ -1,0 +1,58 @@
+'use client';
+
+import type { ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
+import Link from 'next/link';
+import { useLocale, useTranslations } from 'next-intl';
+import { accessGivers, mayOpen, waitsForLimit } from '../../access/pages';
+import { Alert, Button } from '../../ui';
+import { LoadingMark } from '../marks/LoadingMark';
+import { useSession } from './SessionProvider';
+import styles from './Access.module.css';
+
+/** The plan was not read, or not in full: only the start page is open, and the person can ask for it again. */
+export function PlanFailed() {
+  const t = useTranslations('shell.access.failed');
+  const { retryPlan } = useSession();
+  return (
+    <Alert tone="danger" title={t('title')}>
+      <p>{t('body')}</p>
+      <Button onClick={retryPlan}>{t('retry')}</Button>
+    </Alert>
+  );
+}
+
+/** Who can give access, by the names of the roles in the company's plan. For a role that waits for its limit nobody can. */
+export function WhoGivesAccess() {
+  const t = useTranslations('shell.access');
+  const locale = useLocale();
+  const { session, access } = useSession();
+  if (session.status !== 'ready') return null;
+  if (waitsForLimit(access.plan, session.claims.roles)) return <p>{t('place')}</p>;
+  const names = accessGivers(access.plan, locale);
+  if (names.length === 0) return <p>{t('askOwner')}</p>;
+  // Each name is the company's own text: isolated, so that its direction cannot turn the sentence around.
+  return <p>{t('ask', { count: names.length, roles: new Intl.ListFormat(locale, { type: 'disjunction' }).format(names.map((n) => `\u2068${n}\u2069`)) })}</p>;
+}
+
+/**
+ * The guard on every address of the signed-in area (WEB-011). A page that the table (access/pages.ts) does not open for this
+ * person is never rendered. The answer is the same whether a module is off, the role is not in its list or the address is
+ * unknown, so it tells nothing about the company. It is a courtesy: the server's own check on each request is the control.
+ */
+export function PageGate({ children }: { children: ReactNode }) {
+  const t = useTranslations('shell.access');
+  const pathname = usePathname() ?? '';
+  const { session, access } = useSession();
+  if (session.status !== 'ready') return null;
+  if (mayOpen(access.plan, session.claims.roles, pathname)) return children;
+  if (access.status === 'loading') return <><span hidden data-page-state="loading" /><LoadingMark label={t('loading')} /></>;
+  return (
+    <section aria-labelledby="access-title" className={styles.closed}>
+      <span hidden data-page-state="error" />
+      <h1 id="access-title" className={styles.heading}>{t('title')}</h1>
+      {access.status === 'failed' ? <PlanFailed /> : <><p>{t('body')}</p><WhoGivesAccess /></>}
+      <p><Link href="/home/" className={styles.link}>{t('home')}</Link></p>
+    </section>
+  );
+}

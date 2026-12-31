@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+// WEB-011: what a person sees: the guard on an address, the start page by role, and the plan while it is read, late or broken.
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import axe from 'axe-core';
+import { samplePlan } from '../../access/sample';
+import AppLayout from '../../app/(app)/layout';
+import { messages, type Locale } from '../../i18n';
+import { fixtureSession, type SessionState } from '../../lib/session';
+import { Providers } from '../Providers';
+import { AppShell } from './AppShell';
+import { HomeView } from './HomeView';
+import { PageGate } from './PageGate';
+import { SessionProvider, type PlanPort } from './SessionProvider';
+
+const path = vi.hoisted(() => ({ now: '/home/' }));
+vi.mock('./BrandLockup', () => ({ BrandLockup: () => null }));
+vi.mock('next/navigation', () => ({ usePathname: () => path.now, useRouter: () => ({ push() {}, replace() {}, refresh() {} }) }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ready = fixtureSession as Extract<SessionState, { status: 'ready' }>;
+const as = (...roles: string[]): SessionState => ({ ...ready, claims: { ...ready.claims, roles } });
+let root: Root | null = null;
+beforeEach(() => void vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+afterEach(() => { act(() => root?.unmount()); vi.unstubAllGlobals(); root = null; document.body.innerHTML = ''; localStorage.clear(); });
+
+async function show(node: ReactNode, locale: Locale = 'en') {
+  localStorage.setItem('platform.locale.v1', locale);
+  const host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  await act(async () => root!.render(<Providers initialLocale={locale}>{node}</Providers>));
+  return host;
+}
+const at = (address: string, session: SessionState, planPort?: PlanPort, locale?: Locale, page: ReactNode = <p>SECRET</p>) => {
+  path.now = address;
+  return show(<SessionProvider initial={session} planPort={planPort}><AppShell><PageGate>{page}</PageGate></AppShell></SessionProvider>, locale);
+};
+const links = (host: Element) => [...host.querySelectorAll('nav[aria-label] section a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'));
+
+describe('a closed address', () => {
+  it.each(['en', 'ar'] as const)('says so, names who can give access and leads home, in %s', async (l) => {
+    const host = await at('/payroll/', as('sales_rep'), undefined, l);
+    const t = messages[l].shell.access;
+    expect(host.textContent).not.toContain('SECRET');
+    expect(host.querySelector('main h1')?.textContent).toBe(t.title);
+    expect(host.querySelector('main')?.textContent).toContain(l === 'en' ? 'this role: \u2068Owner\u2069' : 'هذا الدور: \u2068المالك\u2069');
+    expect(host.querySelector('main a')?.getAttribute('href')).toMatch(/^\/home\/?$/);
+    expect(host.querySelector('[data-page-state="error"]')).not.toBeNull();
+  });
+  it('gives the same answer for a module that is off, a role outside its list and an address nobody knows', async () => {
+    const modules = Object.fromEntries(Object.entries(samplePlan.modules).filter(([k]) => k !== 'crm'));
+    const answers = [];
+    for (const [address, role, port] of [['/crm/', 'owner', { now: () => ({ ...samplePlan, modules }) }], ['/crm/', 'accountant', undefined], ['/nothing/', 'owner', undefined]] as const) {
+      answers.push((await at(address, as(role), port)).querySelector('main')!.innerHTML);
+      act(() => root!.unmount());
+    }
+    expect(new Set(answers).size).toBe(1);
+  });
+  it('tells a role for one place that nobody can open it today', async () => {
+    const text = (await at('/records/item/', as('warehouse_keeper'))).querySelector('main')!.textContent!;
+    expect(text).toContain(messages.en.shell.access.place);
+    expect(text).not.toContain('Owner');
+  });
+  it('is guarded by the layout itself', async () => {
+    path.now = '/homes/';
+    expect((await show(<AppLayout><p>SECRET</p></AppLayout>)).textContent).not.toContain('SECRET');
+    act(() => root!.unmount());
+    path.now = '/reports/'; // the sample session is the owner's
+    expect((await show(<AppLayout><p>SECRET</p></AppLayout>)).textContent).toContain('SECRET');
+  });
+});
+
+describe('the start page', () => {
+  it('lists what the roles open, the same as the menu', async () => {
+    const host = await at('/home/', as('sales_rep'), undefined, 'en', <HomeView />);
+    const tiles = [...host.querySelectorAll('main ul a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'));
+    expect(tiles).toEqual(links(host).filter((h) => h !== '/home/'));
+    expect(tiles).toContain('/crm/');
+    expect(host.querySelector('ul[aria-labelledby="kpi-title"]')).toBeNull();
+  });
+  it('is the overview for the owner, and asks for no figures for anybody without it', async () => {
+    const overview = vi.fn(async () => null);
+    await at('/home/', as('sales_rep'), undefined, 'en', <HomeView port={{ overview }} />);
+    expect(overview).not.toHaveBeenCalled();
+    act(() => root!.unmount());
+    await at('/home/', as('owner'), undefined, 'en', <HomeView port={{ overview }} />);
+    expect(overview).toHaveBeenCalledTimes(1);
+  });
+  it('says that there is nothing and who can give access, for a role the plan does not have', async () => {
+    const host = await at('/home/', as('nobody'), undefined, 'en', <HomeView />);
+    expect(links(host)).toEqual(['/home/']);
+    expect(host.querySelector('main')?.textContent).toContain('Owner');
+    expect(host.textContent).toContain(messages.en.shell.nav.empty);
+    expect(host.querySelector('a[href^="/chat"]')).toBeNull(); // the phone's way to the chat goes with it
+  });
+});
+
+describe('the plan from a server', () => {
+  const later = () => {
+    const asked: Array<{ give: (v: unknown) => void; fail: () => void; signal: AbortSignal }> = [];
+    const port: PlanPort = { read: (_c, signal) => new Promise((give, no) => asked.push({ give, fail: () => no(new Error('x')), signal })) };
+    return { asked, port };
+  };
+  it('opens nothing while it is read, then what it says', async () => {
+    const { asked, port } = later();
+    const host = await at('/reports/', as('owner'), port);
+    expect(host.querySelector('[data-page-state="loading"]')).not.toBeNull();
+    expect(links(host)).toEqual(['/home/']);
+    await act(async () => asked[0]!.give(samplePlan));
+    expect(host.textContent).toContain('SECRET');
+  });
+  it.each(['fails', 'cannot be read'])('opens only the start page when it %s, and asks again on request', async (how) => {
+    const { asked, port } = later();
+    const host = await at('/reports/', as('owner'), port);
+    await act(async () => (how === 'fails' ? asked[0]!.fail() : asked[0]!.give({ ...samplePlan, roles: 'all' })));
+    expect(host.textContent).not.toContain('SECRET');
+    expect(links(host)).toEqual(['/home/']);
+    expect(host.querySelector('main')?.textContent).toContain(messages.en.shell.access.failed.title);
+    const again = [...host.querySelectorAll('main button')].find((b) => b.textContent === messages.en.shell.access.failed.retry) as HTMLButtonElement;
+    await act(async () => again.click());
+    expect(asked).toHaveLength(2);
+    await act(async () => asked[1]!.give(samplePlan));
+    expect(host.textContent).toContain('SECRET');
+  });
+  it('drops the plan of one company when the person changes to another, and a late answer with it', async () => {
+    const { asked, port } = later();
+    const host = await at('/reports/', as('owner'), port);
+    await act(async () => asked[0]!.give(samplePlan));
+    await act(async () => host.querySelector<HTMLButtonElement>('header button[aria-haspopup]')!.click());
+    const other = [...host.querySelectorAll<HTMLElement>('[role="option"], [role="menuitem"], [role="menuitemradio"]')].find((o) => o.textContent?.includes('Example Foods'))!;
+    await act(async () => other.click());
+    expect(asked).toHaveLength(2);
+    expect(host.textContent).not.toContain('SECRET');
+    expect(asked[0]!.signal.aborted).toBe(true);
+    await act(async () => asked[1]!.fail());
+    expect(host.textContent).not.toContain('SECRET');
+  });
+});
+
+describe('accessibility', () => {
+  it.each([['/payroll/', 'sales_rep', 'en'], ['/payroll/', 'sales_rep', 'ar'], ['/home/', 'sales_rep', 'en'], ['/home/', 'warehouse_keeper', 'ar'], ['/home/', 'nobody', 'en']] as const)('axe finds nothing on %s as %s in %s, and the menu marks the page', async (address, role, l) => {
+    const host = await at(address, as(role), undefined, l, <HomeView />);
+    const { violations } = await axe.run(host, { rules: { 'color-contrast': { enabled: false } } });
+    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' ')}`)).toEqual([]);
+    expect(host.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(address === '/home/' ? 1 : 0);
+    expect(host.querySelectorAll('main')).toHaveLength(1);
+    expect(host.querySelectorAll('h1')).toHaveLength(1);
+    const names = [...host.querySelectorAll('nav')].map((n) => n.getAttribute('aria-label'));
+    expect(new Set(names).size).toBe(names.length);
+  });
+});

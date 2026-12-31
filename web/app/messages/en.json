@@ -416,7 +416,7 @@
   },
   "errors": {
     "ai_unavailable_market": "The assistant is not available yet for companies in your country. Everything else in Seshna works as usual.",
-    "home": "Go to the start page",
+    "home": "Go to Home",
     "retry": "Try again",
     "notFound": {
       "title": "Page not found",
@@ -741,7 +741,6 @@
       "signOut": "Sign out"
     },
     "home": {
-      "title": "{workspace}",
       "intro": "Choose what to open.",
       "emptyTitle": "Nothing to open yet",
       "emptyBody": "Your role in this workspace has no screens yet. Ask the workspace owner for access."
@@ -771,6 +770,20 @@
       "label": "Language",
       "ar": "عربي",
       "en": "English"
+    },
+    "access": {
+      "title": "You cannot open this page",
+      "body": "Your role does not include it.",
+      "ask": "To get access, ask someone in your company with {count, plural, one {this role: {roles}} other {one of these roles: {roles}}}.",
+      "askOwner": "To get access, ask the owner of your company.",
+      "place": "Your role covers only a part of the company, such as one branch or one warehouse. Records for such roles cannot be opened yet, and nobody in your company can change that today.",
+      "home": "Go to Home",
+      "failed": {
+        "title": "We could not check what you may open",
+        "body": "Until we can, only Home is open. Nothing was changed.",
+        "retry": "Try again"
+      },
+      "loading": "Checking what you may open"
     }
   },
   "branding": {

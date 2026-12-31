@@ -1,17 +1,33 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { readPlan, type AccessPlan } from '../../access/plan';
+import { samplePlan } from '../../access/sample';
 import {
   fixtureSession,
   placeholderSignOut,
   placeholderSwitchWorkspace,
+  type SessionClaims,
   type SessionState,
   type SignOutHandler,
   type SwitchWorkspaceHandler,
 } from '../../lib/session';
 
+/** `plan` is null while it is read and after a failed or unreadable answer: then only the start page opens (WEB-011). */
+export type PlanState = { status: 'ready'; plan: AccessPlan } | { status: 'loading' | 'failed'; plan: null };
+/** Where the company's applied plan comes from. `now`: it is here already (the sample). `read`: ask for it, for the caller's own company. */
+export type PlanPort = { now: (claims: SessionClaims) => unknown } | { read: (claims: SessionClaims, signal: AbortSignal) => Promise<unknown> };
+const samplePort: PlanPort = { now: () => samplePlan };
+const LOADING: PlanState = { status: 'loading', plan: null };
+const planState = (raw: unknown): PlanState => {
+  const plan = readPlan(raw);
+  return plan ? { status: 'ready', plan } : { status: 'failed', plan: null };
+};
+
 type SessionApi = {
   session: SessionState;
+  access: PlanState;
+  retryPlan: () => void;
   /** True while a token for another tenant is being fetched. */
   switching: boolean;
   /** True after a switch was refused; cleared by the next attempt or `dismissError`. */
@@ -37,11 +53,30 @@ export type SessionProviderProps = {
   initial?: SessionState;
   onSwitch?: SwitchWorkspaceHandler;
   onSignOut?: SignOutHandler;
+  planPort?: PlanPort;
 };
+
+/** The applied plan for these claims. A new person, company, role set or session drops the old plan in the same moment, and a late answer to an older question is not used. */
+function usePlan(claims: SessionClaims | null, port: PlanPort): { access: PlanState; retryPlan: () => void } {
+  const [attempt, setAttempt] = useState(0);
+  const [answer, setAnswer] = useState<{ to: object; access: PlanState }>();
+  const question = useMemo(() => ({ claims, port, attempt }), [claims, port, attempt]);
+  const here = useMemo(() => (claims && 'now' in port ? planState(port.now(claims)) : undefined), [claims, port]);
+  useEffect(() => {
+    if (!question.claims || !('read' in question.port)) return;
+    const left = new AbortController();
+    const say = (access: PlanState) => !left.signal.aborted && setAnswer({ to: question, access });
+    question.port.read(question.claims, left.signal).then((raw) => say(planState(raw)), () => say({ status: 'failed', plan: null }));
+    return () => left.abort();
+  }, [question]);
+  const retryPlan = useCallback(() => setAttempt((n) => n + 1), []);
+  return { access: here ?? (answer?.to === question ? answer.access : LOADING), retryPlan };
+}
 
 /**
  * PLACEHOLDER session source. REAL AUTH WIRING GOES HERE: read the tenant token from the identity
- * client, expose its claims as SessionState, and exchange tokens on workspace switch. The state
+ * client, expose its claims as SessionState, and exchange tokens on workspace switch; `planPort` reads the company's applied
+ * plan, which decides with the claims what opens (access/pages.ts). The state
  * lives in memory only; nothing is written to storage or cookies (only the theme and language
  * preferences are, by their own hooks).
  */
@@ -50,6 +85,7 @@ export function SessionProvider({
   initial = fixtureSession,
   onSwitch = placeholderSwitchWorkspace,
   onSignOut = placeholderSignOut,
+  planPort = samplePort,
 }: SessionProviderProps) {
   const [session, setSession] = useState<SessionState>(initial);
   const [switching, setSwitching] = useState(false);
@@ -81,9 +117,13 @@ export function SessionProvider({
     }
   }, [onSignOut]);
 
+  const { access, retryPlan } = usePlan(session.status === 'ready' ? session.claims : null, planPort);
+
   const value = useMemo<SessionApi>(
     () => ({
       session,
+      access,
+      retryPlan,
       switching,
       switchFailed,
       switchWorkspace,
@@ -91,7 +131,7 @@ export function SessionProvider({
       signOut,
       retry: () => setSession(initial),
     }),
-    [session, switching, switchFailed, switchWorkspace, signOut, initial],
+    [session, access, retryPlan, switching, switchFailed, switchWorkspace, signOut, initial],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

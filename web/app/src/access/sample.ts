@@ -1,0 +1,35 @@
+// WEB-011: the sample company's applied plan, joined from the samples its screens already show. Invented; no real company.
+// The sample Blueprint has no module part, so the modules of the sample screens are switched on here, each with the `read`
+// right a real plan has to give its roles as well. The contract knows no inbox and no payroll module: a real plan can
+// switch neither on, so both stay closed there.
+import { fixtureBlueprint } from '../blueprint/fixture';
+import { crm } from '../components/crm/fixture';
+import { manufacturing } from '../components/manufacturing/fixture';
+import { marketing } from '../components/marketing/fixture';
+import { payrollRoles } from '../components/payroll/fixture';
+import { projectsFixture } from '../components/projects/fixture';
+import { fixtureHomes } from '../departments/fixture';
+import { fixtureData } from '../records/fixture/rows';
+import { fixtureDefinitions } from '../reports/fixture';
+import type { PlanModule } from './plan';
+
+const same = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, id]));
+const modules: Record<string, PlanModule> = {
+  crm: { entities: same('opportunity', 'lead'), roles: crm.roles },
+  projects: { entities: same('project', 'task'), roles: { manage: ['owner'], work: ['sales_rep'] }, views: projectsFixture.views },
+  manufacturing: { entities: same('work_order', 'bom'), roles: manufacturing.roles },
+  marketing: { entities: same('campaign', 'email_campaign'), roles: marketing.roles },
+  inbox: { entities: same('conversation'), roles: { manage: ['owner'] } },
+  payroll: { entities: same('payroll_run'), roles: { view: payrollRoles.view } },
+};
+const readsOf = (roleId: string) =>
+  Object.values(modules).filter((m) => Object.values(m.roles).some((ids) => ids.includes(roleId))).flatMap((m) => Object.values(m.entities));
+
+export const samplePlan = {
+  roles: fixtureBlueprint.roles.map((r) => ({ ...r, permissions: [...(r.permissions ?? []), ...readsOf(r.id).map((entity) => ({ entity, actions: ['read'] }))] })),
+  entities: fixtureData.entities,
+  tools: fixtureData.tools,
+  modules,
+  departments: fixtureHomes,
+  reports: fixtureDefinitions,
+};

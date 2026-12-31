@@ -1,23 +1,19 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useLocale, useTranslations } from 'next-intl';
-import { Alert } from '../../ui';
-import { buildNav } from '../../lib/navigation';
-import { callerOf } from '../../lib/session';
-import { fixtureData } from '../../records/fixture/rows';
+import { opensOverview } from '../../access/pages';
 import { fixtureHomePort, type HomePort } from '../../home/port';
 import type { HomeOverview } from '../../home/types';
 import { HomeScreen } from '../home/HomeScreen';
+import { RoleStart } from './RoleStart';
 import { useSession } from './SessionProvider';
 
-/** Workspace home: the owner overview from the home port, or an empty state when the roles open nothing. */
+/** The start page: the company overview for a role whose plan asks for it, and for everybody else the pages their roles open. */
 export function HomeView({ port = fixtureHomePort }: { port?: HomePort }) {
-  const t = useTranslations('shell.home');
-  const locale = useLocale();
-  const { session } = useSession();
+  const { session, access } = useSession();
   const [data, setData] = useState<HomeOverview | null | undefined>(undefined);
-  const claims = session.status === 'ready' ? session.claims : null;
+  // A person without the overview never gets it read for them.
+  const claims = session.status === 'ready' && opensOverview(access.plan, session.claims.roles) ? session.claims : null;
 
   useEffect(() => {
     if (!claims) return;
@@ -28,18 +24,8 @@ export function HomeView({ port = fixtureHomePort }: { port?: HomePort }) {
   }, [claims, port]);
 
   if (session.status !== 'ready') return null;
-  const items = buildNav(fixtureData, callerOf(session.claims), locale, { home: '' }).flatMap((s) => (s.id === 'records' ? s.items : []));
-  const current = session.memberships.find((m) => m.tenantId === session.claims.tenantId);
-  if (items.length === 0) {
-    return (
-      <section aria-labelledby="home-title">
-        <h1 id="home-title">{t('title', { workspace: current?.name ?? '' })}</h1>
-        <Alert tone="info" title={t('emptyTitle')}>
-          {t('emptyBody')}
-        </Alert>
-      </section>
-    );
-  }
+  const company = session.memberships.find((m) => m.tenantId === session.claims.tenantId)?.name ?? '';
+  if (!claims) return <RoleStart company={company} />;
   // While loading (and when the port has no overview) the header and Ask Seshna still show; records live in the navigation.
-  return <HomeScreen data={data ?? null} loading={data === undefined} company={current?.name ?? ''} person={session.displayName} />;
+  return <HomeScreen data={data ?? null} loading={data === undefined} company={company} person={session.displayName} />;
 }

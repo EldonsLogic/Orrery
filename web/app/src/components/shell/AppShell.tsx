@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
+import { mayOpen } from '../../access/pages';
 import { Alert, Button, Icon } from '../../ui';
 import { inertOutside } from '../../ui/inert';
 import { LoadingMark } from '../marks/LoadingMark';
@@ -31,7 +32,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
   const bell = useTranslations('demoNotifications');
   const ask = useTranslations('practiceAsk');
   const pathname = usePathname() ?? '';
-  const { session, switchFailed, dismissError, retry } = useSession();
+  const { session, access, switchFailed, dismissError, retry } = useSession();
   const [drawer, setDrawer] = useState(false);
   // Tablet icon rail: collapsed by default, expanded by its toggle (keyboard focus inside also expands it, in CSS).
   const [rail, setRail] = useState(false);
@@ -160,6 +161,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
   const menu = (
     <SideNav
       claims={claims}
+      access={access}
       buildState={memberships.find((m) => m.tenantId === claims.tenantId)?.buildState}
       onNavigate={() => {
         setDrawer(false);
@@ -244,7 +246,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
             )}
           </main>
         </div>
-        {onChat ? null : (
+        {onChat || !(demo || mayOpen(access.plan, claims.roles, '/chat/')) ? null : (
           <nav
             aria-label={askFigures ? ask('title') : t('dock.label')}
             className={styles.dock}

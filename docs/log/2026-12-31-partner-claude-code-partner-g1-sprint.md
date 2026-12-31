@@ -278,6 +278,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 16:36Z: Eldon's side takes the two points left from ADR-0106 out of ERP-046 into its compiler change (8259503754); its read of #1231 runs.
 - 16:39Z: #1238 (CMP-046): first full read posted (6576401141, Claude Sonnet 5.5 at high): RULES 42 pass, approve, two Lows in texts. The wrong test count in the pull request text is corrected.
 - 16:41Z: #1233 (BPL-050): fix round 1 is pushed at 5109309c (author Claude Opus 5.5, advisor Opus 5.5); the fix-check with RULES 42 by Claude Sonnet 5.5 at high runs.
+- 16:42Z: #1215 (BPL-061 part 3, Eldon's side): read of the join only posted as a comment (6576431062, Claude Sonnet 5.5 at high): RULES 42 pass, no Blocker, High or Medium; the formal approval waits for the partner's word on the merge.
+- 16:43Z: #1238: addition to our first read posted (8259922769): one more Low on a citation; corrected in the worktree, goes with the next push.
+- 16:51Z: ERP-046, last pull request: the builder's result is taken over; the coordinator decided one more rule for the component check, the same builder (Claude Opus 5.5 at high) adds it before the pull request opens. The two jobs left from ADR-0106 are already on ERP-053 (8258661285) and Eldon's side takes them (8259503754), so the row can close with this pull request.
+- 16:57Z: Coordinator 455 hands over to 456 (context limit).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

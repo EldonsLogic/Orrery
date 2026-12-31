@@ -213,7 +213,7 @@ class Running:
         site.bound = fake_mapping.bindings(site.config["modules"])
         modules = site.config["modules"]  # a step puts a new object in place and never edits this one
         roles = {r["id"]: r for r in site.config["roles"]}  # a step puts a new role in place and never edits one
-        entities = {e["id"]: copy.deepcopy(e) for e in site.config["entities"]}
+        entities = {e["id"] for e in site.config["entities"]}
         failure: AdapterError | None = None
         comp_fault = False
         if self._lock_hook:
@@ -263,14 +263,16 @@ class Running:
             stages.append({"stage": "finalize", "status": "failed"})
             finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error())
             return
-        site.left.update({name: roles for name in entities.keys() - {e["id"] for e in site.config["entities"]}})
+        site.left.update({name: roles for name in entities - {e["id"] for e in site.config["entities"]}})
         if operation == "rollback":
             site.history.pop()
             site.applied = copy.deepcopy(site.history[-1]) if site.history else None
         else:
             site.applied = {"artifactId": artifact["artifactId"], "revision": copy.deepcopy(artifact["blueprint"]["target"])}
             site.history.append(copy.deepcopy(site.applied))
-            site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles, "entities": entities,
+            site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles,
+                                                 "changed": {(s["pointer"], s["params"]["property"]): copy.deepcopy(s["params"])
+                                                             for s in artifact["steps"] if s["kind"].endswith(".set_property")},
                                                  "exact": _undone_exactly(artifact)}
         site.applied_ids.add(artifact["artifactId"])
         fake_jobs.settle(site, modules, self.now)

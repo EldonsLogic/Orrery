@@ -55,31 +55,33 @@ def _range_change(was: dict, now: dict) -> tuple[bool, bool]:
     return bool(a - b), bool(b - a)
 
 
-def role_refusal(before: dict | None, after: dict, gone: dict[str, str | None], undo_of: tuple | None = None,
+def role_refusal(before: dict | None, after: dict, gone: dict[str, str], undo_of: tuple | None = None,
                  last: dict[str, dict | None] | None = None) -> tuple[str, list] | None:
-    """What a role step adds on an entity whose entry is gone is blocked, and the step with it. The one exception is the undo
-    of a step (`undo_of`: its role before and after), which gives back exactly what that step took. With the reason code comes
-    what a person has to know: `moduleOff` of the plan. It has to name a module; where nothing that the adapter has names one,
-    the reason is that no entry says how (9.4 item 8). `last`: an entity that this plan brings back -> this role as it was when
-    the entity left: what the step adds is what goes beyond the right that it had then."""
+    """What a role step adds on an entity whose entry is gone is blocked, and the step with it: the reason code, and `moduleOff`
+    of the plan, which says what waits for which module. The one exception is the undo of a step (`undo_of`: its role before and after), which gives
+    back exactly what that step took. `last`: an entity that this plan brings back -> this role as it was when the entity
+    left: what the step adds is what goes beyond the right that it had then."""
     if undo_of and undo_of == (after, before):
         return None
     waits = [name for name in sorted(gone) if role_change((last or {}).get(name, before), after, name)[1]]
-    named = [{"role": after["id"], "entity": name, "module": gone[name]} for name in waits if gone[name]]
-    return ("module_off", named[:MOST]) if named else ("unsupported_value_type", []) if waits else None
+    return ("module_off", [{"role": after["id"], "entity": name, "module": gone[name]} for name in waits[:MOST]]) if waits else None
 
 
-def refused_role(config: dict, step: dict, gone: dict[str, str | None], taken: dict[str, dict], last: dict[str, dict]) -> dict | None:
-    """What `plan` says of a `role.upsert` on this site, or None. `taken`: in an undo, each role as it was before the run that
-    is undone; the site still has it as that run left it. `last`: an entity that this plan brings back -> the roles it left with."""
+def refused_role(config: dict, step: dict, known: set, gone: dict[str, str], taken: dict[str, dict], last: dict[str, dict]) -> dict | None:
+    """What `plan` says of a `role.upsert` on this site, or None. `known`: the entities with an entry in the mapping, or with a
+    record that the adapter built or builds in this plan; a right on any other one reaches what is not the Blueprint's.
+    `taken`: in an undo, each role as it was before the run that is undone; the site still has it as that run left it. `last`:
+    an entity that this plan brings back -> the roles it left with."""
     name, after = step["pointer"].rsplit("/", 1)[1], step["params"]["definition"]
     before = role_of(config, name)
     try:
+        if {p["entity"] for p in after.get("permissions", [])} - known:
+            return {"reasonCode": "protected_subject"}
         found = role_refusal(before, after, gone, (taken[name], before) if name in taken else None,
                              {entity: roles.get(name) for entity, roles in last.items()})
     except (AttributeError, KeyError, TypeError):  # a role of a shape no compiler makes: nobody can say what it adds
-        return {"reasonCode": "unsupported_value_type"} if gone else None
-    return {"reasonCode": found[0], **({"moduleOff": found[1]} if found[1] else {})} if found else None
+        return {"reasonCode": "unsupported_value_type"}
+    return {"reasonCode": found[0], "moduleOff": found[1]} if found else None
 
 
 def role_of(config: dict, name: str) -> dict | None:
@@ -87,13 +89,13 @@ def role_of(config: dict, name: str) -> dict | None:
 
 
 def reach(config: dict, mapping: dict | None, role: str, entity: str) -> dict | None:
-    """What a role reaches on the records of an entity: what the Blueprint gives it, no wider than the grant in the mapping that
-    the records were built with. None: nothing."""
+    """What a role reaches on the records of an entity: what the Blueprint gives it, and on an entity with an entry no wider than
+    the grant in the mapping that the records were built with. None: nothing."""
     own = role_of(config, role)
     actions, closed = role_right(own, entity)
     if closed is None:
         return None
-    if mapping is not None:
+    if mapping is not None and entity in {e["blueprintEntity"] for e in mapping["entities"]}:
         acts, masks = granted(mapping, role, entity)
         actions &= acts
         closed = {f: max(closed.get(f, 0), min((m.get(f, 0) for m in masks), default=2)) for f in {*closed, *(f for m in masks for f in m)}}

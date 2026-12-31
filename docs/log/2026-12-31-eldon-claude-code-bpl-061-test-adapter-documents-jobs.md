@@ -23,8 +23,9 @@ Third part of BPL-061, slices 6 and 7: open work blocks a switch-off and unfinis
 
 ## Findings of the read of slices 4 and 5
 - An entity that was removed while its module is off and comes back: what its roles get beyond the right they had last is `module_off`.
-- A right on an entity whose module was never on and is not switched on by the plan is refused. Where no mapping names the module, the reason is `unsupported_value_type`, because `moduleOff` has to name one.
-- Whether a field is required builds nothing new; an undo that gives a changed field back exactly as it was passes.
+- `module_off` is for an entity that a concept of a module binds, known from the mapping or from what the adapter kept, while that module is off or was never on. A right on an entity with no entry in the mapping and no record that the adapter built or builds is `protected_subject`, in every version. Every other custom entity (`credit_note` in the trading template) is an ordinary plan. This follows the partner side's answer on the rights point.
+- Whether a field is required builds nothing new. A step of the stored undo passes when it turns its forward step round and the field still holds what that step left; a step marked `reversible: false` never does, so the rollback of a longer `maxLength` on an entity whose entry goes with the module is refused.
+- The right probe follows the Blueprint alone on an entity without an entry in the mapping.
 - The plan of the stored undo and the rollback answer the same for a stated count of irreversible steps.
 
 ## Version lists

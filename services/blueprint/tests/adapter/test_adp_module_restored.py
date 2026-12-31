@@ -1,6 +1,7 @@
 """ADP-C-081 and ADP-C-079 (since 0.5.0, engine-adapter.md 5.6.6 and 9.4 item 8), the read of the mapping and the rights: an entity
 that was removed while its module is off and comes back brings no right with it that its roles did not have last; an entity whose
-module was never on; and the undo of a change of type on an entity whose entry goes with the module.
+module was never on; a right on an entity that no concept binds, or that the adapter has no record of; and the undo of a change of type
+on an entity whose entry goes with the module.
 
 The compiler makes the artifacts; the cases run on `WithCertified` (module_build.py), whatever ADAPTER_HARNESS names."""
 import copy
@@ -8,10 +9,11 @@ import copy
 import pytest
 
 from adapter import testkit as t
+from adapter.fake import FakeAdapter
 from conftest import assert_no_effect
-from module_build import M, apply, compiled, judged, next_plan, plan, revision, rollback, send, through
-from test_adp_module_off import (ALL, ENTITY, FULL, REP, WAITS, _changed, _drop_row, _granting, _next, _off, _permission, _reach,
-                                 _rep, _row, _scope, _set)
+from module_build import H, M, WithCertified, apply, compile_blueprint, compiled, judged, new_site, next_plan, plan, revision, rollback, send, through
+from test_adp_module_off import (ALL, ENTITY, FULL, REP, WAITS, _changed, _drop_row, _granting, _mapping, _next, _off, _permission,
+                                 _reach, _rep, _row, _scope, _set)
 
 READ = {**FULL, "actions": ["read"]}
 
@@ -226,38 +228,89 @@ def _never_on():
     return through(off)[0], off
 
 
-def test_adp_c_081_a_right_on_an_entity_without_any_entry_is_refused_also_when_nobody_can_name_the_module():
-    """No mapping that the adapter has says which module `bom` waits for, and `moduleOff` has to name one: the refusal has the other
-    reason of 9.4 item 8, that no entry says how."""
+def test_adp_c_081_a_right_on_an_entity_that_no_concept_binds_is_an_ordinary_plan():
+    """Nothing that the adapter has says that `bom` belongs to a module, so it is a custom entity like any other."""
     h, off = _never_on()
-    before, events = t.snapshot(h), len(h.events())
-    art = next_plan(h, off, _changed(off, lambda bp: _permission(bp)["actions"].append("submit")))
-    planned = plan(h, art)
-    assert planned["verdict"] == "rejected" and [(s["disposition"], s["reasonCode"]) for s in planned["steps"]] == [("blocked", "unsupported_value_type")]
-    assert apply(h, art)["status"] == "rejected"
-    assert_no_effect(h, "t_alpha", before, events, ["blueprint.apply_failed"])
+    assert apply(h, next_plan(h, off, _changed(off, lambda bp: _permission(bp)["actions"].append("submit"))))["status"] == "applied"
 
 
-def test_adp_c_081_an_entity_without_any_entry_that_comes_back_brings_only_the_right_it_had():
+def test_adp_c_081_an_entity_that_no_concept_binds_comes_back_with_any_right():
     h, off = _never_on()
     gone = _away(off, "bom")
     assert apply(h, next_plan(h, off, gone))["status"] == "applied"
     more = _back(gone, off, lambda bp: _permission(bp)["actions"].append("submit"))
-    assert judged(h, next_plan(h, gone, more)) == {("role.upsert", "/roles/owner"): "unsupported_value_type"}
-    assert apply(h, next_plan(h, gone, _back(gone, off)))["status"] == "applied"
+    assert apply(h, next_plan(h, gone, more))["status"] == "applied"
 
 
-def test_adp_c_081_a_right_taken_on_an_entity_without_any_entry_ends_at_once():
-    h, off = _never_on()
-    assert apply(h, next_plan(h, off, _changed(off, lambda bp: _permission(bp)["actions"].remove("update"))))["status"] == "applied"
-
-
-def test_adp_c_081_the_entities_whose_module_is_known_are_named_first():
+def test_adp_c_081_only_the_entity_that_a_concept_binds_waits():
     h, off = _off()
     def more(bp):
         _set(actions=[*ALL, "delete"])(bp)
         _rep(bp)["permissions"].append({"entity": "bom", "actions": ["read"]})
     _waits(h, _next(h, off, _changed(off, more)))
+
+
+@pytest.mark.parametrize("mapped", [True, False], ids=["with its mapping", "without a mapping"])
+@pytest.mark.parametrize("adapter", [FakeAdapter, WithCertified])
+def test_a_right_on_a_custom_entity_of_the_trading_template_passes(adapter, mapped):
+    """`credit_note` has no entry in the mapping. The first build adds it with 6 rights, the next revision changes one."""
+    base = H.blueprint()
+    next(f for e in base["entities"] for f in e["fields"] if f["type"] == "attachment")["type"] = "text"  # the test adapter stores no files
+    target = copy.deepcopy(base)
+    target["meta"]["revision"] = 2
+    next(p for r in target["roles"] if r["id"] == "sales_rep" for p in r["permissions"] if p["entity"] == "credit_note")["actions"].append("update")
+    assert "credit_note" not in [e["blueprintEntity"] for e in H.mapping()["entities"]]
+    h = new_site(base, adapter())
+    if mapped:
+        h.adapter.use_mapping(H.mapping(), 1)
+    for bp, before in ((base, None), (target, base)):
+        r = compile_blueprint(bp, H.registry(), H.mapping(), environment="sandbox", base=before, base_mapping=before and H.mapping())
+        assert r.ok, [str(i) for i in r.errors]
+        assert apply(h, r.artifact)["status"] == "applied", plan(h, r.artifact)
+    assert [(s["kind"], s["pointer"]) for s in r.artifact["steps"]] == [("role.upsert", "/roles/sales_rep")]
+    assert "update" in h.adapter.right_probe("t_alpha", "sales_rep", "credit_note")["actions"]
+
+
+# ------------------------------------------------------------------ a right on what the adapter has no record of and builds none for
+def _names_also(h, off, entity, actions=("read",)):
+    """No compiler makes it: a role step that names an entity which is not in the Blueprint."""
+    art = _next(h, off, _changed(off, _set(actions=["read"])))
+    art["steps"][0]["params"]["definition"]["permissions"].append({"entity": entity, "actions": list(actions)})
+    return t.seal(art)
+
+
+@pytest.mark.parametrize("entity", ["general_ledger", "user_account", "price_list"])
+def test_a_right_on_an_entity_without_an_entry_and_without_a_record_is_refused(entity):
+    h, off = _off()
+    before, events = t.snapshot(h), len(h.events())
+    art = _names_also(h, off, entity)
+    assert judged(h, art) == {("role.upsert", "/roles/" + REP): "protected_subject"} and "moduleOff" not in plan(h, art)["steps"][0]
+    assert apply(h, art)["status"] == "rejected"
+    assert_no_effect(h, "t_alpha", before, events, ["blueprint.apply_failed"])
+
+
+def test_a_right_on_an_entity_without_a_record_passes_when_the_mapping_has_an_entry_for_it():
+    h, off = _off()
+    art = _names_also(h, off, "price_list")
+    m = _mapping(off)
+    m["entities"].append({"blueprintEntity": "price_list", "engineDocType": "Price List", "fields": []})
+    h.adapter.use_mapping(m, 3)
+    assert judged(h, art) == {}
+
+
+def test_what_no_module_brings_back_is_said_before_what_waits_for_one():
+    h, off = _off()
+    art = _names_also(h, off, "general_ledger")
+    art["steps"][0]["params"]["definition"]["permissions"].append({"entity": ENTITY, "actions": ["delete"]})
+    assert judged(h, t.seal(art)) == {("role.upsert", "/roles/" + REP): "protected_subject"}
+
+
+@pytest.mark.parametrize("bad", ["x", [{"actions": ["read"]}], ["x"]])
+def test_a_role_whose_entities_nobody_can_read_is_refused(bad):
+    h, off = _never_on()
+    art = next_plan(h, off, _changed(off, lambda bp: _permission(bp)["actions"].append("submit")))
+    art["steps"][0]["params"]["definition"]["permissions"] = bad
+    assert plan(h, t.seal(art))["verdict"] == "rejected"
 
 
 # ------------------------------------------------------------------ a change of type on an entity whose entry goes with the module
@@ -279,7 +332,7 @@ def _switched_on_with(prop, was, then):
     return h, art, before
 
 
-@pytest.mark.parametrize("change", [("required", True, False), ("maxLength", 40, 60), ("unique", False, True)], ids=lambda c: c[0])
+@pytest.mark.parametrize("change", [("required", True, False), ("unique", False, True)], ids=lambda c: c[0])
 def test_adp_c_079_the_first_switch_on_with_a_change_of_a_field_can_be_rolled_back(change):
     """Changes that 9.5 calls reversible. A change of `type` or `target` is not one, so its rollback is refused as `irreversible_step`."""
     h, art, before = _switched_on_with(*change)
@@ -287,14 +340,74 @@ def test_adp_c_079_the_first_switch_on_with_a_change_of_a_field_can_be_rolled_ba
     assert rollback(h, art)["status"] == "applied" and t.export(h)["export"] == before
 
 
-def test_adp_c_079_an_undo_of_a_type_that_gives_another_one_back_is_refused():
-    h, art, _ = _switched_on_with("maxLength", 40, 60)
-    other = copy.deepcopy(art)
-    step = next(s for s in other["inverse"]["steps"] if s["kind"] == "field.set_property")
-    step["params"]["after"] = 99
-    assert rollback(h, art)["status"] == apply(h, t.seal(other))["status"] == "applied"
-    out = rollback(h, other)
+def _refused_undo(h, art):
+    before = t.snapshot(h)
+    assert plan(h, art["inverse"])["verdict"] == "rejected"
+    out = rollback(h, art)
     assert out["status"] == "rejected" and out["error"]["details"]["reasonCode"] == "unsupported_value_type"
+    assert t.snapshot(h) == before
+
+
+def test_adp_c_079_an_undo_step_that_is_not_reversible_is_refused():
+    """The compiler marks the step from 60 back to 40 `reversible: false`: a longer value may be there by then."""
+    h, art, _ = _switched_on_with("maxLength", 40, 60)
+    back = next(s for s in art["inverse"]["steps"] if s["kind"] == "field.set_property")
+    assert not back["reversible"] and all(s["reversible"] for s in art["steps"])
+    _refused_undo(h, art)
+
+
+@pytest.mark.parametrize("edit", [
+    lambda s: s["params"].update(after=True), lambda s: s["params"].update(before=False), lambda s: s["params"].pop("before"),
+    lambda s: s["params"].update(property="/indexed"), lambda s: s.update(reversible=False)],
+    ids=["after", "before", "no before", "property", "not reversible"])
+def test_adp_c_079_an_undo_that_does_not_mirror_its_step_is_refused(edit):
+    h, art, _ = _switched_on_with("unique", False, True)
+    other = copy.deepcopy(art)
+    edit(next(s for s in other["inverse"]["steps"] if s["kind"] == "field.set_property"))
+    assert rollback(h, art)["status"] == apply(h, t.seal(other))["status"] == "applied"
+    _refused_undo(h, other)
+
+
+@pytest.mark.parametrize("now", [False, None, 1], ids=["another value", "nothing", "1 for true"])
+def test_adp_c_079_an_undo_of_a_field_that_is_not_as_the_step_left_it_is_refused(now):
+    h, art, _ = _switched_on_with("unique", False, True)
+    field = _field(h.adapter.sites["t_alpha"].config)
+    field["unique"] = now
+    if now is None:
+        del field["unique"]
+    _refused_undo(h, art)
+
+
+@pytest.mark.parametrize("value", ["absent", None], ids=["absent", "null"])
+def test_adp_c_079_a_property_that_was_not_there_is_taken_out_again_and_not_set_to_null(value):
+    off, on = M._with((), 1), M._with(("manufacturing",), 2)
+    _field(on, "unique", True)
+    h, _ = through(off, mappings={1: _granting(off)})
+    art = next_plan(h, off, on)
+    back = next(s for s in art["inverse"]["steps"] if s["kind"] == "field.set_property")
+    assert "after" not in back["params"]
+    if value is None:
+        back["params"]["after"] = None
+    assert apply(h, t.seal(art))["status"] == "applied"
+    if value is None:
+        return _refused_undo(h, art)
+    assert rollback(h, art)["status"] == "applied" and "unique" not in _field(h.adapter.sites["t_alpha"].config)
+
+
+def test_adp_c_079_an_undo_step_on_another_field_than_the_one_changed_is_refused():
+    off, on = M._with((), 1), M._with(("manufacturing",), 2)
+    for bp in (off, on):
+        fields = next(e for e in bp["entities"] if e["id"] == "bom")["fields"]
+        fields.append({**copy.deepcopy(fields[0]), "id": "bom_code", "unique": True})
+    _field(on, "unique", True)
+    h = new_site(off)
+    for bp, before in ((off, None), (on, off)):
+        h.adapter.use_mapping(_granting(bp), bp["meta"]["revision"])
+        art = compiled(bp, before, _granting(bp))
+        if before:
+            next(s for s in art["inverse"]["steps"] if s["kind"] == "field.set_property")["pointer"] = "/entities/bom/fields/bom_code"
+        assert apply(h, t.seal(art))["status"] == "applied"
+    _refused_undo(h, art)
 
 
 def test_adp_c_079_a_length_that_is_taken_out_in_a_plan_is_still_another_type():

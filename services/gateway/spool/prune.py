@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import sqlite3
 from typing import Any
 
+from . import rows as spool_rows
 from .constants import READ_BATCH_RECORDS, RECEIPT_COMMITTED, RECEIPT_STATUSES, RECORD_UNITS
 from .errors import RecordRefused, SpoolNotServing
 from .recovery import _Fail
@@ -37,7 +38,8 @@ class Pruning:
                   receipts: Any) -> int:
         """TX5 (6.3): delete the rows `(pruned_through, through_seq]`; returns how many. Refused with nothing written
         unless: `through_seq <= wm_seq`; `receipt_version >= prune_receipt_version`; every `seq` in the range exists;
-        every `write_through` row in it has exactly one receipt. Another row needs a receipt only if it is `rejected`
+        every `write_through` row in it, and every `security` row that carries `status` (a write's own outcome, Q-910
+        (a); never a TX12 record), has exactly one receipt. Another row needs a receipt only if it is `rejected`
         or in `conflict`; without one it counts as `committed`. Receipts at or below `pruned_through` are ignored, so a
         replay after a lost reply writes nothing and returns 0. `rejected` and `conflict` rows are deleted like the
         others, add to `receipt_rejected_total` and page once per call. The page goes out inside the transaction,
@@ -94,17 +96,19 @@ class Pruning:
                 raise RecordRefused(f"more than {READ_BATCH_RECORDS} rows in one call; prune in steps")
             if through_seq > head:  # defensive: through_seq <= wm_seq <= head is already checked
                 raise RecordRefused("through_seq names a row that does not exist")
-            rows = conn.execute("SELECT seq, tenant_id, audit_class, chain FROM records WHERE seq > ? AND seq <= ? "
-                                "ORDER BY seq", (pruned, through_seq)).fetchall()
+            rows = conn.execute(f"SELECT seq, tenant_id, audit_class, chain, {spool_rows.CLOSES_WRITE_SQL} "
+                                "FROM records WHERE seq > ? AND seq <= ? ORDER BY seq",
+                                (*spool_rows.CLOSES_WRITE_ARGS, pruned, through_seq)).fetchall()
             if [row[0] for row in rows] != list(range(pruned + 1, through_seq + 1)):
                 raise _Fail("seq_not_contiguous_with_checkpoint")  # as in step 4
-            unreceipted = [seq for seq, _, audit_class, _ in rows
-                           if audit_class == "write_through" and seq not in by_seq]
+            unreceipted = [seq for seq, _, audit_class, _, closes in rows  # Q-910 (a): a closing `security` row too
+                           if (audit_class == "write_through" or closes) and seq not in by_seq]
             if unreceipted:
-                raise RecordRefused(f"{len(unreceipted)} write_through rows have no receipt, the first "
-                                    f"{unreceipted[0]}")
+                raise RecordRefused(f"{len(unreceipted)} rows of a write (write_through, or a write's security "
+                                    f"outcome) have no receipt, the first {unreceipted[0]}")
             result.extend(sorted(seq for seq, status in by_seq.items() if status != RECEIPT_COMMITTED))
-            freed = Counter((tenant_id, audit_class) for _, tenant_id, audit_class, _ in rows)
+            freed = Counter((tenant_id, "write_through" if closes else audit_class)  # the class its unit is in
+                            for _, tenant_id, audit_class, _, closes in rows)
             conn.execute("DELETE FROM records WHERE seq > ? AND seq <= ?", (pruned, through_seq))
             conn.execute("UPDATE checkpoint SET pruned_through = ?, pruned_chain = ?, prune_receipt_version = ? "
                          "WHERE one = 1", (through_seq, rows[-1][3], receipt_version))

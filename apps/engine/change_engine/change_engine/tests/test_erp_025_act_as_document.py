@@ -192,15 +192,25 @@ class RefusalTests(DocumentCase):
                 hook._read_receipt(json.dumps({"kind": "payment_receipt", "name": text}).encode(), base.SITE)
             self.assertEqual(caught.exception.code, "document_request_invalid")
 
-    def test_statement_waits_for_the_account_mapping(self):
-        """No statement takes a slot, is read or reaches the render worker until 7c part 2 (ADR-0145 section 6)."""
+    def test_statement_waits_for_the_founders_cap(self):
+        """No statement takes a slot, maps an id, reads the ledger or reaches the render worker, though the account
+        mapping and the count are built (7c part 2): the method refuses it until both founders settle the cap."""
         store = self.store(Store())
-        worker = mock.patch.object(render_worker, "render_pdf", side_effect=AssertionError("reached the worker"))
-        worker.start()
-        self.addCleanup(worker.stop)
+        for target, name in ((render_worker, "render_pdf"), (reader, "read_member_statement"),
+                             (reader, "render_document_pdf_pages"), (hook, "member_statement_request"),
+                             (hook, "_record_name")):
+            p = mock.patch.object(target, name, side_effect=AssertionError("reached " + name))
+            p.start()
+            self.addCleanup(p.stop)
+        customer, company = "rec_01KDQ0V3C70R000000000000C5", "rec_01KDQ0V3C70R000000000000C0"  # well-formed ids
         for body in (b'{"customer":"C","from_date":"2026-01-01","kind":"customer_statement","to_date":"2026-01-31"}',
                      b'{"company":"X","customer":"C","from_date":"2026-01-01","kind":"customer_statement",'
-                     b'"to_date":"2026-01-31"}'):
+                     b'"to_date":"2026-01-31"}',
+                     json.dumps({"customer": customer, "from_date": "2026-11-01", "kind": "customer_statement",
+                                 "to_date": "2026-11-30"}, sort_keys=True, separators=(",", ":")).encode(),
+                     json.dumps({"company": company, "customer": customer, "from_date": "2026-11-01",
+                                 "kind": "customer_statement", "to_date": "2026-11-30"}, sort_keys=True,
+                                separators=(",", ":")).encode()):
             with self.subTest(body=body):
                 self.assertEqual(self.code(self.answer(body)), "document_kind_unsupported")
         self.assertEqual((self.reads, store.calls), ([], []))
@@ -227,6 +237,24 @@ class RefusalTests(DocumentCase):
             self.assertEqual(self.code(self.answer()), "other")
         self.assertEqual([entry["outcome"] for entry in self.logs], ["document_not_available"])
         self.assertEqual(store.calls, [("acquire", base.SITE), ("release", "lease-1")])
+
+    def test_a_lock_that_did_not_load_is_other_and_the_log_names_the_step(self):
+        """#1183 L5: the answer stays `other`; the one log line's outcome names the step, a word of a closed list."""
+        for exc, logged in ((DocumentReadRefused("document_pdf_unavailable", "x", "landlock"),
+                             "document_pdf_unavailable:landlock"),
+                            (DocumentReadRefused("document_pdf_unavailable", "x", "no_library"),
+                             "document_pdf_unavailable:no_library"),
+                            (DocumentReadRefused("document_pdf_unavailable", "x"), "document_pdf_unavailable")):
+            if logged == "document_pdf_unavailable":
+                exc.lock = "/etc/passwd"  # set past the reader's own check: the hook checks again
+            for fail_release in (False, True):
+                with self.subTest(logged=logged, fail_release=fail_release):
+                    self.store(Store(fail_release=fail_release))
+                    self.logs.clear()
+                    with mock.patch.object(reader, "render_document_pdf_pages", side_effect=exc):
+                        self.assertEqual(self.code(self.answer()), "other")
+                    self.assertEqual(self.logs, [{"method": act_as.METHOD, "outcome": logged,
+                                                  "audit_id": "aud_01KDQ0V3C70R00000000000001"}])
 
     def test_reader_refusals_pass_listed_codes_and_log_the_original(self):
         cases = [(DocumentReadRefused("document_not_available", "x"), "document_not_available", "document_not_available"),

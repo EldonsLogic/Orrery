@@ -13,8 +13,8 @@ import time
 from . import rows
 from .constants import (
     CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FAIL_REASON_MAX_BYTES, FILE_AT_PATH_REASONS, LOCK_SUFFIX,
-    MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS, OWNER_DIFFERS, STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING,
-    STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
+    MAIN_FILE_REPLACED, MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS, OWNER_DIFFERS, STATE_CORRUPT, STATE_FENCED,
+    STATE_KEY_MISSING, STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
 )
 from .errors import MainFileUnseen, SpoolNotServing, error_name
 
@@ -155,9 +155,10 @@ class WriteStops:
         with the database, another writer may own the file at the path now, and the marker would stop it at its next
         start. Then it is withheld, never retried, and `marker_withheld` pages once. The same holds for every marker of a
         file that has stopped for such a reason: those of `fail_closed`, `stop_write_through` and their retries (N1;
-        Eldon's D19 (b) on #934)."""
+        Eldon's D19 (b) on #934), and for every `.corrupt` marker (card 6: the damage was found in the file this writer
+        holds open, which may no longer be the one at the path)."""
         ledger = self._ledger
-        if reason in FILE_AT_PATH_REASONS or self.reason in FILE_AT_PATH_REASONS:
+        if reason in FILE_AT_PATH_REASONS or self.reason in FILE_AT_PATH_REASONS or suffix == CORRUPT_MARKER_SUFFIX:
             try:
                 ours = self._lock_file_is_ours()
             except OSError as exc:  # not to be looked at: kept as unwritten, retried, the lock looked at again then
@@ -211,20 +212,30 @@ class WriteStops:
             return True
         return (found.st_dev, found.st_ino) == (held.st_dev, held.st_ino)
 
+    def _retriable_markers(self) -> dict[str, str]:
+        """The unwritten markers still this writer's to retry and page: all, except in a `fenced` file, where only the
+        `.corrupt` marker of a replaced main file is (card 2); the others there are abandoned, because the file may be
+        another writer's now (6.5)."""
+        with self._ledger.mutex:
+            markers = dict(self._ledger.unwritten_markers)
+        if self.state != STATE_FENCED:
+            return markers
+        return {s: r for s, r in markers.items() if (s, r) == (CORRUPT_MARKER_SUFFIX, MAIN_FILE_REPLACED)}
+
     def _marker_wait(self) -> float:
         """For the flusher, in a file that has stopped and while flushes fail: 5 s after the last attempt, also if that
         was made during a wait."""
-        if not self._ledger.unwritten_markers:
+        if not self._retriable_markers():
             return MARKER_RETRY_SECONDS
         return max(0.0, self._marker_tried_at + MARKER_RETRY_SECONDS - _monotonic())
 
     def _retry_markers(self) -> None:
-        if not (self._ledger.unwritten_markers or self._undeleted_stops) \
+        if not (self._retriable_markers() or self._undeleted_stops) \
                 or _monotonic() - self._marker_tried_at < MARKER_RETRY_SECONDS:
             return
         pages = []
         with self._writer_lock:
-            for suffix, reason in list(self._ledger.unwritten_markers.items()):
+            for suffix, reason in self._retriable_markers().items():
                 self._write_marker(suffix, reason)
             if self.state == STATE_SERVING:
                 pages = [self._release_stop(reason) for reason in list(self._undeleted_stops)]

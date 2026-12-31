@@ -9,3 +9,4 @@ change_engine.patches.erp_025_move_stored_invoice_copies
 change_engine.patches.erp_025_create_act_as_nonce_table
 change_engine.patches.cmp_046_uae_profit_margin
 change_engine.patches.cmp_046_uae_party_facts
+change_engine.patches.cmp_046_exact_totals

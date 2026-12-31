@@ -29,7 +29,7 @@
         "pointer": { "type": "string", "maxLength": 512, "pattern": "^(/[^/]*)*$" },
         "postConditionId": { "type": "string", "pattern": "^pc_[0-9]{3,4}$" },
         "reasonCode": { "type": "string", "pattern": "^[a-z_]{3,48}$", "description": "One of the plan reason codes (engine-adapter.md section 5.4)." },
-        "fields": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 256, "pattern": "^(/[^/]*)*$" }, "description": "Request pointers that failed validation." },
+        "fields": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 256, "pattern": "^(/[^/]*)*$" }, "description": "Request pointers that failed validation; for rollback_not_possible with reasonCode undo_incomplete, the site pointers the stored inverse would leave (engine-adapter.md 5.7, since 0.4.3)." },
         "limit": { "type": "string", "pattern": "^[a-z_]{3,48}$" },
         "allowed": { "type": "integer", "minimum": 0 },
         "actual": { "type": "integer", "minimum": 0 },

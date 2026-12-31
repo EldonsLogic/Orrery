@@ -56,7 +56,7 @@ The store has forgotten what happened since the backup, and the key is not the c
 - Links made since then are not on its list. Each click raises `public_links_ref_not_issued`. Compare the time of the alerts with the time of the backup before you treat them as a leak, and send those people new links.
 - Opt-outs since then are gone. Send no mail until they are back: from the table `opt_out` of the old database if it can still be read, else each company has to be told that some are missing.
 - Links used since then work once more, and links withdrawn since then work again. Withdraw those again, and compare the acceptances with what they started.
-- Contacts and companies removed since then are back. Remove them again; the marks of the removal went with them.
+- Contacts and companies removed since then are back. Remove them again; the marks of the removal went with them. Which ones, only a record of removals kept outside this database can say. **That record does not exist yet:** removals are done by hand ([ADR-0190](../decisions/ADR-0190-the-store-behind-the-public-links.md)) and nothing here lists them. Until it exists, no backup of this database is restored for real links.
 
 ## Verification
 - A synthetic link of each kind completes, and the audit row of the call names the new key id.

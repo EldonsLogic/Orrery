@@ -831,6 +831,16 @@ class SimulatedFrappeDB:
                         counts[r["site_id"]] = counts.get(r["site_id"], 0) + 1
                 return [{"site_id": k, "n": n} if as_dict else (k, n) for k, n in sorted(counts.items())]
 
+        # ERP-008 S2 (#1207): a `full` sync reads every shadow user of the site in one query (`shadow_users_on_site`).
+        # As MariaDB's default collation: LIKE ignores case, `%` is any run, `_` any one character. The roles a user holds
+        # are its `roles` rows here (the engine's `tabHas Role` children with parenttype User).
+        if q == ("SELECT u.`name`, u.`enabled`, COUNT(r.`name`) FROM `tabUser` u LEFT JOIN `tabHas Role` r "
+                 "ON r.`parent` = u.`name` AND r.`parenttype` = 'User' WHERE u.`name` LIKE %s GROUP BY u.`name`, u.`enabled`"):
+            like = re.compile("".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in str(p[0])),
+                              flags=re.IGNORECASE | re.DOTALL)
+            return [(name, row.get("enabled"), len(row.get("roles") or []))
+                    for name, row in sorted(site.rows.get("tabUser", {}).items()) if like.fullmatch(str(name))]
+
         # ERP-008 S2 (M1): `sync_members` disables the users it wrote, with no cache step, after a failed cache clear
         if q == "UPDATE `tabUser` SET `enabled` = 0 WHERE `name` = %s":
             row = site.rows.get("tabUser", {}).get(str(p[0]))

@@ -36,6 +36,10 @@ class ChangeEngineHarness(_BaseHarness):
         """ADP-C-075 (15.1): whether this adapter refuses pre-binding artifacts on production; its own flag."""
         return self.adapter.require_binding
 
+    def member_rules(self) -> bool:
+        """15.1: this adapter follows the member rules of contract 5.9 (ADP-C-082 and ADP-C-084), so they run on it."""
+        return True
+
     def call(self, operation: str, context: dict[str, Any], input: dict[str, Any]) -> dict[str, Any]:  # noqa: A002
         return self.adapter.call(operation, context, input)
 

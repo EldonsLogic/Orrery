@@ -199,7 +199,7 @@ class GuardTests(Case):
         super().setUp()
         self.now, self.size, self.free, self.reads = 0.0, 0, 10**12, 0
 
-        def measure(path):
+        def measure(path, conn):
             self.reads += 1
             return None if self.size is None else (self.size, self.free)
 
@@ -272,19 +272,29 @@ class GuardTests(Case):
 
 
 class MeasureTests(Case):
-    def test_measure_reads_database_wal_and_space_free_to_this_user(self) -> None:
+    def test_measure_reads_live_pages_wal_and_space_free_to_this_user(self) -> None:
+        """README 12 (a): the main file counts `page_count - freelist_count` pages, the `-wal` its real size."""
         s = self.start()
         s.write_intent("a1", "t1", FIELDS)
         volume = mock.Mock(f_bavail=7, f_bfree=9, f_frsize=512, f_bsize=4096)
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+
+        def live() -> int:
+            pages, free, size = (conn.execute(f"PRAGMA {n}").fetchone()[0]
+                                 for n in ("page_count", "freelist_count", "page_size"))
+            return (pages - free) * size
+
         with mock.patch.object(admission.os, "statvfs", return_value=volume):
-            sizes = sum(Path(self.db + end).stat().st_size for end in ("", "-wal"))
-            self.assertEqual(REAL_MEASURE(self.db), (sizes, 7 * 512))
+            wal = Path(self.db + "-wal").stat().st_size
+            self.assertGreater(wal, 0)
+            self.assertEqual(REAL_MEASURE(self.db, conn), (live() + wal, 7 * 512))
             s.close()
             Path(self.db + "-wal").unlink(missing_ok=True)
-            self.assertEqual(REAL_MEASURE(self.db), (Path(self.db).stat().st_size, 7 * 512))
-        self.assertIsNone(REAL_MEASURE(self.db + ".absent"))
+            self.assertEqual(REAL_MEASURE(self.db, conn), (live(), 7 * 512))
+        self.assertIsNone(REAL_MEASURE(self.db + ".absent", conn))
         with mock.patch.object(admission.os, "statvfs", side_effect=PermissionError):
-            self.assertIsNone(REAL_MEASURE(self.db))
+            self.assertIsNone(REAL_MEASURE(self.db, conn))
 
 
 if __name__ == "__main__":

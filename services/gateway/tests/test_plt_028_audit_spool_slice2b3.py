@@ -258,7 +258,7 @@ class CallerContractTests(Case):
         self.check(s, "record_refused", audit_id="w1")  # Q-910: the id has an intent
         s._ledger.refused.clear()
         s._ledger.sources.clear()
-        self.check(s, "record_refused", code="cross_tenant")  # Q-911: no such code yet
+        self.check(s, "record_refused", code="cross_tenant")  # not a code (Q-911 named cross_tenant_refused)
         s._conn = slice2a._FailingConn(real, "COMMIT", slice2a.IOERR)
         self.check(s, "not_serving")  # an I/O error on COMMIT fails the file closed
         self.assertEqual(s.state, "failed_closed")

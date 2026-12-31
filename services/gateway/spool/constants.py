@@ -197,9 +197,9 @@ AGGREGATE_WINDOW_FIELDS = ("window_start", "window_end")
 AGGREGATE_COUNTS_FIELD = "counts"
 ADMISSION_PATHS = ("W", "T", "X", "S", "R", "G", "K")
 PLATFORM_ONLY_PATHS = ("S",)
-# Section 3 (N5, A11, Q-673): the closed set `SECURITY_REFUSALS`, changed only with the spec. The spec also lists a
-# cross-tenant refusal but names no code for it (spec 10, UNVERIFIED), so it is not in the set yet.
-SECURITY_REFUSALS = frozenset({"caller_mismatch", "tenant_in_payload", "region_policy_refused"})
+# Section 3 (N5, A11, Q-673): the closed set `SECURITY_REFUSALS`, changed only with the spec. `cross_tenant_refused`
+# is the spec's code for a token, payload or target naming a tenant other than the verified one (Q-911 (a)).
+SECURITY_REFUSALS = frozenset({"caller_mismatch", "tenant_in_payload", "cross_tenant_refused", "region_policy_refused"})
 # Provisional (D1): a TX12 body holds the code as `error_code`, an optional `reason` and the other tenant a token,
 # payload or target names, in the body only (section 2). Identity fields only in `tenant` (verified there).
 SECURITY_FIELDS = ("reason", "named_tenant_id")

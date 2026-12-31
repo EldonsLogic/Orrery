@@ -207,8 +207,9 @@ class EveryWriteTests(Case):
                 seen = s._seen[i]
                 shutil.copy(path, path + ".same")
                 shutil.copyfile(path + ".same", path)
-                if os.stat(path).st_mtime_ns == seen:
-                    os.utime(path, ns=(seen + 1, seen + 1))
+                os.utime(path, ns=(seen, seen))  # as on a clock coarser than the two writes: the same time (forced)
+                if os.stat(path).st_mtime_ns == seen:  # then one step on by hand, past the 1 microsecond allowance
+                    os.utime(path, ns=(seen + 1_001, seen + 1_001))  # (#1180 fix-check, Low A: +1 ns now only pages)
                 self.assertEqual(s._main_file_now(), found)
                 s._resee()
 

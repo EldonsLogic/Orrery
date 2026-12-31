@@ -2241,8 +2241,8 @@ class ChangeEngineAdapter:
         """M1 of the first read of #1222 (option a): the engine has a workflow on, on a type this workflow step acts on,
         that the record does not hold live (made by hand or by another module). A switch would take it off and nothing
         could put it back, so the step is refused at plan (`protected_subject`); the backend reads it again before any
-        write and in the transaction of the switch. Read on the engine in the caller's session; a failed read raises, so
-        the plan fails closed. False with no engine backend."""
+        write and in the transaction of the switch. Read through the adapter's own engine session (names only), not with
+        the caller's rights; a failed read raises, so the plan fails closed. False with no engine backend."""
         read = getattr(self.frappe_backend, "active_workflows", None) if self.frappe_backend is not None else None
         if not callable(read):
             return False

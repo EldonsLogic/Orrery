@@ -42,7 +42,8 @@ the site before it (ADR-0186 item 3).
 6. A workflow step on a record type where the engine has a workflow on that the record does not hold live (made by hand
    or by another module) is refused at plan and on the engine before any write (`protected_subject`). It is read again
    in the transaction of the switch; one that appears only then stops the switch, and the run is held for a person
-   (`recovery_required`). The engine is read with the caller's rights; a read that fails refuses.
+   (`recovery_required`). The adapter reads the names of the active workflows through its own engine session, not with the
+   caller's rights; the caller gets only the refusal's code. A read that fails refuses.
 
 ## Alternatives rejected
 - Change the guarded workflow engine itself: it serves other paths and its own recovery rule; the adapter holds the

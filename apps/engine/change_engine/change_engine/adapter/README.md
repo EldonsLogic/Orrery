@@ -516,8 +516,9 @@ through the adapter there is never a moment with no workflow on its type:
   on the type off, reads back exactly one active workflow, and commits once. Anything else raises before that commit and
   the old one stays on (the workflow engine then holds the deployment for recovery, the old one active). That outcome
   names the new definition left saved switched off (`unswitched_workflow`) and says the old one is still on only when a
-  read after the rollback shows it (`previous_still_on`). An update in
-  place and a first workflow keep the engine's path, and so does any switch-off outside a workflow deployment whose
+  read after the rollback shows it (`previous_still_on`). Saving a workflow, also one switched off, lets the engine fill
+  the empty states of that type's documents, as on every earlier deployment; after a failed switch those states stay. An
+  update in place and a first workflow keep the engine's path, and so does any switch-off outside a workflow deployment whose
   intent is written (the revert engine).
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
@@ -528,8 +529,8 @@ through the adapter there is never a moment with no workflow on its type:
   when such a disable runs, the engine's active one is switched off with the other written back, never none.
 - The other order, the old one off first, is refused at plan (above). A plan that only switches a workflow off still plans.
 - A workflow step on a type where the engine has a workflow on that the record does not hold live (made by hand or by
-  another module, also under the step's own id) is refused, `protected_subject`: at plan (`_unheld_flow_on`, read with
-  the caller's rights; a read that fails refuses) and on the engine before any write (`_refuse_unheld_flows`, the ids
+  another module, also under the step's own id) is refused, `protected_subject`: at plan (`_unheld_flow_on`: names only,
+  read through the adapter's own engine session, not with the caller's rights; a read that fails refuses) and on the engine before any write (`_refuse_unheld_flows`, the ids
   the record holds come with the step as `held_flows`). It is read again as a locking read in the transaction of the
   switch (and before a first workflow or an update in place): one that appears only then stops the switch, and the run
   ends `recovery_required` for a person, the hand-made one still on.

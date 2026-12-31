@@ -52,6 +52,10 @@ write-back overwrites a hand change of the other workflow (L4).
 ## Decisions
 - None new. M1 option (a) as the brief and the read recommended. ADR-0193 item 5: the coordinator (Claude
   Opus 5.6) brought its text in line with the code (which kinds of undo step count); the rule itself still needs a founder.
+- After the fix-check of 4359cfaf (review 6574113466, Claude Sonnet 5.5, RULES 42 PASS, two Lows N1 and N2): text only, by the
+  coordinator (Claude Opus 5.6). ADR-0193 item 6, the README and one docstring say that the active workflows are read
+  through the adapter's own session, not with the caller's rights (N1); the README names the engine's filling of empty
+  states when a workflow is saved (N2). No code line changed.
 
 ## Tokens or cost
 Unknown.

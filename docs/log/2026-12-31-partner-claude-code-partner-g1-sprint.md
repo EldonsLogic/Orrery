@@ -37,6 +37,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 02:29Z: BPL-061: Eldon's side named two heads (#950 8241658144): #1206 at 0c575107 (first full read and RULES 42 by Claude Sonnet 5.5, effort high, started) and #1210 at cb2ae4a2 (PLT-038, fix-check of the last push by the same Sonnet 5.5 reader, started). Answer posted: #950 8241854064.
 - 02:30Z: ERP-008: #1207 will stand on #1206 (joins without a conflict) and follow section 5.9 of the adapter contract; brief written, starts when fix round 2 has ended. S4 (ADR-0191) is being read before its push.
 - 02:30Z: two new questions for the partner: the record of documents that stay after an undo (ADP-C-083) and Q-1036 (how a taken right reaches the site when something else in the list is refused).
+- 02:41Z: PLT-038: fix-check of #1210 at cb2ae4a2 by Claude Sonnet 5.5 (effort high): RULES 42 PASS, only Lows, 6,500 stops on Linux without a hang (review 6569436587). The formal approval waits for the partner's answer to card 63.
+- 02:45Z: BPL-061: first full read and RULES 42 of #1206 at 0c575107 by Claude Sonnet 5.5 (effort high): PASS, no Blocker or High, three Mediums in the text (review 6569473067); told to Eldon's side in #950 8242172708.
+- 02:45Z: ERP-008 S2 (#1207): fix round 2 by Claude Opus 5.5 ended (a failed commit now goes the way of a failed clear, the role write too); committed locally, not pushed: the change first follows section 5.9 of #1206. S4 (ADR-0191): first read by Claude Sonnet 5.5 at the local 1752cdd0: one Medium (a failing clean-up rolls a revoke back), a fix round by Claude Opus 5.5 runs before the first push.
+- 02:52Z: ERP-008: #1206 at 0c575107 joined into S2 (local d978f48e), a builder (Claude Opus 5.5) brings the member sync in line with section 5.9 of the adapter contract; S2's fix round 2 joined into S4 (local 7bf39d94, one conflict in the role write, 148 related tests green).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

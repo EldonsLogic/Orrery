@@ -19,8 +19,11 @@ what the offline suites can only assume (#1182 review Low 2):
 - a person's answer is asked again when its facts change, also when the address record it rests on is edited after the
   invoice was last saved (ADR-0142 addendum 2): posting straight away is refused, a save of the customer changes
   nothing, and after one draft save and the answers given again the invoice posts.
+- an Arabic user gets those messages in Arabic, and a user who may not read the delivery address is asked again once
+  after its record is edited, is told nothing of the record, and posts after one round (ADR-0142 addendum 3).
 
-The company, its addresses, the customer, the items and the invoices are made here and removed at the end, except
+The company, its addresses, the customer, the items, the invoices and one limited user with its two address rights are
+made here and removed at the end (with one Arabic user), except
 the company, which stays as other bench classes' companies do; its default tax templates are default again at the end,
 and the dirham's fraction is what it was.
 The end runs also when the set-up fails, and each removal is tried and committed on its own (PR 1193 review Low 5).
@@ -56,6 +59,8 @@ ROUNDED = DOCUMENT_LABELS[facts.ROUNDED_TOTAL_NOT_POSTABLE][1]
 FRACTION = "smallest_currency_fraction_value"
 IMPLEMENTING = facts.FLAG_FIELDS["implementing_state_supply"]
 ASKED = DOCUMENT_LABELS[facts.LABEL_KEYS[IMPLEMENTING]][1]
+LIMITED = "cmp046-limited@example.com"  # synthetic
+ARABIC = "cmp046-arabic@example.com"  # synthetic
 
 
 def _set_trn(value: str) -> None:
@@ -399,3 +404,88 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
             frappe.db.commit()
             posted = self._reloaded(doc)
             self.assertEqual((posted.docstatus, posted.get(IMPLEMENTING)), (1, "Yes"))
+
+        with self.subTest("an Arabic user: the answers asked again and the refusal are in Arabic"):
+            lang_was = frappe.local.lang
+            doc = self._reloaded(self._draft())
+            self._arabic_user()
+            try:
+                frappe.set_user(ARABIC)
+                frappe.set_user_lang(ARABIC)  # as the engine does when a session starts: the user's own language
+                self.assertEqual(frappe.local.lang, "ar")
+                doc.set(IMPLEMENTING, "Yes")
+                doc.save(ignore_permissions=True)
+                frappe.db.commit()
+                doc = self._reloaded(doc)
+                doc.shipping_address_name = self._buyer_abu_dhabi
+                frappe.local.message_log = []
+                doc.save(ignore_permissions=True)
+                frappe.db.commit()
+                arabic = DOCUMENT_LABELS[facts.LABEL_KEYS[IMPLEMENTING]][0]
+                self.assertIn(f"{DOCUMENT_LABELS['uae_answers_asked_again'][0]} {arabic}", _messages())
+                refusal = self._refused(self._reloaded(doc))
+                self.assertIn(DOCUMENT_LABELS["uae_special_cases_missing"][0], refusal)
+                self.assertNotIn(DOCUMENT_LABELS["uae_special_cases_missing"][1], refusal)
+            finally:
+                frappe.set_user("Administrator")
+                frappe.local.lang = lang_was
+
+        with self.subTest("a user who may not read the delivery address: asked again once, told nothing of it, posts"):
+            doc = self._reloaded(self._draft())  # registration "No" by a person; billing in Dubai
+            doc.shipping_address_name = self._buyer_abu_dhabi
+            doc.set(IMPLEMENTING, "Yes")
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self._limited_user()
+            address = frappe.get_doc("Address", self._buyer_abu_dhabi)
+            address.phone = "+971 2 000 0000"  # any edit of the record; its country stays
+            address.save(ignore_permissions=True)
+            frappe.db.commit()
+            try:
+                frappe.set_user(LIMITED)
+                self.assertFalse(frappe.has_permission("Address", "read", doc=self._buyer_abu_dhabi))
+                self.assertTrue(frappe.has_permission("Address", "read", doc=self._buyer))
+                doc = self._reloaded(doc)
+                frappe.local.message_log = []
+                doc.save()  # with the user's own rights
+                frappe.db.commit()
+                said = " ".join(_messages())
+                self.assertEqual(self._reloaded(doc).get(IMPLEMENTING) or "", "")
+                self.assertIn(f"{again} {ASKED}", said)
+                for part in (self._buyer_abu_dhabi, "Abu Dhabi", "Corniche", "000 0000"):
+                    self.assertNotIn(part, said)
+                doc = self._reloaded(doc)
+                doc.set(IMPLEMENTING, "Yes")  # answered again; code's reverse-charge answer too, as this user sees it
+                doc.set(facts.FLAG_FIELDS["reverse_charge"], "No")
+                doc.save()
+                frappe.db.commit()
+                self._reloaded(doc).submit()
+                frappe.db.commit()
+            finally:
+                frappe.set_user("Administrator")
+            posted = self._reloaded(doc)
+            self.assertEqual((posted.docstatus, posted.get(IMPLEMENTING)), (1, "Yes"))
+
+    def _arabic_user(self) -> None:
+        """A user of the accounts whose own language is Arabic."""
+        if not frappe.db.exists("User", ARABIC):
+            frappe.get_doc({"doctype": "User", "email": ARABIC, "first_name": "CMP046", "send_welcome_email": 0,
+                            "user_type": "System User", "language": "ar", "roles": [{"role": "Accounts User"}]}).insert(
+                ignore_permissions=True)
+            self._created.append(("User", ARABIC))
+            frappe.db.commit()
+
+    def _limited_user(self) -> None:
+        """A user of the accounts who may read the supplier's and the billing address, not the delivery address."""
+        if not frappe.db.exists("User", LIMITED):
+            frappe.get_doc({"doctype": "User", "email": LIMITED, "first_name": "CMP046", "send_welcome_email": 0,
+                            "user_type": "System User", "roles": [{"role": "Accounts User"}]}).insert(
+                ignore_permissions=True)
+            self._created.append(("User", LIMITED))
+        for address in (self._seller, self._buyer):
+            if not frappe.db.exists("User Permission", {"user": LIMITED, "allow": "Address", "for_value": address}):
+                perm = frappe.get_doc({"doctype": "User Permission", "user": LIMITED, "allow": "Address",
+                                       "for_value": address, "apply_to_all_doctypes": 0,
+                                       "applicable_for": "Address"}).insert(ignore_permissions=True)
+                self._created.append(("User Permission", perm.name))
+        frappe.db.commit()

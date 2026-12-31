@@ -861,20 +861,15 @@ class TestAddressRecordEdited(unittest.TestCase):
         self.assertEqual(getattr(self._saved(given), IS), "Yes", "a time with a zone cannot be compared")
         self.engine.edited["Abu Dhabi office"] = stamp.replace(microsecond=1).isoformat(" ")
         self.assertEqual(getattr(self._saved(given), IS), "", "a time given as text is read")
-        # An address the saving user may not read, or one deleted, is compared by its name only: posts.
-        for hide in ("unreadable", "deleted"):
-            with self.subTest(hide):
-                engine = self.engine = _Engine()
-                given = self._given(**{IS: "Yes", RC: "No"})
-                self._edit("Abu Dhabi office")
-                if hide == "unreadable":
-                    engine.unreadable.add("Abu Dhabi office")
-                else:
-                    del engine.rows[("Address", "Abu Dhabi office")]
-                saved = self._saved(self._saved(given))
-                self.assertEqual(getattr(saved, IS), "Yes")
-                self.assertNotIn(_label(IS), " ".join(engine.messages))
-                self.assertNotIn("not found", " ".join(engine.messages))
+        # A record that no longer exists has no time: nothing is asked (the engine itself refuses a link to it).
+        engine = self.engine = _Engine()
+        given = self._given(**{IS: "Yes", RC: "No"})
+        self._edit("Abu Dhabi office")
+        del engine.rows[("Address", "Abu Dhabi office")]
+        saved = self._saved(self._saved(given))
+        self.assertEqual(getattr(saved, IS), "Yes")
+        self.assertNotIn(_label(IS), " ".join(engine.messages))
+        self.assertNotIn("not found", " ".join(engine.messages))
         # A time later than this save's own (a clock set back) is used only once that time has passed: asked once.
         self.engine = _Engine()
         given = self._given(**{IS: "Yes"})
@@ -909,16 +904,76 @@ class TestAddressRecordEdited(unittest.TestCase):
         self.assertEqual(getattr(self._saved(self._saved(riyadh)), IS), "Yes")
         self.assertEqual(self.engine.time_reads, [])
 
-    def test_a_read_that_fails_stops_a_uae_draft_save_and_never_a_save_that_skips_the_defaults(self):
-        given = self._given(**{IS: "Yes"})
+    def test_an_address_the_saving_user_may_not_read_is_asked_again_once_and_nothing_of_it_is_shown(self):
+        # The delivery address: posting needs no right to read it (the billing address is refused at posting to a user
+        # who may not read it, ADR-0142 point 8). Its time is compared on the server; the message is the one any
+        # change of a fact gives, word for word the one a user who may read it gets.
+        said = []
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                self.engine = _Engine()
+                given = self._given(**{IS: "Yes", RC: "No"})
+                if hidden:
+                    self.engine.unreadable.add("Abu Dhabi office")  # from here on the saving user may not read it
+                quiet = self._saved(given)  # not edited: nothing asked
+                self.assertEqual((getattr(quiet, IS), getattr(quiet, RC)), ("Yes", "No"))
+                self.assertEqual(self._asked(), [])
+                self._edit("Abu Dhabi office")
+                after = self._saved(quiet)
+                self.assertEqual((getattr(after, IS), getattr(after, RC)), ("", ""))
+                self.assertEqual(self._asked(), [ASKED_AGAIN + " " + ", ".join(_label(f) for f in (RC, IS))])
+                kept = self._saved(self._saved(after, **{IS: "Yes", RC: "No"}))  # answered again, saved: kept
+                self.assertEqual((getattr(kept, IS), getattr(kept, RC)), ("Yes", "No"))
+                self._edit("Abu Dhabi office")  # edited again, then posted straight away: refused
+                self.assertIn(_label(IS), self._refusal(self._saved(kept, docstatus=1)))
+                way_out = self._saved(kept)  # save the draft, answer again, save, post
+                again = self._saved(way_out, **{IS: "Yes", RC: "No"})
+                facts.check_before_posting(self._saved(again, docstatus=1), frappe_module=self.engine)
+                said.append(list(self.engine.messages))
+                for part in ("Abu Dhabi", "United Arab Emirates", "France", "Address", "not found", "read"):
+                    self.assertNotIn(part, " ".join(self.engine.messages))
+        self.assertEqual(said[0], said[1], "the user who may not read it is told nothing more or less")
+
+    def test_a_read_that_fails_stops_a_uae_draft_save_and_asks_again_on_a_save_that_skips_the_defaults(self):
+        given = self._given(**{IS: "Yes", RC: "No"})
         self._edit("Abu Dhabi office")
         self.engine.broken_reads = True
         for state in ({}, {"docstatus": 1}):  # a UAE draft save, the save that posts: fail closed
             with self.subTest(state=state), self.assertRaises(RuntimeError):
                 self._saved(given, **state)
-        for away in ({"company": "Riyadh Co"}, {"is_return": 1}):
+        for away in ({"company": "Riyadh Co"}, {"is_return": 1}):  # the stored invoice is a UAE company's draft
             with self.subTest(away=away):
-                self.assertEqual(getattr(self._saved(given, **away), IS), "Yes", "counted as not edited")
+                self.engine.messages.clear()
+                saved = self._saved(given, **away)  # never stops this save
+                self.assertEqual(getattr(saved, IS), "", "asked again")
+                self.assertEqual(self._asked(), [], "quietly, as on every save that skips the defaults")
+                self.assertEqual(getattr(saved, SOURCE), getattr(given, SOURCE), "still the person's to give")
+                # Nobody is stuck: back on the UAE draft, answered again, saved, posted.
+                self.engine.broken_reads = False
+                back = self._saved(saved, **{"company": "Gulf LLC", "is_return": 0})
+                again = self._saved(back, **{IS: "Yes", RC: "No"})
+                facts.check_before_posting(self._saved(again, docstatus=1), frappe_module=self.engine)
+                self.engine.broken_reads = True
+        # A draft that was never a UAE company's: a failed read changes nothing.
+        self.engine.broken_reads = False
+        riyadh = self._saved(self._first(company="Riyadh Co"), **{IS: "Yes"})
+        self._edit("Dubai office")
+        self.engine.broken_reads = True
+        self.assertEqual(getattr(self._saved(riyadh), IS), "Yes")
+        # An answer a person gave while the draft was a UAE company's is asked again after a failed read on every
+        # later save, also once the draft is saved for another company, and one round then posts.
+        self.engine.broken_reads = False
+        moved = self._saved(self._given(**{IS: "Yes", RC: "No"}), company="Riyadh Co")
+        self.assertEqual(getattr(moved, IS), "Yes")
+        self._edit("Abu Dhabi office")
+        self.engine.broken_reads = True
+        self.engine.messages.clear()
+        again = self._saved(moved)
+        self.assertEqual((getattr(again, IS), getattr(again, SOURCE)), ("", getattr(moved, SOURCE)))
+        self.assertEqual(self._asked(), [])
+        self.engine.broken_reads = False
+        back = self._saved(self._saved(again, company="Gulf LLC"), **{IS: "Yes", RC: "No"})
+        facts.check_before_posting(self._saved(back, docstatus=1), frappe_module=self.engine)
         # A note of another market with an answer typed on it: a failed read of its company counts as not the UAE's.
         self.engine.broken_reads = False
         note = self._saved(self._first(company="Riyadh Co", is_return=1), **{IS: "Yes"})
@@ -1125,6 +1180,105 @@ class TestProfitMarginScheme(unittest.TestCase):
             with self.assertRaises(RuntimeError) as caught:
                 second.execute()
         self.assertIn(f"run-patch --force {second.PATCH}", str(caught.exception))
+
+
+class TestMessagesInThePersonsLanguage(unittest.TestCase):
+    """CMP-046: every message of this module in the person's language, from the catalogue: Arabic when the engine's
+    language for the request starts with "ar", English otherwise (as ``i18n.hijri_fields``). In Arabic a name or
+    number inside the words is isolated and a list takes the Arabic comma; the English words stay as they were."""
+
+    def _engine(self, lang):
+        engine = _Engine()
+        engine.local = SimpleNamespace(lang=lang)
+        return engine
+
+    def test_the_language_is_the_engine_s_language_for_the_request(self):
+        for lang, arabic in (("ar", True), ("ar-AE", True), ("AR", True), (" ar ", True), ("en", False),
+                             ("en-US", False), ("fr", False), ("", False), (None, False), (1, False)):
+            with self.subTest(lang=lang):
+                self.assertIs(facts._Words(self._engine(lang)).arabic, arabic)
+        self.assertFalse(facts._Words(_Engine()).arabic, "no language: English")
+        self.assertFalse(facts._Words(None).arabic)
+
+    def test_the_answers_asked_again_are_named_in_arabic(self):
+        for lang, index, comma in (("ar", 0, "\u060c "), ("en", 1, ", ")):
+            with self.subTest(lang=lang):
+                engine = self._engine(lang)
+                first = _Invoice(**{SUPPLY: "2026-12-20", REG: "Yes", RC: "Yes", IS: "Yes"})
+                facts.fill_defaults(first, frappe_module=engine)
+                moved = _Invoice(before=_Invoice(**_stored(first)), **{**_stored(first),
+                                                                         "shipping_address_name": "Paris office"})
+                facts.fill_defaults(moved, frappe_module=engine)
+                self.assertEqual(engine.messages, [DOCUMENT_LABELS["uae_answers_asked_again"][index] + " " + comma.join(
+                    DOCUMENT_LABELS[facts.LABEL_KEYS[f]][index] for f in (RC, IS))])
+
+    def test_a_refusal_at_posting_names_each_blank_answer_in_arabic(self):
+        engine = self._engine("ar")
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(_Invoice(docstatus=1, **{**ANSWERED, RC: None, IS: None}), frappe_module=engine)
+        names = "\u060c ".join(DOCUMENT_LABELS[facts.LABEL_KEYS[f]][0] for f in (RC, IS))
+        self.assertEqual(str(caught.exception), DOCUMENT_LABELS["uae_special_cases_missing"][0] + f" ({names})")
+
+    def test_the_draft_warnings_are_in_arabic(self):
+        engine = self._engine("ar-AE")
+        facts.fill_defaults(_Invoice(**{SUPPLY: "2026-12-05"}), frappe_module=engine)
+        self.assertEqual(engine.messages, [DOCUMENT_LABELS["uae_invoice_late_after_supply"][0]])
+        engine.messages.clear()
+        facts.fill_defaults(_Invoice(advances=[SimpleNamespace(allocated_amount=50.0)]), frappe_module=engine)
+        self.assertEqual(engine.messages, [DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][0] + " "
+                                           + DOCUMENT_LABELS["uae_advance_allocated_unsupported"][0]])
+
+    def test_a_name_or_number_inside_arabic_words_is_isolated_and_the_english_is_unchanged(self):
+        from change_engine.print_formats.uae_note_compare import CHARGE_EXCEEDS
+        from change_engine.print_formats.uae_vat_account import NUMBERED, OTHER_TAX
+
+        def words(key, index):
+            return DOCUMENT_LABELS[key][index]
+
+        numbered = sorted(NUMBERED)[0]
+        rows = ['"City Fee"', "#2"]
+        accounts = ['"Output VAT"', '"Fees"']
+        cases = (
+            ([numbered], {"named_number": "2300"}, None,
+             lambda i, v, j: f"{words(numbered, i)} {words('uae_vat_account_number', i)} {v('2300')}"),
+            ([OTHER_TAX], {"typed_row_names": rows}, None,
+             lambda i, v, j: f"{words(OTHER_TAX, i)} {words('uae_tax_row_typed_rows', i)} {j(v(r) for r in rows)}"),
+            ([CHARGE_EXCEEDS], {}, accounts,
+             lambda i, v, j: f"{words(CHARGE_EXCEEDS, i)} {j(v(a) for a in accounts)}"),
+            ([facts.SUPPLIER_TRN_NEEDED], {"vat_mark": ("uae_vat_mark_tax_row", 2)}, None,
+             lambda i, v, j: (f"{words(facts.SUPPLIER_TRN_NEEDED, i)} {words('uae_vat_mark_found', i)} "
+                              f"{words('uae_vat_mark_tax_row', i)} {v(2)}.")),
+            ([facts.SUPPLIER_TRN_NEEDED], {"vat_mark": ("uae_vat_mark_yes_to", RC)}, None,
+             lambda i, v, j: (f"{words(facts.SUPPLIER_TRN_NEEDED, i)} {words('uae_vat_mark_found', i)} "
+                              f"{words('uae_vat_mark_yes_to', i)} {words(facts.LABEL_KEYS[RC], i)}.")),
+        )
+        for codes, patched, named, expected in cases:
+            for lang, index, value, join in (
+                    ("ar", 0, lambda t: f"\u2068{t}\u2069", "\u060c ".join), ("en", 1, str, ", ".join)):
+                with self.subTest(code=codes[0], lang=lang), contextlib.ExitStack() as stack:
+                    for name, result in patched.items():
+                        stack.enter_context(mock.patch.object(facts, name, return_value=result))
+                    with self.assertRaises(_Refused) as caught:
+                        facts._refuse(self._engine(lang), _Invoice(**ANSWERED), codes, ([], [], []), named)
+                    self.assertEqual(str(caught.exception), expected(index, value, join))
+
+    def test_a_message_that_cannot_be_put_together_never_stops_a_save(self):
+        engine = self._engine("ar")
+        facts._say(engine, ["no_such_code"])
+        facts._warn_asked_again(engine, ["no_such_field"])
+        self.assertEqual(engine.messages, [])
+
+    def test_every_arabic_word_of_a_uae_message_is_there_names_no_engine_and_no_english_answer(self):
+        group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
+        keys = [key for key in group if key.startswith("uae_")]
+        self.assertGreater(len(keys), 100)
+        for key in keys:
+            with self.subTest(key=key):
+                arabic = group[key]["ar"]
+                self.assertTrue(arabic.strip())
+                for word in ("Frappe", "ERPNext", "frappe", "erpnext", "Yes", "No "):
+                    self.assertNotIn(word, arabic)
+        self.assertIn("«نعم»", group["uae_vat_mark_yes_to"]["ar"])
 
 
 # The code is on the site, the second patch has not run: every field but the profit margin answer.

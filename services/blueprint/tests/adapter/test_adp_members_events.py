@@ -5,7 +5,7 @@ import re
 import pytest
 
 from adapter import testkit as t
-from conftest import event_types, optional
+from conftest import event_types, optional, states_member_rules
 
 A, B, C = "m_aaaaaaaa", "m_bbbbbbbb", "m_cccccccc"
 
@@ -165,6 +165,63 @@ def test_adp_c_082_different_ranges_on_entities_that_the_roles_do_not_share_pass
     t.site_at_rev1(h)
     _ranges(h, entities=("customer", "sales_order"), sales_rep=OWN, accountant=COMPANY)
     assert sync(h, [member(B, ["sales_rep", "accountant"])])["ok"]
+
+
+KEEPS = member(A, ["accountant"])
+TWICE = {  # what the two entries for A say
+    "a removal, then active again": [member(A, status="disabled"), KEEPS],
+    "no role, then a role": [member(A, []), member(A)],
+    "two ranges, then one": [member(A, MIXED), KEEPS],
+    "one range, then two": [KEEPS, member(A, MIXED)],
+    "the same entry twice": [KEEPS, KEEPS],
+    "an unknown role as well": [member(A, ["ghost_role"]), KEEPS],
+}
+
+
+@pytest.mark.parametrize("mode", ["delta", "full"])
+@pytest.mark.parametrize("entries", TWICE.values(), ids=TWICE)
+def test_adp_c_084_a_member_listed_twice_is_refused_before_anything_is_written(h, mode, entries):
+    t.site_at_rev1(h)
+    assert sync(h, [KEEPS, member(B)])["ok"]
+    events, key = len(h.events()), t.key()
+    # C is new and B is paused in the same call; the other entry stands apart from the first
+    resp = sync(h, [entries[0], member(C), member(B, status="disabled"), entries[1]], mode=mode, version=2, key=key)
+    assert t.code_of(resp) == "invalid_request" and resp["error"]["retryable"] is False
+    assert resp["error"]["details"] == {"fields": ["/members/memberRef"]}
+    assert optional(h.action_probe, A)["allowed"] and h.action_probe(B)["allowed"] and not h.action_probe(C)["allowed"]
+    assert not optional(h.auth_probe, C)["exists"] and len(h.events()) == events
+    # neither the version number nor the key was used up, and the roles of A are the ones from before
+    out = sync(h, [KEEPS, member(B)], mode=mode, version=2, key=key)
+    assert out["ok"] and not out["replayed"] and out["result"]["unchanged"] == 2
+
+
+def test_adp_c_084_it_comes_before_the_version_number(h):
+    t.site_at_rev1(h)
+    assert sync(h, [KEEPS], version=5)["ok"]
+    assert t.code_of(sync(h, [KEEPS, KEEPS], version=5)) == "invalid_request"
+
+
+def test_an_adapter_that_lists_0_5_states_the_member_rules(h):
+    """15.1: from then on ADP-C-082 and ADP-C-084 run on the adapter itself, whatever its harness says today."""
+    listed = h.call("capabilities", t.ctx("platform"), {})["result"]["contractVersions"]
+    assert states_member_rules(h.inner) or not [v for v in listed if tuple(map(int, v.split(".")[:2])) >= (0, 5)]
+
+
+@pytest.mark.parametrize("refused", [member(B, ["owner", "ghost_role"]), member(B, MIXED), member(B, ["ghost_role"], "disabled")],
+                         ids=["unknown_role", "scope_conflict", "unknown_role of a removed member"])
+def test_adp_c_082_a_call_without_any_role_ends_what_a_refused_first_call_held_up(h, refused):
+    """5.9, step 3: no refusal of a role can hold it back, because it has none; then each member in a call of their own."""
+    t.site_at_rev1(h)
+    assert sync(h, [member(A), member(B), member(C, ["owner", "accountant"])])["ok"]
+    first = [member(A, status="disabled"), refused, member(C, ["accountant"])]
+    assert not sync(h, first, mode="delta", version=2)["ok"] and optional(h.action_probe, A)["allowed"]
+    bare = [{**m, "roleIds": []} for m in first]
+    assert sync(h, bare, mode="delta", version=2)["ok"]
+    assert not [ref for ref in (A, B, C) if h.action_probe(ref)["allowed"]]
+    assert sync(h, [first[2]], mode="delta", version=3)["ok"] and h.action_probe(C)["allowed"]
+    assert not sync(h, [refused], mode="delta", version=4)["ok"] and not h.action_probe(B)["allowed"], "it is about B"
+    assert sync(h, [first[2], member(B, [])], version=4)["ok"], "and B holds back no later call"
+    assert sync(h, [member(B)], mode="delta", version=5)["ok"] and h.action_probe(B)["allowed"]  # B's roles were corrected
 
 
 def test_adp_c_065_shadow_users_cannot_authenticate(h):

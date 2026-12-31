@@ -77,7 +77,7 @@
         "eventIds": { "type": "array", "maxItems": 16, "items": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/ulid" }, "description": "Contract-4 events emitted for this operation." },
         "keptDocuments": {
           "type": "object", "minProperties": 1, "additionalProperties": false,
-          "description": "Since 0.5.0 (engine-adapter.md 5.6.6): how many unfinished documents stay in each module that the undo of this run switched off. They are kept, and a person has to look at them. Counts only: no id, because no contract gives a document on a site an id of the platform. Absent when there are none.",
+          "description": "Since 0.5.0 (engine-adapter.md 5.6.6): how many unfinished documents stay in each module that the undo of this run switched off. They are kept, and a person has to look at them. Counts only: the adapter keeps which documents they are in its own record under the auditId of the run, before it reports the outcome, and an engine-generated id never leaves it. Absent when there are none, and on recovery_required also when the adapter could not look or could not write that record.",
           "properties": {
             "crm": { "type": "integer", "minimum": 1 }, "manufacturing": { "type": "integer", "minimum": 1 },
             "marketing": { "type": "integer", "minimum": 1 }, "projects": { "type": "integer", "minimum": 1 }

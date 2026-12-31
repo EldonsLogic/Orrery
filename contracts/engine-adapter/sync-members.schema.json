@@ -17,6 +17,7 @@
             "syncVersion": { "type": "integer", "minimum": 1, "description": "Monotonic per tenant, issued by the assignment store. Lower than or equal to the last applied version: stale_sync_version (a replay with the same idempotency key returns the stored result instead)." },
             "members": {
               "type": "array", "maxItems": 1000,
+              "description": "Each memberRef once: listed twice, the whole call is refused with invalid_request and nothing is written (engine-adapter.md 5.9). A schema cannot say this, so the adapter checks it.",
               "items": {
                 "type": "object", "required": ["memberRef", "status", "roleIds"], "additionalProperties": false,
                 "properties": {

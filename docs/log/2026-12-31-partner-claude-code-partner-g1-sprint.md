@@ -268,6 +268,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 16:00Z: ADR-0121: read by Claude Opus 5.6: content sound, but not counted as the RULES 42 review (another version of an author's model); corrections given to Eldon's side (8258947446).
 - 16:02Z: Plan edit opened as #1236 (ERP-046, ERP-008, ERP-053, SEC-024, BPL-056, PLT-043). Three cards to the partner: ADR-0120 item 7, ERP-008's visible reason, ADR-0160 for chat runs only.
 - 16:05Z: Coordinator 453 hands over to 454 (context limit). Running: the CMP-046 follow-up, the last ERP-046 pull request, fix round 1 of #1233.
+- 16:06Z: Coordinator 454 takes over from 453 (automatic start 320 of 375). Two reads for Eldon's side started (Claude Sonnet 5.5 at high): the join of main in #1215 (BPL-061 part 3) at 4b0f45ed, and the first full read with RULES 42 of #1235 (ERP-025, customer document route contract 0.3.0) at 73a13541. Still running: the CMP-046 follow-up, the last ERP-046 pull request, fix round 1 of #1233.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

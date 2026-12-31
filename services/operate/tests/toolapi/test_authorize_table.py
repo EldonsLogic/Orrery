@@ -9,6 +9,7 @@ import pytest
 from authz_world import OPERATE, World, args_for, code, value_for
 
 from runtime.kill_switch import FakeKillSwitch
+from toolapi.controlplane import AgentTask
 
 REPO = OPERATE.parents[1]
 MODULES = REPO / "contracts/examples/blueprint-modules-minimal.json"
@@ -347,7 +348,8 @@ def test_risk_and_approval_for_agents(tmp_path, name):
     for role in bp["roles"]:
         rid, user = role["id"], f"u-{role['id']}"
         (tmp_path / rid).mkdir()
-        world = World(bp, tmp_path / rid, registry, kill_switch=FakeKillSwitch(), agent_may=lambda *a: True)
+        world = World(bp, tmp_path / rid, registry, kill_switch=FakeKillSwitch(), agent_may=lambda *a: True,
+                      agent_task=lambda tenant, agent, who=user, role=rid: AgentTask(tenant, agent, who, role))
         world.member(user, rid)
         inside = spread(world, bp, user, role["scope"])
         for tool, judged, move in cases(world):

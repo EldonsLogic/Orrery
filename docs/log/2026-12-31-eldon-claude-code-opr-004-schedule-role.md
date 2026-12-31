@@ -1,0 +1,28 @@
+# Session log: opr-004-schedule-role
+
+Date: 2026-12-31
+Author: eldon
+Tool and model: Claude Code / Claude Opus 5.6
+Plan IDs: OPR-004
+
+## Summary
+Port duty (d) of OPR-004: on every call of an agent the authorizer looks up the one role the agent works with and that its person still has it, and gives no more than that role.
+
+## Files touched
+- `services/operate/toolapi/controlplane.py`: `AgentTask` and `agent_role`; the source of tasks is an injected port.
+- `services/operate/toolapi/authorize.py`: the agent's role has to give every tool the call needs, and only it goes on to the engine; the person's other roles still count against the call.
+- `services/operate/agentdefs/desk.py`: sends the agent's id with every call. Its own look at the role stays.
+- Tests: `tests/toolapi/test_authorize_agent_role.py` and `tests/agentdefs/test_pilot_authorizer.py` (new), `test_authorize_agents.py`, `test_authorize_table.py`, `tests/agui/test_updates_places.py`.
+- `services/operate/README.md`.
+
+## Tests
+Local, Python 3.12: `services/operate/tests/toolapi` 2368 passed, `tests/agentdefs` 353, `tests/agui` 604 (22 skipped), `tests/runtime/test_redact.py` and `services/studio/tests/test_practice_plan_tools.py` 427. Every guard was removed once and a test failed.
+
+## Decisions
+- None. Two strict readings: the rule holds for every agent call, a scheduled one or not; and an agent is refused where its person is refused for roles with different scopes.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+OPR-004 stays `doing`. A scheduled run has no session of its person, so its calls stay refused until the run token of PLT-056 is wired for tool calls and for the on/off flag. The source of tasks reads the stored grant once PLT-056 is on `main`.

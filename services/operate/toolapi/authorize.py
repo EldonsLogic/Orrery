@@ -135,7 +135,8 @@ def _visible(value, schema: dict, hidden: frozenset, at: str = ""):
 
 class ToolAuthorizer:
     def __init__(self, *, access, plans: Callable[[str], AppliedPlan], records: RecordReader):
-        """`access.role_ids(req)`: the caller's live roles or `Denied`."""
+        """`access.role_ids(req)`: the caller's live roles or `Denied`. `access.agent_role(req, held)`, asked for every call
+        that is not exactly a person's: the one of them that the agent works with, or `Denied`."""
         self._access, self._plans, self._records = access, plans, records
 
     def authorize_call(self, req, tool: dict) -> Allowed:
@@ -148,10 +149,11 @@ class ToolAuthorizer:
         held = None
         try:
             held = self._access.role_ids(req)
+            only = None if req.agent_class is False else self._access.agent_role(req, held)
             plan = self._plans(req.tenant_id)
             if type(plan) is not AppliedPlan or plan.tenant_id != req.tenant_id:
                 raise Denied("plan_unreadable")
-            return _Check(req, plan, held, self._records).run(tool, stored)
+            return _Check(req, plan, held, self._records, only).run(tool, stored)
         except Denied as d:
             d.role_ids = d.role_ids if held is None else held
             raise
@@ -162,8 +164,11 @@ class ToolAuthorizer:
 class _Check:
     """One decision. Nothing here outlives the call."""
 
-    def __init__(self, req, plan, held, records):
-        self.req, self.plan, self.held, self.records = req, plan, held, records
+    def __init__(self, req, plan, held, records, only: str | None = None):
+        """`only`: the one role an agent works with. It has to give every tool the call needs, and it is the only one that
+        goes on. The other roles of the person still count against the call: what they hide stays hidden, and roles with
+        different scopes deny, so an agent never gets more than its person."""
+        self.req, self.plan, self.held, self.records, self.only = req, plan, held, records, only
         self.places = {loc["id"]: loc for loc in plan.locations}
 
     def run(self, tool: dict, stored) -> Allowed:
@@ -181,6 +186,7 @@ class _Check:
         else:
             hidden = self.check_fields(mine, roles, args)
             self.check_records(mine, scope, hidden, args, stored)
+        roles = roles if self.only is None else (self.only,)
         cut, given = copy.deepcopy(mine), mine["requires"]["scopes_by_role"]
         cut["requires"]["roles"] = list(roles)
         cut["requires"]["scopes_by_role"] = {r: {"type": "company"} if self.shared(mine) else given[r] for r in roles}
@@ -204,7 +210,7 @@ class _Check:
         elif by_value is not None:
             names &= set(by_value["roles"][self.req.arguments[by_value["argument"]]])
         roles = tuple(r for r in self.held if r in names)
-        if not roles:
+        if not roles or (self.only is not None and self.only not in roles):
             raise Denied("role")
         return roles
 

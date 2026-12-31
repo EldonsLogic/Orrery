@@ -7,8 +7,14 @@ ending all sessions of a member raises the version, else a token works until it 
 exists yet, so no live tenant can pass this. Register the flag as `FlagDef(FLAG, category="agent_authority")`: off by default, and
 switching it on takes two people. An agent also needs its kill switch released, an active grant behind that switch
 (`runtime.kill_switch.RunGate`, the scheduler's own check: revoked, expired, another agent's or unreadable denies) and an
-exact yes of its grant for the tool and the move. No grant source is built (ADR-0062), so every agent call is denied."""
+exact yes of its grant for the tool and the move. No grant source is built (ADR-0062), so every agent call is denied.
+
+An agent works with one role, whatever else its person holds (port duty (d)): `agent_role` reads on every call for whom the
+agent works and with which role, and the person must still have that role. A scheduled run has no session of its person, so
+its calls are refused at the first question until the run token (ADR-0120) can prove who the person is."""
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 from .authorize import Denied
 
@@ -17,11 +23,23 @@ FLAG = "operate.tool_calls"
 _SIGN_IN = frozenset({"IDN-004", "IDN-005", "IDN-006", "IDN-009", "IDN-010"})
 
 
+@dataclass(frozen=True)
+class AgentTask:
+    """What people allowed an agent, as its stored permission says now: for whom it works, and with which one role of that
+    person. `agent_id` is the id the gateway sees (`runtime.schedule.gateway_agent_id`)."""
+    tenant_id: str
+    agent_id: str
+    person_id: str
+    role: str
+
+
 class ControlPlaneAccess:
-    def __init__(self, identity, flags, *, kill_switch=None, agent_may=None):
+    def __init__(self, identity, flags, *, kill_switch=None, agent_may=None, agent_task=None):
         """`kill_switch`: `runtime.kill_switch.KillSwitch`. `agent_may(tenant_id, agent_id, user_id, tool, move)` reads
-        what the grant allows; `move` is the transition the call names, else None."""
+        what the grant allows; `move` is the transition the call names, else None. `agent_task(tenant_id, agent_id)` reads
+        the `AgentTask` of the grant in force, live; never from the schedule or the call, which the runtime writes."""
         self._identity, self._flags, self._kill, self._agent_may = identity, flags, kill_switch, agent_may
+        self._agent_task = agent_task
 
     def role_ids(self, req) -> tuple:
         from featureflags import EvalContext  # control-plane package; the host puts services/control-plane on the path
@@ -46,6 +64,16 @@ class ControlPlaneAccess:
         except Exception:
             raise Denied("check_failed", role_ids=held) from None
         return held
+
+    def agent_role(self, req, held: tuple) -> str:
+        """The one role this agent works with. `held`: what `role_ids` just read for its person."""
+        task = None if self._agent_task is None else self._agent_task(req.tenant_id, req.agent_id)
+        if type(task) is not AgentTask or \
+                (task.tenant_id, task.agent_id, task.person_id) != (req.tenant_id, req.agent_id, req.user_id):
+            raise Denied("agent_no_task")
+        if task.role not in held:
+            raise Denied("agent_role_lost")
+        return task.role
 
     def _agent(self, req) -> None:
         if not isinstance(req.agent_id, str) or not req.agent_id:

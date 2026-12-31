@@ -1,0 +1,47 @@
+# ADR-0195: Customer document route contract 0.3.0: three statement refusals and the limits of card 32
+
+Status: Proposed
+Owner: eldon
+Approved by: pending. No founder has read this record or the contract text. What the founders did answer is quoted under Context. Tier 3 (contract, security): a review by a model other than the author's, the RULES 42 security review, the other side's approval of the final head and a founder's card (ADR-0164).
+
+Plan ID: ERP-025.
+
+## Context
+The engine method of the customer document route prints a statement since #1221 (merged as `c4730703`). It hands back three refusal codes that [`contracts/document-routes.md`](../../contracts/document-routes.md) 0.2.0 does not list, and it works with other limits than that version states. A gateway built to 0.2.0 would answer `500 other` for the three codes. [ADR-0145](ADR-0145-customer-document-pdf-route-as-the-signed-in-user.md) section 5 (Accepted) keeps the route off until the contract names the codes, the 250 entries, the slots per processor and the statement's order. `contracts/README.md` rule 2 asks for a decision record for the change; this is it, as [ADR-0181](ADR-0181-document-render-contract-0-2-0.md) was for 0.2.0.
+
+The partner's side wrote ten replacements ([comment on PR #1221](https://github.com/EldonsLogic/Orrery/pull/1221#issuecomment-8253196504)). Each was compared with the code on `main` before it was taken.
+
+**What the founders answered:**
+- **Card 32, the limits.** Eldon, 2026-12-30, by button: "250 entries, one per CPU (Recommended)" ([comment on PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8235354739)); a click, not a read of the code. The partner, 2026-12-31, typed for the whole list of open cards: "A as recommended for all" ([comment on PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667)); card 32 is on that list.
+- **Card 25, entries on another account.** The partner: the same answer to the same list. Eldon's side: A with two conditions, taken by the coordinator on Eldon's general word of 2026-12-30; Eldon did not read or answer the card ([comment on PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236878391)).
+- **The finance-book and opening-entry refusals.** No card asked a founder about them. Both come from the review of #1221. The partner's side puts the finance-book code on the partner's general word of 2026-12-29; our review found that this word ran until 2026-12-30 08:00Z, before the choice was made, and the partner's confirmation is asked for ([comment on PR #1221](https://github.com/EldonsLogic/Orrery/pull/1221#issuecomment-8254757652)).
+
+## Decision
+1. **Three more codes are passed on.** ADR-0145 section 2 item 5 lists the codes the method passes on unchanged. That list is extended by `statement_entries_on_other_account`, `statement_finance_book_entry` and `statement_opening_entry_in_period`: each 422, not retryable, given only after the rights to the customer, company, account and ledger are checked.
+2. **Two numbers of ADR-0145 section 3 change, as card 32 decided.** 3.1: at most 250 entries per statement PDF (it started at 500). 3.3: at most 4 renders at once per engine host, and never more than the processors the engine may use (it proposed 4). The 2 renders per tenant stay.
+3. **The contract is 0.3.0**, Status draft. While the major version is 0 a minor version may break (`contracts/README.md` rule 1). Nothing outside the engine uses the file: the route is off and the gateway handler (slice 7e) is not built.
+
+| Line | Change | Rests on |
+|---|---|---|
+| 3, 7 | Version 0.3.0; the header names this record and says that ADR-0145 holds with its section 5 notes on cards 25 and 32 | this record |
+| 15 | For a statement, `customerId` and `companyId` are our record ids (`rec_` and a ULID); any other text that passes `ID` answers the one `404 document_not_available`, from the engine; a receipt's `recordId` is still the engine's record name | the code (`act_as_hook.py`, `_record_name`); ADR-0126 item 9; ADR-0145 2.2 left it to 7c |
+| 47 | The three codes in the 422 row, each with its meaning | point 1; ADR-0145 section 5 |
+| 51 | `document_render_limit` also means that the read left too little of the render slot, which a customer with a long history can meet on every try although the code is retryable | the code (`_read_document`); ADR-0145 section 5, switch-on point (a) |
+| 66 | The slot comes from the Redis lease store; the dates are checked first, then the ids; the order of the refusals; a render starts only while its slot lasts | the code (`_read_document`, `member_statement_request`, `_ledger_statement`) |
+| 90 | The closed list counts seven reader codes and names the three new ones | point 1 |
+| 97, 103, 110 | 250 entries; the smaller of 4 and the processors; the 8 MiB cap stays to be confirmed | point 2, card 32 |
+
+## Alternatives rejected
+- Leave the three codes out, so that the gateway answers `500 other`: the customer would learn nothing and could not choose another period or ask the accountant.
+- One shared code for the three: the reason and the way out differ (after an opening entry a later period prints; for the other two the accountant makes the full statement).
+- Let the gateway refuse an id that is not `rec_` and a ULID with its own 400: the engine already gives the one 404, and a second answer would tell a wrong form from a missing record.
+- Edit ADR-0145: it is Accepted.
+
+## Consequences
+- The gateway handler (7e) can be built to 0.3.0. The route stays off; the other points of ADR-0145's switch-on list are open, the English and Arabic screen texts among them.
+- The engine's code-table test no longer waits for the contract: `AWAITING_CONTRACT` is emptied in the same change.
+- Open, for the partner's side: on a host with one or two processors one tenant's two renders can take every slot (review of #1221, Low 1). A lower tenant cap there or a smallest host size belongs on the switch-on list.
+- Open, for an accountant and a founder (ADR-0145 section 5, points (b) and (c)): a customer whose books were opened inside the period, and the rare pair of exchange journals. Another answer than today's refusal comes as a new version of the contract.
+
+## Supersedes
+none. It extends ADR-0145 section 2 item 5 and changes the entry and host numbers of its section 3 (3.1 and 3.3).

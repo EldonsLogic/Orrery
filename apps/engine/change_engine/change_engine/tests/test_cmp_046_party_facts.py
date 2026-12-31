@@ -696,6 +696,8 @@ class TestThePlainDraftIsTold(unittest.TestCase):
         from change_engine.tests.test_cmp_046_plain_invoice import PLAIN_CASES
 
         for code, changes in PLAIN_CASES.items():
+            if code == "uae_plain_invoice_rounded_total_unsupported":
+                continue  # refused at posting since ADR-0188 (TestTheTotalIsJudgedAtPosting)
             with self.subTest(code=code):
                 engine = _NoTrn()
                 facts.fill_defaults(self._doc(changes), frappe_module=engine)
@@ -711,8 +713,8 @@ class TestThePlainDraftIsTold(unittest.TestCase):
 
     def test_beside_what_stops_posting_it_keeps_the_plain_heading(self):
         engine = _NoTrn()
-        facts.fill_defaults(_without_trn(customer_address=None, rounding_adjustment=0.5), frappe_module=engine)
-        self.assertEqual(engine.messages, [_words(PLAIN_STOP_HEAD, "uae_plain_invoice_rounded_total_unsupported",
+        facts.fill_defaults(_without_trn(customer_address=None, terms="<p>Pay in 30 days</p>"), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(PLAIN_STOP_HEAD, "uae_plain_invoice_terms_unsupported",
                                                   STOPS, "uae_buyer_details_missing")])
 
     def test_a_company_with_a_trn_keeps_the_tax_invoice_heading(self):
@@ -725,6 +727,64 @@ class TestThePlainDraftIsTold(unittest.TestCase):
             self.assertFalse(parties.plain_sale(_NoTrn(), _without_trn(total_taxes_and_charges=5)))
         self.assertTrue(parties.plain_sale(_NoTrn(), _without_trn()))
         self.assertFalse(parties.plain_sale(_Engine(), _Invoice(company_tax_id="")))  # the record's TRN decides
+
+
+ROUNDED, AFTER_VAT = facts.ROUNDED_TOTAL_NOT_POSTABLE, facts.DISCOUNT_AFTER_VAT_NOT_POSTABLE
+GRAND_TOTAL_DISCOUNT = {"apply_discount_on": "Grand Total", "discount_amount": 20.0}
+
+
+class TestTheTotalIsJudgedAtPosting(unittest.TestCase):
+    """ADR-0188: a total still rounded is refused at posting for every UAE company, and a discount after VAT when the
+    invoice goes to the tax invoice page; the draft is told under the heading of what stops posting."""
+
+    def _refused(self, doc, engine):
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(doc, frappe_module=engine)
+        return str(caught.exception)
+
+    def test_a_rounded_total_is_refused_with_its_reason_and_way_out(self):
+        for name, doc, engine in (("with a TRN", lambda **c: _Invoice(**ANSWERED, **c), _Engine),
+                                  ("without a TRN", lambda **c: TestThePlainDraftIsTold._doc(c), _NoTrn)):
+            for value in (0.5, -0.35, "0.01", "not a number"):
+                with self.subTest(name, value=value):
+                    self.assertEqual(self._refused(doc(rounding_adjustment=value), engine()), _words(ROUNDED))
+            for value in (0, 0.0, "", None):
+                with self.subTest(name, value=value):
+                    facts.check_before_posting(doc(rounding_adjustment=value), frappe_module=engine())  # posts
+        self.assertIn("could never be printed", _words(ROUNDED))
+        self.assertIn("Switch off the rounding of the total on this invoice", _words(ROUNDED))
+
+    def test_a_discount_after_vat_is_refused_for_the_tax_invoice_only(self):
+        self.assertEqual(self._refused(_Invoice(**ANSWERED, **GRAND_TOTAL_DISCOUNT), _Engine()), _words(AFTER_VAT))
+        self.assertIn("Apply the discount to the total before VAT", _words(AFTER_VAT))
+        padded = {**GRAND_TOTAL_DISCOUNT, "apply_discount_on": " Grand Total "}  # the converter trims it too
+        self.assertEqual(self._refused(_Invoice(**ANSWERED, **padded), _Engine()), _words(AFTER_VAT))
+        for changes in ({"apply_discount_on": "Grand Total", "discount_amount": 0.0},
+                        {"apply_discount_on": "Grand Total"}, {**GRAND_TOTAL_DISCOUNT, "apply_discount_on": "Net Total"}):
+            with self.subTest(changes=changes):
+                facts.check_before_posting(_Invoice(**ANSWERED, **changes), frappe_module=_Engine())  # posts
+        # Without a TRN the plain page prints it (Eldon's answer on #1186): test_cmp_046_plain_invoice posts one.
+        with mock.patch.object(parties, "plain_sale", side_effect=RuntimeError("unreadable")):  # fail closed
+            self.assertEqual(self._refused(TestThePlainDraftIsTold._doc(GRAND_TOTAL_DISCOUNT), _NoTrn()),
+                             _words(AFTER_VAT))
+
+    def test_the_draft_is_told_that_it_will_not_post(self):
+        engine = _Engine()
+        facts.fill_defaults(_Invoice(rounding_adjustment=0.4, **GRAND_TOTAL_DISCOUNT), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(STOPS, ROUNDED, AFTER_VAT)])
+        engine = _Engine()  # beside a print blocker, the tax invoice heading no longer says that it posts
+        facts.fill_defaults(_Invoice(rounding_adjustment=0.4, advances=[SimpleNamespace(allocated_amount=50.0)]),
+                            frappe_module=engine)
+        self.assertEqual(engine.messages, [_words("uae_invoice_will_not_print", "uae_advance_allocated_unsupported",
+                                                  STOPS, ROUNDED)])
+        engine = _NoTrn()  # the plain list does not say "posts" of a rounded total any more
+        facts.fill_defaults(TestThePlainDraftIsTold._doc({"rounding_adjustment": 0.5}), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(STOPS, ROUNDED)])
+        engine = _NoTrn()
+        facts.fill_defaults(TestThePlainDraftIsTold._doc({"rounding_adjustment": 0.5, "terms": "<p>30 days</p>"}),
+                            frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(PLAIN_STOP_HEAD, "uae_plain_invoice_terms_unsupported", STOPS,
+                                                  ROUNDED)])
 
 
 class TestTheCompanyRecordIsTheTrnAtPosting(unittest.TestCase):
@@ -763,6 +823,14 @@ class TestTheCompanyRecordIsTheTrnAtPosting(unittest.TestCase):
         for sent in (5, ["x"]):  # not a text: refused (fail closed)
             with self.subTest(sent=sent):
                 self.assertEqual(self._refused(_Invoice(**ANSWERED, company_tax_id=sent), _Engine()), _words(STALE))
+
+    def test_the_words_are_true_also_when_the_record_holds_no_number(self):  # #1182 review Nit
+        # The record has none and the invoice holds one: saving takes the blank, so the words never promise a number.
+        message = self._refused(_Invoice(**ANSWERED), _NoTrn())
+        self.assertEqual(message, _words(STALE))
+        self.assertIn("another number, or none", message)
+        self.assertIn("so that it takes what the record holds", message)
+        self.assertNotIn("takes that TRN", message)
 
     def test_a_first_number_added_while_drafts_wait(self):
         doc = _Invoice(**ANSWERED, company_tax_id="")

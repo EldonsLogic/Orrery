@@ -294,8 +294,8 @@ class StepTests(Case):
     def test_step5_of_a_new_file_writes_no_failed_marker_and_any_answer_stops_first(self) -> None:
         """#1063: a passing error in step 5 of a file this start created, on COMMIT too, leaves no `.failed`; with any
         store answer the stop marker is on disk before the first statement, pages once and holds at the next start."""
-        answers = {"none": None, "0/0": ZERO, "above 0": b4.at(0, CHAIN_ZERO, 9, b"\x01" * 32), "malformed": "x",
-                   "another stream": b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO, stream="preauth")}
+        answers = {"none": None, "0/0": ZERO, "above 0": b4.at(0, CHAIN_ZERO, 9, b"\x01" * 32),  # Q-917 (3) (b): a
+                   "another stream": b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO, stream="preauth")}  # malformed one is none
         for label, answer in answers.items():
             for sql in ("BEGIN IMMEDIATE", "COMMIT"):
                 for code in ("SQLITE_BUSY", "SQLITE_FULL", "MemoryError"):
@@ -378,7 +378,7 @@ class StepTests(Case):
 
     def test_an_old_file_with_a_wrong_answer_and_a_busy_step_5_gets_no_early_stop(self) -> None:
         """#1063 F3 (m13): the early stop is for a file this start created only."""
-        for answer in ("x", b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO, stream="preauth")):
+        for answer in (b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO, stream="preauth"),):  # "x" is no answer (Q-917 (3) (b))
             with self.subTest(answer=answer):
                 self.clear()
                 self.old_file()

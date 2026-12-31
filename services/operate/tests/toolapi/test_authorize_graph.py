@@ -1,9 +1,11 @@
 """OPR-004 (ADR-0153 item 14): what is hidden from a person is one answer over all records, rows and links of the plan, and
 every place uses it. Compared with a slow second reading of the same rules (`hidden_reference.py`). Made-up data."""
 import copy
+import gc
 import itertools
 import json
 import random
+import weakref
 from collections import Counter
 
 import pytest
@@ -268,6 +270,15 @@ def compare(bp, tools, held):
         assert any(got.values()) == (any(want.values()) or any(slow.unread(r) for r in held)), (held, eid)
         rounds = max(rounds, n)
     return rounds
+
+
+def test_a_slow_reading_and_its_answers_go_when_nobody_holds_it(mini):
+    slow = Slow(mini)
+    assert slow.near(frozenset(slow.records)) is slow.near(frozenset(slow.records))  # asked once
+    gone = weakref.ref(slow)
+    del slow
+    gc.collect()
+    assert gone() is None
 
 
 @pytest.mark.parametrize("rings", [True, False])

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .constants import (
     ADMISSION_PATHS, BODY_MAX_BYTES, IDEMPOTENCY_KEY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS,
     MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
-    PLATFORM_ONLY_PATHS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, SECURITY_REFUSALS, TENANT_ID_PATTERN,
-    UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
+    PLATFORM_ONLY_PATHS, READ_OUTCOME_FIELD, ROUTE_FIELDS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES,
+    SECURITY_REFUSALS, TENANT_ID_PATTERN, UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
+    WRITE_STATUS_BYTES,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -145,6 +146,21 @@ def ordinary_fields(fields: Mapping[str, Any], outcome: Mapping[str, Any], *, ve
     return out
 
 
+def closing_class(outcome: Mapping[str, Any]) -> str:
+    """Q-910 (a): the record that closes a write's intent is `security` when its outcome names a security refusal
+    (section 3: found after TX1 used the id), else `write_through`."""
+    return "security" if names_security_refusal(outcome) else "write_through"
+
+
+# Q-910 (a): which `outcome` and `reconcile` rows close a write. A `write_through` one that is not a read's (TX3), and
+# a `security` one that carries `status`, which TX2 always writes and TX12 never can (its fields are an allow list
+# without it). In a canonical body these bytes are the field itself: inside a string value each quote has a backslash.
+# Such a `security` row's unit is in `write_through` (`recovery.unit_class`, fix round 1).
+CLOSES_WRITE_SQL = ("((audit_class = 'write_through' AND instr(body, ?) = 0) "
+                    "OR (audit_class = 'security' AND instr(body, ?) > 0))")
+CLOSES_WRITE_ARGS = (f'"{READ_OUTCOME_FIELD}":true'.encode(), WRITE_STATUS_BYTES)
+
+
 def names_security_refusal(outcome: Any) -> bool:
     """Also safe on fields that were not checked yet."""
     return isinstance(outcome, Mapping) and any(
@@ -155,6 +171,62 @@ def _bound_idempotency_key(out: dict[str, Any]) -> None:
     key = out.get("idempotency_key")
     if key is not None and not string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
         out["idempotency_key"] = MALFORMED_PLACEHOLDER
+
+
+def fit_texts(record: dict[str, Any], encode: Callable[[dict[str, Any]], Any], errors: tuple[type[Exception], ...],
+              groups: tuple[tuple[str, ...], ...] = (ROUTE_FIELDS,)) -> bool:
+    """TX12 and path R (#825 M2, #1178 L1): the requester shapes some route texts (`method`, for one). While `encode`
+    raises one of `errors`, the longest text of the first group that still has one becomes the placeholder: nothing is
+    cut short (1) and the record is still written. TX12 replaces route texts only; path R then the identity texts, so a
+    requester's long route text always goes before the caller's identity. Returns whether a text was replaced; raises
+    the last error when no text is left to replace. `record` is changed in place.
+
+    #1178 N1: a text is replaced only when that makes the record smaller (its JSON value is longer than the
+    placeholder's) or it cannot be written (not UTF-8, TX12). A text of a later group (path R: the caller's identity)
+    is tried only once the first group has none left, longest first, and kept only if the record then fits; else every
+    text of that group is put back and the error raised, so the record is only counted (fix-check of #1178, Low 1: a
+    long `memberRef` beside a role list that fits alone is written with the placeholder again)."""
+    replaced = False
+    while True:
+        try:
+            encode(record)
+            return replaced
+        except errors as exc:
+            name = _longest_text(record, groups[0])
+            if name is None:
+                first_error = exc
+                break
+            record[name] = MALFORMED_PLACEHOLDER
+            replaced = True
+    for group in groups[1:]:
+        kept: dict[str, Any] = {}
+        while (name := _longest_text(record, group)) is not None:
+            kept[name], record[name] = record[name], MALFORMED_PLACEHOLDER
+            try:
+                encode(record)
+                return True
+            except errors:
+                pass
+        record.update(kept)
+    raise first_error
+
+
+def _longest_text(record: dict[str, Any], group: tuple[str, ...]) -> str | None:
+    """The text of `group` with the longest JSON value, if replacing it makes the record smaller."""
+    texts = {n: _json_size(record[n]) for n in group if isinstance(record.get(n), str)}
+    texts = {n: size for n, size in texts.items() if size > _PLACEHOLDER_SIZE}
+    return max(texts, key=texts.__getitem__) if texts else None
+
+
+def _json_size(value: Any) -> float:
+    """The bytes of a value in a record body; one that cannot be written counts as larger than any (a lone surrogate)."""
+    try:
+        return len(canonical_body([value])) - 2
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+_PLACEHOLDER_SIZE = _json_size(MALFORMED_PLACEHOLDER)
 
 
 def string_within(value: Any, cap: int) -> bool:

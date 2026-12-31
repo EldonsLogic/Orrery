@@ -965,10 +965,13 @@ class TestStockOnHandFixedInPlace(UndoSite):
         self.assertEqual(self.report_doc(), before, "type, columns and roles as they were")
 
     def test_compensation_uses_the_held_definition_not_the_stored_inverse(self) -> None:
-        """A stored inverse that names Supplier is not followed: the report goes back on Sales Order as it was."""
+        """A stored inverse that names Supplier is not followed: the report goes back on Sales Order as it was. (Since
+        held point 2 such an inverse does not plan, since a rollback would change the report; switched off here to
+        prove the compensation itself.)"""
         before, view = self.report_doc(), engine_view(self.eng)
         other = full_step(2, "report.upsert", "/reports/stock_on_hand", report("supplier"), 10)
-        self.assert_compensated(self.forward(self.fix, other), view)
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: None):
+            self.assert_compensated(self.forward(self.fix, other), view)
         self.assertEqual(self.report_doc(), before)
 
     def test_a_stored_inverse_of_another_kind_still_puts_the_old_binding_back(self) -> None:
@@ -1290,7 +1293,9 @@ class TestUndoAfterALaterRefusal(UndoSite):
         held = self.rows()["tabWorkflow"]["customer_flow"]
         self.assertEqual((type(held["creation"]), type(held["modified"])), (datetime, datetime))
         changed = {**FLOW, "transitions": [{**FLOW["transitions"][0], "actionLabels": {"en": "Close", "ar": "Close"}}]}
-        self.legacy_site_more([full_step(1, "workflow.upsert", "/workflows/customer_flow", changed, 8)])
+        # held point 2: the plain inverse of this set-up takes the workflow away (a guard gone): switched off here
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: None):
+            self.legacy_site_more([full_step(1, "workflow.upsert", "/workflows/customer_flow", changed, 8)])
         stored = [o for o in stored_outcomes(self.eng, "previous_workflow_data") if o["status"] == "APPLIED"]
         self.assertEqual(len(stored), 1, stored)
         old = stored[0]["baseline_snapshot"]["previous_workflow_data"]

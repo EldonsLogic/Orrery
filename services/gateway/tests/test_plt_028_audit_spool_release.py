@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -24,6 +25,8 @@ import test_plt_028_audit_spool_slice7 as s7  # noqa: E402
 
 from gateway.spool import destroy as destroy_mod  # noqa: E402
 from gateway.spool.destroy import DestroyRefused, destroy, release_facts  # noqa: E402
+from gateway.spool.drain import DrainRefused  # noqa: E402
+from gateway.spool.errors import SpoolCorrupt  # noqa: E402
 from gateway.spool.file_guard import MARKER_MAX_BYTES, marker_whole, tombstone_at  # noqa: E402
 from gateway.spool import release as release_mod  # noqa: E402
 from gateway.spool.reconcile import _staff_subject  # noqa: E402
@@ -694,6 +697,40 @@ class FixRoundOneTests(Case):
         """F9: the pattern itself (`fromisoformat` refuses other digits too, so only the pattern can show it)."""
         self.assertIsNotNone(re.fullmatch(release_mod._TIME, NOW))
         self.assertIsNone(re.fullmatch(release_mod._TIME, "\u0662026-12-30T12:00:00.000Z"))
+
+
+class RewrittenFileTests(Case):
+    """A file the writer stopped as written over in place (README 20 (a), `wal_rewritten` with `.corrupt`), through
+    the drain and the release, as the dead end (a) of a hand-made `.corrupt` above."""
+
+    def test_a_wal_written_over_in_place_is_not_drained_and_goes_only_with_a_sealed_copy(self) -> None:
+        t = self.start()
+        t.write_aggregate("", NOW, NOW, {"R": {"over_share": 1}})
+        shutil.copy(self.db + "-wal", self.db + "-wal.old")
+        for i in range(3):
+            t.write_aggregate("", NOW, NOW, {"R": {"over_share": i + 2}})
+        shutil.copyfile(self.db + "-wal.old", self.db + "-wal")  # in place: the inode stays
+        os.unlink(self.db + "-wal.old")
+        self.assertRaises(SpoolCorrupt, t.write_aggregate, "", NOW, NOW, {})
+        self.assertEqual((t.state, t.reason), ("corrupt", "wal_rewritten"))
+        t.close()
+        self.assertTrue(os.path.exists(self.db + ".corrupt"))
+        p = self.start(stream="preauth")
+        p.fail_closed("from_plt_032")
+        p.close()
+        with self.assertRaises(DrainRefused) as caught:
+            self.run_drain()
+        self.assertEqual(caught.exception.reason, "drain_file_corrupt")
+        self.refused("destroy_file_corrupt")
+        facts = self.facts()
+        self.assertEqual(facts.gaps[:2], ("corrupt", "not_drained"))
+        self.refused("release_needs_sealed_copy", release=self.release(facts, kept="note"))
+        self.storage = False
+        self.refused("release_no_sealed_copy_storage", release=self.release(facts))  # as shipped
+        self.storage = True
+        report = self.run_destroy("tenant", None, self.release(facts))
+        self.assertIn("spool-tenant.db.corrupt", report.removed)
+        self.gone_and_retired(report)
 
 
 class StorageGateTests(Case):

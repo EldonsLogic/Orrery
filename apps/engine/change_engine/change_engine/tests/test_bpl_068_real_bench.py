@@ -390,5 +390,77 @@ class TestBpl068FixBOnBench(_ProbeCase):
         self.assertIn(CHILD, FrappeRuntimeBackend._embedded_children(frappe, PARENT, frappe.get_meta(PARENT)))
 
 
+
+class TestBpl033HiddenMarkOnLevel0(_ProbeCase):
+    """BPL-033 held point 5 (written for the bench, not run where it was written): the adapter puts a field aside with
+    the engine's `hidden` mark and leaves its level. A restored field on level 0 is judged harmless because a role that
+    reads level 0 read it while it was put aside already; that holds only if the mark stops no record read. If this test
+    goes red, the mark does stop a read, and a restore of such a field opens one until its role step: held point 5 is
+    then open (adapter README, "Inside one apply")."""
+
+    PROBE = "custom_bpl033_hidden"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        tag = cls._run_tag
+        cls.secret = f"BPL033-HIDDEN-{tag}"
+        cls.role = f"BPL033 Hidden Reader {tag}"
+        cls.had_custom = bool(frappe.db.exists("Custom DocPerm", {"parent": PARENT}))
+        create_custom_fields({PARENT: [{"fieldname": cls.PROBE, "label": "BPL033 Hidden", "fieldtype": "Data",
+                                        "insert_after": "customer"}]}, update=True)
+        frappe.make_property_setter({"doctype": PARENT, "fieldname": cls.PROBE, "property": "hidden", "value": 1,
+                                     "property_type": "Check"})
+        frappe.get_doc({"doctype": "Role", "role_name": cls.role, "desk_access": 1}).insert(ignore_permissions=True)
+        add_permission(PARENT, cls.role, permlevel=0, ptype="read")
+        frappe.clear_cache(doctype=PARENT)
+        cls.so = _stored_order(f"H{tag}", {}, {cls.PROBE: cls.secret})
+        for key, roles in (("reader", [cls.role]), ("nobody", [])):
+            email = f"bpl033-{key}-{tag}@example.invalid"
+            cls._users[key] = (email, _user(email, roles))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        try:
+            if frappe is not None and getattr(cls, "role", None):
+                frappe.set_user("Administrator")
+                frappe.db.delete(CHILD, {"parent": getattr(cls, "so", "")})
+                frappe.db.delete(PARENT, {"name": getattr(cls, "so", "")})
+                _remove("User", [email for email, _ in cls._users.values()])
+                if cls.had_custom:
+                    frappe.db.delete("Custom DocPerm", {"parent": PARENT, "role": cls.role})
+                else:
+                    reset_perms(PARENT)
+                _remove("Role", [cls.role])
+                frappe.db.delete("Property Setter", {"doc_type": PARENT, "field_name": cls.PROBE})
+                _remove("Custom Field", [f"{PARENT}-{cls.PROBE}"])
+                frappe.clear_cache(doctype=PARENT)
+                frappe.db.commit()
+        finally:
+            super().tearDownClass()
+
+    def read_as(self, label: str) -> dict:
+        email, _auth = self._users[label]
+        out: dict = {}
+        frappe.set_user(email)
+        try:
+            for surface, read in (("client.get", lambda: client_get(PARENT, self.so).get(self.PROBE)),
+                                  ("list", lambda: next((r.get(self.PROBE) for r in frappe.get_list(
+                                      PARENT, filters={"name": self.so}, fields=["name", self.PROBE])), DENIED))):
+                try:
+                    out[surface] = read()
+                except frappe.PermissionError:
+                    out[surface] = DENIED
+                frappe.clear_messages()
+        finally:
+            frappe.set_user("Administrator")
+        return out
+
+    def test_the_hidden_mark_stops_no_read_on_level_0(self) -> None:
+        self.assertEqual(int(frappe.get_meta(PARENT).get_field(self.PROBE).hidden), 1)
+        self.assertEqual(int(frappe.get_meta(PARENT).get_field(self.PROBE).permlevel or 0), 0)
+        self.assertEqual(self.read_as("reader"), {"client.get": self.secret, "list": self.secret})
+        self.assertEqual(self.read_as("nobody"), {"client.get": DENIED, "list": DENIED}, "control: no rule, no read")
+
 if __name__ == "__main__":
     unittest.main()

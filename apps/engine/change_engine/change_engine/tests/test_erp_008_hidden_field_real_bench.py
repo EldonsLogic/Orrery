@@ -225,8 +225,9 @@ class TestDeny63HiddenFieldOnBench(_sec005_bench.RealBenchTestCase):
         ):
             with self.subTest(params=params):
                 self.assert_refused(CUST, params, LIMIT)
-        # Every alias is refused for everyone (#1213 read, L1): one spelled like a column (the database groups by the
-        # column first) and one that matches no column (else the two answers would tell which names exist).
+        # Every alias is refused for everyone (the first read of DENY-63, L1): one spelled like a column (the database
+        # groups by the column first) and one that matches no column (else the two answers would tell which names
+        # exist).
         like_a_column = {"fields": ["count(name)", f"customer_name as {LIMIT.upper()}"], "group_by": LIMIT.upper()}
         for alias in (self.mine(like_a_column), self.mine({"fields": [f"name as {LIMIT}"]}),
                       self.mine({"fields": [f"name as {UNKNOWN}"]})):

@@ -138,18 +138,30 @@ REFUSED_FOR_EVERYONE = (  # an unknown name, another spelling, an expression or 
     {"fields": ["name", "`customer`.territory_name"]},
     {"fields": ["count(name) as n", "name as _COMMENTS"], "group_by": "_COMMENTS"},  # a meta column of the table
     {"fields": ["name as Custom_Old_Secret"], "order_by": "Custom_Old_Secret"},  # a removed field's column
-    # #1213 read, L1: every alias, also one that matches no column (else the answer tells which names exist)
+    # The first read of DENY-63, L1: every alias, also one that matches no column (else the answer tells which names
+    # exist)
     {"fields": ["name as custom_nosuch"]},
     {"fields": ["count(*) as n", "territory"], "group_by": "territory", "order_by": "n desc"},
     {"fields": ["`tabCustomer`.`customer_name` as label"], "order_by": "label asc"},
     {"fields": ["customer_name AS `label`"]},
     {"fields": ["sum(idx) as total"]},
+    # The same aliases written without `as` (`x y`), which the database reads as an alias too; each case is refused
+    # by its alias alone (no group or order name that would be refused anyway)
+    {"fields": ["name custom_nosuch"]},
+    {"fields": ["name CUSTOM_CREDIT_LIMIT"]},
+    {"fields": ["count(*) n", "territory"], "group_by": "territory"},
+    {"fields": ["`tabCustomer`.`customer_name` label"]},
+    {"fields": ["customer_name `label`"]},
+    {"fields": ["sum(idx) total"]},
     # L6: `fields` is ASCII only (the pattern's spaces would match a no-break or em space)
     {"fields": ["customer_name\u00a0"]},
     {"fields": ["count(\u2003name)"]},
     {"filters": [["territory", "descendants of", {"territory_secret": [">", 100]}]]},  # read with no level check
     {"filters": [["territory", "descendants of (inclusive)", ["x"]]]},
     {"filters": {"territory": ["ancestors of", {"name": "x"}]}},
+    # A tree operator in capitals is still a tree operator (the engine lowers the operator): its value is one name
+    {"filters": [["territory", "DESCENDANTS OF (INCLUSIVE)", ["x"]]]},
+    {"filters": {"territory": ["Ancestors Of", ["x"]]}},
     {"filters": [["customer_name", "=", {"name": "x"}]]},
     {"filters": [["customer_name", "in", [["x"]]]]},
     {"filters": [["customer_name", ["="], "x"]]},
@@ -208,7 +220,8 @@ class CheckTests(unittest.TestCase):
 
 
 class TwoTableFields(FakeSchema):
-    """One child type under two table fields of the listed type, the second on level 1 (#1213 read, L6)."""
+    """One child type under two table fields of the listed type, the second on level 1 (the first read of DENY-63,
+    L6)."""
 
     def table_fields(self, doctype: str) -> list[tuple[str, str, int]]:
         extra = [("old_credit_limits", "Customer Credit Limit", 1)] if doctype == "Customer" else []
@@ -306,9 +319,10 @@ class HookTests(unittest.TestCase):
         self.assertEqual(answer, (404, "text/plain", "Not Found"))
 
     def test_every_path_the_route_guard_lets_through_as_a_list_is_judged_and_no_other(self) -> None:
-        # #1213 read, L3: the field guard's path rule and `route_guard._RESOURCE` must agree. A path is a list here when
-        # the route guard lets a GET through and it names no record (nothing after `/api/resource/<type>`). Widening
-        # either pattern alone (a trailing slash, `//`, a version prefix, a second segment) turns this red.
+        # The first read of DENY-63, L3: the field guard's path rule and `route_guard._RESOURCE` must agree. A path is
+        # a list here when the route guard lets a GET through and it names no record (nothing after
+        # `/api/resource/<type>`). Widening either pattern alone (a trailing slash, `//`, a version prefix, a second
+        # segment) turns this red.
         token = "t" * 40
         doctypes = (*READ_ROUTE_DOCTYPES, "ToDo", "customer", "Sales%20Order", "Customer%2F")
         prefixes = ("/api/resource/", "/api/v1/resource/", "/api/v2/resource/", "/api/resource//", "/API/resource/",

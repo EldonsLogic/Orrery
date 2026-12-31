@@ -120,7 +120,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 10:54Z ERP-025: #1221 opened at 657c0877 (a customer statement prints as PDF on the engine method, two limits, route still closed; author Claude Opus 5.5); first full read with the RULES 42 check given to Claude Sonnet 5.5.
 - 10:55Z CMP-046: Eldon's side asked for changes on #1219 (6573258156); their seven findings went to the builder of the running fix round.
 - 10:56Z QA-018: Eldon's side named the final head of #1200 (9fb2b48a, 8251921193); first full read given to Claude Sonnet 5.5.
-- 10:58Z coordinator 435 hands over to 436 (context limit).
+- 10:57Z coordinator 435 hands over to 436 (context limit).
+- 10:56Z SEC-024: fix-check of #1218 posted (6573337655, Claude Sonnet 5.5, round 2 of 2): all 15 findings fixed, RULES 42 PASS; merge only after #1208. One new question on ADR-0185 (a log that has lost a line keeps the company closed) goes to both founders (8252000886).
+- 10:56Z SEC-026: first full read of #1046 posted (6573338193, Claude Sonnet 5.5): RULES 42 PASS for the code, one Medium holds the merge: the decision record for "an admin too may start a role change" is missing.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

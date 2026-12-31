@@ -232,6 +232,16 @@ def test_a_named_record_that_leaves_the_scope_before_the_write_stops_it(w):
     assert w.audit.records[-1]["denied_by"] == "linked_record"
 
 
+def test_a_role_of_one_branch_names_the_records_of_that_branch(w):
+    w.live.put("customer", "C-1", owner="rep2", places=JED, version=1, state=None)
+    w.live.put("customer", "C-2", owner="rep2", places=RIY, version=1, state=None)
+    assert code(w.call("branch", ORDER_EDIT, order_edit(customer="C-2"))) == "not_found" and w.live.orders == []
+    assert code(w.call("branch", ORDER_EDIT, order_edit(customer="C-1"))) == "ok"
+    w.live.before_write = lambda: w.live.change("customer", "C-1", facts={"places": RIY})
+    assert code(w.call("branch", ORDER_EDIT, order_edit(version=4, customer="C-1"))) == "not_found"
+    assert w.audit.records[-1]["denied_by"] == "linked_record" and len(w.live.written) == 1
+
+
 def test_a_named_record_that_only_changed_its_content_does_not_stop_it(w):
     args = with_customer(w)
     w.live.before_write = lambda: w.live.change("customer", "C-1")

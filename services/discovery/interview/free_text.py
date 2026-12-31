@@ -454,7 +454,9 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     given = {q: next(iter((s.pending.get(q) or s.answers[q]["values"]).values())) for q in LIMITS
              if q in s.pending or s.answers.get(q, {}).get("status", "default") != "default"}
     listed = tuple(dict.fromkeys([*(q for q, a in s.answers.items() if a["status"] == "proposed"), *s.pending]))
-    limits, unsure = limits_in(text, given, asked or next(iter(s.offers), None), listed) if rest and limits_too else ({}, {})
+    doubted = [q for q in s.doubts if q in listed]
+    here = doubted[0] if len(doubted) == 1 else asked or next(iter(s.offers), None)  # the limit that our question is about
+    limits, unsure = limits_in(text, given, here, listed) if rest and limits_too else ({}, {})
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
@@ -510,7 +512,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     for item, source in facts:
         check(item, source)
     if limits_too:  # the AI's reading of a limit is one more reason to ask, unless code reads the same or it is the limit we have
-        for qid in [x for x in LIMITS if x in kept and (x in unsure or any(v[x] not in (given.get(x), limits.get(x, (None,))[0]) for _, v, *_ in kept[x]))]:
+        for qid in [x for x in LIMITS if x in kept and (x in unsure or x in doubted and x not in limits or any(v[x] != (limits[x][0] if x in limits else given.get(x)) for _, v, *_ in kept[x]))]:
             for _, values, quote, _ in kept.pop(qid):
                 value = values[qid]
                 if not any(p.value == value for w in unsure.get(qid, ()) for p in read(w)[1]):  # code has asked about that number already
@@ -542,7 +544,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         if not any(seen.values()) and (unclear_number(text) or long_number(text)):
             continue  # "90.000" and a number too long to keep are asked about by themselves
         if qid in listed:
-            out.unplaced[qid] = list(seen)[:MAX_OFFERED]
+            out.unplaced[qid] = s.doubts[qid] = list(seen)[:MAX_OFFERED]
         else:
             s.offers[qid] = _offer(iv.catalog.get(qid), seen, text, getattr(port, "mask", str))
             out.asked.append(qid)

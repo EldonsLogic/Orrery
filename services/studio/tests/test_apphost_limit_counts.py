@@ -37,7 +37,7 @@ def test_nothing_of_it_is_listed(text, state):
 @EVERY
 def test_most_counts_get_no_question_either(state):
     alone = sum(read(text, **STATES[state]) == ({}, {}) for text in COUNTS)
-    assert alone == (28 if state == "question" else 33)  # of 37
+    assert alone == (30 if state == "question" else 33)  # of 37; a day of a month is no amount at the question either
 
 
 @EVERY

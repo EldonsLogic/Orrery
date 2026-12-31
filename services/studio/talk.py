@@ -249,12 +249,21 @@ class Talk:
         """Question ids waiting for the owner's yes."""
         return [q for q, a in s.answers.items() if a["status"] == "proposed"] + list(s.pending)
 
-    def _settle(self, s, yes: bool) -> None:
+    def doubted(self, s) -> list:
+        """The limits on the list for which the owner wrote another amount, which is not in it."""
+        return [q for q in s.doubts if q in self.open(s)]
+
+    def _settle(self, s, yes: bool) -> str:
+        """Take the owner's yes or no to the list; the key of what we say. A yes to a list with an amount that the owner has questioned keeps nothing:
+        it does not say which amount holds, so we ask again (`summary`)."""
+        if yes and self.doubted(s):
+            return ""
         for qid in [q for q in self.iv.catalog.ids() if q in s.pending]:  # the country before the VAT answers that came with it
             self.iv.resolve_contradiction(s, qid, yes)
         for qid in [q for q, a in s.answers.items() if a["status"] == "proposed"]:
             (self.iv.confirm if yes else self.iv.reject)(s, qid)
         self.iv.advance(s)
+        return "saved" if yes else "removed"
 
     def can_finish(self, s) -> bool:
         """Every required question is answered, so the rest may take the usual settings."""
@@ -264,8 +273,7 @@ class Talk:
         """Handle one owner message; the lines to say before the summary or the next question."""
         waiting, self.unheard = self.open(s) or bool(s.offers), False
         if self.open(s) and (answer := plain_yes_no(text)) is not None:
-            self._settle(s, answer)
-            return [words["saved" if answer else "removed"]]
+            return [words[k] for k in (self._settle(s, answer),) if k]
         if not waiting and _norm(text) == _norm(words["usual_reply"]):
             if self.can_finish(s):
                 self.iv.use_defaults(s)
@@ -311,19 +319,17 @@ class Talk:
         if r.misfit:  # for the country before, beside the name of the new one
             q_country, digits = self.iv.catalog.get("q_country"), instantiate_module().number_digits("vat_number", self._country(s))
             moved.append(words["number_misfit"].format(country=_show(q_country, {"country": self._country(s)}, lang), digits=digits))
-        which = [" ".join([words["limit_in_list"].format(amounts=self._wrote([x for typed in r.unplaced.values() for x in typed], words), **self._limits(s, r.unplaced, words, lang, waiting=True)),
-                           *(words["limit_write"].format(example=words[f"limit_example_{q}"]) for q in r.unplaced)])] if r.unplaced else []
         if r.failed:
-            by_code = (r.limits or which or r.asked) and _short(text)  # by code: not a longer message that nobody reads
-            lines = [*([] if by_code else [words["ai_down"]]), *([words["flagged"]] if r.suspicious else []), *moved, *which, *kept]
+            by_code = (r.limits or r.unplaced or r.asked) and _short(text)  # by code: not a longer message that nobody reads
+            lines = [*([] if by_code else [words["ai_down"]]), *([words["flagged"]] if r.suspicious else []), *moved, *kept]
             # a number that code read is waiting for a yes: then the message is not also an answer
             if q and not waiting and not self.open(s) and not s.offers and not r.suspicious and _short(text):  # and it is not called a longer one
                 about_else = q.id in LIMITS and number_values(text)  # "our building is 4500"
                 lines = kept + ([words["retry"]] if about_else else self.by_code(s, text, words))
-            return lines + ([words["say_no"]] if self.open(s) else [])
+            return lines + ([words["say_no"]] if self.open(s) and not self.doubted(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
-                                        ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + moved + which + kept
-        if lines or r.understood or r.changed or r.asked:
+                                        ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + moved + kept
+        if lines or r.understood or r.changed or r.asked or r.unplaced:
             return lines
         if q and not waiting and q.id in REGISTRATION and not about_chat(text):  # "our accountant keeps it": there is no usual setting to take
             s.retries[q.id] = s.retries.get(q.id, 0) + 1
@@ -473,7 +479,13 @@ class Talk:
             elif a and a["status"] == "proposed":
                 line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]
                 lines.append(line.format(label=NAMES[lang][q.id], value=_value(q, a["values"], lang, currency), quote=quotes.of(a)))
-        return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
+        return ["\n".join([words["understood"], *lines]), self._which(s, words, lang) if self.doubted(s) else words["check"]] if lines else []
+
+    def _which(self, s, words: dict, lang: str) -> str:
+        """The question below a list with an amount that the owner has questioned: which one holds."""
+        qids = self.doubted(s)
+        return " ".join([words["limit_in_list"].format(amounts=self._wrote([x for q in qids for x in s.doubts[q]], words), **self._limits(s, qids, words, lang, waiting=True)),
+                         *(words["limit_write"].format(example=words[f"limit_example_{q}"]) for q in qids), words["say_no"]])
 
     @staticmethod
     def noted(s) -> list:

@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 
-from .number_words import PERCENT_AFTER, read
+from .number_words import _MONTH, PERCENT_AFTER, read
 
 MONEY, DISCOUNT = ("q_sales_order_threshold", "q_po_threshold"), "q_discount_threshold"
 LIMITS = (*MONEY, DISCOUNT)
@@ -18,9 +18,10 @@ _COIN_BEFORE, _COIN_AFTER = re.compile(rf"(?<![^\W_]){_COIN}\s?$"), re.compile(r
 # ---- The plain shapes. They are matched on `_skeleton`: one space between words, "#" for an amount with its currency, "%" for a percentage.
 _MANY = r"(?:(?:any|all|every|each|the|our|my|new|اي|كل|جميع) )*"
 _PAPER = r"(?:(?:ال)?(?:طلب|طلبات|امر|اوامر) )"
-_RULES = {"both": rf"sales(?: orders)? and purchase orders|purchase(?: orders)? and sales orders|{_PAPER}?(?:ال)?بيع وال?شراء|{_PAPER}?(?:ال)?شراء وال?بيع",
+_BUY = r"شراء?(?![^\W_])"  # also «شرا», as people type it; a longer word («شراكة», «شراب») is another one
+_RULES = {"both": rf"sales(?: orders)? and purchase orders|purchase(?: orders)? and sales orders|{_PAPER}?(?:ال)?بيع وال?{_BUY}|{_PAPER}?(?:ال)?{_BUY} وال?بيع",
           DISCOUNT: r"(?:sales )?discounts?(?: on (?:sales )?orders?)?|(?:ال)?(?:خصم|خصومات|تخفيض|تخفيضات)(?: علي (?:ال)?(?:طلبات|مبيعات))?",
-          MONEY[1]: rf"purchase orders?|purchases|orders? to suppliers|{_PAPER}?(?:ال)?(?:شراء|مشتريات)",
+          MONEY[1]: rf"purchase orders?|purchases|orders? to suppliers|{_PAPER}?(?:ال)?(?:{_BUY}|مشتريات)",
           MONEY[0]: rf"sales orders?|sales|orders?|{_PAPER}?(?:ال)?(?:بيع|مبيعات)|(?:ال)?(?:طلبات|طلب)"}
 _ONE = rf"(?:{'|'.join(_RULES.values())})"
 _NAMED = re.compile(r"(?<!\S)و?(?:لل|ل)?(?:" + "|".join(f"(?P<{k}>{v})" for k, v in _RULES.items()) + r")(?!\S)")
@@ -32,7 +33,7 @@ _NEEDS = (r"(?:(?:needs?|requires?|must have) (?:(?:my|the owners|owner) )?(?:ap
           r"|(?:must|has to|have to|should|needs? to) (?:be (?:approved|okayed|signed|checked) (?:by|with) me|(?:go|come|pass) (?:to|through|by) me)"
           r"|(?:(?:لازم|يجب ان) )?(?:تحتاج|يحتاج|محتاجه|محتاج|تتطلب|يتطلب) (?:الي )?(?:موافقتي|اعتمادي|توقيعي|موافقه|اعتماد)"
           r"|(?:لازم|يجب ان) (?:(?:اوافق|اوقع)(?: علي(?:ه|ها))?|(?:اوقع|اعتمد)(?:ه|ها)|(?:تمر|يمر|تعدي|يعدي) (?:علي|عليا)|(?:ترجع|يرجع) لي))")
-_SET = r"(?:(?:please )?(?:set|make|put) |(?:خلي|اجعل|حط) )?"
+_SET = r"(?:(?:please )?(?:set|make|put) |(?:خلي|اجعل|حط) )"
 _LIMIT_OF = rf"(?:(?:approval )?(?:limit|threshold) (?:for|on|of) {_MANY}{_ONE}|{_ONE} (?:approval )?(?:limit|threshold)|(?:ال)?حد (?:(?:ال)?(?:موافقه|اعتماد) )?(?:علي |ل)?{_ONE})"
 _THE = r"(?:(?:the|my|our) )?"
 _RAISE = r"(?:(?:please )?(?:change|raise|increase|lower|reduce|decrease) |(?:غير|ارفع|زود|نزل|خفض) )"
@@ -40,18 +41,25 @@ _HELLO = r"(?:(?:please|also|ok|okay|yes|sorry|(?:no|لا) ,|نعم|طيب|عف�
 _THANKS = r"(?:(?: ,)? (?:please|thanks|thank you|too|first|myself|(?:(?:as|since|because|and) )?(?:im|i am) the owner|[وف]?انا المالك|لان(?:ي|ني)(?: انا)? المالك|من فضلك|لو سمحت|شكرا|بنفسي|اولا))*"
 _PLAIN = re.compile(_HELLO + "(?:" + "|".join((
     rf"{_ITEMS} {_NEEDS}", rf"i (?:(?:want to|must|have to|need to|should) )?(?:approve|sign) {_ITEMS}", rf"(?:ask|check with) me (?:before|about) {_ITEMS}",
-    rf"(?:انا )?(?:اوافق|اوقع) علي {_ITEMS}", rf"{_SET}{_THE}{_LIMIT_OF} (?:(?:is|:|should be|to|at|هو|يكون) )?[#%]", rf"{_RAISE}{_THE}{_LIMIT_OF} (?:to|الي) [#%]",
+    rf"(?:انا )?(?:اوافق|اوقع) علي {_ITEMS}", rf"{_SET}?{_THE}{_LIMIT_OF} (?:(?:is|:|should be|to|at|هو|يكون) )?[#%]", rf"{_RAISE}{_THE}{_LIMIT_OF} (?:to|الي) [#%]",
     rf"(?:ال)?حد (?:هو )?[#%] ل?ل?{_ONE}", rf"{_THE}(?:(?:approval )?limits|حدود (?:ال)?موافقه) : {_ONE} (?:: )?[#%](?:(?: ,| and| , and) {_ONE} (?:: )?[#%]| (?:, )?و{_ONE} (?:: )?[#%])*",
 )) + ")" + _THANKS)
+_MAKE = (r"(?:(?:(?:please )?(?:(?:make|set|put) (?:it|that)(?: to| at)?|(?:change|raise|increase|lower|reduce|decrease|bring) (?:it|that) to|(?:keep|leave)(?: it)?(?: at)?)|its|it is|it should be|should be|that is|i (?:mean|meant|said)"
+         r"|(?:the )?(?:correct|right) (?:one|amount|limit|number) is|(?:(?:the|my) )?(?:approval )?limit (?:is|:|should be)|خليها|خليه|خلها|اجعلها|اجعله|حطها"
+         r"|(?:ارفع|نزل|خفض|زود|غير)(?:ها|ه) (?:الي|ل)|(?:ال)?صحيح|اقصد|قصدي|(?:ال)?حد(?: (?:ال)?موافقه)?(?: هو)?)(?: ,)? )")
+_SAYS = rf"(?:{_MAKE}|(?:i think|i(?:d| would) say|lets say|maybe|about|around|لنقل|نقول|حوالي|تقريبا|اظن|ممكن)(?: ,)? )"
+# How a correction opens. "About" is no part of it: "no, about 2500 for orders" may be a count.
+_LEAD = rf"(?:sorry|actually|wait|oops|(?:ok|okay|yes|نعم|طيب|تمام) ,|ok but|yes but|(?:nope|no|لا)(?: ,|(?= {_SAYS}))|عفوا|اسف|معذره|نعم لكن|طيب لكن|نعم بس)(?: ,)? "
+_POLITE = r"(?:(?: ,)? (?:please|thanks|instead|من فضلك|لو سمحت|شكرا))*"
+# A correction that names a limit of the list: "no, make it 90,000 for sales orders", "make sales orders 90,000", «لا، ٩٠ ألف لأوامر البيع».
+_CORRECTS = re.compile(rf"(?P<cue>(?:{_LEAD}|{_MAKE})*)(?:(?:above |over |فوق )?[#%] (?:(?:for|on) {_MANY}|لل?(?:كل )?){_ONE}"
+                       rf"|(?P<set>{_SET})?{_MANY}{_ONE} (?(set)(?:to |at )?|should be )[#%]){_POLITE}")
 # An amount alone, for the one limit that the question or the list is about: "no, make it 90,000", "let's say 90,000", «الصحيح ٩٠ ألف». The name of
 # a limit beside it ("about 2000 orders") says nothing about approval: it counts only in "orders above 90,000", and only at the question about that limit (`of`, `over`).
-_SAYS = (r"(?:(?:please )?(?:(?:make|set|put) (?:it|that)(?: to| at)?|(?:change|raise|increase|lower|reduce|decrease|bring) (?:it|that) to)|its|it is|it should be|should be|that is|i (?:mean|meant|said|think)|i(?:d| would) say|lets say|maybe"
-         r"|(?:the )?(?:correct|right) (?:one|amount|limit|number) is|(?:(?:the|my) )?(?:approval )?limit (?:is|:|should be)|about|around|خليها|خليه|خلها|اجعلها|اجعله|حطها"
-         r"|(?:ارفع|نزل|خفض|زود|غير)(?:ها|ه) (?:الي|ل)|(?:ال)?صحيح|اقصد|قصدي|لنقل|نقول|حوالي|تقريبا|اظن|ممكن|(?:ال)?حد(?: (?:ال)?موافقه)?(?: هو)?)")
 _ABOUT_IT = re.compile(
-    rf"(?:(?:sorry|actually|wait|oops|(?:ok|okay|yes|نعم|طيب|تمام) ,|ok but|yes but|(?:no|لا)(?: ,|(?= {_SAYS}))|عفوا|اسف|معذره|نعم لكن|طيب لكن|نعم بس) (?:, )?)*(?:{_SAYS} (?:, )?)*(?:(?:anything|اي شيء|كل شيء|(?P<of>{_MANY}{_ONE})) )?"
+    rf"(?:{_LEAD})*{_SAYS}*(?:(?:anything|اي شيء|كل شيء|(?P<of>{_MANY}{_ONE})) )?"
     rf"(?P<over>(?:above|over|more than|up to|no more than|فوق|اكثر من|حتي) )?[#%](?: or more| or above| او اكثر| وفوق)?"
-    r"(?:(?: ,)? (?:please|thanks|is (?:fine|ok|okay|good|enough)|should be (?:fine|ok|okay|enough)|works|من فضلك|لو سمحت|شكرا|مناسب|كويس|زين|تمام|يكفي))*")
+    r"(?:(?: ,)? (?:please|thanks|is (?:fine|ok|okay|good|right|correct|enough)|should be (?:fine|ok|okay|enough)|works|من فضلك|لو سمحت|شكرا|مناسب|كويس|زين|تمام|يكفي))*")
 
 # ---- What makes a sentence worth a question, and which limits its amount may belong to.
 _LIMIT = re.compile(r"\blimits?\b|threshold|(?<![^\W_])(?:ال)?(?:حد|حدود)(?![^\W_])")
@@ -60,7 +68,7 @@ _RULE = re.compile(rf"{_LIMIT.pattern}|approv|sign(?:s|ed)?[ \-]?off|authori[sz]
                    r"|موافق|[اي]وافق|عتماد|[اتين]عتمد|توقيعي|[اي]وقع(?![^\W_]{3})|اذني|[تي]رجع لي|(?<![^\W_])[تي](?:مر|عدي|عدوا|يجي) (?:علي|عليا|عندي|لي)(?![^\W_])")
 _FOR = re.compile(r"(?P<q_discount_threshold>\bdiscounts?\b(?: on (?:\w+ ){0,2}orders?\b)?|(?:خصم|خصوم|تخفيض)[^\W_]*(?: علي (?:ال)?طلبات)?)"
                   r"|(?P<q_po_threshold>\bpurchas\w*(?: orders?)?|\bl?pos?\b(?!\W{0,2}box)|\bbuy(?:ing)?\b|procurement|\borders? (?:to|from|with) (?:our |my |the )?(?:suppliers?|vendors?)\b"
-                  r"|(?:(?:ال)?طلبات |طلب |امر |(?:ال)?اوامر )?(?:ال)?(?:شراء|مشتريات))"
+                  rf"|(?:(?:ال)?طلبات |طلب |امر |(?:ال)?اوامر )?(?:ال)?(?:شراء|مشتريات|(?<![^\W_])[وف]?(?:ب?ال|لل?)?{_BUY}))"
                   r"|(?P<other>\b(?:expens|salar|wage|credit|pay|petty|advance|loan|leave|refund|return|(?<!sales )invoice|bill|budget|revenue|turnover|stock|transfer|vat|trn|tax|phone|mobile|iban|account|card"
                   r"|capital|address|building|villa|office|warehouse|street|road|floor|flat|box|postcode|postal|zip|licen[cs]e|rent|profit|income|whatsapp|fax|website|extension|gate|room|suite|tower)\w*|\b(?:unit|shop|store|plot|block|call|tel|ext) (?=no\b|number|\d)|\b(?:call|ring|reach|contact) (?:me|us)\b"
                   r"|مصاريف|مصروف|نفقات|راتب|رواتب|سلف|دفع|فاتور|فواتير(?! (?:ال)?(?:بيع|مبيعات))|مرتجع|عهد[هة]|ميزاني|تحويل|مخزون|رقم|ضريب|هاتف|جوال|سجل"
@@ -77,7 +85,10 @@ _COUNT = re.compile(r"\s?(?:more )?(?:units?|items?|pieces?|pcs|cartons?|box(?:e
 _PERIOD = re.compile(rf"\s?(?:{_COIN}\w*)?\s?(?:(?:a|an|per|each|every) (?:day|week|month|quarter|year)|daily|weekly|monthly|yearly|annually"
                      r"|(?:في|ب|كل) ?(?:ال)?(?:يوم|اسبوع|شهر|سن[هة]|عام)|يوميا|اسبوعيا|شهريا|سنويا)(?![^\W_])")
 # "our sales are 90,000", "we sold for ...": what the company has or sells, unless the sentence has a word for approval
-_OURS = re.compile(r"\b(?:our|we|us|they|you|have|has|had|was|were)\b|(?<![^\W_])(?:نحن|احنا|عندنا|عندي|لدينا|لدي|معنا|كان|كانت)(?![^\W_])|(?:بيع|مبيعات|مشتريات|طلبات)نا")
+_OURS = re.compile(r"\b(?:our|we|us|they|you|(?<!rather )(?<!to )have|has|had|was|were)\b|(?<![^\W_])(?:نحن|احنا|عندنا|عندي|لدينا|لدي|معنا|كان|كانت)(?![^\W_])|(?:بيع|مبيعات|مشتريات|طلبات)نا")
+# "we sold for 90,000", "sales were ... last quarter", "it costs ...", "we give 10%": what something sells for, costs or brings in
+_FIGURE = re.compile(r"\b(?:sales|purchases) (?:are|were|was|reached|hit|grew|rose)\b|\bs(?:ell|old)s?\b[^,]* (?:for|at)\b|\b(?:costs?|prices?|paid|bought)\b|\bwe (?:also )?(?:give|offer)\b|\blast (?:year|quarter|month)\b"
+                     r"|(?<![^\W_])(?:سعر|ثمن|كلفت|تكلف|بعنا|اشترينا|وصلت|بلغت|زادت|(?:ال)?ماضي|ب?[نت](?:عطي|منح|قدم)(?![^\W_]))")
 _UP = r"\b(?:raise|increase|bump|lift|add|higher|more)\b|(?<![^\W_])(?:زود|زيد|ارفع|رفع)[^\W_]{0,2}(?![^\W_])"
 _DOWN = r"\b(?:lower|reduce|decrease|cut|drop|knock|take|less)\b|(?<![^\W_])(?:نزل|خفض|قلل|نقص|انقص)[^\W_]{0,2}(?![^\W_])"
 _STEP, _LOWERS = re.compile(f"{_UP}|{_DOWN}"), re.compile(rf"{_DOWN}|اقل")
@@ -86,8 +97,11 @@ _BEFORE, _AFTER = re.compile(rf"{_STEP.pattern}|(?<![^\W_]){_MORE_BY}"), re.comp
 # The next sentence takes back the one before: it opens with a no or points back ("No they don't", "Forget that", «هذا كان زمان»).
 _BACK = re.compile(r"\W*(?:(?:no|not|nope|never|don't|dont|actually|wait|sorry|oops|but|that|this|it|they|those|these)\b(?!'?s (?:all|it)\b)"
                    r"|[وف]?(?:لا|ما|مو|مش|مب|ليس|لم|لن|هذا|هذه|هذي|ذلك|هي|هو|كان|بس|لكن|خلاص|عفوا|اسف)(?![^\W_]))|.*(?<!s )\b(?:that|this|it|them|those)\W*$")
+# But this one says nothing about the limit: "It's a family business.", "This is important.", "No VAT for us.", «ما عندنا ضريبة».
+_ASIDE = re.compile(r"\W*(?:(?:it|this|that)(?:'?s| is) (?:(?:very |really |so )?important(?: (?:to|for) (?:me|us))?|(?:a|an|our) (?:\w+ )?(?:business|company|firm|shop))|no (?:vat|tax(?:es)?)(?: (?:for|on) us| here)?"
+                    r"|(?:هذا|هذي|هي|هو) (?:مهم[هة]?(?: جدا)?|شرك[هة](?: \w+)?)|(?:ما|لا) (?:عندنا|يوجد|في) (?:ضريب[هة]|vat))\W*")
 _TO, _BY = re.compile(r"\b(?:to|at|than|or|and)\b|(?<![^\W_])(?:الي|حتي|علي|من)(?![^\W_])"), re.compile(rf"(?:\bby|بمقدار)\s(?:{_COIN}\s?)?$")
-_CHANGES = re.compile(rf"\W*(?:no|not|sorry|actually|wait|oops|لا|عفوا|اسف|معذر[هة]|قصدي|اقصد)(?![^\W_])|.*(?:{_STEP.pattern}|\b(?:make|set|put|change)\b|\bnot \d|instead|correct|(?<![^\W_])(?:خلي|خله|اجعل|بدل|غير|عدل|(?:وليس|مش|مو)(?![^\W_]))|صحيح)")
+_CHANGES = re.compile(rf"\W*(?:no|not|sorry|actually|wait|oops|لا|عفوا|اسف|معذر[هة]|قصدي|اقصد)(?![^\W_])|.*(?:{_STEP.pattern}|\b(?:make|set|put|change)\b|\bnot \d|instead|correct|(?<![^\W_])(?:خلي|خله|اجعل|بدل|غير|عدل|(?:وليس|مش|مو)(?![^\W_]))|صحيح)|\W*(?:اعلي|اكثر|اقل) ب\W*\d")
 _PARTS = re.compile(r"[,\u060c]| and | و")
 _PAIR = re.compile(r"\s*(?:and|or|&|/|,|او)?\s*(?:و\s*)?(?:ال)?")
 _LINK = re.compile(rf"(?:[\s\-/\u2010-\u2015]|{_COIN}|\b(?:and|or|to)\b|(?<![^\W_])(?:و|او|الي)(?![^\W\d_]))*")
@@ -114,8 +128,8 @@ def _skeleton(copy: str, start: int, end: int, found: list) -> str:
 
 
 def _counts(copy: str, p, coin: bool, order: bool = False) -> bool:
-    """The number `p` says how many, or how much in a day or a year: "2000 orders", "90,000 a month"."""
-    return bool(_PERIOD.match(copy, p.to) and not order or not coin and _COUNT.match(copy, p.to))
+    """The number `p` says how many, or how much in a day or a year: "2000 orders", "90,000 a month", or which day: "31 December"."""
+    return bool(_PERIOD.match(copy, p.to) and not order or not coin and (_COUNT.match(copy, p.to) or _MONTH.match(copy, p.to)))
 
 
 def _numbers(copy: str, start: int, end: int, found: list, phones: list, names: list, loose: bool) -> list:
@@ -143,11 +157,11 @@ def _fits(q: str, value, share: bool, coin: bool) -> bool:
 def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
     """({question: (limit, the owner's words)}, {question: {the owner's words: the limit it would be, or None}}) of `text`: what a plain sentence states, and
     what has to be asked about. `held`: the limits the owner gave before; `asked`: the question on the screen; `waiting`: the questions of the list
-    that waits for a yes."""
+    that waits for a yes. A limit of that list can be `asked` about too: the owner has written another amount for it, and picks one."""
     copy, phrases = read(text)
     sure, unsure, at, carried, stated = {}, {}, 0, [], ()
     listed, starts, phones = [q for q in LIMITS if q in waiting], [p.at for p in phrases], [m.span() for m in _PHONE.finditer(copy)]
-    here = asked if asked in LIMITS and not waiting else None
+    here = asked if asked in LIMITS and (not waiting or asked in waiting) else None
 
     def unsettle(*qids) -> None:
         for q in [x for x in qids if x in sure]:
@@ -158,41 +172,44 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
         unsettle(q)
         unsure.setdefault(q, {})[text[p.start:m.end() if (m := PERCENT_AFTER.match(text.lower(), p.end)) else p.end]] = value
 
-    def ours(p, share: bool) -> list:
+    def ours(value, share: bool, coin: bool) -> list:
         """The limits that an amount without a name may be about: those of this message, of the list, or else the ones given before."""
-        pool = (DISCOUNT,) if share else MONEY if (p.value or 0) > 100 else LIMITS
+        pool = (DISCOUNT,) if share else MONEY if coin or (value or 0) > 100 else LIMITS
         return next((found for rows in ((*sure, *unsure), listed, () if waiting and listed else held) if (found := [q for q in LIMITS if q in rows and q in pool])), [])
 
     for end in [*(m.start() for m in _END.finditer(copy)), len(copy)]:
         found, start, at = phrases[bisect_left(starts, at):bisect_left(starts, end)], at, end + 1
         part = copy[start:end]
         if part.strip(" -*."):
-            unsettle(*(stated if _BACK.match(part) else ()))
+            unsettle(*(stated if _BACK.match(part) and not _ASIDE.fullmatch(part) else ()))
             stated = ()
         names, rule, before, carried = list(_FOR.finditer(copy, start, end)), _RULE.search(part), carried, []
         if not found:
             carried = [m.lastgroup for m in names if m.lastgroup in LIMITS][:1] if rule else before if not part.strip(" -*") else []
             continue
         typed = [(p, bool(PERCENT_AFTER.match(copy, p.to)), bool(_COIN_BEFORE.search(copy[max(start, p.at - 9):p.at]) or _COIN_AFTER.match(copy, p.to))) for p in found]
-        plain, alone = "", None
+        plain, alone, line = "", None, None
         if copy[end:end + 1] not in ("?", "\u061f") and not any(
                 _counts(copy, p, coin) or any(a <= p.at < b for a, b in phones) or _MINUS.search(copy[start:p.at]) or copy[p.to:p.to + 1] == "-" or p.to - p.at > 8 and copy[p.at:p.to].isdigit() for p, _, coin in typed):
             plain = _skeleton(copy, start, end, found)
             alone = _ABOUT_IT.fullmatch(plain) if len(found) == 1 and not ("%" in plain and here in MONEY) else None
+            line = _CORRECTS.fullmatch(plain) if waiting and len(found) == 1 else None
         to = [m.lastgroup for m in _NAMED.finditer(plain)]
         alone = alone if not (alone and alone["of"]) or to == [here] and alone["over"] else None  # "orders above 90,000", when that is the question; "sales 90,000" may be a figure
         corrects = bool(_CHANGES.match(part)) or any(_AFTER.match(copy, p.to) for p in found)
         given = []  # (question, its number, a percentage, with a currency) of a plain sentence
         if len(to) == len(typed) and _PLAIN.fullmatch(plain):
             given = [(q, *x) for k, x in zip(to, typed) for q in (MONEY if k == "both" else (k,))]
-        elif alone and (here or (listed or _LIMIT.search(part)) and ours(*typed[0][:2])):
-            given = [(q, *typed[0]) for q in ([here] if here else ours(*typed[0][:2]))]
+        elif line and len(to) == 1 and set(both := MONEY if to[0] == "both" else to) <= {*listed} and (line["cue"] or line["set"] or to == [here]):
+            given = [(q, *typed[0]) for q in both]
+        elif alone and (here or (listed or _LIMIT.search(part)) and ours(typed[0][0].value, *typed[0][1:])):
+            given = [(q, *typed[0]) for q in ([here] if here else ours(typed[0][0].value, *typed[0][1:]))]
         if given:
             for q, p, share, coin in given:
                 words, value = text[p.start:p.end], p.value if _fits(q, p.value, share, coin) else None
                 small = q in MONEY and value is not None and value < 1000 and not coin and not (here and alone)  # "500" may be 500 thousand
                 mixed = alone and (len(given) > 1 or bool(set(waiting) - set(LIMITS)) and (value or 0) < 1000 or bool(waiting) and not listed and not (sure or unsure))
-                if value is not None and held.get(q) == value and q not in sure and q not in unsure:
+                if value is not None and held.get(q) == value and q not in sure and q not in unsure and not (here == q in waiting):
                     continue  # the limit that we have
                 if value is None or small or mixed or q in unsure or q in sure and sure[q][0] != value:
                     doubt(q, p, value)
@@ -211,16 +228,16 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
             near = near or ([] if _RULE.search(copy, left, p.at) else [m for m in names if m.end() <= left][::-1] or names)
             name = next((m for m in near if m.lastgroup != "other"), near[0]) if near and left <= near[0].start() < p.at else near[0] if near else None
             kind = name.lastgroup if name else None
-            if kind == "other" or not rule and not corrects and not here and (_OURS.search(part) and not (above and "order" in name[0] if name else False) or share and kind in MONEY):
+            if kind == "other" or not rule and not corrects and (_FIGURE.search(part) and (share or kind not in listed) or not here and (_OURS.search(part) and not (above and "order" in name[0] if name else False) or share and kind in MONEY)):
                 continue
             pair = [m for m in names if name and m.end() <= name.start() and m.lastgroup in MONEY and kind in MONEY and _PAIR.fullmatch(copy, m.end(), name.start())]
             if share and here in MONEY and not rule and not name:
                 continue  # "100%" at a question about an amount: it is asked again
-            pool = (DISCOUNT,) if share else MONEY
-            to = [q for q in LIMITS if q == kind or pair and q == pair[-1].lastgroup] or before or ([here] if here else (corrects or _LIMIT.search(part)) and (ours(p, share) or ours(p, False))) or (pool if rule else [])
             by, word = _BY.search(copy[max(start, p.at - 20):p.at]), _BEFORE.search(copy, start, p.at)
             word = word if word and (by or not above and not _TO.search(copy, word.end(), p.at)) else None if above else _AFTER.match(copy, p.to)
             amount = next((x.value for x in read(text[p.start:p.end])[1]), None) if word else p.value  # `read` gives "5000 less" no value
+            to = [q for q in LIMITS if q == kind or pair and q == pair[-1].lastgroup] or before or ([here] if here else (corrects or _LIMIT.search(part)) and (ours(amount, share, coin) or ours(amount, False, coin)))
+            to = to or (((DISCOUNT,) if share else MONEY) if rule else [])
             for q in to:
                 value = amount if _fits(q, amount, share, coin) else None
                 if by or word:  # "raise it by 5,000", "5000 more": the sum, when the limit that it changes is confirmed

@@ -296,6 +296,7 @@ class Interviewer:
     def _store(self, s: Session, q: Question, values: dict, source: str, status: str, doc: Optional[str],
                quote: str = "", around: tuple = ()) -> bool:
         s.offers.pop(q.id, None)  # the owner said it plainly: there is nothing left to ask
+        s.doubts.pop(q.id, None)
         old = s.answers.get(q.id)
         if old and old["status"] == "confirmed" and old["values"] != values:
             s.pending[q.id] = values
@@ -356,6 +357,7 @@ class Interviewer:
         if not a or a["status"] != "proposed":
             raise InterviewError("nothing proposed for that question")
         del s.answers[qid]
+        s.doubts.pop(qid, None)
         self._asked_anew(s, qid)
         self.amount_typed(s, qid)
         self._advance(s)
@@ -379,6 +381,7 @@ class Interviewer:
         if qid not in s.pending:
             raise InterviewError("no open contradiction for that question")
         new, words = s.pending.pop(qid), s.said.pop(qid, None)
+        s.doubts.pop(qid, None)
         if keep_new:
             s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **(words or {})}
             if qid == "q_country" and instantiate_module().vat_applies(new["country"]):  # what was said about VAT was for the old country

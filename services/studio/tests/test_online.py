@@ -149,13 +149,15 @@ def test_a_judge_goes_from_a_story_to_an_approved_plan(make):
     assert b.call("GET", "/v1/demo/phone").json["code"] != code  # used once: none until the phone's next half minute
 
 
+def stand_in(route, request, ctx):
+    said = stand_in_ai.reply_to({"messages": [{"content": request.payload["user"]}]})
+    return ProviderResponse(output=said, model_id=MODEL, input_tokens=1, output_tokens=1)
+
+
 @pytest.mark.parametrize("language", ["en", "ar"])
 def test_the_example_story_of_the_demo_reaches_a_plan_with_one_yes(make, language):
     """The story that the button types, with the stand-in for the AI: its limit is on the list, and nothing about it is asked."""
-    def send(route, request, ctx):
-        said = stand_in_ai.reply_to({"messages": [{"content": request.payload["user"]}]})
-        return ProviderResponse(output=said, model_id=MODEL, input_tokens=1, output_tokens=1)
-    b, words, speaks = Browser(make(send)).sign_in(), apphost.LABELS[language], {"HTTP_ACCEPT_LANGUAGE": language}
+    b, words, speaks = Browser(make(stand_in)).sign_in(), apphost.LABELS[language], {"HTTP_ACCEPT_LANGUAGE": language}
 
     def say(text):
         return "".join(json.loads(x[6:]).get("delta", "") for x in b.send(text, **speaks).raw.decode().splitlines() if x.startswith("data: "))
@@ -168,6 +170,27 @@ def test_the_example_story_of_the_demo_reaches_a_plan_with_one_yes(make, languag
     plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
     assert '"value": 75000' in json.dumps(plan) and b.answers()["q_sales_order_threshold"]["status"] == "confirmed"
     assert b.approve().status == 200
+
+
+@pytest.mark.parametrize("language,doubt,named", [("en", "I'd rather have 90,000 for sales orders", "no, make it 95,000 for sales orders"), ("ar", "أبغى 90 ألف لأوامر البيع", "لا، خليها 95 ألف لأوامر البيع")])
+def test_a_limit_of_the_example_story_that_the_owner_corrects_is_in_the_plan(make, language, doubt, named):
+    """No button for a yes while two amounts stand; the yes that is typed keeps nothing, also after a restart. The number that is named goes into the plan."""
+    b, words = Browser(make(stand_in)).sign_in(), apphost.LABELS[language]
+
+    def say(text):
+        return "".join(json.loads(x[6:]).get("delta", "") for x in b.send(text, HTTP_ACCEPT_LANGUAGE=language).raw.decode().splitlines() if x.startswith("data: "))
+
+    def steps():
+        return b.call("GET", "/v1/demo/next").json["next"]
+    yes = "نعم" if language == "ar" else "yes"
+    say(SAMPLE[language])
+    assert steps() == ["confirm"] and "90,000" in say(doubt) and steps() == []
+    b.app = make(stand_in)
+    assert words["saved"] not in say(yes) and steps() == [] and "q_sales_order_threshold" not in {q for q, a in b.answers().items() if a["status"] == "confirmed"}
+    assert "95,000" in say(named) and steps() == ["confirm"]
+    assert words["saved"] in say(yes) and b.answers()["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 95000}
+    say(words["usual_reply"])
+    assert '"value": 95000' in json.dumps(b.call("GET", "/v1/discovery/draft").json["blueprint"])
 
 
 def test_what_the_plan_lacks_for_a_restaurant_is_listed_and_worked_out_once_for_the_same_answers(make, monkeypatch):

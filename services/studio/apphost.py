@@ -196,8 +196,7 @@ class DiscoveryRuntime:
                 parts += told
             elif waiting and not self.talk:  # only a yes or a no is read; anything else shows the list again
                 if (answer := plain_yes_no(text)) is not None:
-                    self.lists._settle(session, answer)
-                    parts.append(words["saved" if answer else "removed"])
+                    parts += [words[k] for k in (self.lists._settle(session, answer),) if k]
             # "Not registered": No to the VAT question at that question, at the one for the VAT number (with an AI, `Talk` reads it
             # there) and as the reply to our offer to take back the Yes that a VAT number stands for. Beside a Yes, confirmed or
             # taken, it waits for the owner's yes at any other question. At the one for the commercial registration it is about that one.

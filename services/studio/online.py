@@ -363,7 +363,7 @@ class Space(DiscoveryRuntime):
             if session is None:
                 return []
             if self.talk.open(session):
-                return ["confirm"]
+                return [] if self.talk.doubted(session) else ["confirm"]  # which amount holds? A yes does not say it
             if session.offers:
                 return ["confirm"] if len(next(iter(session.offers.values()))["values"]) == 1 else []
             choices = self._choices(session)

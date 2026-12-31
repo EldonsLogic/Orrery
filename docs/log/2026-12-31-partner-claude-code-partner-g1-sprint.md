@@ -144,6 +144,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 11:57Z: BPL-061: #1198 approved at 6df12491 (6573808981); all eight required checks green.
 - 11:58Z: ERP-013: part 2 is #1226 (head dac81803, on top of #1223); its first full read and RULES 42 review runs (Claude Sonnet 5.5 at high effort, author Claude Opus 5.5).
 - 11:59Z: SEC-040: #1208 approved at d9b2bf2d (6573818289); all eight required checks green.
+- 12:01Z: CMP-046: fix round 1 of 2 of #1219 pushed (head 0da1cd32, Claude Opus 5.5): all 11 findings of both first reads answered; 548 tests passed, 19 skipped; the new test on the real engine runs for the first time in CI at this head. The fix-check runs (Claude Sonnet 5.5 at high effort, round 2 of 2).
+- 12:02Z: WEB-061: #1205 approved at 1497a2f8 (6573875681). With it every approval prepared for Eldon's side's open queue is posted; #1198 is merged (his side).
+- 12:03Z: ERP-052: plan edit #1225 merged (6ac91f6e): the new rows ERP-052, ERP-053 and ERP-054, and the partner's answers to Q-904, Q-906, Q-922 and Q-955.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

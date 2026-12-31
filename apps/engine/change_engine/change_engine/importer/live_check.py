@@ -221,7 +221,8 @@ def check_due_dates(f, company, invoices):
     `invoices` holds (list, 1-based row, voucher type, voucher number, approved due date). For an opening invoice the
     engine clears payment terms and their schedule (accounts_controller.py:780-788, :2898-2901), so nothing should
     move the date; the invoice writes it on its ledger rows (sales_invoice.py:1696, purchase_invoice.py:1115) and the
-    payment ledger copies it (accounts/utils.py:2032). A difference refuses with the row and field `due_date`.
+    payment ledger copies it (accounts/utils.py:2032). A difference, or no live ledger row, refuses with
+    IMP-DUE-DATE-KEPT, the rows and field `due_date`.
     """
     if not invoices:
         return
@@ -236,5 +237,5 @@ def check_due_dates(f, company, invoices):
             wrong.add((kind, index))
     if wrong:
         kind = min(wrong)[0]
-        raise ImportFailure("IMP-RECONCILE", where={"list": kind, "rows": sorted(i for k, i in wrong if k == kind),
-                                                   "field": "due_date"})
+        raise ImportFailure("IMP-DUE-DATE-KEPT", where={"list": kind, "rows": sorted(i for k, i in wrong if k == kind),
+                                                       "field": "due_date"})

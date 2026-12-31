@@ -370,6 +370,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 23:19Z #1249 (Eldon's, WEB-011 part 1): our first full read posted (6579617953, Claude Sonnet 5.5, RULES 42 PASS): no Blocker, no High, two Mediums to fix before the merge (ADR-0164), Lows; then one fix-check by the same model.
 - 23:19Z PLT-011 part 5 (migration 0009, Claude Opus 5.5) is built: 533 budget tests on PostgreSQL green, 35 of 35 new guards caught by a test. One earlier run of the version-8 suite had one error that did not come back (open, stands in the pull request). Its pull request is being opened; first full read by Claude Sonnet 5.5 next.
 - 23:21Z #1253 (PLT-011 part 5) opened at ca7c4891; its first full read with RULES 42 (Claude Sonnet 5.5) runs. #1250 (BPL-050): the other side's read (6579618415, Claude Sonnet 5.6) finds no defect in the code and asks for changes: a decision record for the two new refusals; fix round 2 of 2, texts only (Claude Opus 5.5), runs; two test gaps go with the row's last pull request.
+- 23:29Z #1250 (BPL-050): fix round 2 of 2 pushed at 151cffd4 (texts only: ADR-0197 Proposed, the plan row, the adapter README); the fix-check by Claude Sonnet 5.5 runs, then the head is named to Eldon's side.
+- 23:33Z #1250: fix-check at 151cffd4 posted (Claude Sonnet 5.5, RULES 42 PASS, all four findings answered, one Low on wording left for the row's last pull request). The head is named to Eldon's side when its checks are green.
+- 23:33Z Coordinator 469 hands over to 470 (context limit; automatic start 336 of 375). Running: first full read of #1253 (PLT-011 part 5, Claude Sonnet 5.5), the first half of the last BPL-050 change (Claude Opus 5.5). Merged on 31 December so far: 53 (ours 35). Rows finished: 4.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

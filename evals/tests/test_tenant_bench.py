@@ -395,8 +395,17 @@ def test_the_program_checks_the_site_first_and_keeps_the_draft_from_before_the_s
     assert any("port.wrong_settings(before, " in line for line in functions["run"])
 
 
+def test_the_program_turns_a_crash_into_an_error_and_never_into_a_clean_result():
+    """Read from its source, as above. What a swallowed crash would hand on is refused by the judge, tested below."""
+    tree = ast.parse(runner.ENGINE_PROGRAM.read_text(encoding="utf-8"))
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    caught = [[ast.unparse(line) for line in n.body] for n in ast.walk(main) if isinstance(n, ast.ExceptHandler)]
+    assert caught == [["result = {'error': traceback.format_exc()[-6000:]}"]]
+    assert ast.unparse(main.body[-1]) == "return 1 if 'error' in result else 0"
+
+
 def good_results():
-    results = {name: {"failures": []} for name, _, fault in runner.RUNS if fault is None}
+    results = {name: json.loads(json.dumps(run(tenant))) for name, tenant, fault in runner.RUNS if fault is None}
     results.update({name: {"failures": [port.FAULTS[fault]["reason"]]} for name, _, fault in runner.RUNS if fault})
     return results
 
@@ -419,6 +428,32 @@ def test_the_judge_fails_on_a_missing_a_crashed_and_a_wrong_result(name):
         if result is None:
             del results[name]
         assert [p for p in runner.judge(results) if p.startswith(name + ":")], (name, result)
+
+
+@pytest.mark.parametrize("name", TENANTS)
+def test_a_clean_result_must_carry_the_books_it_stands_for(name):
+    """An empty list of failures says nothing by itself: a run that fell over could leave one too."""
+    good, expected = good_results(), TENANTS[name]["expected"]
+    assert runner.judge(good) == []
+    for part in ("postings", "trial_balance", "stock"):
+        rows, empty = good[name][part], type(expected[part])()
+        fewer = rows[:-1] if isinstance(rows, list) else dict(list(rows.items())[:-1])
+        for broken in ({k: v for k, v in good[name].items() if k != part}, {**good[name], part: None},
+                       {**good[name], part: empty}, {**good[name], part: fewer}):
+            problems = runner.judge({**good, name: broken})
+            assert len(problems) == 1 and problems[0].startswith(f"{name}: no failure reported, but {part} "), problems
+    assert len(runner.judge({**good, name: {"failures": []}})) == 3
+
+
+@pytest.mark.parametrize("rows", ["gl_rows", "stock_rows", "both"])
+def test_a_ledger_query_that_returns_no_rows_is_never_clean(rows):
+    books = FakeBooks(TENANTS["golden_sar"])
+    for query in ("gl_rows", "stock_rows") if rows == "both" else (rows,):
+        setattr(books, query, dict)
+    result = json.loads(json.dumps(run("golden_sar", books)))
+    assert result["failures"] and runner.judge({**good_results(), "golden_sar": result})
+    if rows != "stock_rows":  # and not by the list of failures alone
+        assert runner.judge({**good_results(), "golden_sar": {**result, "failures": []}})
 
 
 def test_the_result_line_is_read_only_when_there_is_exactly_one():
@@ -445,14 +480,7 @@ def fake_stack(monkeypatch, exec_output, provision=None):
 
 
 def test_a_run_uses_one_fresh_site_per_result_and_the_product_step_before_the_postings(monkeypatch, capsys):
-    results = good_results()
-
-    def output(args):
-        if "run" not in args:
-            return ""
-        tenant, fault = args[args.index("run") + 2:][:1][0], (args[args.index("run") + 3:] or [None])[0]
-        return port.MARK + json.dumps(results[next(n for n, t, f in runner.RUNS if (t, f) == (tenant, fault))])
-    calls = fake_stack(monkeypatch, output)
+    calls = fake_stack(monkeypatch, answers(good_results()))
     assert runner.run() == 0
     sites = [c[1] for c in calls if c[0] == "site"]
     assert len(set(sites)) == 9 and calls[-1] == ("down",) and ("diagnostics",) not in calls
@@ -470,6 +498,41 @@ def test_a_failing_site_does_not_stop_the_others_and_the_stack_is_always_removed
     calls = fake_stack(monkeypatch, lambda args: "", provision=broken)
     assert runner.run() == 1
     assert calls[-2:] == [("diagnostics",), ("down",)]
+
+
+def answers(results):
+    """What the program prints for each run, for fake_stack."""
+    def output(args):
+        if "run" not in args:
+            return ""
+        tenant, *fault = args[args.index("run") + 2:]
+        name = next(n for n, t, f in runner.RUNS if (t, f) == (tenant, fault[0] if fault else None))
+        return port.MARK + json.dumps(results[name])
+    return output
+
+
+@pytest.mark.parametrize("name", TENANTS)
+def test_one_crashed_clean_site_fails_the_run(monkeypatch, capsys, name):
+    """Every other site is as wanted, so only this one can turn the run red."""
+    real = runner.run_site
+
+    def one_crashes(project, env, tenant_id, tenant, fault):
+        if (tenant, fault) == (name, None):
+            raise RuntimeError("the site fell over")
+        return real(project, env, tenant_id, tenant, fault)
+    calls = fake_stack(monkeypatch, answers(good_results()))
+    monkeypatch.setattr(runner, "run_site", one_crashes)
+    assert runner.run() == 1 and calls[-1] == ("down",)
+    out = capsys.readouterr().out
+    assert "8 of 9 as wanted" in out and "the site fell over" in out
+
+
+@pytest.mark.parametrize("name", TENANTS)
+def test_a_clean_site_that_only_says_no_failures_fails_the_run(monkeypatch, capsys, name):
+    """What a runner or a program that swallows a crash would hand on."""
+    fake_stack(monkeypatch, answers({**good_results(), name: {"failures": []}}))
+    assert runner.run() == 1
+    assert "8 of 9 as wanted" in capsys.readouterr().out
 
 
 def test_the_borrowed_engine_helpers_still_exist():

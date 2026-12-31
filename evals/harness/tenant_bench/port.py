@@ -8,7 +8,7 @@ import re
 from datetime import timedelta
 from decimal import Decimal
 
-from evals.harness.tenant_acceptance import dec, run_tenant
+from evals.harness.tenant_acceptance import dec, run_tenant, trial_balance
 
 MARK = "QA018-RESULT "  # the one line the runner reads from the engine container
 SITE = re.compile(r"t-qa018x[0-9]+-[0-9a-f]{8}\.localhost")  # the throwaway sites the runner makes, and no other
@@ -208,4 +208,4 @@ def run(tenant, books):
     failures = run_tenant(tenant, port)
     got = port.snapshot()
     failures += differences(got["postings"], tenant["expected"]["postings"]) + port.problems
-    return {"failures": failures, **got}
+    return {"failures": failures, "trial_balance": trial_balance(got["postings"]), **got}

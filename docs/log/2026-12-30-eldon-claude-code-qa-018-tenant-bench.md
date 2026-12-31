@@ -8,7 +8,7 @@ Plan IDs: QA-018
 Cross-lane: approved by partner (2026-12-30 19:02Z, #950 comment 8231591221)
 
 ## Summary
-The tenant acceptance test on the real engine: four companies on fresh sites and three wrong setups that must be caught by name, in a CI job of its own.
+The tenant acceptance test on the real engine: four companies on fresh sites and five wrong setups that must be caught by name, in a CI job of its own.
 
 ## Steps
 1. Read the plan (coordinator's brief), the runner, the ERP-013 bench runner, the ERP-014 probe, proofs 2 and 5, the ledger settings step, and the engine source at the pinned tags (frappe 15.131.0, erpnext 15.129.2).
@@ -35,8 +35,12 @@ The tenant acceptance test on the real engine: four companies on fresh sites and
 ## Files touched
 - evals/harness/tenant_bench/: the port, the runner, the compose overlay
 - apps/engine/change_engine/change_engine/tests/qa_018_bench_books.py: the program that runs in the bench (partner's lane, new file)
-- evals/tests/test_tenant_bench.py: offline tests
+- evals/harness/tenant_acceptance.py: the offline runner and its reference ledger
+- evals/sets/tenant_acceptance/tenants.json: the further steps of two companies and their figures
+- evals/tests/test_tenant_bench.py, evals/tests/test_tenant_acceptance.py: offline tests
 - .github/workflows/tenant-acceptance-bench.yml: the CI job
+- docs/PLAN.md: the status of QA-018
+- docs/log/: this log
 
 ## Decisions
 - Eldon, by button, 2026-12-30 (#950 comment 8234567846, posted by the coordinator): asked whether sample sales on four sample companies, each on its own fresh system and compared with hand-worked books, are enough to close QA-018, he answered "Yes, four sample companies (Recommended)". It is a click, not a read of the code. The row closes only when the four companies match on the real bench. A new customer's own setup is not tested by this row.
@@ -55,12 +59,19 @@ QA-018: after #1199 is merged, join main and run the bench again. The row stays 
 4. The offline golden path test compares the steps of the spec (OPEN-1, DN-1, SI-1) with the spec's trial balance; two new tests hold the trial balances with the further steps.
 5. A fault site that already has its wrong setting is now an error of the run. `whole_unit_totals` can therefore only be caught on a site that had the exact totals setting first.
 6. Partner's lane: in `qa_018_bench_books.py` one line reads the companies from the shared loader, with its import. The file is new in this PR and falls under the yes quoted at the top ("New files only"). No existing file of that lane is touched.
-7. The row stays `doing`. Eldon's answer (8234567846) makes four sample companies enough, and says with it: "The row closes only when the four companies match on the real bench." That run starts with this push. When it is green (four companies match, five faults caught by name), the row can be set done.
+7. The row stays `doing`. Eldon's answer (8234567846) ("Yes, four sample companies (Recommended)") makes four sample companies enough. The note posted with his answer says: "The row closes only when the four companies match on the real bench." That run starts with this push. When it is green (four companies match, five faults caught by name), the row can be set done.
 8. Tests before the push: the new tests on the old code, 10 red; five planted code and figure faults, each red. Then `evals/tests` 1,000 passed, 22 expected failures (83 of the passed are in the two tenant files); the bench-runner tests that read workflows, 76 passed. Security read of this round's own diff: test code and synthetic figures only, no new input, secret, network call or permission; the workflow is unchanged.
 
 ## Round 3, 2026-12-31: row done (writer W72, Claude Opus 5.6)
 1. The real bench is green at d08effe04 ([run 52948227945](https://github.com/EldonsLogic/Orrery/actions/runs/52948227945)): 9 of 9 as wanted. All four companies match (`golden_sar` SI-3 105.35, `kwd_three_decimals` SI-1 16.625), and all five faults are caught by name. `whole_unit_totals` is red on SI-3 with 105.00, beside a clean `golden_sar` whose smallest fraction reads 0.01.
-2. That meets the condition of Eldon's answer (#950 comment 8234567846): "The row closes only when the four companies match on the real bench." QA-018 is set `done`; no other word of the row is changed. "Per configured tenant" stands for four sample companies, on that answer.
+2. That meets the condition in the note posted with Eldon's answer (#950 comment 8234567846): "The row closes only when the four companies match on the real bench." QA-018 is set `done`; no other word of the row is changed. "Per configured tenant" stands for four sample companies, on that answer.
 3. The review at d08effe04 (Claude Sonnet 5.6) approved with one note: no offline test pinned the value of the whole-unit fault. A test now does; it is red when the value is 0.01.
 
 Closes: QA-018
+
+## Round 4, 2026-12-31: the partner's review at 9fb2b48ae, five Lows (writer W72, Claude Opus 5.6)
+1. Lows 1 and 2: a crashed clean site could have been read as clean if the runner or the in-bench program had swallowed the crash, because the judge looked at the list of failures only. The judge now also wants the postings, the trial balance and the stock of `tenants.json` in every clean result; an empty, missing or different part is a failure. The program hands on its trial balance for that.
+2. Tests: one crashed clean site, a clean site that only says `{"failures": []}`, a ledger query that returns no rows, each missing or shortened part. The handler of a crash in the in-bench `main` is checked from its source, because nothing under `evals/` may load that file (ADR-0080).
+3. Lows 3 and 4: corrected in this log, in place: the sentence on the four companies matching stands in the note posted with Eldon's answer; five wrong setups; the full list of files.
+4. Low 5: whether `tenant-acceptance` becomes a required check is a decision of both founders and is left to them.
+5. Joined main at 1c613dab6 (`python-tests` in three parts); no conflict.

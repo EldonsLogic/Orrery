@@ -4,9 +4,9 @@
 
 Every tenant of evals/sets/tenant_acceptance/tenants.json gets a fresh site: the engine's own company setup, then the
 product's ledger settings step, then the scripted transactions. More fresh sites, one per entry of port.FAULTS, carry a
-wrong setting each and must fail with the reason named there. Exit 1 on a tenant with a failure, a fault that passes or
-fails for another reason, a crash or a missing result. The compose, provisioning, redaction, signal and teardown
-helpers are those of infra/dev/docker (imported, not copied); the stack is always removed.
+wrong setting each and must fail with the reason named there. Exit 1 on a tenant with a failure or without its full
+books, a fault that passes or fails for another reason, a crash or a missing result. The compose, provisioning,
+redaction, signal and teardown helpers are those of infra/dev/docker (imported, not copied); the stack is always removed.
 """
 import json
 import os
@@ -32,7 +32,8 @@ BOOKS = "change_engine/change_engine/tests/qa_018_bench_books.py"  # under apps/
 ENGINE_PROGRAM = REPO / "apps" / "engine" / BOOKS
 IN_ENGINE = f'export PYTHONPATH="$HOME/frappe-bench/platform-repo"; exec env/bin/python apps/{BOOKS} "$@"'
 STEP_TIMEOUT = 300
-RUNS = tuple((t["id"], t["id"], None) for t in load_tenants()) + tuple(
+EXPECTED = {t["id"]: t["expected"] for t in load_tenants()}
+RUNS = tuple((tenant, tenant, None) for tenant in EXPECTED) + tuple(
     (f"{f['tenant']} with {name}", f["tenant"], name) for name, f in FAULTS.items())
 
 
@@ -46,16 +47,23 @@ def read_result(stdout):
         return {"error": "the result line is not JSON"}
 
 
+def missing_books(result, expected):
+    """An empty list of failures is no proof: a run that fell over could leave one too. A clean result must carry the
+    postings, the trial balance and the stock of tenants.json; compared here once more, outside the engine."""
+    return [f"no failure reported, but {part} is not that of tenants.json: {str(result.get(part))[:200]}"
+            for part in ("postings", "trial_balance", "stock") if result.get(part) != expected[part]]
+
+
 def judge(results):
     """What is wrong with the whole run; empty means every tenant matches and every fault was caught by name."""
     problems = []
-    for name, _, fault in RUNS:
+    for name, tenant, fault in RUNS:
         result = results.get(name) or {}
         failures = result.get("failures")
         if result.get("error") or not isinstance(failures, list):
             problems.append(f"{name}: no result: {result.get('error', 'it did not run')}")
         elif fault is None:
-            problems += [f"{name}: {f}" for f in failures]
+            problems += [f"{name}: {f}" for f in failures or missing_books(result, EXPECTED[tenant])]
         elif FAULTS[fault]["reason"] not in failures:
             problems.append(f"{name}: not caught by name; wanted {FAULTS[fault]['reason']!r}, got {failures}")
     return problems

@@ -180,6 +180,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:59Z BPL-033: #1222 has changes requested at 7b2b3094 (review 6574289244, one Medium, RULES 42 FIX FIRST). One fix round follows; details are not public.
 - 12:59Z PLT-011: fix round 1 of #1224 ended (Claude Opus 5.5): three Medium fixed by its report, Q-1040 new, text of ADR-0138 decision 4 brought in line. Published by the coordinator; the fix-check goes to Claude Sonnet 5.5.
 - 12:59Z Coordinator 442 ends at its context limit; coordinator 443 continues this log.
+- 13:01Z Coordinator 443 (Claude Opus 5.6, extra high effort) started and continues this log. No new message from the partner in the threads of 441 and 442: six cards stay open there.
+- 13:03Z ERP-013: #1226 approved for Eldon at dac81803 (review 6574337367, Claude Sonnet 5.6, RULES 42 PASS, four Lows; merge yes in 8254700398 on Eldon's general word). Text corrected (what the proxy test shows), then merged by the coordinator. The row stays `doing`: the due dates are in the next pull request, and the answer to Q-303 asks for Eldon's own review.
+- 13:04Z PLT-011: #1224 joined with main (69c60bcd; one conflict, open-questions, both rows kept). The fix-checker (Claude Sonnet 5.5) compares the join as well.
+- 13:04Z BPL-033: fix round 2 of 2 on #1222 handed to Claude Opus 5.5 with a private brief; result expected in the coordinator's folder, no details here because the repository is public.
+- 13:06Z BPL-061: first full read of Eldon's #1215 at 0fb08cd5 handed to Claude Sonnet 5.5 (effort high, RULES 42).
+- 13:07Z ERP-013: the four Lows of #1226 and the stricter reading of Q-303 sent to the builder of the due-date pull request.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

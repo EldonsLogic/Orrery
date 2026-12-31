@@ -112,14 +112,15 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
 
 ## Open
 All of these are to be answered before an adapter for a real engine lists 0.5.0. None can happen today.
+- Are new e-invoices signed while a site is being changed ([Q-1039](../open-questions.md))?
 - A credit note reverses the invoice of a billed hour. Is the hour unbilled again, and does it then hold the billing on? Today it
   counts as billed, because its invoice is submitted.
 - A field setting that opens a field, such as `readOnly` taken away, passes while the module of its entity is off. 5.6.6 speaks
   of role steps only, and a role that may change the record can then change that field as well. Should it wait like a right?
 - Can a real engine hold or end the jobs of one site (5.6.7)? UNVERIFIED.
 
-Answered on 2026-12-31: e-invoices that are already signed are still sent while a site is being changed, and after a restore nothing
-is sent until a person has checked ([Q-1039](../open-questions.md); the partner in [#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736);
+Answered on 2026-12-31: e-invoices that are already signed are still sent while a site is being changed, and after a restore no
+e-invoice is sent until a person has checked ([Q-1039](../open-questions.md); the partner in [#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736);
 Eldon's side by the coordinator on Eldon's general word, for the first half only, not read by Eldon).
 
 ## Supersedes

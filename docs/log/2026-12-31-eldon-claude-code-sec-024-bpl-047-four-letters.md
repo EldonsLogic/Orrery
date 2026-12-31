@@ -33,7 +33,9 @@ ADR-0160: the chat runtime and the scheduler call the same `check_market` (`agui
 ## Open
 - Q-661, both founders: the repair rule, the older confirm, and a company with no first Owner that a false line closes.
 - ADR-0121: a security read by a second model that wrote none of it, and Eldon's yes to the record as a whole.
-- The plan row BPL-047 does not carry the order for the cost price exception yet; ADR-0121 does.
+- ADR-0121, step 1 of the cost price order (the adapter's own hide rule) and the adapter's consent check stand in no plan row yet; both belong in BPL-056, the partner's row.
+- ADR-0184 and ADR-0185 1.5 row 3: which damaged line Eldon's second answer means waits for Eldon's answer.
+- Q-1039: whether new e-invoices are signed while a site is being changed, for both founders.
 
 - ADR-0160: Eldon's yes to the record as a whole. `contracts/model-call.md` is not touched, because #1229 holds it; its sentences are still true.
 - Q-1039: no answer of Eldon's side is recorded on "after a restore nothing is sent until a person has checked", and ADR-0042 section 6 item 4 names no person.
@@ -44,3 +46,10 @@ Unknown.
 
 ## Next step
 A RULES 42 read by a different model.
+
+## After the first review (review of b4594291, Claude Sonnet 5.6: RULES 42 pass, fix first)
+Text only, after a join with main (#1235, #1240).
+- ADR-0184 and ADR-0185: the reason for the reading of the second answer is corrected and the point waits for Eldon; the partner's conditional yes to ADR-0185 is recorded; the limit of the drift check is back; the encoding of the fingerprint is stated; the rule on a log that cannot be read is marked as the writer's choice.
+- ADR-0160: what was written after the partner's yes is marked; the limit to tagged fields is the record's own; the scheduler's `thread_id` cannot tell a chat run (`schedule.py`).
+- ADR-0121 and the BPL-047 row: the order and its condition, the consent check. The row count stays 618.
+- `contracts/engine-adapter.md` 5.6.7, ADR-0192 and Q-1039: "no e-invoice is sent", and new e-invoices during a change as an open point of Q-1039.

@@ -33,7 +33,7 @@ ADR-0160: the chat runtime and the scheduler call the same `check_market` (`agui
 ## Open
 - Q-661, both founders: the repair rule, the older confirm, and a company with no first Owner that a false line closes.
 - ADR-0121: a security read by a second model that wrote none of it, and Eldon's yes to the record as a whole.
-- ADR-0121, step 1 of the cost price order (the adapter's own hide rule) and the adapter's consent check stand in no plan row yet; both belong in BPL-056, the partner's row.
+- ADR-0121: steps 2 and 3 of the cost price order (Eldon's side) stand in no plan row. Step 1 and the adapter's consent check belong in BPL-056, the partner's row; the partner's side has said that it adds them.
 - Q-1039: whether new e-invoices are signed while a site is being changed, for both founders.
 
 - ADR-0160: Eldon's yes to the record as a whole. `contracts/model-call.md` is not touched, because #1229 holds it; its sentences are still true.
@@ -55,3 +55,11 @@ Text only, after a join with main (#1235, #1240).
 
 ## Eldon's answer on the damaged newest line (#950 comment 8262608794, by button)
 Written into ADR-0184 (Answers on record, section 5), ADR-0185 (Answers on record, 1.5 rows 3 and 9) and Q-661: both founders may sign a damaged newest line, on which nothing rests, as false. The comparison with the audit export stood in ADR-0087:187 and as an explanation in ADR-0184 section 5; it is now a condition in the row that reopens the company, in both records, with two tests. That an export which cannot be read refuses the step is the writer's reading. The limit stays: a step that was never exported is not seen by the comparison.
+
+## After the partner side's read at 3af8d7ac (review 6577390283 and the comment on ADR-0121)
+Text only, after a join with main (#1241). Both reads: approve, RULES 42 pass.
+- ADR-0184: the list of false entries has a named place, the table `false_entry_list` (the writer's choice). ADR-0185: the damaged line in Supersedes, and the case with only the confirm damaged.
+- ADR-0160 and Q-891: whose words and which day. ADR-0122 and the OPR-045 row: the limits. `contracts/engine-adapter.md` 5.6.7: whose answer the restore half is. The contract stays at 0.5.0; ADR-0192 says why.
+- Q-661: the owner "both founders" is the coordinator's correction, not a founder's answer.
+- ADR-0121: four wordings, and who may write a mapping as an open point. `contracts/engine-mapping.md`: what the consent key is.
+- BPL-047: the cost price move left the row, because a G1 row may not wait for the partner's G2 row (ADR-0025). No later row of Eldon's lane fits, so the order stands in ADR-0121 only.

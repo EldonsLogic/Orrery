@@ -123,5 +123,9 @@ Answered on 2026-12-31: e-invoices that are already signed are still sent while 
 e-invoice is sent until a person has checked ([Q-1039](../open-questions.md); the partner in [#950, comment 8260981736](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260981736);
 Eldon's side by the coordinator on Eldon's general word, for the first half only, not read by Eldon).
 
+The contract stays at 0.5.0, without a patch step: rule 1 of [contracts/README.md](../../contracts/README.md) says what a patch, a minor and a
+major number mean and asks for no step inside a draft version, a patch is for a clarification while this fills an open point, and 0.5.0 itself
+takes these answers as long as no adapter used by a customer lists it (Context).
+
 ## Supersedes
 none (amends ADR-0187, Proposed, in the points named above)

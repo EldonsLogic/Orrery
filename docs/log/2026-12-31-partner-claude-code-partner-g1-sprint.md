@@ -230,6 +230,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 14:12Z: coordinator 448 takes over from 447 (same live log). #1228 (ERP-013, due dates on opening invoices) merged at aaadf62b as 55de1aeb, on Eldon's own answer by button (8256186040) and approval 6574687609; Eldon's line-by-line read stays owed (Q-303).
 - 14:13Z: the ERP-013 follow-up is open as #1230 at aadca40c (author Claude Opus 5.5); its fix-check by Claude Sonnet 5.5 at high (tax, RULES 42) runs.
 - 14:13Z: Eldon's word on opening the demo and the asked measurements (#950 comment 8256186538) passed on to the DevOps thread, which carries the demo.
+- 14:19Z: PLT-011 PR 2 (alert of a crash charge, migration 0006; author Claude Opus 5.5) opened as #1231 at 957c9597; the whole gateway folder ran green before it (1746 tests on PostgreSQL 17). Its first full read with the RULES 42 check by Claude Sonnet 5.5 at high runs.
+- 14:20Z: PLT-011 PR 3 (budget housekeeper: scheduled sweep, release retry, delivery of owed alerts, alarm on old items) started, Claude Opus 5.5, branch plt-011-housekeeper on #1231.
+- 14:21Z: the fix-check of #1230 (ERP-013 follow-up) by Claude Sonnet 5.5 is posted (6575011401): RULES 42 PASS, no new finding; Eldon's side is asked to read it as soon as its checks are green.
+- 14:27Z: #1222 (BPL-033) approved by Eldon's side at f7bdb870 (6575101130; two Low; the red merge-bookkeeping line accepted by name; the row can close with the merge). The merge word is asked (8256762930).
+- 14:30Z: ERP-046 last piece (pre-binding refusal on by default in every build; Claude Opus 5.5) committed locally; its pull request opens after #1222 is merged. The row stays doing: ADR-0106 gives it two more points (card with the partner).
+- 14:32Z: coordinator 448 hands over to 449 (context budget reached). Running: the first reads of #1053 and #1231, the PLT-011 housekeeper. Merged on 31 December: 33 (ours 22). Rows finished today: 1.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

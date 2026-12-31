@@ -78,6 +78,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 07:07Z: ERP-008: the corrections for #1214 are ready, uncommitted (two test files; the sentence for ADR-0191 is not true word for word, a corrected one goes to Eldon's side with the test result). The partner's open decisions are sorted on one page outside the repo.
 - 07:44Z: BPL-061: four last contract points of Eldon's side (8247471670) answered with our technical view on #950 (read by Opus 5.5, effort high, 2 advisor calls); point 3 (billing off while hours are unbilled) goes to the partner as a card.
 - 07:50Z: ERP-008: #1214 all 8 required checks green at e2f073c5 (python-tests on its second attempt, 55 of 60 minutes); approval asked of Eldon's side, with a corrected sentence for ADR-0191.
+- 07:54Z: ERP-008: #1214 APPROVED by Eldon's side at e2f073c5 (6571757790), merge yes after #1198, #1206, #1207, #1212; the sentence for ADR-0191 agreed in our words (8248115460), it and one more test case go into the prepared join push.
+- 08:31Z: the 60 minute limit of python-tests: Eldon's side reports four more stopped runs and recommends the split (8248671879); same as our open card 98, answered on #950, the partner decides (BPL-061, ERP-008 wait on such runs).
+- 08:32Z: coordinator 431 retires near its limit: #1214 green and approved, all open decisions of the partner on one page, contract points and the slow test job answered; everything left waits for the partner. Next: coordinator 432 (automatic start 298 of 325).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

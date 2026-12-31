@@ -135,7 +135,8 @@ def _items(payload: bytes) -> list[str]:
     return items
 
 
-def _body_kind(body: bytes) -> str:
+def body_object(body: bytes) -> dict[str, Any]:
+    """The body as one JSON object: UTF-8, no repeated key; anything else raises `Refused("kind")`."""
     def pairs(entries: list[tuple[str, Any]]) -> dict[str, Any]:
         result = dict(entries)
         if len(result) != len(entries):
@@ -145,7 +146,13 @@ def _body_kind(body: bytes) -> str:
         data = json.loads(body.decode("utf-8"), object_pairs_hook=pairs)
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise Refused("kind") from None
-    kind = data.get("kind") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise Refused("kind")
+    return data
+
+
+def _body_kind(body: bytes) -> str:
+    kind = body_object(body).get("kind")
     if not isinstance(kind, str):
         raise Refused("kind")
     return kind
@@ -236,4 +243,4 @@ def load_keys(conf: Mapping[str, Any], now: int) -> dict[str, bytes]:
 
 
 __all__ = ["CONF_KEY", "HEADER", "KINDS", "MAX_BODY", "METHOD", "PREVIOUS_KEY_SECONDS", "Proof", "REASONS", "Refused",
-           "VERSION", "encode_items", "load_keys", "verify"]
+           "VERSION", "body_object", "encode_items", "load_keys", "verify"]

@@ -18,6 +18,7 @@ for _p in (Path(__file__).resolve().parents[2] / "operate", Path(__file__).resol
 
 from agui.ports import Principal  # noqa: E402
 from agui.rights import Record, _inside, _readers, _reading  # noqa: E402
+from toolapi.authorize import AppliedPlan  # noqa: E402
 from validator.rules_module_cross import fixed_block_contrast_failures  # noqa: E402
 
 from .placeholders import check, closed_list  # noqa: E402
@@ -43,7 +44,7 @@ class MarketingGuards:
         """Those of `people` (all members of the segment, found by code) that this person may see."""
         plan = self._applied(person)
         entity, scope = _view(plan, person, _segment(plan, segment_id))
-        return _seen(person, {entity: scope}, people)
+        return _seen(plan, person, {entity: scope}, people)
 
     def member_count(self, person: Principal, segment_id: str, people: tuple | list) -> int:
         return len(self.members(person, segment_id, people))
@@ -51,7 +52,8 @@ class MarketingGuards:
     @closed("MKG-003")
     def recipients(self, person: Principal, campaign: Campaign) -> tuple:
         """Those on the frozen list that this person may see."""
-        return _seen(person, _views(self._applied(person), person, campaign), campaign.recipients)
+        plan = self._applied(person)
+        return _seen(plan, person, _views(plan, person, campaign), campaign.recipients)
 
     def reach(self, person: Principal, campaign: Campaign) -> int:
         return len(self.recipients(person, campaign))
@@ -70,7 +72,7 @@ class MarketingGuards:
             raise MarketingRefused("MKG-002")
         if any(_rule(frozen) != _rule(_segment(plan, frozen["id"])) for frozen in campaign.segments):
             raise MarketingRefused("MKG-005")
-        seen = _seen(person, views, campaign.recipients)
+        seen = _seen(plan, person, views, campaign.recipients)
         if not seen or len(seen) != len(campaign.recipients):  # empty, or somebody on it was deleted since
             raise MarketingRefused("MKG-004")
 
@@ -139,15 +141,16 @@ def _rule(segment: dict) -> str:
     return json.dumps({key: value for key, value in segment.items() if key != "labels"}, sort_keys=True)
 
 
-def _seen(person: Principal, views: dict, people: tuple | list) -> tuple:
+def _seen(plan: Any, person: Principal, views: dict, people: tuple | list) -> tuple:
     """The people inside the person's scope, without the title a caller may have left in: which fields the person may read is
     not known here. A list with a wrong, foreign or doubled entry is refused whole, also when the entry is out of the person's
     sight: dropping it would give a number that may be wrong, without a word."""
     if not isinstance(people, (tuple, list)) or not all(_sound(r, person.tenant_id, views) for r in people) \
             or len({(r.entity, r.id) for r in people}) != len(people):
         raise MarketingRefused("MKG-004")
+    applied = AppliedPlan(plan.tenant_id, plan.tools, plan.blueprint["locations"])
     return tuple(replace(r, title="", title_field="") for r in people
-                 if not r.deleted and _inside(views[r.entity], r, person.subject))
+                 if not r.deleted and _inside(applied, views[r.entity], r, person.subject))
 
 
 def _sound(r: Any, tenant_id: str, views: dict) -> bool:

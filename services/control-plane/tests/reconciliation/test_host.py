@@ -80,15 +80,19 @@ def test_it_looks_often_enough_to_run_every_hour_and_to_try_again_within_it(monk
 
 
 def test_it_waits_between_two_steps(monkeypatch):
-    done = []
+    waited = []
 
     def step():
-        done.append("step")
-        if done.count("step") == 3:
+        waited.append(0)
+        if len(waited) == 3:
             signal.raise_signal(signal.SIGTERM)
-    monkeypatch.setattr(host.time, "sleep", done.append)
-    host.serve(step, Alerts(), wait_seconds=7)
-    assert done == ["step", 7, "step", 7, "step"]
+
+    def sleep(seconds):
+        assert 0 < seconds <= 1, "a stop that does not end the sleep is seen after it"
+        waited[-1] += seconds
+    monkeypatch.setattr(host.time, "sleep", sleep)
+    host.serve(step, Alerts(), wait_seconds=7.5)
+    assert waited == [7.5, 7.5, 0]
 
 
 @pytest.mark.parametrize("error", [OSError, RuntimeError, KeyError, rc.ReconcileError])
@@ -123,7 +127,7 @@ def test_a_second_stop_does_not_cut_off_the_cleaning_up_of_the_first():
 
 
 CHILD = """
-import json, sys, threading
+import json, os, sys, threading
 sys.path.insert(0, sys.argv[1])
 from reconciliation import host, scheduler as sc
 from reconciliation.fakes import FakeApprovals, FakeJournal, FakeLease, FakeRunLedger
@@ -135,7 +139,7 @@ def program(collect):
     return s
 
 def hangs(ctx):
-    print("running", flush=True)
+    os.write(1, b"running\\n")  # print in a daemon thread can hold the lock of stdout at exit, and Python then aborts
     threading.Event().wait()
 
 host.serve(program(hangs).tick, lambda *a: alerts.append(a))

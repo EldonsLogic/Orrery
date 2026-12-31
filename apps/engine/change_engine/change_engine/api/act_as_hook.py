@@ -8,21 +8,25 @@ before this hook runs (the engine's request screen in `wsgi.py`, an unknown Host
 `before_request` checks: the site rate limit, the route guard, the override screen) nor from a fault before the token
 is decided, where a valid token is not known. The alert is an error-level line on the `act_as_alert` log channel
 only: nothing reads that channel yet, and no delivery to a person is built. `render_document_pdf_as_member` answers
-only the contract's 200 refusal form; until 7c's lease store exists it answers `other` to every request
-(contracts/document-routes.md section 4).
+a receipt's PDF or the contract's 200 refusal form (contracts/document-routes.md section 4). It takes a render slot
+from `LEASE_STORE` (the Redis store of `render_leases`, ADR-0145 3.3) first; the PDF is made in the spawned child of
+`print_formats.render_worker` (3.2). A statement is refused before any slot: the reader's statement for this route
+(`document_reader.read_member_statement`, 7c part 2) is built and tested, but not called here until both founders
+settle the statement cap. The route stays off: no gateway handler exists (7e) and no site holds an `act_as_keys` entry.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+import re
 import time
 from typing import Any, Mapping
 
 from werkzeug.exceptions import NotFound
 from werkzeug.wrappers import Response
 
-from change_engine.api import act_as
+from change_engine.api import act_as, render_leases
 from change_engine.api.route_guard import METHOD_PREFIX, PREVIOUS_TOKEN_ENV, TOKEN_ENV, TOKEN_HEADER, decide
 
 try:
@@ -56,6 +60,18 @@ AS_OTHER = (
     "statement_mixed_currency", "statement_entry_outside_period", "statement_entries_out_of_order",
     "statement_total_disagrees", "statement_balance_disagrees", "statement_closing_balance_disagrees",
 )
+
+MAX_PDF_BYTES = 8 * 1024 * 1024  # the accepted form's body cap (section 4, P); a larger PDF is document_pdf_too_long
+# The lease store of ADR-0145 3.3: `acquire(site)` gives a lease, or None over the cap; `release(lease)` gives it back.
+# A lease must expire by itself: a killed worker or a hung request thread never calls `release`, so only the expiry
+# frees its slot (`render_leases.LEASE_SECONDS`). None gives `other` to every request (kept as the fail-closed path).
+LEASE_STORE: Any = render_leases.RedisLeases()
+_BODY_KEYS = {"payment_receipt": ({"kind", "name"}, set()),
+              "customer_statement": ({"kind", "customer", "from_date", "to_date"}, {"company"})}
+# Our own record id for a statement's customer and company (ADR-0126 item 9, ADR-0145 2.2): the record event subject
+# id of adapter/record_events.py, `rec_` and a ULID. A receipt's payment entry has none, so a receipt keeps its name.
+_RECORD_ID = re.compile(r"rec_[0-9A-HJKMNP-TV-Z]{26}")
+
 
 def _not_found() -> NotFound:
     return NotFound(response=Response("Not Found", status=404, mimetype="text/plain"))
@@ -232,6 +248,115 @@ def answer_code(exc: BaseException) -> str:
     return code if isinstance(exc, readers) and type(code) is str and code in PASSED_ON else "other"
 
 
+def outcome_code(exc: BaseException) -> str:
+    """The original code for the internal log: a listed code of either row, else `other` (never exception text).
+
+    `document_pdf_unavailable` carries the render worker's word for why (`render_worker.UNAVAILABLE`: the lock step
+    that failed, or no PDF library) as `document_pdf_unavailable:<word>`, still one code from a closed list (#1183 L5).
+    """
+    from change_engine.print_formats.render_worker import UNAVAILABLE
+
+    code = getattr(exc, "code", None)
+    if type(code) is not str or code not in PASSED_ON + AS_OTHER:
+        return "other"
+    lock = getattr(exc, "lock", None)
+    if code == "document_pdf_unavailable" and type(lock) is str and lock in UNAVAILABLE:
+        return f"{code}:{lock}"
+    return code
+
+
+class _ReleaseFault(RuntimeError):
+    """`release` failed after the reader had refused: the answer is `other`, the log keeps the reader's code."""
+
+    def __init__(self, first: BaseException) -> None:
+        super().__init__("release failed")
+        self.code, self.lock = getattr(first, "code", None), getattr(first, "lock", None)
+
+
+def _record_name(entity: str, record_id: Any) -> str:
+    """The engine name of our live record id, else the one `document_not_available` (missing, retired or malformed).
+
+    The id table maps an id to a name only; the reader then loads and checks the record as the session user. A
+    retired id (a deleted or merged record, whose old name another record may hold now) is not live, so it is refused.
+    """
+    from change_engine.adapter.record_events import SUBJECT_TABLE
+    from change_engine.print_formats.document_reader import DocumentReadRefused
+
+    hidden = DocumentReadRefused("document_not_available", "the document is not available")
+    if type(record_id) is not str or not _RECORD_ID.fullmatch(record_id):
+        raise hidden
+    try:
+        rows = frappe.db.sql(f"SELECT record_name FROM `{SUBJECT_TABLE}` WHERE subject_id = %s AND entity = %s "
+                             "AND live = 1", (record_id, entity))
+    except Exception:
+        raise DocumentReadRefused("document_engine_unavailable", "the record id lookup did not run") from None
+    if not rows or len(rows) != 1 or type(rows[0][0]) is not str or not rows[0][0]:
+        raise hidden
+    return rows[0][0]
+
+
+def member_statement_request(data: Mapping[str, Any]) -> dict[str, str]:
+    """The reader's statement request (`document_reader.read_member_statement`) from the method's parsed body: the
+    customer's and the named company's record ids mapped to engine names, the dates unchanged, no account (the reader
+    picks it). Built for 7c part 2 and tested; the method does not call it until the statement cap is settled."""
+    ask = {"customer": _record_name("customer", data["customer"]),
+           "from_date": data["from_date"], "to_date": data["to_date"]}
+    if "company" in data:
+        ask["company"] = _record_name("company", data["company"])
+    return ask
+
+
+def _read_receipt(body: bytes, site: str) -> tuple[bytes, int]:
+    """A receipt's PDF and page count as the session user, in the order of ADR-0145 3.1; any refusal raises."""
+    from change_engine.print_formats.document_reader import (
+        DocumentReadRefused, render_document_for_user, render_document_pdf_pages)
+    from change_engine.print_formats.document_text import DocumentTextError, clean_text
+
+    store = LEASE_STORE
+    if store is None:  # no render slot can be taken before 7c's store exists (ADR-0145 3.3): `other`
+        raise LookupError("no lease store")
+    try:  # the method's own parse of the digest-checked body: exactly the keys of its kind, each value unchanged text
+        data = act_as.body_object(body)
+        required, optional = _BODY_KEYS[data.get("kind")]
+        valid = required <= set(data) <= required | optional and all(
+            clean_text("value", value) == value for value in data.values())  # a value that is not text raises
+    except (act_as.Refused, KeyError, TypeError, DocumentTextError):
+        valid = False
+    if not valid:
+        raise DocumentReadRefused("document_request_invalid", "the request is not in its form")
+    if data["kind"] != "payment_receipt":  # until both founders settle the statement cap (7c part 2)
+        raise DocumentReadRefused("document_kind_unsupported", "this kind of document cannot print yet")
+    # The slot is taken before the read, and the read has no time limit of its own: the 40 s lease covers the read,
+    # the 20 s render and the kill only while the read is short, as a receipt's is. The statement's cheap count
+    # (ADR-0145 3.1) bounds its entries in the period, not the report's read of the history before it; both are
+    # settled before statements reach this line.
+    lease = store.acquire(site)  # a store fault is `other`
+    if lease is None:
+        raise DocumentReadRefused("document_render_limit", "no render slot is free")
+    first = None
+    try:
+        pdf, pages = render_document_pdf_pages(render_document_for_user("payment_receipt", {"name": data["name"]}))
+    except BaseException as exc:
+        first = exc
+        raise
+    finally:
+        try:
+            store.release(lease)  # exactly once; a fault here is `other`, even after a PDF
+        except Exception as fault:
+            if first is None:
+                raise
+            raise _ReleaseFault(first) from fault  # answered `other`, logged with the first code
+    if len(pdf) > MAX_PDF_BYTES:
+        raise DocumentReadRefused("document_pdf_too_long", "the PDF is too large")
+    return pdf, pages
+
+
+def document(pdf: bytes, entries: int, pages: int) -> Response:
+    """The accepted form: the PDF bytes with exactly their Content-Length and the two counts (section 4)."""
+    return Response(pdf, status=200, headers=[("Content-Type", "application/pdf"), ("Content-Length", str(len(pdf))),
+                                              ("X-Document-Entries", str(entries)), ("X-Document-Pages", str(pages))])
+
+
 def refusal(code: str) -> Response:
     """The 200 refusal form: exactly `{"code": "<code>"}` and its Content-Length, no X-Document-* header."""
     body = json.dumps({"code": code if code in PASSED_ON else "other"}).encode("ascii")
@@ -255,10 +380,13 @@ def render_document_pdf_as_member() -> Response:
             pass
         raise _not_found()
     audit_id = getattr(frappe.local, _AUDIT_KEY, None)
+    pdf = pages = None
     try:
-        # No render slot can be taken before 7c's lease store exists, so every request is `other` (ADR-0145 3.3,
-        # contracts/document-routes.md section 4). Part 2 of 7b adds the reader call, mapped through `answer_code`.
-        code = "other"
+        try:
+            pdf, pages = _read_receipt(frappe.local.request.get_data(cache=True), str(frappe.local.site))
+            code = outcome = "pdf"
+        except Exception as exc:  # every exception is a listed code or `other`; the PDF is never half sent
+            code, outcome = answer_code(exc), outcome_code(exc)
     finally:
         setattr(frappe.local, _USER_KEY, None)
         setattr(frappe.local, _AUDIT_KEY, None)
@@ -269,7 +397,7 @@ def render_document_pdf_as_member() -> Response:
     try:  # the method, the outcome code and the accepted proof's audit_id only (ADR-0145 2.6)
         log = frappe.logger("act_as", allow_site=True)
         log.setLevel(logging.INFO)  # the engine's default level outside dev is ERROR, which would drop the line
-        log.info(json.dumps({"method": act_as.METHOD, "outcome": code, "audit_id": audit_id}))
+        log.info(json.dumps({"method": act_as.METHOD, "outcome": outcome, "audit_id": audit_id}))
     except Exception:
         pass
-    return refusal(code)
+    return refusal(code) if pdf is None else document(pdf, 0, pages)  # a receipt has no entries

@@ -22,7 +22,7 @@ judges a row better (a key that loads now, a late file read now) hands it under 
 - `evidence`: every row that does not verify (and every row after the first that does not), flagged with why, to the
   platform stream only (SEC-008), never as a record and never to a tenant.
 Routing (6.8): `security` rows, rows with `tenant_id = ''` and every `preauth` row go to the platform stream; other
-verified rows to the tenant's audit, late rows flagged as late.
+verified rows to the tenant's audit, late rows flagged as late (a late `security` outcome, Q-910 (a), to the platform).
 
 Stricter readings where the spec is silent (the questions: docs/runbooks/gateway-audit-spool-markers.md, "Leaving
 `failed_closed`", the paragraph after step 7): a `.corrupt` file is not drained (7.3 keeps it for forensics); after a
@@ -51,7 +51,7 @@ from .constants import (
     KEY_ROTATION_NEW_KEY_FIELD, LATE_FILE_NAME, LOCK_SUFFIX, MALFORMED_PLACEHOLDER, MISSING_PAGE_ID_CHARS,
     MISSING_PAGE_IDS, STOP_MARKER_INFIX,
 )
-from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, key_id_ok
+from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, key_id_ok, parse_body
 from .errors import MainFileUnseen, StartInterrupted, sqlite_primary
 from .file_guard import files_digest, look_all
 from .late import _holds, _same_row
@@ -556,8 +556,8 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
             rec.append(_item("record", key, _route(stream, audit_class, tenant_id), audit_id, tenant_id, raw[0],
                              raw[7], chain=raw[6]))
             by_id[(audit_id, phase)] = raw
-            if phase in ("outcome", "reconcile"):
-                outcomes.add(audit_id)
+            if phase in ("outcome", "reconcile"):  # looser than `rows.CLOSES_WRITE_SQL`; it differs only for a TX12
+                outcomes.add(audit_id)  # record under an open write's id, which the check that its id is unused stops
             elif phase == "intent" and audit_class == "write_through":
                 intents[raw[0]] = (audit_id, tenant_id, raw[7])
         else:
@@ -577,8 +577,9 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
             continue
         flags = ("late", "differs_from_verified_record") if twin is not None else \
             ("late", "twin_not_verified") if (row.audit_id, row.phase) in seen else ("late",)
-        late_items.append(_item("late", key, _route(stream, None, row.tenant_id), row.audit_id, row.tenant_id, None,
-                                row.body, flags=flags))
+        late_class = (parse_body(row.body) or {}).get("audit_class")  # checked at the late file's start (Q-910 (a))
+        late_items.append(_item("late", key, _route(stream, late_class, row.tenant_id), row.audit_id, row.tenant_id,
+                                None, row.body, flags=flags))
     if late is not None:
         for why, raw in late.bad_rows:
             evidence.append(_item("evidence", _row(instance_id, stream, "late", raw), "platform",

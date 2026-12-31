@@ -38,10 +38,17 @@ Rules, each tested in ``test_erp_025_document_reader``:
 - Branding is neutral (``branding=None``): no per-company branding source exists in the engine
   yet, so nothing here can print another company's. The renderers' text rule
   (``document_text.clean_text``) applies to every record string; nothing is marked safe for HTML.
-- The PDF comes from WeasyPrint, already in the engine image: no script, A4 from the page rule,
-  and a fetcher that allows ``data:`` URLs only and stops the render on any other URL (no file,
-  no network). It does not need the Chromium in the image. Its producer name is left out of the
-  file, and a page longer than ``PDF_MAX_STATEMENT_ENTRIES`` entries is refused.
+- The PDF comes from WeasyPrint, already in the engine image, run in a spawned, locked-down child
+  process (``render_worker``, ADR-0145 3.2; never in the web worker): no script, A4 from the page
+  rule, and a fetcher that allows ``data:`` URLs only and stops the render on any other URL (no
+  file, no network). It does not need the Chromium in the image. Its producer name is left out of
+  the file, and a page longer than ``PDF_MAX_STATEMENT_ENTRIES`` entries is refused.
+
+- The route's statement (``read_member_statement``, ERP-025 slice 7c part 2) takes our own record ids for the
+  customer and the optional company (mapped to the engine's names by the route's method), never an account: it
+  checks each record as the user, then picks the one receivable account in the engine's own order, and counts
+  the period's entries before the report so that a statement over the PDF cap is refused before the report runs.
+  A ledger entry field the user may not read is refused like a hidden row (ADR-0145 1.8). Nothing calls it yet.
 
 Refusal reasons never repeat request values and never name engine document types or reports.
 
@@ -54,8 +61,9 @@ review of #939, item 4):
 (3) One audit entry for each document given out and for each refusal.
 (4) A limit per person and company, a time limit, few PDFs at the same time, and fewer entries for
     a PDF than for the page: ``render_document_pdf`` refuses more than
-    ``PDF_MAX_STATEMENT_ENTRIES`` (1,000) entries; the page keeps ``MAX_ENTRIES`` (5,000), which
-    the review measured at 75 seconds and 1 GB as a PDF.
+    ``PDF_MAX_STATEMENT_ENTRIES`` (500) entries; the page keeps ``MAX_ENTRIES`` (5,000), which
+    the review measured at 75 seconds and 1 GB as a PDF. The time, CPU and memory limits are the
+    render worker's (ERP-025 slice 7c).
 (5) An error without a known ``code`` gives the same general answer.
 (6) The PDF function only gets pages made by this file, and nothing is cached.
 (7) The tax invoice is not a kind of this reader yet. Since ERP-025 slice 8 its adapter
@@ -83,33 +91,47 @@ from .customer_statement import (
 )
 from .document_reconciliation import CURRENCY_PLACES
 from .document_text import DocumentTextError, clean_text
+from . import render_worker
 from .payment_receipt import render_branded_payment_receipt_html
 
 KINDS = ("payment_receipt", "customer_statement")
 _REQUEST_KEYS = {"payment_receipt": ({"name"}, {"company"}),
                  "customer_statement": ({"customer", "account", "from_date", "to_date"},
                                         {"company"})}
+# The route's statement (``read_member_statement``): no account (contracts/document-routes.md section 4).
+_MEMBER_STATEMENT_KEYS = ({"customer", "from_date", "to_date"}, {"company"})
+# Every top-level ledger entry field a statement reads, filters on or that decides what the report prints. The
+# hidden-field check (``_no_field_hidden``) refuses when the user may not read any one of them (ADR-0145 1.8); a
+# test holds every field the reader asks the engine for to this list.
+# ``debit`` and ``credit`` (company currency) are not printed, but the report nets the opening and closing rows on
+# them and picks each row's side from their sign, so they shape the page. The check cannot see inside the report:
+# after any bump of the engine pin, read the report again against this list.
+LEDGER_FIELDS = ("posting_date", "account", "party_type", "party", "voucher_type", "voucher_subtype", "voucher_no",
+                 DR, CR, "debit", "credit", "account_currency", "company", "is_cancelled", "is_opening",
+                 "finance_book")
 _NOT_AVAILABLE = "document_not_available"
 _RECEIPT_FIELDS = ("name", "docstatus", "payment_type", "party_type", "mode_of_payment",
                    "reference_no", "paid_from_account_currency", "paid_to_account_currency")
 _RECEIPT_AMOUNTS = ("paid_amount", "received_amount", "total_taxes_and_charges",
                     "difference_amount")
-# A PDF holds at most this many statement entries. Measured by the review of #939 (WeasyPrint
-# 70.0, one host, not the engine image): 1,000 entries took 17 s and 264 MB, 5,000 took 75 s and
-# 1.0 GB. 1,000 keeps one PDF under about 20 s and 300 MB; the HTML keeps the renderer's
-# MAX_ENTRIES. A time-limited worker is slice 7's.
-PDF_MAX_STATEMENT_ENTRIES = 1000
+# A PDF holds at most this many statement entries (P, ADR-0145 3.1); the HTML keeps the renderer's
+# MAX_ENTRIES. Measured on the engine image in slice 7c: 500 entries with short numbers took 10 s,
+# but 500 entries with 140-character document numbers need 31 s of CPU and hit the worker's 20 s
+# limit. Statements do not reach the PDF yet: both founders settle the cap first (7c part 2 measured it again).
+PDF_MAX_STATEMENT_ENTRIES = 500
 # Rows of a statement's lines table that are not entries: the name row and the headings, opening,
 # total, closing and last line (one more, "no entries", only when there is none).
 _PDF_FIXED_ROWS = 6
 
 
 class DocumentReadRefused(ValueError):
-    """The document cannot be read or printed for this user; ``code`` is stable."""
+    """The document cannot be read or printed for this user; ``code`` is stable. ``lock`` is the render worker's word
+    of ``render_worker.UNAVAILABLE`` for ``document_pdf_unavailable`` (for the engine's log only), else None."""
 
-    def __init__(self, code: str, reason: str) -> None:
+    def __init__(self, code: str, reason: str, lock: str | None = None) -> None:
         super().__init__(f"{code}: {reason}")
         self.code = code
+        self.lock = lock if code == "document_pdf_unavailable" and lock in render_worker.UNAVAILABLE else None
 
 
 def _hidden() -> DocumentReadRefused:
@@ -128,7 +150,10 @@ def _engine(frappe_module: Any) -> Any:
 def _request(kind: Any, request: Any) -> dict[str, str]:
     if not isinstance(kind, str) or kind not in KINDS:
         raise DocumentReadRefused("document_kind_unsupported", "this kind of document cannot print")
-    required, optional = _REQUEST_KEYS[kind]
+    return _checked(request, *_REQUEST_KEYS[kind])
+
+
+def _checked(request: Any, required: set[str], optional: set[str]) -> dict[str, str]:
     if not isinstance(request, Mapping) or not required <= set(request) <= required | optional:
         raise DocumentReadRefused("document_request_invalid", "the request has missing or extra keys")
     try:
@@ -201,7 +226,10 @@ def _name(doc: Any) -> str:
 
 
 def _customer_record(fm: Any, customer: str) -> tuple[str, dict[str, Any]]:
-    doc = _load(fm, "Customer", customer)
+    return _customer_card(_load(fm, "Customer", customer))
+
+
+def _customer_card(doc: Any) -> tuple[str, dict[str, Any]]:
     return _name(doc), {
         "name": doc.get("customer_name"),
         "name_ar": doc.get("custom_customer_name_ar") or doc.get("customer_name_in_arabic"),
@@ -256,7 +284,7 @@ def _report_rows(fm: Any, filters: dict[str, Any]) -> list[Mapping[str, Any]]:
             *rows[-2:]]
 
 
-def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
+def _no_rows_hidden(fm: Any, company: str, account: str | None) -> None:
     """Refuse when the session user's rights could hide some of this account's ledger entries.
 
     The framework's list call (and the ledger report, which applies the same match conditions)
@@ -276,7 +304,10 @@ def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
       type) on a record type that a ledger entry links to (or on ledger entries themselves), unless
       it is Company or Account and allows this statement's own company or account. Every entry
       summed has exactly that company and account, so such a permission hides none of them. The
-      party is a dynamic link, which User Permissions never filter.
+      party is a dynamic link, which User Permissions never filter. ``account`` None (the route's
+      statement) exempts no Account permission: its guard counts the customer's entries on the
+      company's other accounts, and a permission that names only the chosen account would hide
+      exactly those, so the guard would count none and a part would print as the whole.
     """
     user = fm.session.user
     try:
@@ -305,7 +336,7 @@ def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
             continue
         docs = {g.get("doc") for g in granted
                 if g.get("applicable_for") in (None, "", "GL Entry")}
-        if docs and own.get(doctype) not in docs:
+        if docs and (own.get(doctype) is None or own[doctype] not in docs):
             raise hidden
 
 
@@ -357,17 +388,78 @@ def _ledger_balance(fm: Any, account: str, party: str, company: str, end: str,
     return format(sides[0] - sides[1], "f")  # both sides >= 0 and never -0: no signed zero
 
 
-def _statement(fm: Any, ask: dict[str, str]) -> str:
+def _period(ask: dict[str, str]) -> tuple[str, str]:
     start, end = _day("from_date", ask["from_date"]), _day("to_date", ask["to_date"])
     if end < start:  # before any read
         raise DocumentReadRefused("document_request_invalid", "to_date is before from_date")
+    return start, end
+
+
+def _ledger_rights(fm: Any) -> None:
+    if not all(fm.has_permission("GL Entry", p, throw=False) for p in ("read", "report", "print")):
+        raise _hidden()
+
+
+def _statement(fm: Any, ask: dict[str, str]) -> str:
+    """The page's statement (slice 6): the request names the account."""
+    start, end = _period(ask)
     acc = _load(fm, "Account", ask["account"])
-    account = _name(acc)  # the records' own names from here on, never the asked strings
     company = _same_company(acc, ask.get("company"))
     party, customer = _customer_record(fm, ask["customer"])
     seller = _seller(fm, company)
-    if not all(fm.has_permission("GL Entry", p, throw=False) for p in ("read", "report", "print")):
-        raise _hidden()
+    _ledger_rights(fm)
+    return _ledger_statement(fm, acc, company, party, customer, seller, (start, end), None)[0]
+
+
+def _no_field_hidden(fm: Any) -> None:
+    """Refuse when the session user's roles hide a top-level ledger entry field the statement reads (ADR-0145 1.8).
+
+    Ledger rows come from the report and the list calls, never through ``_load``, so no field-level right is applied
+    to them: a field at a permission level the user may not read is refused here instead, with the same code as a
+    hidden row. A field the ledger entry does not have is refused too (the engine changed under us).
+    """
+    try:
+        meta = fm.get_meta("GL Entry")
+        levels = set(meta.get_permlevel_access("read", user=fm.session.user))
+        found = [meta.get_field(field) for field in LEDGER_FIELDS]
+    except Exception:
+        raise DocumentReadRefused("statement_balance_failed", "the field rights did not load") from None
+    if any(df is None or (df.get("permlevel") or 0) not in levels for df in found):
+        raise DocumentReadRefused("statement_rows_may_be_hidden",
+                                  "a field of the ledger entries may be hidden from this user")
+
+
+def _gl_list(fm: Any, filters: dict[str, Any], field: str, code: str) -> Any:
+    """One aggregate of the ledger entries as the session user, through the permission-aware list call."""
+    try:
+        got = fm.get_list("GL Entry", filters=filters, fields=[field], limit_page_length=0)
+    except fm.PermissionError:
+        raise _hidden() from None
+    except Exception:
+        raise DocumentReadRefused(code, "the ledger lookup did not run") from None
+    if not isinstance(got, list) or len(got) != 1 or not isinstance(got[0], Mapping):
+        raise DocumentReadRefused(code, "the ledger lookup did not run")
+    return got[0].get("value")
+
+
+def _entry_count(fm: Any, filters: dict[str, Any]) -> int:
+    count = _gl_list(fm, filters, "count(name) as value", "statement_report_failed")
+    if type(count) is not int or count < 0:
+        raise DocumentReadRefused("statement_report_failed", "the ledger count did not run")
+    return count
+
+
+def _ledger_statement(fm: Any, acc: Any, company: str, party: str, customer: dict[str, Any],
+                      seller: dict[str, Any], period: tuple[str, str], pdf_cap: int | None) -> tuple[str, int]:
+    """The statement page and its entry count, once the account, customer, company and ledger rights are checked.
+
+    Order (ADR-0145 3.1): account kind and currency; ``_no_rows_hidden`` and ``_no_field_hidden``; for the route
+    (``pdf_cap`` given) no live entry of the customer on another account of the company, then the cheap count of
+    the period's entries with the report's own filters, refused over ``pdf_cap`` before the report; the report; the
+    reader's own counts after it as a second line.
+    """
+    start, end = period
+    account = _name(acc)  # the records' own names from here on, never the asked strings
     if acc.get("is_group") or acc.get("account_type") != "Receivable":
         raise DocumentReadRefused("statement_account_not_receivable",
                                   "the account is not a receivable ledger account")
@@ -375,11 +467,27 @@ def _statement(fm: Any, ask: dict[str, str]) -> str:
     places = CURRENCY_PLACES.get(currency)
     if places is None:
         raise StatementRefused("statement_currency_unsupported", "the currency is not supported")
+    _no_rows_hidden(fm, company, None if pdf_cap is not None else account)  # the route reads other accounts too
+    _no_field_hidden(fm)
+    # The route's statement names no account: one that leaves out the customer's entries on another account of the
+    # company would print a part as if it were the whole (a moved default, invoices on a second debtors account).
+    if pdf_cap is not None and _has_entries(fm, party, company, end, other_than=account):
+        raise DocumentReadRefused("statement_account_not_receivable",
+                                  "the customer has entries on another account of the company")
+    if pdf_cap is not None and _entry_count(fm, {
+            "account": account, "party_type": "Customer", "party": party, "company": company,
+            "posting_date": ["between", [start, end]], "is_cancelled": 0}) > pdf_cap:
+        # Never below the report's entries: the report also leaves out finance-book, revaluation and opening
+        # entries, which this count keeps. It bounds the period's entries, not the report's read of the history
+        # before ``from_date`` (with an account and a party the report reads it all to make the opening).
+        raise DocumentReadRefused("document_pdf_too_long", "the statement is too long for a PDF")
     rows = _report_rows(fm, {"company": company, "account": [account], "party_type": "Customer",
                              "party": [party], "from_date": start, "to_date": end,
                              "ignore_err": 1})
     if len(rows) - 3 > MAX_ENTRIES:  # before anything else is read for them
         raise StatementRefused("statement_too_long", f"more than {MAX_ENTRIES} entries")
+    if pdf_cap is not None and len(rows) - 3 > pdf_cap:
+        raise DocumentReadRefused("document_pdf_too_long", "the statement is too long for a PDF")
     names = [r["gl_entry"] for r in rows[1:-2]]
     try:
         meta = {m["name"]: m for m in fm.get_list(
@@ -403,7 +511,6 @@ def _statement(fm: Any, ask: dict[str, str]) -> str:
                 **{k: meta[row["gl_entry"]][k] for k in ("company", "is_cancelled",
                                                          "account_currency")},
                 **sides(row, f"entry {i}")} for i, row in enumerate(rows[1:-2], start=1)]
-    _no_rows_hidden(fm, company, account)
     balance = _ledger_balance(fm, account, party, company, end, places)
     return render_customer_statement_html({
         "company": company, "party_type": "Customer", "party": party, "account": account,
@@ -411,7 +518,144 @@ def _statement(fm: Any, ask: dict[str, str]) -> str:
         "seller": seller, "customer": customer, "entries": entries,
         "opening": sides(rows[0], "opening"), "total": sides(rows[-2], "total"),
         "closing": sides(rows[-1], "closing"),
-        "ledger_balance_on_to_date": balance})
+        "ledger_balance_on_to_date": balance}), len(entries)
+
+
+def _optional_load(fm: Any, doctype: str, name: Any) -> Any:
+    """The record if the session user may read it, else None (it counts as absent)."""
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        return _load(fm, doctype, name)
+    except DocumentReadRefused:
+        return None
+
+
+_MISSING = object()  # passed to ``get`` as its default: a field the engine deleted is missing, a blank one is None
+
+
+def _rows_for(doc: Any, company: str) -> list[str] | None:
+    """The accounts a party or group record names for `company` (its accounts table), or None when nobody can tell
+    which account the engine would use: the table is gone, any row's company is gone, or a row of `company` has lost
+    its account (the engine deletes a field the user may not read, in the table or in its rows). A blank account is
+    not a hidden one: the engine's lookup finds no account in that company's one row and goes on to the next level
+    (a row may hold only an advance account). Two rows of `company`, blank or not, are no answer (the caller)."""
+    rows = doc.get("accounts")
+    if rows is None:
+        return None
+    found = []
+    for row in rows:
+        row_company = row.get("company", _MISSING)  # positional: the engine's ``get`` takes it as the default too
+        if row_company is _MISSING:
+            return None
+        if row_company != company:
+            continue
+        account = row.get("account", _MISSING)
+        if account is _MISSING:
+            return None
+        found.append(account)
+    return [] if len(found) == 1 and not found[0] else found
+
+
+def _company_account(fm: Any, customer: Any, company: str) -> tuple[str, Any] | None:
+    """The receivable account the engine uses for this customer and company, read as the user, or None.
+
+    The engine's own order (erpnext ``accounts/party.py`` ``find_party_account``, read in the image's 15.x copy):
+    the customer's accounts table for the company, else its customer group's, else the company's default receivable
+    account. The first level that names an account decides; an unreadable account counts as absent and never falls
+    through to the next level (that could print another account's ledger as if complete). An unreadable group,
+    company or accounts table, or two rows for one company, is no answer either, and so is an account of another
+    company than the one it was named for (the engine refuses one on save).
+    """
+    found = _rows_for(customer, company)
+    if found is None:
+        return None
+    if not found:
+        group = _optional_load(fm, "Customer Group", customer.get("customer_group"))
+        found = _rows_for(group, company) if group is not None else None
+        if found is None:
+            return None
+    if not found:
+        record = _optional_load(fm, "Company", company)
+        if record is None:
+            return None
+        found = [record.get("default_receivable_account")]
+    if len(found) != 1:
+        return None
+    acc = _optional_load(fm, "Account", found[0])
+    if acc is None:
+        return None
+    if acc.get("company") != company:  # an account of another company (the engine refuses one on save): absent
+        return None
+    return company, acc
+
+
+def _has_entries(fm: Any, party: str, company: str, end: str, other_than: str | None = None) -> bool:
+    """Whether this customer has live ledger entries in `company` up to `end` (on any account but `other_than`)."""
+    filters: dict[str, Any] = {"party_type": "Customer", "party": party, "company": company,
+                               "posting_date": ["<=", end], "is_cancelled": 0}
+    if other_than is not None:
+        filters["account"] = ["!=", other_than]
+    return _entry_count(fm, filters) > 0
+
+
+def _member_account(fm: Any, customer: Any, party: str, named: str | None, end: str) -> tuple[str, Any]:
+    """The one receivable account of this customer the user may read, in the named company or any readable one.
+
+    None, or more than one company that the customer's live ledger entries up to ``end`` cannot tell apart, is
+    ``statement_account_not_receivable`` (contracts/document-routes.md section 4); the company default never breaks
+    a tie. Entries of the customer on another account of the chosen company refuse too (``_ledger_statement``).
+    """
+    if named is not None:
+        companies = [named]
+    else:
+        try:
+            listed = fm.get_list("Company", fields=["name"], limit_page_length=0)
+        except fm.PermissionError:  # no readable company
+            listed = []
+        except Exception:
+            raise DocumentReadRefused("statement_report_failed", "the company list did not load") from None
+        if not isinstance(listed, list):
+            raise DocumentReadRefused("statement_report_failed", "the company list did not load")
+        companies = sorted({row.get("name") for row in listed if isinstance(row, Mapping)} - {None, ""})
+    choices = [found for found in (_company_account(fm, customer, company) for company in companies) if found]
+    if len(choices) > 1:
+        try:
+            choices = [(company, acc) for company, acc in choices if _has_entries(fm, party, company, end)]
+        except DocumentReadRefused as exc:  # a count the user may not run (a hidden filter field) tells none apart
+            if exc.code != _NOT_AVAILABLE:
+                raise
+            choices = []
+    if len(choices) != 1:
+        raise DocumentReadRefused("statement_account_not_receivable",
+                                  "no single receivable account for this customer")
+    return choices[0]
+
+
+def read_member_statement(request: Any, *, frappe_module: Any = None) -> tuple[str, int]:
+    """The route's statement for the session user (ADR-0145 2.2 and 3.1): its page and its entry count, or a refusal.
+
+    ``request`` has ``customer``, ``from_date``, ``to_date`` and an optional ``company``: the engine names the route's
+    method maps from our record ids (``act_as_hook.member_statement_request``), never an account. In the order of
+    contracts/document-routes.md section 4:
+    the customer, the named company and the ledger rights as the user, any failure the one
+    ``document_not_available``; then the account (``_member_account``); then the checks and the cheap count of
+    ``_ledger_statement`` with the PDF cap ``PDF_MAX_STATEMENT_ENTRIES``. Nothing calls this yet: the route's method
+    refuses a statement until both founders settle the cap.
+    """
+    ask = _checked(request, *_MEMBER_STATEMENT_KEYS)
+    fm = _engine(frappe_module)
+    try:
+        period = _period(ask)
+        doc = _load(fm, "Customer", ask["customer"])
+        party, customer = _customer_card(doc)
+        named = _name(_load(fm, "Company", ask["company"])) if "company" in ask else None
+        _ledger_rights(fm)
+        company, acc = _member_account(fm, doc, party, named, period[1])
+        seller = _seller(fm, company)
+        return _ledger_statement(fm, acc, company, party, customer, seller, period, PDF_MAX_STATEMENT_ENTRIES)
+    finally:  # the engine keeps "... not found" messages even for an error caught here
+        fm.clear_messages()
 
 
 def render_document_for_user(kind: Any, request: Any, *, frappe_module: Any = None) -> str:
@@ -438,9 +682,15 @@ def _line_rows(document_html: str) -> int:
     return document_html.count("<tr", start, document_html.find("</table>", start))
 
 
-def _drop_producer(document: Any, pdf: Any) -> None:
-    """The PDF's metadata keeps the page title only: no producer name or version."""
-    pdf.info.pop("Producer", None)
+def _pdf(document_html: str) -> tuple[bytes, Any]:
+    """The PDF and its page count from the render worker's child process."""
+    if not isinstance(document_html, str) or _line_rows(document_html) > \
+            PDF_MAX_STATEMENT_ENTRIES + _PDF_FIXED_ROWS:
+        raise DocumentReadRefused("document_pdf_too_long", "the document is too long for a PDF")
+    try:
+        return render_worker.render_pdf(document_html)
+    except render_worker.RenderRefused as exc:
+        raise DocumentReadRefused(exc.code, "the PDF could not be made", exc.reason) from None
 
 
 def render_document_pdf(document_html: str) -> bytes:
@@ -450,25 +700,16 @@ def render_document_pdf(document_html: str) -> bytes:
     statement's fixed rows is refused before the PDF library starts (``document_pdf_too_long``). Record text
     is escaped in every page, so it cannot add or hide a row.
     """
-    if not isinstance(document_html, str) or _line_rows(document_html) > \
-            PDF_MAX_STATEMENT_ENTRIES + _PDF_FIXED_ROWS:
-        raise DocumentReadRefused("document_pdf_too_long", "the document is too long for a PDF")
-    try:
-        import weasyprint  # type: ignore[import-not-found]
-        from weasyprint.urls import FatalURLFetchingError, URLFetcher  # type: ignore[import-not-found]
-    except ImportError:
-        raise DocumentReadRefused("document_pdf_unavailable", "PDF output is not installed") from None
-    fetcher = URLFetcher(allowed_protocols={"data"}, allow_redirects=False, fail_on_errors=True)
-    try:
-        pdf = weasyprint.HTML(string=document_html, base_url=None, url_fetcher=fetcher).write_pdf(
-            finisher=_drop_producer)
-    except FatalURLFetchingError:  # a BaseException in WeasyPrint: turned into a refusal here
-        raise DocumentReadRefused("document_pdf_fetch_refused",
-                                  "the page asks for a file or URL") from None
-    if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-"):
-        raise DocumentReadRefused("document_pdf_failed", "the PDF output is not a PDF")
-    return pdf
+    return _pdf(document_html)[0]
+
+
+def render_document_pdf_pages(document_html: str) -> tuple[bytes, int]:
+    """``render_document_pdf`` and the PDF's page count (ERP-025 slice 7b); no page is ``document_pdf_failed``."""
+    pdf, pages = _pdf(document_html)
+    if type(pages) is not int or pages < 1:
+        raise DocumentReadRefused("document_pdf_failed", "the PDF has no pages")
+    return pdf, pages
 
 
 __all__ = ["KINDS", "PDF_MAX_STATEMENT_ENTRIES", "DocumentReadRefused",
-           "render_document_for_user", "render_document_pdf"]
+           "render_document_for_user", "render_document_pdf", "render_document_pdf_pages"]

@@ -111,3 +111,12 @@ def test_the_vat_summary_stays_tested_until_it_requires_its_calculation_authorit
     if m["certification"]["level"] != "tested":
         assert set(VAT_FIGURES) <= required, "reports.vat_summary is above tested without its VAT calculation authority"
     assert m["certification"]["level"] == "tested"   # today no authority exists (Q-848), so it stays tested
+
+
+@pytest.mark.parametrize("path", [TEMPLATE, REPO / "services/blueprint/fixtures/trading-distribution.blueprint.json", REPO / "contracts/examples/blueprint-trading-minimal.json"],
+                         ids=lambda p: p.name)
+def test_no_report_of_ours_carries_a_filter(path):
+    """Nothing applies one: the engine gets it written empty and the report builder refuses it (Q-961). The one filter that is applied, a
+    branch, is asked for in the chat and saved there (ADR-0168)."""
+    reports = json.loads(path.read_text(encoding="utf-8"))["reports"]
+    assert reports and [r["id"] for r in reports if "filters" in r] == []

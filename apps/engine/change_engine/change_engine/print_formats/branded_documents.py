@@ -28,6 +28,7 @@ from change_engine.i18n.hijri import HijriDateError, display_enabled, localise_d
 from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
     _DATE_RE,
+    _UAE_CURRENCY,
     _ZERO,
     UaeTaxInvoiceModeUnavailable,
     _esc,
@@ -50,6 +51,7 @@ from .document_labels import (
     require_review_exempt_env,
 )
 from .document_reconciliation import (
+    DOCUMENT_DISCOUNT_FIELD,
     CheckedAmounts,
     check_amounts,
     format_amount,
@@ -159,17 +161,21 @@ def _lines_head(keys: list[str]) -> str:
     return "".join(cells)
 
 
-def _totals_table(checked: CheckedAmounts, currency: str) -> str:
+def _totals_table(checked: CheckedAmounts, currency: str, *, with_vat: bool = True) -> str:
     rows = []
     entries = [("total_taxable_amount", checked.taxable, ""),
-               ("total_vat_amount", checked.vat, ""),
-               ("grand_total", checked.grand, ' class="grand-row"')]
+               ("total_vat_amount", checked.vat, "")] if with_vat else []
+    entries.append(("grand_total", checked.grand, ' class="grand-row"'))
     if checked.discount > 0:
         # Only the part of the document discount the printed line amounts do not carry, so the
         # printed lines less this row equal the taxable total.
         entries.insert(0, ("discount", checked.discount, ""))
+    if not with_vat and checked.allocated > 0:
+        # The plain invoice (CMP-046): the invoice discount the engine spread onto the lines, on either
+        # basis, already in their amounts and Discount column; shown for information, never subtracted.
+        entries.insert(0, ("invoice_discount_included", checked.allocated, ' class="info-row"'))
     for key, value, cls in entries:
-        ar, en = BILINGUAL_LABELS[key]
+        ar, en = BILINGUAL_LABELS.get(key) or _pair(key)
         amount = format_amount(value, checked.precision)
         rows.append(
             f"<tr{cls}>"
@@ -399,7 +405,7 @@ def _terms(data: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def _lines_region(lines: list[Mapping[str, Any]], checked: CheckedAmounts) -> str:
+def _lines_region(lines: list[Mapping[str, Any]], checked: CheckedAmounts, *, with_vat: bool = True) -> str:
     places = checked.precision
     rows = []
     for idx, (line, row) in enumerate(zip(lines, checked.lines), start=1):
@@ -416,23 +422,23 @@ def _lines_region(lines: list[Mapping[str, Any]], checked: CheckedAmounts) -> st
             f'<td class="num-col">{_ltr(_fmt_qty(row.quantity))}</td>'
             f'<td class="num-col">{_ltr(format_unit_price(row.unit_price, places))}</td>'
             f'<td class="num-col">{_ltr(format_amount(row.shown_discount, places))}</td>'
-            f'<td class="num-col">{_ltr(_fmt_pct(row.vat_rate))}</td>'
-            f'<td class="num-col">{_ltr(format_amount(row.amount, places))}</td>'
+            + (f'<td class="num-col">{_ltr(_fmt_pct(row.vat_rate))}</td>' if with_vat else "")
+            + f'<td class="num-col">{_ltr(format_amount(row.amount, places))}</td>'
             "</tr>"
         )
-    head = _lines_head(["line_no", "item_code", "description", "quantity", "unit_price",
-                        "discount", "vat_rate", "line_amount"])
+    head = _lines_head(["line_no", "item_code", "description", "quantity", "unit_price", "discount",
+                        *(["vat_rate"] if with_vat else []), "line_amount"])
     return (
         '<table class="lines-table" data-locked-region="lines">'
         f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
     )
 
 
-def _totals_region(currency: str, checked: CheckedAmounts) -> str:
+def _totals_region(currency: str, checked: CheckedAmounts, *, with_vat: bool = True) -> str:
     return (
         '<div class="summary-section"><div class="summary-totals-cell summary-wide" '
         'data-locked-region="totals">'
-        f'{_totals_table(checked, currency)}'
+        f'{_totals_table(checked, currency, with_vat=with_vat)}'
         "</div></div>"
     )
 
@@ -614,10 +620,152 @@ def render_branded_purchase_order_html(
     return _shell("purchase_order", _pair("po_title"), po_id, brand, body)
 
 
+# ------------------------------------------------------------------ UAE plain invoice (CMP-046, card 32)
+# A UAE company without a TRN prints an invoice that carries no VAT as a plain invoice. The page refuses
+# VAT in any form by itself, whatever its caller checked; the posting check and the router read the
+# invoice record (``uae_invoice_facts.carries_vat``). Not a tax invoice: no such words, no tax number
+# line (a buyer's TRN too is left off), no VAT column, rate or total. To be confirmed by a UAE tax
+# adviser before the first real customer (UNVERIFIED reading, ADR-0183 point 7).
+_PLAIN_KIND = "plain_invoice_ae"
+_PLAIN_REFUSED_KEYS = ("preceding_invoice_reference", "amendment_reason", "notes", "terms", "qr_code_tlv")
+_PLAIN_REFUSED_FLAGS = ("reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply",
+                        "profit_margin_scheme")
+_PLAIN_ADDRESS_KEYS = ("street", "district", "city")
+# Invisible marks that change the order text shows in, or hide a break inside a word, left off the printed texts
+# of this page before it is checked and printed (PR 1186 review Low 5): the direction embeddings, overrides and
+# isolates, the zero-width space, the word joiner and the byte order mark. Only the free texts are cleaned (the
+# invoice number, the parties' names and address lines, each line's item code and descriptions); a number, a
+# date, a currency, a VAT field or the supplier's TRN holding one is still refused as before (the customer's TRN is
+# left off the page). This page does not clean a country; on the print path the router has already taken these marks
+# and U+061C off both parties' countries (``uae_invoice_routing._plain_print_view``); the supplier's must still read
+# as the UAE, in the router's check, which ignores such marks (PR 1186 fix-check). A cleaned invoice number or name
+# prints without its marks, so it can differ from the record's. The
+# joiners Arabic and Persian need (U+200C, U+200D) and the direction marks (U+200E, U+200F) stay. The brand name
+# comes from the branding check every page shares and is not cleaned here. Other pages still print what they are
+# given.
+_HIDDEN_MARKS = dict.fromkeys(map(ord, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\u2060\ufeff"))
+_PRINTED_PARTY_KEYS = ("name", "name_ar")
+_PRINTED_ADDRESS_KEYS = ("street", "district", "city", "street_ar", "district_ar", "city_ar", "building_no",
+                         "postal_code")
+_PRINTED_LINE_KEYS = ("item_code", "description", "description_ar")
+
+
+def _clean(container: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    return {key: value.translate(_HIDDEN_MARKS) if key in keys and isinstance(value, str) else value
+            for key, value in container.items()}
+
+
+def _without_hidden_marks(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The snapshot (plain dicts and lists, ``snapshot_document``) with its free texts cleaned."""
+    data = _clean(snapshot, ("invoice_id",))
+    for key in ("seller", "buyer"):
+        party = data.get(key)
+        if isinstance(party, dict):
+            party = _clean(party, _PRINTED_PARTY_KEYS)
+            if isinstance(party.get("address"), dict):
+                party["address"] = _clean(party["address"], _PRINTED_ADDRESS_KEYS)
+            data[key] = party
+    if isinstance(data.get("lines"), list):
+        data["lines"] = [_clean(line, _PRINTED_LINE_KEYS) if isinstance(line, dict) else line
+                         for line in data["lines"]]
+    return data
+
+
+def _check_plain(data: Mapping[str, Any], errors: list[str]) -> None:
+    if str(data.get("transaction_type") or "").strip().lower() != "invoice":
+        errors.append("a plain invoice is an invoice, not a note")
+    if str(data.get("currency") or "").strip().upper() != _UAE_CURRENCY:
+        errors.append("a UAE plain invoice is in AED")
+    for key in _PLAIN_REFUSED_KEYS:
+        if data.get(key) not in (None, ""):
+            errors.append(f"{key} is not printed on a plain invoice; it is refused")
+    for key in _PLAIN_REFUSED_FLAGS:
+        if data.get(key) is True:
+            errors.append(f"{key} is not a plain invoice")
+    for key in ("seller", "buyer"):
+        party = data.get(key)
+        address = party.get("address") if isinstance(party, Mapping) else None
+        if not isinstance(address, Mapping) or not str(party.get("name") or "").strip() or not any(
+                any(c.isalnum() for c in str(address.get(k) or "")) for k in _PLAIN_ADDRESS_KEYS):
+            errors.append(f"{key} name and address (a street, district or city in English) are required")
+    seller = data.get("seller")
+    if isinstance(seller, Mapping) and str(seller.get("vat_number") or "").strip():
+        errors.append("a supplier with a TRN prints a tax invoice, not a plain invoice")
+    lines = data.get("lines")
+    for idx, line in enumerate(lines if isinstance(lines, list) else [], start=1):
+        if not isinstance(line, Mapping):
+            continue  # refused by check_amounts
+        if not str(line.get("description") or "").strip():
+            errors.append(f"Line {idx}: description is required")
+        rate = line.get("vat_rate")
+        if rate not in (None, "") and (_to_dec(rate, f"Line {idx} vat_rate") != _ZERO
+                                       or _to_dec(rate, f"Line {idx} vat_rate").is_signed()):
+            errors.append(f"Line {idx}: a plain invoice carries no VAT rate")
+        for key in ("vat_category", "exemption_reason_code", "exemption_reason_text"):
+            if line.get(key) not in (None, ""):
+                errors.append(f"Line {idx}: a plain invoice carries no {key}")
+
+
+@in_print_context
+def render_branded_uae_plain_invoice_html(
+    invoice_data: Mapping[str, Any],
+    *,
+    branding: Any = None,
+    entitlements: Mapping[str, Any] | None = None,
+) -> str:
+    """The branded plain invoice of a UAE company without a TRN, locked as ``plain_invoice_ae``.
+
+    The payload is the UAE tax invoice's (``uae_invoice_routing``). Every number is the engine's,
+    checked by ``check_amounts``; the VAT total must be exactly 0 and is never printed. Fails closed.
+    """
+    brand = resolve_document_branding(branding, entitlements=entitlements)
+    snapshot = _without_hidden_marks(snapshot_document(invoice_data))  # on the copy: the caller's data is read once
+    errors: list[str] = []
+    invoice_id = _need(snapshot, "invoice_id", errors)
+    issue = _need(snapshot, "issue_date", errors)
+    _parse_date(issue, "issue_date", errors)
+    try:
+        _check_plain(snapshot, errors)
+    except ValueError as exc:  # an unreadable line rate
+        errors.append(str(exc))
+    _check_totals(snapshot, errors)  # present, not negative, taxable + VAT = grand total
+    checked = check_amounts(snapshot, errors, tax_invoice=True) if not errors else None
+    if checked is not None and (checked.vat != _ZERO or checked.vat.is_signed()):
+        errors.append(f"Total VAT {checked.vat} must be 0 on a plain invoice")
+    if checked is not None and not errors:
+        # The whole invoice discount, exactly: what the lines carry plus any row. ``check_amounts`` allows the
+        # lines one unit off on a grand-total basis (for a VAT share), which a plain invoice has none of. A
+        # comparison only; nothing printed is computed here.
+        stated = snapshot["totals"].get(DOCUMENT_DISCOUNT_FIELD) or snapshot.get(DOCUMENT_DISCOUNT_FIELD)
+        if checked.allocated + checked.discount != _to_dec(stated or 0, DOCUMENT_DISCOUNT_FIELD):
+            errors.append(f"the lines and rows carry {checked.allocated + checked.discount} of the invoice "
+                          f"discount {stated}; a plain invoice shows all of it")
+    if errors or checked is None:
+        raise ValueError("; ".join(dict.fromkeys(errors)))
+    from .uae_tax_invoice import _party_card  # that module imports this one
+
+    data = checked.document
+    title = _pair("plain_invoice_title")
+    meta = [(_pair("invoice_number"), _ltr(invoice_id)), (_pair("issue_date"), _ltr(issue)),
+            (_pair("currency"), _ltr(_UAE_CURRENCY))]
+    body = (
+        _header_region(brand, _title_rows(title, ""), _meta_rows(meta))
+        + '<div class="parties-grid">'
+        + _party_region("seller", _party_card(_pair("seller"), {**data["seller"], "vat_number": None}))
+        + _party_region("buyer", _party_card(_pair("customer"), {**data["buyer"], "vat_number": None}))
+        + "</div>"
+        + _lines_region(data["lines"], checked, with_vat=False)
+        + _totals_region(_UAE_CURRENCY, checked, with_vat=False)
+        + _footer_region(brand, invoice_id)
+    )
+    return _shell(_PLAIN_KIND, title, invoice_id, brand, body)
+
+
 __all__ = [
     "DOCUMENT_LABELS",
     "UaeTaxInvoiceModeUnavailable",
     "render_branded_purchase_order_html",
     "render_branded_quote_html",
     "render_branded_tax_invoice_html",
+    "render_branded_uae_plain_invoice_html",
 ]

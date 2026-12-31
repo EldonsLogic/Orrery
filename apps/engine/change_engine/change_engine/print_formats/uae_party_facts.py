@@ -3,8 +3,10 @@
 When a UAE company's invoice passes every other posting check, ``copy_at_posting`` writes what the UAE
 page prints of the supplier and the buyer (names, Arabic names, the supplier's TRN and country, both
 addresses) into a hidden field of the invoice, read from the records with the posting user's own rights:
-a record that user may not read refuses posting. So does every value of the copy the UAE page would refuse
-for good, and tax rounding per row (``print_refusals``); nothing is then written. The buyer's address is copied only when the invoice
+a record that user may not read refuses posting. The supplier's TRN is the Company record's at posting; an
+invoice whose own ``company_tax_id`` says another is refused (``TRN_NOT_CURRENT``, #1182 review High). So does every value of the copy the UAE page would refuse
+for good, and tax rounding per row (``print_refusals``); nothing is then written. One exception (card 32,
+ADR-0183 point 7): a company without a TRN posts an invoice that carries no VAT; the tax invoice page refuses it and the plain page prints it. The buyer's address is copied only when the invoice
 names one (``customer_address``); the customer's primary address is never copied, as the print's rights
 check could not tell which address the copy holds (#1161 review Low 2). The copy also keeps whether
 tax was rounded per row, read with the system's rights (ordinary users cannot read that setting; unreadable counts as on), so
@@ -40,6 +42,13 @@ VERSION = 1
 MISSING = "uae_party_facts_missing"  # no copy, or one that cannot be read: refused at print
 NOT_READABLE = "uae_party_facts_not_readable"  # a party record the posting user may not read
 TOO_LONG = "uae_party_facts_too_long"  # a copy the print would not read back: refused at posting
+# The invoice's own ``company_tax_id`` is not the TRN on the Company record at posting (#1182 review High):
+# refused at posting. The engine fills that field from the record on each draft save and on an insert, not
+# on the posting save of a saved draft, and keeps a value a caller sends then (frappe 15.131.0
+# ``Document.get_invalid_links``). The record is the truth: the copy holds its TRN, and an invoice that says
+# another one (spaces taken away; a blank one too) is saved again first. Not on the draft: a draft save
+# has just filled the field from the record.
+TRN_NOT_CURRENT = "uae_supplier_trn_not_current"
 # Characters of the copy's text. Its 18 texts come from fields of at most 140 characters (address lines
 # 240) at the engine's standard lengths; even if every character were escaped, the copy stays under a
 # third of this (test_the_longest_copy_of_standard_fields_is_read_back). Only a field a site lengthened,
@@ -54,9 +63,10 @@ _KEYS = {"version", "seller", "buyer", "rounds_tax_per_row"}
 
 def copied_parties(fm: Any, doc: Any) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """``(seller, buyer)`` as the copy holds them, read with the user's own rights; no primary address.
+    The seller's TRN is the Company record's only, never the invoice's own field (``trn_not_current``).
     Raises ``InvoiceReadRefused`` when the user may not read a record, and the engine's own error when
     the database is lost (``invoice_parties``)."""
-    seller, buyer = invoice_parties(doc, fm, primary_address=False)
+    seller, buyer = invoice_parties(doc, fm, primary_address=False, seller_tax_id_from_record=True)
     return ({k: v for k, v in seller.items() if k in _SELLER_KEYS},
             None if buyer is None else {k: v for k, v in buyer.items() if k in _BUYER_KEYS})
 
@@ -95,13 +105,49 @@ def _judged(doc: Any, seller: dict[str, Any], buyer: dict[str, Any] | None, roun
         seen = {**seen, "vat_number": None}
     payload = {"seller": _party(seller), "buyer": seen}
     codes = _party_refusals(payload, re.compile(_ae_pack()["tax"]["vatNumberPattern"]))
+    if _no_trn(seller):  # card 32: no TRN refuses only an invoice that carries VAT; a wrong one always
+        from .uae_invoice_facts import SUPPLIER_TRN_NEEDED, carries_vat  # imports this module
+
+        needed = [SUPPLIER_TRN_NEEDED] if carries_vat(doc) else []
+        codes = [n for c in codes for n in (needed if c == "uae_supplier_trn_invalid" else [c])]
     return [c for c in codes if c not in _REGISTRATION] + ([ROUNDING] if rounds else [])
+
+
+def _no_trn(seller: dict[str, Any]) -> bool:
+    return not str(seller.get("vat_number") or "").strip()
+
+
+def trn_not_current(doc: Any, seller: dict[str, Any]) -> bool:
+    """True when the invoice's own ``company_tax_id`` is not the TRN of the Company record read for the
+    copy (``seller``), spaces taken away; a blank field and a record with a TRN differ, and so do a field
+    with a TRN and a record without one. An unreadable field differs (fail closed)."""
+    own = _get_attr_or_key(doc, "company_tax_id")
+    if own is not None and not isinstance(own, str):
+        return True
+    return (own or "").strip() != str(seller.get("vat_number") or "").strip()
+
+
+def plain_sale(fm: Any, doc: Any) -> bool:
+    """True when the company has no TRN on its record and the invoice carries no VAT (card 32): it posts and
+    prints as a plain invoice, so its draft is warned of the plain page's list (PR 1186 review M2). False when
+    the user may not read a record (posting refuses). An invoice that carries VAT reads no record here (#1182
+    review Nit 5); one without reads them a second time after ``print_refusals``."""
+    from .uae_invoice_facts import carries_vat  # imports this module
+
+    if carries_vat(doc):
+        return False
+    try:
+        seller, _ = copied_parties(fm, doc)
+    except InvoiceReadRefused:
+        return False
+    return _no_trn(seller)
 
 
 def print_refusals(fm: Any, doc: Any) -> list[str]:
     """The codes the UAE page refuses for good on the values the copy would hold: the supplier's name,
     address, address country and TRN, the buyer's name, address and TRN format, and per-row tax rounding.
-    Posting refuses them (``copy_at_posting``); the draft is warned of them. Only the rounding code
+    Posting refuses them (``copy_at_posting``); the draft is warned of them. No TRN only when the invoice carries
+    VAT (card 32, ``_judged``). Only the rounding code
     when the user may not read a record: posting refuses that user (``NOT_READABLE``)."""
     try:
         seller, buyer = copied_parties(fm, doc)
@@ -124,7 +170,9 @@ def clear(doc: Any) -> None:
 
 def copy_at_posting(fm: Any, doc: Any, refuse: Any) -> None:
     """Write the copy; ``refuse(codes)`` stops posting, and nothing is written, when a record may not
-    be read, when the page would refuse a value of the copy for good (``_judged``; also when the AE pack
+    be read, when the invoice's own company TRN is not the Company record's (``TRN_NOT_CURRENT``, first),
+    when the page would refuse a value of the copy for good (``_judged``, except no TRN on an invoice
+    without VAT; also when the AE pack
     cannot be read), or when the print would not read the copy back (``TOO_LONG``, see ``MAX_CHARS``).
     The records are read once: the values judged are the values written."""
     from .uae_invoice_routing import UaeInvoiceNotPrintable  # the router imports this module
@@ -139,6 +187,8 @@ def copy_at_posting(fm: Any, doc: Any, refuse: Any) -> None:
         codes = _judged(doc, seller, buyer, rounds)
     except UaeInvoiceNotPrintable as exc:  # fail closed
         codes = list(exc.codes)
+    if trn_not_current(doc, seller):
+        codes.insert(0, TRN_NOT_CURRENT)
     value = _dumped(seller, buyer, rounds)
     try:
         stored_copy({PARTY_FACTS_FIELD: value})
@@ -213,7 +263,7 @@ def with_fixed_parties(doc: Any, invoice: dict[str, Any]) -> dict[str, Any]:
     return {**invoice, "seller": seller, "buyer": buyer}
 
 
-__all__ = ["MAX_CHARS", "MISSING", "NOT_READABLE", "PARTY_FACTS_FIELD", "ROUNDING", "TOO_LONG", "clear",
+__all__ = ["MAX_CHARS", "MISSING", "NOT_READABLE", "PARTY_FACTS_FIELD", "ROUNDING", "TOO_LONG", "TRN_NOT_CURRENT", "clear",
            "copied_parties",
-           "copy_at_posting", "party_copy", "print_refusals", "stored_copy", "stored_parties", "stored_rounding",
-           "with_fixed_parties"]
+           "copy_at_posting", "party_copy", "plain_sale", "print_refusals", "stored_copy", "stored_parties", "stored_rounding",
+           "trn_not_current", "with_fixed_parties"]

@@ -14,7 +14,7 @@ VALUES = {"id": "C1", "total": "10.00", "tax_deduction": "5.00", "residence_coun
 
 def _def(entity):
     return {"name": f"{entity}.get", "entity": entity, "output_schema": ROW, "requires": {"roles": ["owner", "hr"]},
-            "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+            "field_access": {"hidden_by_role": {}, "read_only_by_role": {}, "unread_by_role": {}}}
 
 
 # item 8: missing or malformed roles hide nothing today; now they show nothing
@@ -111,7 +111,7 @@ def test_tool_result_reaches_the_model_with_amounts_dates_and_ids_intact():
                                                ("id", "total", "posting_date", "tax_deduction", "contact")}}
     tdef = {"name": "sales_invoice.get", "entity": "sales_invoice", "output_schema": schema, "risk_class": "R0",
             "agent_creatable": True, "requires": {"roles": ["owner"]}, "description": "invoice",
-            "input_schema": {"type": "object"}, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+            "input_schema": {"type": "object"}, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}, "unread_by_role": {}}}
     rec = {"id": "INV-2026-00012", "total": "12500000.00", "posting_date": "07/12/2026", "tax_deduction": "1,250.00",
            "contact": "call 0551234567"}
 
@@ -263,7 +263,7 @@ def test_h1_invisible_character_inside_an_identifier_never_rejoins_unmasked():
     schema = {"type": "object", "properties": {"id": {"type": "string"}, "note": {"type": "string"}}}
     tdef = {"name": "customer.get", "entity": "customer", "output_schema": schema, "risk_class": "R0",
             "agent_creatable": True, "requires": {"roles": ["owner"]}, "description": "c",
-            "input_schema": {"type": "object"}, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+            "input_schema": {"type": "object"}, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}, "unread_by_role": {}}}
     for ch in _hidden_chars():
         note = f"iqama 23456{ch}78901, call 055{ch}1234567, mail a{ch}li@acme.sa"
         text = _loop_shown({"id": "C1", "note": note}, tdef)
@@ -282,18 +282,18 @@ def test_h2_comma_and_dot_are_boundaries(text):
 def test_h3_access_fields_never_reach_entity_tools():
     schema = {"type": "object", "properties": {k: {"type": "string"} for k in ("id", "password", "api_key", "secret")}}
     tdef = {"name": "user.get", "entity": "user", "output_schema": schema, "requires": {"roles": ["owner"]},
-            "field_access": {"hidden_by_role": {}}}
+            "field_access": {"hidden_by_role": {}, "unread_by_role": {}}}
     out = filter_result(tdef, ("owner",), {"id": "U1", "password": "p", "api_key": "k", "secret": "s"})
     assert out == {"id": "U1"}
 
 
 def test_h4_requires_roles_is_enforced_and_hidden_lists_fail_closed():
     tdef = {**_def("customer"), "requires": {"roles": ["sales"]},
-            "field_access": {"hidden_by_role": {"sales": ["total"]}}}
+            "field_access": {"hidden_by_role": {"sales": ["total"]}, "unread_by_role": {}}}
     assert filter_result(tdef, ("clerk",), dict(VALUES)) == WITHHELD  # a role with no access sees nothing
     assert "total" not in filter_result(tdef, ("sales", "clerk"), dict(VALUES))
     for bad in ({"sales": ["total", 5]}, {"sales": [None]}):
-        assert filter_result({**tdef, "field_access": {"hidden_by_role": bad}}, ("sales",), dict(VALUES)) == WITHHELD
+        assert filter_result({**tdef, "field_access": {"hidden_by_role": bad, "unread_by_role": {}}}, ("sales",), dict(VALUES)) == WITHHELD
     for req in (None, {}, {"roles": "sales"}, {"roles": [1]}):
         assert filter_result({**tdef, "requires": req}, ("sales",), dict(VALUES)) == WITHHELD
     metric = {"name": "metric.query", "entity": None, "requires": {"roles": ["sales"]}}
@@ -435,7 +435,7 @@ def test_r1_credentials_dropped_by_filter_result_and_ordinary_names_kept():
     names = CREDS + PLAIN
     schema = {"type": "object", "properties": {k: {"type": "string"} for k in names}}
     tdef = {"name": "user.get", "entity": "user", "output_schema": schema, "requires": {"roles": ["owner"]},
-            "field_access": {"hidden_by_role": {}}}
+            "field_access": {"hidden_by_role": {}, "unread_by_role": {}}}
     out = filter_result(tdef, ("owner",), {k: "v" for k in names})
     assert set(out) == set(PLAIN), out
     metric = {"name": "report.run", "entity": None, "requires": {"roles": ["owner"]}}

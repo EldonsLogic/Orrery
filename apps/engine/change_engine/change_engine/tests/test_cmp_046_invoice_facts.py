@@ -7,7 +7,9 @@ patch, the hooks and the labels. The engine is a small fake: Company and Address
 
 from __future__ import annotations
 
+import contextlib
 from datetime import date, datetime
+import io
 import json
 import sys
 from types import ModuleType, SimpleNamespace
@@ -86,7 +88,8 @@ class _Meta:
 class _Invoice(SimpleNamespace):
     def __init__(self, before=None, installed=facts.INSTALLED_FIELDS, **values):
         base = {"doctype": "Sales Invoice", "docstatus": 0, "company": "Gulf LLC", "customer": "CUST-1",
-                "tax_id": TRN, "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
+                "tax_id": TRN, "company_tax_id": TRN,  # as the engine fills it from the Company on a draft save
+                "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
                 "company_address": "Dubai office",
                 "posting_date": "2026-12-20", "is_return": 0, "is_debit_note": 0, "amended_from": None,
                 **{f: None for f in facts.INSTALLED_FIELDS}}
@@ -304,6 +307,38 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(self.engine.messages, [])
         self._fill(_Invoice(**{SUPPLY: "2026-12-05"}))
         self.assertEqual(self.engine.messages, [LATE])
+
+    def test_an_answer_changed_in_a_save_that_skips_the_defaults_stays_the_persons(self):
+        # ADR-0142 point 1: code renews only its own suggestions. A person's answer to a question whose suggestion is
+        # always "No" is kept on saves that skip the defaults.
+        first = _Invoice()
+        self._fill(first)
+        self.assertEqual((getattr(first, RBB), getattr(first, SOURCE)), ("No", "c-cccc"))
+        for field in (RBB, AGENT, PM):
+            changed = "".join("p" if f == field else c for f, c in zip(facts.ANSWER_FIELDS, "c-cccc"))
+            for away in ({"company": "Riyadh Co"}, {"is_return": 1}):
+                for answer, record in (("Yes", changed), ("", changed), ("No", "c-cccc")):
+                    with self.subTest(field=field, away=away, answer=answer):
+                        moved = _Invoice(before=_Invoice(**_stored(first)),
+                                         **{**_stored(first), **away, field: answer})
+                        self._fill(moved)
+                        self.assertEqual(getattr(moved, SOURCE), record)
+                        back = _Invoice(before=_Invoice(**_stored(moved)),
+                                        **{**_stored(moved), "company": "Gulf LLC", "is_return": 0})
+                        self._fill(back)
+                        self.assertEqual(getattr(back, field), answer)
+        # A record that cannot be read stays as stored, as before.
+        broken = _Invoice(before=_Invoice(**{**_stored(first), SOURCE: "c-c"}),
+                          **{**_stored(first), SOURCE: "c-c", "company": "Riyadh Co", RBB: "Yes"})
+        self._fill(broken)
+        self.assertEqual(getattr(broken, SOURCE), "c-c")
+
+    def test_an_answer_field_not_installed_keeps_the_stored_record(self):  # PR 1193 review Low 4
+        first = self._fill(_Invoice())
+        missing = _Invoice(before=_Invoice(**_stored(first)), installed=set(facts.INSTALLED_FIELDS) - {RBB},
+                           **{**_stored(first), "company": "Riyadh Co", RBB: None})
+        self._fill(missing)
+        self.assertEqual(getattr(missing, SOURCE), "c-cccc")
 
 
 class TestPosting(unittest.TestCase):
@@ -733,6 +768,142 @@ class TestFieldsAndInstall(unittest.TestCase):
         for method in hooks._RECORD_HOOK_METHODS:
             self.assertEqual(events[method], "change_engine.adapter.record_events.record_document_event")
         self.assertNotIn("validate", hooks.doc_events["Delivery Note"])
+
+
+
+class _Currencies:
+    """A site's Currency records, only the smallest fraction (ADR-0188); ``sticks=False`` loses every write."""
+
+    def __init__(self, fractions, sticks=True, drafts=None, count_fails=False):
+        self.fractions, self.sticks, self.cleared, self.count_fails = dict(fractions), sticks, [], count_fails
+        self.drafts, self.counted = dict(drafts or {}), []  # {doctype: [(currency, rounding adjustment), ...]}
+        self.db = self
+        self.local = SimpleNamespace(site="t-cmp046.localhost")
+
+    def count(self, doctype, filters):
+        self.counted.append((doctype, filters))
+        if self.count_fails:
+            raise KeyError(f"no table for {doctype}")
+        assert filters["docstatus"] == 0 and filters["rounding_adjustment"] == ["!=", 0]
+        assert filters["currency"][0] == "in"
+        return sum(1 for currency, adjustment in self.drafts.get(doctype, [])
+                   if adjustment != 0 and currency in filters["currency"][1])
+
+    def exists(self, doctype, name):
+        return doctype == "Currency" and name in self.fractions
+
+    def get_value(self, doctype, name, field):
+        assert (doctype, field) == ("Currency", "smallest_currency_fraction_value")
+        return self.fractions[name]
+
+    def set_value(self, doctype, name, field, value):
+        if self.sticks:
+            self.fractions[name] = value
+
+    def clear_cache(self, doctype=None):
+        self.cleared.append(doctype)
+
+
+class TestExactTotals(unittest.TestCase):
+    """ADR-0188: each currency our pages print gets its own smallest fraction where it has none, at install and once at
+    migration, so a total is not rounded to whole units; a fraction already set is kept."""
+
+    def test_each_currency_gets_its_own_minor_unit_only_where_none_is_set(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        self.assertEqual(exact.wanted_fractions(), {"SAR": "0.01", "AED": "0.01", "EGP": "0.01", "QAR": "0.01",
+                                                    "KWD": "0.001", "BHD": "0.001", "OMR": "0.001", "USD": "0.01",
+                                                    "EUR": "0.01"})
+        site = _Currencies({"AED": None, "SAR": 0, "EGP": "0", "QAR": 0.0, "KWD": None, "BHD": 0, "OMR": "",
+                            "USD": 0.01, "EUR": "0.05", "CHF": 0.05, "JOD": None})  # as shipped; no EUR 0.05 ships
+        changed, skipped = exact.apply_exact_totals(site)
+        self.assertEqual(changed, {"AED": "0.01", "SAR": "0.01", "EGP": "0.01", "QAR": "0.01", "KWD": "0.001",
+                                   "BHD": "0.001", "OMR": "0.001"})
+        self.assertEqual(skipped, [])
+        self.assertEqual((site.fractions["USD"], site.fractions["EUR"], site.fractions["CHF"], site.fractions["JOD"]),
+                         (0.01, "0.05", 0.05, None))  # set already, or a currency our pages do not print
+        self.assertEqual(site.cleared, ["Currency"])
+        self.assertEqual(exact.apply_exact_totals(site), ({}, []))  # safe to run again
+        from change_engine.print_formats import document_reconciliation
+
+        with mock.patch.dict(document_reconciliation.CURRENCY_PLACES, {"JPY": 0}):  # no minor unit: left alone
+            self.assertNotIn("JPY", exact.wanted_fractions())
+
+    def test_a_currency_the_site_lacks_is_returned_and_printed(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        site = _Currencies({"AED": None, "SAR": 0.01})  # no record of EGP, QAR, KWD, BHD, OMR, USD or EUR
+        self.assertEqual(exact.apply_exact_totals(site),
+                         ({"AED": "0.01"}, ["EGP", "QAR", "KWD", "BHD", "OMR", "USD", "EUR"]))
+        out = io.StringIO()
+        with mock.patch.dict(sys.modules, {"frappe": _Currencies({"AED": None, "SAR": 0.01})}), \
+                contextlib.redirect_stdout(out):
+            exact.execute()
+        self.assertIn("set on t-cmp046.localhost: AED; skipped, no currency record: BHD, EGP, EUR, KWD, OMR, QAR, USD",
+                      out.getvalue())
+
+    def test_open_drafts_with_a_rounding_adjustment_are_counted_not_named_and_not_changed(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        drafts = {"Sales Invoice": [("AED", -0.35), ("AED", 0), ("USD", 0.4), ("AED", 0.35)],
+                  "Quotation": [("SAR", 0.2)], "Purchase Invoice": [("AED", 0)]}
+        site = _Currencies({"AED": None, "SAR": 0, "USD": 0.01}, drafts=drafts)
+        out = io.StringIO()
+        with mock.patch.dict(sys.modules, {"frappe": site}), contextlib.redirect_stdout(out):
+            exact.execute()
+        self.assertIn("open drafts with a rounding adjustment on t-cmp046.localhost, whose total changes at their next "
+                      "save or posting: Quotation 1, Sales Invoice 2", out.getvalue())  # USD was not changed
+        nine = ["Quotation", "Sales Order", "Delivery Note", "Sales Invoice", "POS Invoice", "Supplier Quotation",
+                "Purchase Order", "Purchase Receipt", "Purchase Invoice"]  # erpnext 15.129.2, with rounding_adjustment
+        self.assertEqual(sorted(exact.ROUNDED_DOCTYPES), sorted(nine))
+        self.assertEqual(sorted(doctype for doctype, _ in site.counted), sorted(nine))  # each counted once
+        self.assertEqual(site.drafts, drafts)  # nothing changed
+        counted = len(site.counted)
+        self.assertEqual(exact.open_drafts_with_rounding(site, {}), {})
+        self.assertEqual(len(site.counted), counted)  # nothing changed: nothing is counted
+        quiet = io.StringIO()
+        with mock.patch.dict(sys.modules, {"frappe": _Currencies({"AED": 0.01}, drafts=drafts)}), \
+                contextlib.redirect_stdout(quiet):
+            exact.execute()  # nothing changed, so no draft changes either
+        self.assertNotIn("open drafts", quiet.getvalue())
+
+    def test_a_fraction_that_does_not_stick_stops_the_install_and_names_the_repair(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        with self.assertRaises(LookupError):
+            exact.apply_exact_totals(_Currencies({"AED": None}, sticks=False))
+        with mock.patch.dict(sys.modules, {"frappe": _Currencies({"AED": None}, sticks=False)}):
+            with self.assertRaises(RuntimeError) as caught:
+                exact.execute()
+        for part in ("t-cmp046.localhost", "LookupError", f"run-patch --force {exact.PATCH}", "whole units",
+                     "delete it and create it again", "installing or migrating again succeeds",
+                     "the sales discount rule", "the UAE invoice fields",
+                     (f"Otherwise run 'bench --site t-cmp046.localhost run-patch --force {exact.PATCH}' and then "
+                      "'bench --site t-cmp046.localhost migrate'.")):
+            self.assertIn(part, str(caught.exception))
+
+    def test_a_draft_count_that_fails_stops_the_install_and_names_the_repair(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        with mock.patch.dict(sys.modules, {"frappe": _Currencies({"AED": None}, count_fails=True)}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError) as caught:
+            exact.execute()
+        message = str(caught.exception)
+        for part in ("CMP-046: the open drafts with a rounding adjustment could not be counted on t-cmp046.localhost",
+                     "KeyError", "no table for Quotation", "delete it and create it again",
+                     (f"Otherwise run 'bench --site t-cmp046.localhost run-patch --force {exact.PATCH}' and then "
+                      "'bench --site t-cmp046.localhost migrate'.")):
+            self.assertIn(part, message)
+        self.assertNotIn("could not be set", message)
+        self.assertIsInstance(caught.exception.__cause__, KeyError)
+
+    def test_install_and_migration_run_it(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        self.assertIn(f"{exact.PATCH}.execute", hooks.after_install)
+        self.assertIn(exact.PATCH, hooks.never_skip_patches)
+        lines = (CATALOGUE_PATH.parents[1] / "patches.txt").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(lines.index(exact.PATCH), lines.index("[post_model_sync]"))
 
 
 if __name__ == "__main__":

@@ -7,12 +7,14 @@ place where the processes run, the watch for missed runs among them. Plan row GT
 from __future__ import annotations
 
 import signal
+import threading
 import time
 from typing import Callable, Iterable, Mapping
 
 from .outbox_check import MODULE, OutboxSource, SequenceSource, enrol
 from .reconcile import Approvals, Journal, ReconcileError
 from .scheduler import HOUR, Lease, RunLedger, ScheduleConfig, Scheduler, _key_ok
+from .stop import SLICE_SECONDS, STOP
 
 STEP_SECONDS = 300  # a job is due once per slot, and a job refused or cut off is tried again at the next step
 
@@ -36,23 +38,41 @@ def outbox_scheduler(tenants: Mapping[str, Iterable[OutboxSource]], events: Sequ
 def serve(step: Callable[[], object], on_alert: Callable[[str, dict], None],
           wait_seconds: float = STEP_SECONDS) -> None:
     """Run `step` until SIGTERM or Ctrl-C, then return. Both stop it the same way: the run that goes on frees its lease
-    and its job runs once more after the restart (`Scheduler`, "cut off"). A step that fails is an alert, and the next
-    one still runs. Call it in the main thread: Python hands signals to no other."""
-    def stop(*_: object) -> None:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one does not cut off the cleaning up
-        raise KeyboardInterrupt
-    before = signal.signal(signal.SIGTERM, stop)
+    and its job runs once more after the restart (`Scheduler`, "cut off"). It returns within about `SLICE_SECONDS`, or
+    once the calls that a stop waits for have ended: up to three in a row, `close_attempt`, `release` and the alert of a
+    failure (`stop.py`). It cannot cut them off, so the stores and the alert channel give up by themselves. A step that
+    fails is an alert, and the next one still runs. Call it in the main thread: Python hands signals to no other."""
+    if threading.current_thread() is not threading.main_thread():
+        raise ValueError("serve runs in the main thread only")
+    before = {signal.SIGTERM: signal.getsignal(signal.SIGTERM)}
+    if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:  # a shell's background program: Ctrl-C is not for it
+        before[signal.SIGINT] = signal.getsignal(signal.SIGINT)
+    STOP.asked = STOP.held = False
     try:
+        for name in before:
+            signal.signal(name, STOP.handler)
         while True:
             try:
                 step()
             except Exception as exc:
+                STOP.held = True
                 try:
-                    on_alert("host_step_failed", {"error": type(exc).__name__})
+                    if not STOP.caused(exc):
+                        on_alert("host_step_failed", {"error": type(exc).__name__})
                 except Exception:
                     pass  # the sign of life that stays away tells it (`check_missed`)
-            time.sleep(wait_seconds)
+                finally:
+                    STOP.held = False
+            STOP.check()
+            left = wait_seconds
+            while left > 0:
+                time.sleep(min(left, SLICE_SECONDS))
+                STOP.check()
+                left -= SLICE_SECONDS
     except KeyboardInterrupt:
         pass
     finally:
-        signal.signal(signal.SIGTERM, before)
+        STOP.held = True
+        for name, handler in before.items():
+            signal.signal(name, handler)
+        STOP.asked = STOP.held = False

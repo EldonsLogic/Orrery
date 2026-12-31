@@ -15,9 +15,10 @@ import time
 from typing import Any, Callable
 
 from .constants import (
-    AGGREGATE_BAND_UNITS, AGGREGATE_CAP, BAND_UNITS, BUFFER_RECORDS, FILE_CAP_BYTES, GUARD_REFRESH_SECONDS,
-    INTENT_COST_UNITS, ORDINARY_FILE_UNITS, READ_FILE_UNITS, READ_TENANT_UNITS, RECORD_UNITS, SECURITY_RESERVE_UNITS,
-    TENANT_SHARE_UNITS, UNIT_BYTES, USAGE_TOTAL, VOLUME_FLOOR_BYTES, WRITE_FILE_UNITS, WRITE_TENANT_UNITS,
+    AGGREGATE_BAND_UNITS, AGGREGATE_CAP, BAND_UNITS, BUFFER_RECORDS, BUFFER_TENANT_RECORDS, FILE_CAP_BYTES,
+    GUARD_REFRESH_SECONDS, INTENT_COST_UNITS, ORDINARY_FILE_UNITS, READ_FILE_UNITS, READ_TENANT_UNITS, RECORD_UNITS,
+    SECURITY_RESERVE_UNITS, TENANT_SHARE_UNITS, UNIT_BYTES, USAGE_TOTAL, VOLUME_FLOOR_BYTES, WRITE_FILE_UNITS,
+    WRITE_TENANT_UNITS,
 )
 from .errors import AdmissionRefused, RecordRefused, SpoolFull
 from .ledger import Ledger
@@ -50,7 +51,8 @@ def admit(conn: sqlite3.Connection, path: str, stream: str, tenant_id: str, guar
 
 
 def ordinary_refusal(stream: str, tenant_id: str, guard: "PhysicalGuard", ledger: Ledger) -> str | None:
-    """Path R, with the buffer mutex held: the cached guard reading, then the 5.1 row on the mirror."""
+    """Path R, with the buffer mutex held: the cached guard reading, then the 5.1 row on the mirror. In `tenant` one
+    tenant holds at most 204 of the 1,024 buffer places (Q-913 (a)); the `preauth` buffer stays shared."""
     reason = guard.cached_refusal(ledger.held(), "R")
     if reason is not None:
         return reason
@@ -61,6 +63,8 @@ def ordinary_refusal(stream: str, tenant_id: str, guard: "PhysicalGuard", ledger
     if ordinary > ORDINARY_FILE_UNITS[stream]:
         return "file_limit"
     if stream == "tenant":
+        if ledger.buffered[tenant_id] >= BUFFER_TENANT_RECORDS:  # Q-913 (a): a full buffer for this tenant only
+            return "buffer_full"
         if ordinary + units[(USAGE_TOTAL, "write_through")] > WRITE_FILE_UNITS:
             return "file_limit"
         if units[(tenant_id, "ordinary")] + ledger.buffered[tenant_id] + RECORD_UNITS > TENANT_SHARE_UNITS:
@@ -118,7 +122,7 @@ class PhysicalGuard:
     def refusal(self, conn: sqlite3.Connection, path: str) -> str | None:
         now = _monotonic()
         if self._read_at is None or now - self._read_at >= GUARD_REFRESH_SECONDS:
-            self._read_at, self._reading = now, _measure(self._path)
+            self._read_at, self._reading = now, _measure(self._path, conn)
         (held,) = conn.execute("SELECT count(*) FROM open_intents").fetchone()
         return self.cached_refusal(held, path)
 
@@ -137,15 +141,22 @@ class PhysicalGuard:
 _monotonic = time.monotonic
 
 
-def _measure(path: str) -> tuple[int, int] | None:
-    """`size(db) + size(wal)` and the bytes free to this user (`f_bavail`, so blocks kept for root do not count)."""
+def _measure(path: str, conn: sqlite3.Connection) -> tuple[int, int] | None:
+    """The size the file cap counts and the bytes free to this user (`f_bavail`, so blocks kept for root do not count).
+
+    README 12 (a): the main file counts only its pages in use, `page_count - freelist_count`, read on the writer's own
+    connection, so the pages that TX5 frees count as room again (SQLite reuses them; the file never gets shorter, as
+    condition 18 needs). The `-wal` counts its real size. A file or volume that cannot be read gives None.
+    """
     try:
-        size = os.stat(path).st_size
         try:
-            size += os.stat(path + "-wal").st_size
+            size = os.stat(path + "-wal").st_size
         except FileNotFoundError:  # no WAL yet
-            pass
+            size = 0
+        os.stat(path)
         volume: Any = os.statvfs(path)
-        return size, volume.f_bavail * volume.f_frsize
     except OSError:
         return None
+    (pages,), (free_pages,), (page_size,) = (
+        conn.execute(f"PRAGMA {name}").fetchone() for name in ("page_count", "freelist_count", "page_size"))
+    return size + (pages - free_pages) * page_size, volume.f_bavail * volume.f_frsize

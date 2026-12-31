@@ -49,12 +49,13 @@ def test_a_greeting_gets_the_invitation_and_costs_nothing(host, plain_host, ai, 
     assert reply.startswith(W[lang]["resume"]) and FIRST[lang] in reply and session(plain_host).answers == {}
 
 
-@pytest.mark.parametrize("lang,text", [("en", "What is this?"), ("en", "start"), ("ar", "ما هذا؟"), ("ar", "ابدأ")])
-def test_a_first_message_with_nothing_about_the_business_gets_the_invitation_too(host, ai, lang, text):  # noqa: F811
+@pytest.mark.parametrize("lang,text,later", [("en", "What is this?", "how_it_goes"), ("en", "start", "nothing"),
+                                             ("ar", "ما هذا؟", "how_it_goes"), ("ar", "ابدأ", "nothing")])
+def test_a_first_message_with_nothing_about_the_business_gets_the_invitation_too(host, ai, lang, text, later):  # noqa: F811
     ai.on(text)
     assert say(host, text, locale=lang) == W[lang]["tell"] and len(ai.calls) == 1
     ai.on(text)
-    assert W[lang]["nothing"] in say(host, text, locale=lang)  # after it, such a message is answered as before
+    assert W[lang][later] in say(host, text, locale=lang)  # after it, a question hears how the chat goes on
 
 
 NAMED = [("en", "Al Noor Trading", "Al Noor Trading"), ("ar", "نحن شركة النور للتجارة في دبي، نبيع بالجملة", "شركة النور للتجارة"), ("ar", "النور للتجارة", "النور للتجارة")]
@@ -75,7 +76,7 @@ def test_without_the_ai_the_name_in_a_first_message_is_read_and_waits_for_a_yes(
 def test_without_the_ai_a_first_message_without_a_name_leads_to_the_first_question(host, plain_host, lang, text):  # noqa: F811
     for srv in (host, plain_host):
         reply = say(srv, text, locale=lang)
-        assert reply.startswith(W[lang]["resume"]) and FIRST[lang] in reply and session(srv).answers == {}
+        assert reply.startswith(W[lang]["how_it_goes" if srv is host else "resume"]) and FIRST[lang] in reply and session(srv).answers == {}
         assert not any(W[lang][k] in reply for k in ("needed", "retry", "ai_down", "tell"))
 
 

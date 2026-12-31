@@ -17,7 +17,9 @@ optional leading ال) and [memory.py](memory.py) (the backend contract).
   Unreadable hidden-field metadata on a tool the caller holds refuses the whole search.
 - The backend port indexes nothing sensitive: salary, identity, bank and access fields get no normalised column and
   payroll or identity documents are refused at write time (`tests/search/backend_conformance.py`).
-- The inbox holds only the caller's approvals still pending.
+- The inbox holds only the caller's approvals still pending. It is left out for a caller with a narrower scope than the
+  company or from whom the plan hides anything, as the tool calls refuse `approval.list_mine` to them (ADR-0153 item 7):
+  a summary is free text and may name a hidden total.
 - Every entity row the backend returns goes through `privacy.fields.filter_result` (OPR-026); an inbox row keeps
   only the fixed allow-list of id, summary and status instead. Every row is matched again on the permitted fields, so a backend that matched a hidden column reveals nothing; sensitive fields are dropped again and
   bidi and zero-width controls removed from returned values. No totals; a backend answering more than the limit fails
@@ -44,7 +46,8 @@ Not done in this row (stated, not hidden):
   OPR-026 masking and market gate (`privacy/gate.py`).
 - Residual: the service re-checks tenant and, for the inbox, the recipient on every row, but cannot see where an
   entity row sits, so row scope is the backend's job (tested by the conformance suite).
-- Residual: an approval `summary` is text written when the approval was created; if it quotes a field hidden from the
-  approver, search returns it as the inbox already shows it.
+- An approval `summary` is text written when the approval was created and names no record that could be checked. An
+  approver with a branch or a hidden field finds approvals here again once the approval store makes the summary from what
+  that person may see.
 
 Tests: `python3 -m pytest services/operate/tests/search -q`.

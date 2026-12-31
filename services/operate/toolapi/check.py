@@ -14,7 +14,7 @@ from . import policy as P
 from .gen_util import MAX_NAME, SPLIT_PREFIX, is_transition_tool
 from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
-from .shape import check_set_version, check_tool_shape, same
+from .shape import check_rings, check_set_version, check_tool_shape, same
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
@@ -306,6 +306,7 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
             add("TAPI-DOMAIN-001", p, "identity and permission entities never get tools")
         _recompute_entity_tool(t, name.split(".", 1)[1], cls, policy, add, p)
     _check_entity_transitions(tools, add)
+    check_rings(tools, add)
     check_sources(tools, compiled, revision, add)
     try:
         low = canonical(tools).lower()

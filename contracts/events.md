@@ -1,6 +1,6 @@
 # Event stream
 
-Version: 0.12.0
+Version: 0.13.0
 Status: draft
 Owner: eldon
 
@@ -19,6 +19,8 @@ Contract 4. What happened in a tenant, in a form that agents, the audit trail an
 0.11.0 changes (additive, [ADR-0169](../docs/decisions/ADR-0169-what-people-are-told-about-a-scheduled-agent.md), OPR-013): the audit type `agent.notice_sent`, a verb inside the reserved `agent` domain, and the optional field `change` of `agent.schedule_change_refused`: the type of the record that the change would have had ([ADR-0173](../docs/decisions/ADR-0173-the-process-that-runs-scheduled-agents.md) item 9); no existing type or field changed. (0.9.0 was kept for this change and is not used: 0.10.0 came first.)
 
 0.12.0 changes (additive, [ADR-0166](../docs/decisions/ADR-0166-pin-change-event-and-one-way-back.md), CMP-047): the audit type `country_pack.pin_changed`. One exact type and no reserved domain, so an entity named `country_pack` keeps its record types, and no existing type or field changed.
+
+0.13.0 changes (additive, dated addition in [ADR-0054](../docs/decisions/ADR-0054-model-call-contract.md) item 12, PLT-011): two optional fields of `meter.ai_usage`, `estimate` and `hold_id`, and the rule which of two events of one charge counts (section 3, "Which AI usage counts"). `schema_version` stays 1; an event without them stays valid. The mark: Eldon: "Yes, mark it (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8260880749)); the partner: "A for all cards as recommended" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8258661285)). `hold_id` was added with it, because without a link the cost of a late reply would be counted twice. The gateway writes neither field yet (PLT-011).
 
 ## 1. Envelope
 Every event is one JSON object:
@@ -113,13 +115,21 @@ No message body, phone number or handle in any of them: `contentHash` and opaque
 Cheap, high-volume, aggregated by Part 5 into usage records.
 | Type | Data |
 |---|---|
-| `meter.ai_usage` | model_id, tier, input_tokens, output_tokens, cached_tokens, cost_micro_usd, purpose (chat/agent/build/simulation), agent_id, cache_hit (optional boolean, true only on a model-call response-cache hit; absent means not a hit) |
+| `meter.ai_usage` | model_id, tier, input_tokens, output_tokens, cached_tokens, cost_micro_usd, purpose (chat/agent/build/simulation), agent_id, cache_hit (optional boolean, true only on a model-call response-cache hit; absent means not a hit), estimate (since 0.13.0: optional, `true` or absent, never `false`), hold_id (since 0.13.0: the budget hold of the charge, required beside `estimate`); see "Which AI usage counts" below |
 | `meter.active_user` | user_id, day |
 | `meter.storage` | bytes by class (records, files, backups) |
 | `meter.documents_issued` | doc type, count (for e-invoicing volumes) |
 | `meter.connector_run` | connector id, rows, bytes, tier |
 | `meter.simulation_run` | records replayed, duration |
 | `meter.message_sent` | channel, template category or `session`, country, provider, cost_micro_usd; once per message ([connector-messaging](connector-messaging.md) section 4) |
+
+### Which AI usage counts (`meter.ai_usage`, 0.13.0)
+- **`estimate: true`** stands only on the event of a charge that was made after the hold's time limit, because no reply had come ([model-call](model-call.md) section 6 item 3). `cost_micro_usd` is the held cost. `input_tokens` is the input bound and `output_tokens` the output limit that the hold was made with; together they are the tokens of the hold. `cached_tokens` is 0. They are upper bounds, not a measurement.
+- **Every other event has no `estimate`**, also the event of a reply that came after that charge, and that of a timeout after sending, which the running gateway charges at the hold.
+- **`hold_id`** is the gateway's own id of the budget hold: an opaque text, new for each attempt of a call. Every event of a charge that had a hold carries it, also when the hold's record is gone by then. An event without a hold (a cache hit) has none.
+- **The rule for a consumer:** of the events of one company with the same `hold_id`, count one. If one of them has no `estimate`, count that one; otherwise count the estimate. The order of arrival does not matter: an estimate that arrives after the real event is not counted, and a real event takes the place of an estimate that was counted before, with its own `occurred_at`. Repeats are dropped by `event_id` first, as always. An event without `hold_id` counts by itself.
+- `hold_id` and not `causation_id` links the two, although a correction names its original there (section 1): the real event can be written first, and then there is no original to name.
+- `correlation_id` does not link them: a run with several calls, and a call with several attempts, has one `correlation_id` and several charges.
 
 ### Payment events (proposed, [ADR-0077](../docs/decisions/ADR-0077-payments-connector-bring-your-own-gateway.md); additive, since 0.2.0)
 Emitted by the payments gateway service only after webhook verification and a status re-read ([connector-payments.md](connector-payments.md) sections 5 and 6). `data_class: "financial"` (`operational` for the rejected-webhook audit); `subject` is the payment record. `data`: `payment_id`, `checkout_id`, `links` (invoices or orders; credit notes on refund events), `amount` (`minor` integer, ISO 4217 `currency`), `provider`, `environment` (`sandbox` or `live`), `gateway_payment_ref` (`<provider>:<id>`, optional only on the two checkout events and on `payment.expired`); never card data, payer names or gateway free text. The `payment` domain is reserved: record events of an engine entity never use it. Extra fields and allowed error codes per type: connector-payments section 6.

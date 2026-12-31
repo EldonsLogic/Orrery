@@ -48,6 +48,29 @@
         },
         "cache_hit": {
           "type": "boolean"
+        },
+        "estimate": {
+          "description": "true: charged after the time limit of the hold, without a reply; absent on every other event",
+          "const": true
+        },
+        "hold_id": {
+          "description": "the budget hold of this charge; one estimate and one real event may name the same one",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "dependentSchemas": {
+        "estimate": {
+          "properties": {
+            "cached_tokens": {
+              "const": 0
+            },
+            "cache_hit": false
+          },
+          "required": [
+            "hold_id"
+          ]
         }
       },
       "required": [

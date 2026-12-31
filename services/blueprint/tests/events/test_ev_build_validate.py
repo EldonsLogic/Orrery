@@ -186,6 +186,48 @@ def test_the_example_of_the_contract_is_a_document_the_stream_takes():
     assert "data.posting_date" in {i.path for i in validate_event(ev).errors}
 
 
+def usage_example(name):
+    return json.loads((ROOT / f"contracts/examples/event-ai-usage-{name}.json").read_text(encoding="utf-8"))
+
+
+def test_an_estimated_charge_and_its_late_reply_are_events_the_stream_takes():
+    for name in ("estimate", "late-reply"):
+        found = validate_event(usage_example(name))
+        assert found.ok and not found.warnings, name
+    estimate, real = usage_example("estimate"), usage_example("late-reply")
+    assert estimate["data"]["estimate"] is True and "estimate" not in real["data"]
+    assert estimate["data"]["hold_id"] == real["data"]["hold_id"] and estimate["event_id"] != real["event_id"]
+
+
+@pytest.mark.parametrize("change", [
+    {"estimate": False}, {"estimate": "true"}, {"estimate": None}, {"hold_id": None}, {"hold_id": ""}, {"cached_tokens": 1},
+    {"cache_hit": True}, {"cache_hit": False}, {"hold_id": ...}])
+def test_the_mark_of_an_estimate_is_true_or_absent_and_names_its_hold(change):
+    ev = usage_example("estimate")
+    ev["data"] = {k: v for k, v in {**ev["data"], **change}.items() if v is not ...}
+    assert "EVS-DATA-001" in {i.code for i in validate_event(ev).errors}
+
+
+def test_events_from_before_the_mark_and_of_a_charge_without_a_hold_stay_valid():
+    ev = usage_example("late-reply")
+    for data in ({}, {"cache_hit": True, "cost_micro_usd": 0}):
+        ev["data"] = {k: v for k, v in {**ev["data"], **data}.items() if k != "hold_id"}
+        assert validate_event(ev).ok
+
+
+def test_the_rule_of_the_contract_counts_a_charge_once_in_any_order():
+    def cost(events):  # events.md, "Which AI usage counts": by hold, the event without the mark
+        kept = {}
+        for ev in events:
+            key = ev["data"].get("hold_id") or ev["event_id"]
+            if key not in kept or "estimate" in kept[key]:
+                kept[key] = ev["data"]
+        return sum(d["cost_micro_usd"] for d in kept.values())
+    estimate, real = usage_example("estimate"), usage_example("late-reply")
+    assert cost([estimate, real]) == cost([real, estimate]) == cost([estimate, real, estimate]) == real["data"]["cost_micro_usd"]
+    assert cost([estimate]) == estimate["data"]["cost_micro_usd"]
+
+
 def test_class_downgrade_warns():
     ev = stamp(make("document.issued"), 1)
     ev["data_class"] = "operational"

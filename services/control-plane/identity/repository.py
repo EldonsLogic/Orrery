@@ -2,7 +2,7 @@
 
 No real users may be stored until Q-14 (where the identity store lives) is
 answered; the real store arrives with the identity-provider spike. A real
-implementation must make `mark_invite_used` and `mark_refresh_used` atomic
+implementation must make `accept_invite` and `mark_refresh_used` atomic
 compare-and-set operations, or single use and reuse detection break. Family
 revocation is a durable tombstone: `put_refresh` must check it and store in one
 atomic step, so a rotation racing reuse detection cannot mint a live token in a
@@ -241,10 +241,10 @@ class Repository(ABC):
     def bump_membership_session(self, person_id: str, tenant_id: str, actor=None, other_owners=None,
                                 **fields) -> bool:
         """End every session of this membership: raise its session version by one
-        (and set `status`, `mfa_required` or `owner_roles_ending` when given) on the current row, changing
+        (and set `status`, `mfa_required`, `owner_roles_ending` or `invites_void_at` when given) on the current row, changing
         nothing else, so a concurrent suspension or bump is never undone (N2). A function given for a field
         gets the value on the current row. False if there is no row."""
-        if not set(fields) <= {"status", "mfa_required", "owner_roles_ending"}:
+        if not set(fields) <= {"status", "mfa_required", "owner_roles_ending", "invites_void_at"}:
             raise IdentityError("IDN-051")  # a coding mistake, not a lost race
         for _ in range(self._CAS_TRIES):
             cur = self.get_membership(person_id, tenant_id)
@@ -523,8 +523,11 @@ class Repository(ABC):
     @abstractmethod
     def get_invite(self, invite_hash: str) -> Optional[Invite]: ...
     @abstractmethod
-    def mark_invite_used(self, invite_hash: str, at: int) -> bool:
-        """Set used_at if the invite is there and `invite_refused` is None, in one atomic step; else False."""
+    def accept_invite(self, invite_hash: str, at: int, membership) -> Optional[str]:
+        """Use the invite and store the membership it gives, in one atomic step. None if both are done. Else why not,
+        with no membership: "unknown" (also for another tenant), what `invite_refused` says, "ended" (`expires_at`), all
+        three with nothing written, or "not_inserted" (`insert_membership`, asked with the time the invite was made):
+        then the invite is used up all the same (#673 review)."""
     @abstractmethod
     def withdraw_invite(self, invite_hash: str, tenant_id: str, at: int, actor) -> bool:
         """Set withdrawn_at on an invite of this tenant that is neither used nor withdrawn; else False. IDN-009 in the
@@ -532,7 +535,8 @@ class Repository(ABC):
 
     def invite_refused(self, invite: Invite) -> Optional[str]:
         """Why this invite lets nobody in, or None. Its sender has to be in the company still, with an active account
-        and membership, and without having left since. That it has ended (`expires_at`) is asked by the reader."""
+        and membership, without having left since, and without `invites_void_at` since. That it has ended (`expires_at`) is
+        asked by the reader and by `accept_invite`."""
         if invite.used_at is not None or invite.withdrawn_at is not None:
             return "used" if invite.used_at is not None else "withdrawn"
         p, m = self.get_person(invite.created_by), self.get_membership(invite.created_by, invite.tenant_id)
@@ -540,6 +544,8 @@ class Repository(ABC):
         if p is None or p.active is not True or m is None or m.status is not MembershipStatus.ACTIVE \
                 or (left is not None and left >= invite.created_at):
             return "sender_gone"
+        if m.invites_void_at is not None and m.invites_void_at >= invite.created_at:
+            return "sender_signed_out"
         return None
 
     @abstractmethod
@@ -763,15 +769,17 @@ class InMemoryRepository(Repository):
             return True
 
     def insert_membership(self, membership, invited_at=None):
-        key = (membership.person_id, membership.tenant_id)
         with self._staff_lock:
-            version = membership.session_version
-            if (key in self._members or type(version) is not int
-                    or version <= self._high_water.get(key, 0)
-                    or (invited_at is not None and invited_at <= self._left_at.get(key, invited_at - 1))):
-                return False
-            self._members[key] = membership
-            return True
+            return self._insert(membership, invited_at)
+
+    def _insert(self, membership, invited_at):
+        key, version = (membership.person_id, membership.tenant_id), membership.session_version
+        if (key in self._members or type(version) is not int
+                or version <= self._high_water.get(key, 0)
+                or (invited_at is not None and invited_at <= self._left_at.get(key, invited_at - 1))):
+            return False
+        self._members[key] = membership
+        return True
 
     def _cas_person(self, expected, new):
         with self._staff_lock:
@@ -798,13 +806,16 @@ class InMemoryRepository(Repository):
     def get_invite(self, invite_hash):
         return self._invites.get(invite_hash)
 
-    def mark_invite_used(self, invite_hash, at):
+    def accept_invite(self, invite_hash, at, membership):
         with self._staff_lock:
             inv = self._invites.get(invite_hash)
-            if inv is None or self.invite_refused(inv) is not None:
-                return False
+            if inv is None or inv.tenant_id != membership.tenant_id:
+                return "unknown"
+            refused = self.invite_refused(inv) or ("ended" if inv.expires_at <= at else None)
+            if refused:
+                return refused
             self._invites[invite_hash] = replace(inv, used_at=at)
-            return True
+            return None if self._insert(membership, inv.created_at) else "not_inserted"
 
     def withdraw_invite(self, invite_hash, tenant_id, at, actor):
         with self._staff_lock:

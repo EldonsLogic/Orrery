@@ -77,7 +77,7 @@ Orders that break it, each a test that the role store has to pass. A and B are o
 4. **The last second factor.** M takes away their only second factor. While that runs, M is made an owner and A and B leave.
 5. **Written late, or without asking.** A's owner role is taken. Before the role store is written A leaves and comes back, and the note is gone with the old row; or two writes land in another order than their checks; or no check was asked. B leaves, because A still looks like an owner.
 6. **An old or empty answer.** The role store answers from a copy that lags, or answers "no roles" for a member whose change waits or who is held back (ADR-0087 section 6). The only owner looks like a member who may go.
-7. **Old roles come back.** Identity ends a membership while the role store refuses `remove_member`, as for a member in a recovery, or for an owner during an Owner freeze (ADR-0087 section 3). A new invite gives the old roles back.
+7. **Old roles come back.** Identity ends a membership while the role store refuses `remove_member`, as for a member in a recovery, or for an owner during an Owner freeze (ADR-0087 section 3). A new invite gives the old roles back. Identity now lets a former member join only while the role store names no role of theirs (IDN-093, ADR-0159, "When an invite ends"); it still depends on a store that names roles which are held back.
 8. **No person asks.** The first owner, an owner recovery, and a new Blueprint revision that drops an owner role or changes what it holds.
 9. **Stopped halfway.** Each order above, and each plain removal, suspension, leave and change of a role, cut after every single write in either store.
 

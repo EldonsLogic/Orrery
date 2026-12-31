@@ -8,6 +8,7 @@ from test_sec026_role_scope import NOT_COMPANY, hold
 
 from identity import Channel, Membership, MembershipStatus
 from identity.errors import MESSAGES, PUBLIC_TEXT, PUBLIC_TEXT_AR
+from identity.revocation import REVOKE_REASONS
 from identity.service import secret_hash
 
 NEW = Channel("email", "new@example.test")
@@ -36,6 +37,17 @@ def withdraw(w, secret, by="p-owner", tenant="t-a"):
 def remove(w, who, by="p-owner"):
     c = w.claims(by)
     run(w, "remove", c, who, pay(w, "remove", c, who))
+
+
+def before_the_write(w, act):
+    """`act` lands after every read of `accept`, once, when the store is asked to write."""
+    write = w.repo.accept_invite
+
+    def late(*a):
+        w.repo.accept_invite = write
+        act()
+        return write(*a)
+    w.repo.accept_invite = late
 
 
 def why(w):
@@ -76,7 +88,7 @@ def test_an_invite_is_not_stored_for_somebody_who_was_signed_out_meanwhile(w):
 def test_a_withdrawn_invite_lets_nobody_in(w):
     secret = invite(w)
     withdraw(w, secret, by="p-admin")  # not only the one who sent it
-    assert why(w) == ("invite.withdraw", "allow", "OK", "from=p-owner")
+    assert why(w) == ("invite.withdraw", "allow", "OK", f"from=p-owner invite={secret_hash(secret)[:12]}")
     assert code(lambda: accept(w, secret)) == "IDN-031"
     assert "withdrawn" in why(w)[3] and w.repo.get_membership("p-new", "t-a") is None
     assert code(lambda: withdraw(w, secret)) == "IDN-031"
@@ -126,13 +138,8 @@ def test_a_used_or_unknown_invite_cannot_be_withdrawn(w):
 
 
 def test_withdrawn_in_the_last_moment_still_counts(w):
-    secret, used = invite(w), w.repo.mark_invite_used
-
-    def late(*a):
-        w.repo.mark_invite_used = used
-        withdraw(w, secret, "p-admin")
-        return used(*a)
-    w.repo.mark_invite_used = late
+    secret = invite(w)
+    before_the_write(w, lambda: withdraw(w, secret, "p-admin"))
     assert code(lambda: accept(w, secret)) == "IDN-031" and w.repo.get_membership("p-new", "t-a") is None
 
 
@@ -165,19 +172,15 @@ def test_old_invites_do_not_come_back_with_the_one_who_sent_them(w):
     secret = invite(w, "p-admin")
     remove(w, "p-admin")
     w.clock.advance(1)
+    hold(w, "p-admin")
     accept(w, invite(w, channel=Channel("email", "admin@example.test")), "p-admin")
     assert code(lambda: accept(w, secret)) == "IDN-031"
     accept(w, invite(w, "p-admin"))
 
 
 def test_a_sender_who_is_removed_in_the_last_moment(w):
-    secret, used = invite(w, "p-admin"), w.repo.mark_invite_used
-
-    def late(*a):
-        w.repo.mark_invite_used = used
-        remove(w, "p-admin")
-        return used(*a)
-    w.repo.mark_invite_used = late
+    secret = invite(w, "p-admin")
+    before_the_write(w, lambda: remove(w, "p-admin"))
     assert code(lambda: accept(w, secret)) == "IDN-031"
 
 
@@ -188,6 +191,7 @@ def test_somebody_who_was_removed_does_not_come_back_on_an_older_invite(w):
     hold(w, "p-new", SALES)
     w.clock.advance(60)
     remove(w, "p-new")
+    hold(w, "p-new")  # the role store has taken the role away
     assert code(lambda: accept(w, second)) == "IDN-031" and "left" in why(w)[3]
     p = w.repo.get_person("p-new")  # another address of theirs, verified only after they were removed
     w.repo._persons["p-new"] = p.__class__(p.person_id, p.display_name, p.verified_channels | {OTHER})
@@ -207,14 +211,12 @@ def test_the_store_asks_again_whether_the_person_left_since(w):
 
 
 def test_somebody_who_joins_and_is_removed_while_an_older_invite_is_used_stays_out(w):
-    secret, used = invite(w), w.repo.mark_invite_used
+    secret = invite(w)
 
-    def late(*a):
-        ok = used(*a)  # another invite brings them in and they are removed, before this one writes the membership
+    def join_and_go():
         w.repo.insert_membership(Membership("p-new", "t-a", session_version=1))
         w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
-        return ok
-    w.repo.mark_invite_used = late
+    before_the_write(w, join_and_go)
     w.idn.next_session_version = lambda *a: 9  # so that only the time of leaving can refuse it
     assert code(lambda: accept(w, secret)) == "IDN-034" and w.repo.get_membership("p-new", "t-a") is None
 
@@ -240,10 +242,122 @@ def test_a_later_time_of_leaving_is_never_forgotten(w):
         assert w.repo.left_at("p-new", "t-a") == want
 
 
+# --- a new invite waits for the old roles to be gone (both founders) --------------------------------------------------
+@pytest.mark.parametrize("old", [OWNER, ADMIN, SALES], ids=["owner", "admin", "sales"])
+def test_a_new_invite_waits_until_the_old_roles_are_gone(w, old):
+    accept(w, invite(w))
+    hold(w, "p-new", old)
+    w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
+    w.clock.advance(60)
+    secret = invite(w)
+    assert code(lambda: accept(w, secret)) == "IDN-093" and w.repo.get_membership("p-new", "t-a") is None
+    hold(w, "p-new")
+    accept(w, secret)  # the same invite, once they are gone
+
+
+def test_a_new_invite_waits_while_the_old_roles_cannot_be_read(w):
+    accept(w, invite(w))
+    w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
+    w.clock.advance(60)
+    secret, first = invite(w), invite(w, channel=OTHER)
+    w.resolver.roles[("t-a", "p-new")] = RuntimeError("down")
+    assert code(lambda: accept(w, secret)) == "IDN-012"
+    w.add_person("p-other", OTHER.address, mfa=False, member_of=())
+    w.resolver.roles[("t-a", "p-other")] = RuntimeError("down")
+    accept(w, first, "p-other")  # who was never a member has no old roles to wait for
+    hold(w, "p-new")
+    accept(w, secret)
+
+
+def test_roles_in_another_company_are_not_waited_for(w):
+    accept(w, invite(w))
+    w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
+    w.clock.advance(60)
+    w.resolver.roles[("t-b", "p-new")] = (OWNER,)
+    accept(w, invite(w))
+
+
+# --- a stolen account -------------------------------------------------------------------------------------------------
+def everywhere(w, who):
+    w.idn.end_own_sessions(w.claims(who))
+
+
+def compromise(w, who, by="p-owner"):
+    from identity.bindings import SESSION_REVOKE, member_act_digest
+    c = w.claims(by)
+    t = w.put_ticket(c, SESSION_REVOKE, who, member_act_digest(SESSION_REVOKE, "t-a", who, "compromise"))
+    w.idn.revoke_sessions(c, who, "t-a", "compromise", t)
+
+
+@pytest.mark.parametrize("act", [everywhere, compromise, lambda w, who: w.idn.revoke_sessions(
+    w.claims(who), who, "t-a", "compromise")], ids=["everywhere", "by an owner", "by oneself"])
+def test_the_invites_of_a_stolen_account_end_with_its_sessions(w, act):
+    secret, stays = invite(w, "p-admin"), invite(w)
+    act(w, "p-admin")
+    assert code(lambda: accept(w, secret)) == "IDN-031" and "sender_signed_out" in why(w)[3]
+    accept(w, stays)
+    w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
+    assert code(lambda: accept(w, invite(w, "p-admin"))) == "IDN-031"  # the same second: not known which came first
+    w.clock.advance(1)
+    accept(w, invite(w, "p-admin"))
+
+
+def test_signing_out_everywhere_ends_the_invites_in_every_company(w):
+    w.repo.put_membership(Membership("p-admin", "t-b"))
+    w.resolver.permissions[("t-b", "p-admin")] = ANYWHERE
+    secret = w.invites.create(w.claims("p-admin", "t-b"), "t-b", NEW)
+    everywhere(w, "p-admin")
+    assert code(lambda: accept(w, secret)) == "IDN-031"
+
+
+def test_it_happens_in_the_write_that_ends_the_sessions(w):
+    writes, write = [], w.repo._write_membership
+    w.repo._write_membership = lambda cur, new, *a: writes.append((cur, new)) or write(cur, new, *a)
+    compromise(w, "p-admin")
+    [(cur, new)] = writes
+    assert new.session_version == cur.session_version + 1 and new.invites_void_at == w.clock()
+    w.clock.t -= 50  # a clock that went back forgets nothing
+    everywhere(w, "p-admin")
+    assert w.repo.get_membership("p-admin", "t-a").invites_void_at == w.clock() + 50
+
+
+@pytest.mark.parametrize("reason", sorted(REVOKE_REASONS - {"compromise"}))
+def test_an_ordinary_sign_out_leaves_the_invites(w, reason):
+    secret = invite(w, "p-admin")
+    w.idn.revoke_sessions(w.claims("p-admin"), "p-admin", "t-a", reason)
+    accept(w, secret)
+
+
+def test_a_changed_second_factor_leaves_the_invites(w):
+    secret = invite(w, "p-admin")
+    w.idn._end_person_sessions("p-admin")  # what `MfaService` calls
+    accept(w, secret)
+
+
+# --- one step of the store --------------------------------------------------------------------------------------------
+def test_an_invite_that_ends_in_the_last_moment(w):
+    secret = invite(w, ttl=60)
+    assert w.repo.accept_invite(secret_hash(secret), w.clock() + 60, Membership("p-new", "t-a")) == "ended"
+    assert w.repo.get_membership("p-new", "t-a") is None and w.repo.get_invite(secret_hash(secret)).used_at is None
+    version = w.idn.next_session_version
+    w.idn.next_session_version = lambda *a: w.clock.advance(60) or version(*a)  # after the reads, before the write
+    assert code(lambda: accept(w, secret)) == "IDN-032" and w.repo.get_membership("p-new", "t-a") is None
+
+
+def test_using_the_invite_and_joining_are_one_write(w):
+    secret = invite(w)
+    m = Membership("p-new", "t-a", session_version=1)
+    assert w.repo.accept_invite("unknown", w.clock(), m) == "unknown"
+    assert w.repo.accept_invite(secret_hash(secret), w.clock(), m.__class__("p-new", "t-b")) == "unknown"
+    assert w.repo.accept_invite(secret_hash(secret), w.clock(), m) is None
+    assert w.repo.get_membership("p-new", "t-a") == m and w.repo.get_invite(secret_hash(secret)).used_at == w.clock()
+    assert w.repo.accept_invite(secret_hash(secret), w.clock(), m) == "used"
+
+
 def test_the_refusals_have_plain_words_and_name_no_address(w):
-    for c in ("IDN-030", "IDN-031"):
+    for c in ("IDN-030", "IDN-031", "IDN-093"):
         assert c in MESSAGES and c in PUBLIC_TEXT and c in PUBLIC_TEXT_AR
     secret = invite(w)
     withdraw(w, secret)
-    assert "new@example.test" not in repr(w.audit.events()) and secret_hash(secret) not in repr(w.audit.events())
+    assert "new@example.test" not in repr(w.audit.events()) and secret_hash(secret)[:13] not in repr(w.audit.events())
     assert ADMIN.is_admin and w.repo.get_membership("p-admin", "t-a").status is MembershipStatus.ACTIVE

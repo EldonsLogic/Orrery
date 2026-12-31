@@ -40,13 +40,18 @@ class Revocation:
         return check()
 
     # -- customer sessions and members ---------------------------------------------------
-    def _bump_all(self, memberships) -> None:
+    def _void_invites(self) -> dict:
+        """For the write that ends the sessions of an account that may be stolen: the invites it sent end too."""
+        now = self.now()
+        return {"invites_void_at": lambda before: now if before is None else max(before, now)}
+
+    def _bump_all(self, memberships, **fields) -> None:
         """Bump every row even if one is busy; raise IDN-075 at the end, so one busy
         row never spares the others. A row gone meanwhile has no session left."""
         busy = False
         for m in memberships:
             try:
-                self._bump(m)
+                self._bump(m, **fields)
             except IdentityError as err:
                 if err.code != "IDN-075":
                     raise
@@ -63,10 +68,11 @@ class Revocation:
             for m in members:
                 for family_id in self.repo.families_for(person_id, m.tenant_id):
                     self.repo.revoke_family(family_id)
-            self._bump_all(members)
+            self._bump_all(members, **(self._void_invites() if reason == "logout" else {}))
 
     def end_own_sessions(self, caller) -> None:
-        """Sign out everywhere: every session of the caller in every tenant, this one too."""
+        """Sign out everywhere: every session of the caller in every tenant, this one too. The invites they sent
+        end with it."""
         with self.decision("session.revoke_own", Realm.CUSTOMER, getattr(caller, "subject", None),
                            own_tenant(caller)):
             self.require_human(caller)
@@ -129,7 +135,8 @@ class Revocation:
             else:
                 self._pay(lambda: self._may_act_on(caller, person_id, tenant_id), caller, step_up_ticket,
                           SESSION_REVOKE, person_id, member_act_digest(SESSION_REVOKE, tenant_id, person_id, reason))
-            if not self.repo.bump_membership_session(person_id, tenant_id, None if me == person_id else caller):
+            void = self._void_invites() if reason == "compromise" else {}
+            if not self.repo.bump_membership_session(person_id, tenant_id, None if me == person_id else caller, **void):
                 raise IdentityError("IDN-083")
 
     def suspend_membership(self, caller, person_id, tenant_id, step_up_ticket=None) -> None:

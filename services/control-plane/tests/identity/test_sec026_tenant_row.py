@@ -95,24 +95,24 @@ def assert_spent(w, secret):
     """A refused insert leaves the invite used (fail closed): a second try is IDN-031."""
     from identity.invites import secret_hash
     assert w.repo.get_invite(secret_hash(secret)).used_at is not None
-    w.repo.mark_invite_used = InMemoryRepository.mark_invite_used.__get__(w.repo)
+    w.repo.accept_invite = InMemoryRepository.accept_invite.__get__(w.repo)
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-031"
 
 
-def hook_after_burn(w, fn):
-    real = w.repo.mark_invite_used
+def hook_before_the_write(w, fn):
+    """After every read of the service; the invite is used and the membership stored in one step of the store."""
+    real = w.repo.accept_invite
 
-    def burn(h, at):
-        ok = real(h, at)
+    def late(*a):
         fn()
-        return ok
-    w.repo.mark_invite_used = burn
+        return real(*a)
+    w.repo.accept_invite = late
 
 
 def test_accept_never_overwrites_a_membership_created_meanwhile(w):
     secret = invite(w)
     rival = Membership("p-new", "t-a", invited_by="p-other", session_version=7)
-    hook_after_burn(w, lambda: InMemoryRepository._store_membership(w.repo, rival))
+    hook_before_the_write(w, lambda: InMemoryRepository._store_membership(w.repo, rival))
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-034"
     assert w.repo.get_membership("p-new", "t-a") == rival
     assert_spent(w, secret)
@@ -127,7 +127,7 @@ def test_accept_never_reuses_a_session_version_used_meanwhile(w):
         InMemoryRepository.put_membership(
             w.repo, Membership("p-new", "t-a", session_version=1))
         assert w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
-    hook_after_burn(w, created_and_removed)
+    hook_before_the_write(w, created_and_removed)
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-034"
     assert w.repo.get_membership("p-new", "t-a") is None
     assert_spent(w, secret)

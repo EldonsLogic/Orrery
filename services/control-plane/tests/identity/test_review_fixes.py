@@ -21,6 +21,7 @@ def code(fn):
 
 
 def readmit(w, pid="p-clerk", addr="clerk@example.test"):
+    w.resolver.roles.pop(("t-a", pid), None)  # the role store has taken the old roles away
     w.resolver.permissions[("t-a", "p-owner")] = frozenset({(INVITE_PERMISSION, "company")})
     secret = w.invites.create(w.claims("p-owner"), "t-a", Channel("email", addr))
     return w.invites.accept(secret, pid)

@@ -33,7 +33,9 @@ class RoleResolver(Protocol):
     `check_role_removal` see only the person who starts (ADR-0194 point 9)."""
 
     def roles_for(self, tenant_id: str, person_id: str):
-        """Return the person's roles in that tenant from the tenant's assignment store, each with its `scope_type`."""
+        """Return the person's roles in that tenant from the tenant's assignment store, each with its `scope_type`. For
+        somebody who is no member any more: every role that is still stored for them, also one that is held back or waits
+        to be taken away, because a new invite waits for that (IDN-093)."""
 
     def role_definitions(self, tenant_id: str):
         """Return every role the tenant defines, as `roles_for` would: what a role to be given is compared with."""

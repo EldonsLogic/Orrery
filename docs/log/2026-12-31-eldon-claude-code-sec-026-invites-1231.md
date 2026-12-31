@@ -21,6 +21,13 @@ Invites: only a role for the whole company may invite, an open invite can be wit
 - Tests first, seen red. Identity 1596 passed, members 65 passed, on the Mac. 25 conditions removed or weakened once each; a test failed every time.
 - Not run: the web tests (`liveUsers.test.tsx`, `httpPort.test.ts`); this worktree has no web packages. GitHub runs them after the push.
 
+## Round 2, after the review at 48caa7f75 (local, Claude Sonnet 5.6)
+- ADR-0159: the partner's answer to question 4 is open; it was written as given.
+- A new invite waits until the old roles of a former member are gone (both founders, IDN-093). It is not used up by waiting.
+- The invites of a stolen account end in the write that ends its sessions: reason `compromise`, and signing out everywhere.
+- Using an invite and joining are one write, which also asks for the end time. The log line of a withdrawal has a short mark of the invite. Texts and the record say what a paused sender, a second account and a suspended company mean.
+- Tests first, seen red. Identity 1611 passed, members 65 passed, on the Mac. 18 more conditions removed or weakened once each: a test failed every time, one of them only after a test was added.
+
 ## Tokens or cost
 Unknown.
 

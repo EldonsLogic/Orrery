@@ -60,6 +60,7 @@ MESSAGES = {
     "IDN-090": "nobody changes their own roles",
     "IDN-091": "a role with admin rights needs an owner as one of the two people",
     "IDN-092": "a role change needs two different people",
+    "IDN-093": "roles from an earlier membership are still there",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -73,8 +74,9 @@ PUBLIC_TEXT = {
                "authenticator app. If you have not set one up yet, do that first.",
     "IDN-015": "Only an owner of the whole company can change this setting. Ask one of them.",
     "IDN-030": "You cannot invite people or withdraw an invite here. Ask an owner or an admin of the whole company.",
-    "IDN-031": "This invite is not open any more. It was used or withdrawn, or the person who sent it has left. If you "
-               "were invited, ask the company for a new invite.",
+    "IDN-031": "This invite is not open any more. It was used or withdrawn, the person who sent it has left, is paused or "
+               "was signed out for safety, or it was sent before you last left the company. If you were invited, ask the "
+               "company for a new invite.",
     "IDN-040": "You cannot decide on this support visit. Ask an owner or an admin of the whole company.",
     "IDN-042": "This cannot be done with this support request now. Reload the page to see how it stands. It is "
                "over if it was turned down or has ended, if nobody said yes within 24 hours, or if the company was "
@@ -123,6 +125,9 @@ PUBLIC_TEXT = {
                "An owner who has not set up an authenticator app does that first. If no owner can sign in now, this "
                "has to wait until one can.",
     "IDN-092": "A change of roles needs two people. Ask another owner or admin of the whole company to approve it.",
+    "IDN-093": "You were in this company before, and the roles you had then are still being taken away. You can join once "
+               "they are gone. Try this invite again later. If it still does not work or has ended by then, ask an owner "
+               "or an admin of the company.",
 }
 # The same in Arabic. The older codes above have no Arabic text yet; `public_text` answers
 # those with the general line.
@@ -132,7 +137,7 @@ PUBLIC_TEXT_AR = {
     "IDN-014": "يتطلب هذا الدور عاملًا ثانيًا للتحقق. اطلب من الشخص إعداد تطبيق المصادقة أولًا، ثم امنحه الدور.",
     "IDN-015": "لا يستطيع تغيير هذا الإعداد إلا مالك للشركة كلها. اطلب ذلك من أحدهم.",
     "IDN-030": "لا يمكنك دعوة أشخاص أو سحب دعوة هنا. اطلب ذلك من مالك أو مشرف للشركة كلها.",
-    "IDN-031": "لم تعد هذه الدعوة مفتوحة. ربما استُخدمت أو سُحبت أو غادر من أرسلها. إذا كنت مدعوًا، فاطلب من الشركة دعوة جديدة.",
+    "IDN-031": "لم تعد هذه الدعوة مفتوحة. ربما استُخدمت أو سُحبت، أو أن من أرسلها غادر أو أُوقف حسابه أو سُجّل خروجه حفاظًا على الأمان، أو أنها أُرسلت قبل مغادرتك الأخيرة للشركة. إذا كنت مدعوًا، فاطلب من الشركة دعوة جديدة.",
     "IDN-040": "لا يمكنك اتخاذ قرار بشأن زيارة الدعم هذه. اطلب ذلك من مالك أو مشرف للشركة كلها.",
     "IDN-042": "لا يمكن تنفيذ هذا على طلب الدعم الآن. أعد تحميل الصفحة لترى حالة الطلب. يسقط الطلب إذا رُفض أو انتهى، أو لم يوافق عليه أحد خلال 24 ساعة، أو أُوقفت الشركة بعد إرساله: عندئذ على الدعم إرسال طلب جديد، حتى لو ظلت الصفحة تعرضه في انتظار الموافقة. أما أي طلب آخر ينتظر الموافقة، فيجب أن يوافق عليه أولًا مالك أو مشرف للشركة كلها.",
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
@@ -150,6 +155,7 @@ PUBLIC_TEXT_AR = {
     "IDN-090": "لا يستطيع أحد أن يمنح نفسه دورًا أو أن يزيل أحد أدواره بنفسه. اطلب ذلك من مالك آخر أو مشرف آخر للشركة كلها. إذا كنت مالكًا أو كان الأمر يخص دور المالك، فاطلبه من مالك آخر للشركة كلها. وإذا كنت المالك الوحيد، فيصبح هذا ممكنًا عندما يكون للشركة كلها مالك آخر.",
     "IDN-091": "يمنح هذا الدور صلاحيات المشرف، لذلك يجب أن يبدأ هذا التغيير أو يوافق عليه مالك للشركة كلها. وعلى المالك الذي لم يُعدّ تطبيق المصادقة أن يعدّه أولًا. وإذا لم يكن أي مالك قادرًا على تسجيل الدخول الآن، فيجب الانتظار حتى يتمكن أحدهم من ذلك.",
     "IDN-092": "يحتاج تغيير الأدوار إلى شخصين. اطلب من مالك آخر أو مشرف آخر للشركة كلها أن يوافق عليه.",
+    "IDN-093": "كنت عضوًا في هذه الشركة من قبل، وما زالت أدوارك السابقة قيد الإزالة. يمكنك الانضمام بعد إزالتها. جرّب هذه الدعوة مرة أخرى لاحقًا. وإذا لم تنجح أو انتهت مدتها حينها، فاسأل مالك الشركة أو أحد مشرفيها.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."

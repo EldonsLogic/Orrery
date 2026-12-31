@@ -73,6 +73,7 @@ class Membership:
     invited_by: Optional[str] = None
     created_at: int = 0
     owner_roles_ending: frozenset = frozenset()  # names of owner roles being taken away: none makes an owner who stays
+    invites_void_at: Optional[int] = None  # invites this person sent until then let nobody in (their sessions were ended)
 
 
 @dataclass(frozen=True)

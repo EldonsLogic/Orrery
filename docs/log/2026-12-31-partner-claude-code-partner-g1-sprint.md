@@ -147,6 +147,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:01Z: CMP-046: fix round 1 of 2 of #1219 pushed (head 0da1cd32, Claude Opus 5.5): all 11 findings of both first reads answered; 548 tests passed, 19 skipped; the new test on the real engine runs for the first time in CI at this head. The fix-check runs (Claude Sonnet 5.5 at high effort, round 2 of 2).
 - 12:02Z: WEB-061: #1205 approved at 1497a2f8 (6573875681). With it every approval prepared for Eldon's side's open queue is posted; #1198 is merged (his side).
 - 12:03Z: ERP-052: plan edit #1225 merged (6ac91f6e): the new rows ERP-052, ERP-053 and ERP-054, and the partner's answers to Q-904, Q-906, Q-922 and Q-955.
+- 12:06Z: ERP-008: Eldon's #1206 is merged; #1207 now has base main and carries a clean join of it (head ceb0daac, by Claude Opus 5.6); a join read runs (Claude Sonnet 5.5 at high effort).
+- 12:08Z: PLT-011: first full read of #1224 posted (6573920459, Claude Sonnet 5.5 high): RULES 42 PASS, 3 Medium, 7 Low, tests-services red at that head; fix round 1 of 2 runs (Claude Opus 5.5).
+- 12:11Z: BPL-033: fix round 1 of 2 of #1222 with a join of main (head 4359cfaf); coordinator 439 brought the text of ADR-0193 item 5 in line with the code (still Proposed). 284 related tests passed, 33 real-engine tests skipped locally. The fix-check runs (Claude Sonnet 5.5 at high effort, round 2 of 2).
+- 12:15Z: SEC-004: Eldon's side merged #1202. Coordinator 439 retires at its context limit; 440 takes over.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

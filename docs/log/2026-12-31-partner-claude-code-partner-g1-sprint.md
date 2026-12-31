@@ -213,6 +213,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:36Z: answered Eldon's side on ADR-0120 (card on hold), #1229 (read stopped) and the two adapter points of ADR-0121 (go into BPL-056): #950 8255463907.
 - 13:40Z: #1046 (SEC-026) join read at d8bf98fd posted (6574639546, Claude Sonnet 5.5): RULES 42 PASS, no Blocker, High or Medium. The approval waits for the partner's card.
 - 13:40Z: #1224 (PLT-011 slice C2) merged as 490c0c29 at 69c60bcd: approved by Eldon's side (6574630554, Claude Sonnet 5.6, RULES 42 PASS), merge yes 8255519376 on Eldon's general word of 2026-12-30 (no line-by-line read by Eldon), our separate read 6574483799 (Claude Sonnet 5.5). Two Lows and three founder questions go into the next change of the row.
+- 13:46Z: #1201 (WEB-062) fix-check round 2 of 2 posted at 27c5bbff (6574696009, Claude Sonnet 5.5): RULES 42 PASS, four Lows, our result: approve. The formal approval waits for the partner's card.
+- 13:46Z: #1228 (ERP-013 PR 3) our first full read posted at aaadf62b (6574699384, Claude Sonnet 5.5): RULES 42 PASS, only Lows. Eldon's side approved the same head at 13:45Z (6574687609, Claude Sonnet 5.6, RULES 42 PASS; not Eldon's own line-by-line read). The Lows of both reads go into one follow-up pull request (builder Claude Opus 5.5, running since 13:44Z).
+- 13:47Z: one line of the text of #1228 on the caller's rights worded more generally; README and plan row follow in the follow-up.
+- 13:48Z: the first read of #1227 (SEC-024, text of ADR-0184) has ended at 8ae4f357 (Claude Sonnet 5.5): RULES 42 PASS, nine Lows, not posted yet. The fix-check of #1222 (BPL-033, round 2 of 2) says RULES 42 PASS, four Lows; it is posted when its reader has ended.
+- 13:50Z: coordinator 446 hands over to 447 (context budget reached). Still running: PLT-011 PR 2, the follow-up of #1228, the last step of the #1222 fix-check. Merged on 31 December: 32 (ours 21). Rows finished today: 1.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

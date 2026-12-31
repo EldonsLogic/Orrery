@@ -373,16 +373,17 @@ def _t_art(steps, inverse=None):
     return _seal(art)
 
 
-@pytest.mark.parametrize("steps,expected", [
+@pytest.mark.parametrize("steps,inverse,expected", [
     ((_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])),
+     (_t_reorder(["gold", "silver", "bronze", "platinum"], ["platinum"]), _t_quarantine("platinum")),
      ["platinum", "gold", "silver", "bronze"]),
-    ((_t_reorder(["bronze", "silver", "gold"]),), ["bronze", "silver", "gold"]),
-    ((_t_quarantine("silver"),), ["gold", "bronze"]),
+    ((_t_reorder(["bronze", "silver", "gold"]),), None, ["bronze", "silver", "gold"]),
+    ((_t_quarantine("silver"),), None, ["gold", "bronze"]),
 ], ids=["add_and_derived_reorder", "reorder", "quarantine"])
-def test_on_the_engine_each_option_kind_writes_the_field_options_by_value(steps, expected, engine_env):
+def test_on_the_engine_each_option_kind_writes_the_field_options_by_value(steps, inverse, expected, engine_env):
     a = _engine_site()
     assert _engine_values(a) == ["gold", "silver", "bronze"]
-    out = apply(a, _t_art(steps))
+    out = apply(a, _t_art(steps, inverse))
     assert out["ok"] and out["result"]["status"] == "applied", out
     assert _tier_values(a) == _engine_values(a) == expected
 
@@ -406,10 +407,10 @@ def test_on_the_engine_an_added_option_rolls_back_to_the_prior_order_and_re_appl
 def test_on_the_engine_a_quarantined_option_comes_back_at_its_former_index_through_the_derived_reorder(engine_env):
     """The adapter keeps the retained copy; the engine drops the value, appends it on restore, and a reorder of the list
     after the restore puts it back at index 1 on both sides. This inverse is the shape once the compiler derives the
-    reorder both ways (Eldon's option a on #837); today the compiler emits the restore alone, which the engine adapter
-    refuses at plan (the H1 tests below)."""
+    reorder both ways (Eldon's option a on #837), with the forward reorder that pairs it (BPL-050 pairing check); today
+    the compiler emits the restore alone, which the engine adapter refuses at plan (the H1 tests below)."""
     a = _engine_site()
-    fwd = _t_art([_t_quarantine("silver")],
+    fwd = _t_art([_t_reorder(["gold", "bronze", "silver"], ["silver"]), _t_quarantine("silver")],
                  inverse=[_t_add("silver"), _t_reorder(["gold", "silver", "bronze"], ["silver"])])
     assert apply(a, fwd)["result"]["status"] == "applied"
     assert _tier_values(a) == _engine_values(a) == ["gold", "bronze"]
@@ -423,16 +424,20 @@ def test_on_the_engine_a_quarantined_option_comes_back_at_its_former_index_throu
 @pytest.mark.parametrize("op", ["apply", "rollback"])
 def test_on_the_engine_an_add_with_no_later_reorder_of_its_list_is_refused_before_any_step(op, engine_env, monkeypatch):
     """The engine cannot place a restore at its former index, so an add without its list's reorder (the shape the compiler
-    gives today for the restore of a single removal) fails clean at prepare, with no effect on either side. For rollback this is the second line: plan refuses
-    such a forward first (Eldon H1 on #837, below), so that check is forced open here to reach the prepare refusal."""
+    gives today for the restore of a single removal) fails clean at prepare, with no effect on either side. This is the
+    second line: plan refuses such an add first (BPL-050 L3 for apply, Eldon H1 on #837 for rollback), so the plan's
+    engine read is forced open here to reach the prepare refusal."""
     a = _engine_site()
     if op == "apply":
         art = _t_art([_t_add("platinum")])
+        plan = call(a, "plan", art)["result"]  # L3: refused at plan already, never `auto_approved`
+        assert plan["verdict"] == "rejected" and plan["steps"][0]["reasonCode"] == "definition_conflict", plan
     else:
         art = _t_art([_t_quarantine("silver")], inverse=[_t_add("silver")])
         with monkeypatch.context() as m:  # only the plan check is forced open; CHANGE_ENGINE_ENV stays set
             m.setattr(engine_backend, "option_lists_without_reorder", lambda _steps: set())
             assert apply(a, art)["result"]["status"] == "applied"
+    monkeypatch.setattr(a.frappe_backend, "option_refusals", lambda *_a: {})  # the plan's read, forced open
     before, engine_before = snapshot(a), _engine_values(a)
     out = apply(a, art) if op == "apply" else call(a, "rollback", art)
     assert out["ok"] and out["result"]["status"] == "failed_clean", out
@@ -537,47 +542,44 @@ def test_on_the_engine_a_select_field_of_a_type_this_adapter_made_is_written(eng
 
 @pytest.mark.parametrize("kind", ["option.add", "option.reorder", "option.quarantine"])
 @pytest.mark.parametrize("value", [None, "", "production", "staging"])
-def test_outside_dev_and_test_the_engine_backend_refuses_the_option_kinds_before_any_session(kind, value, monkeypatch):
-    """Until slice 2b's bench proof the option writes run only in dev and test: no production site changes behaviour."""
+def test_in_every_environment_the_engine_backend_accepts_the_option_kinds(kind, value, monkeypatch):
+    """BPL-050: after the bench proof (test_bpl_050_options_real_bench) the option writes run outside dev and test too;
+    the no-write kinds (Eldon's lock) and an unknown kind are still refused before any session there."""
     if value is None:
         monkeypatch.delenv(engine_backend.ENGINE_ENV_VAR, raising=False)
     else:
         monkeypatch.setenv(engine_backend.ENGINE_ENV_VAR, value)
     backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={"t_alpha": "alpha.localhost"}),
                                    frappe_factory=SimulatedFrappeRuntime, auto_create_sites=True)
+    assert backend._production is True
+    assert backend.accepts_step_kind(kind) and engine_backend.engine_accepts_step_kind(kind)
+    for refused in (*sorted(engine_backend.ENGINE_NO_WRITE_KINDS), "made.up", "binding.add"):
+        assert not backend.accepts_step_kind(refused), refused
 
     def no_session(*_a, **_k):
         raise AssertionError("a session was opened for a kind the backend may not run here")
 
     monkeypatch.setattr(backend, "_site_session", no_session)
-    assert not backend.accepts_step_kind(kind) and not engine_backend.engine_accepts_step_kind(kind)
     with pytest.raises(FrappeBackendError) as err:
-        backend.execute_step("t_alpha", _t_add("platinum", kind))
+        backend.execute_step("t_alpha", _t_add("platinum", "component.enable"))
     assert (err.value.code, err.value.details) == ("plan_rejected", {"reasonCode": "unsupported_step_kind"})
 
 
-@pytest.mark.parametrize("kind", ["option.add", "option.reorder", "option.quarantine"])
-def test_the_second_line_in_execute_step_refuses_an_option_kind_in_production(kind, engine_env, monkeypatch):
-    backend, _sim = _backend()
-    monkeypatch.setattr(backend, "_production", True)
-    monkeypatch.setattr(backend, "accepts_step_kind", lambda _kind: True)
-    with pytest.raises(FrappeBackendError) as err:
-        backend.execute_step("t_alpha", _t_add("platinum", kind))
-    assert (err.value.code, err.value.details) == ("plan_rejected", {"reasonCode": "unsupported_step_kind"})
-
-
-def test_when_the_engine_backend_is_production_an_option_step_never_plans_or_applies(engine_env, monkeypatch):
-    for steps in ((_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])),
-                  (_t_reorder(["bronze", "silver", "gold"]),), (_t_quarantine("silver"),)):
+def test_when_the_engine_backend_is_production_each_option_kind_plans_and_applies(engine_env, monkeypatch):
+    for steps, inverse, expected in (
+            ((_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])),
+             (_t_reorder(["gold", "silver", "bronze", "platinum"], ["platinum"]), _t_quarantine("platinum")),
+             ["platinum", "gold", "silver", "bronze"]),
+            ((_t_reorder(["bronze", "silver", "gold"]),), None, ["bronze", "silver", "gold"]),
+            ((_t_quarantine("silver"),), None, ["gold", "bronze"])):
         a = _engine_site()
         monkeypatch.setattr(a.frappe_backend, "_production", True)
-        art = _t_art(steps)
+        art = _t_art(steps, inverse)
         first = call(a, "plan", art)["result"]
-        assert first["verdict"] == "rejected" and first["steps"][0]["reasonCode"] == "unsupported_step_kind", first
-        before = snapshot(a)
+        assert first["verdict"] != "rejected", first
         out = call(a, "apply", art, token=first["planToken"])
-        assert out["ok"] and out["result"]["status"] == "rejected", out
-        assert snapshot(a) == before and _engine_values(a) == ["gold", "silver", "bronze"]
+        assert out["ok"] and out["result"]["status"] == "applied", out
+        assert _tier_values(a) == _engine_values(a) == expected
 
 
 # ------------------------------------------------------------------ fix round on #837 (Eldon's review, 2026-12-18)
@@ -605,7 +607,8 @@ def test_h1_the_refusal_is_engine_only_and_lifts_when_the_inverse_carries_the_re
     """The same removal with the reorder the compiler fix would add plans and applies on the engine; the in-memory adapter
     (no engine) restores at the former index itself and is not refused."""
     a = _engine_site()
-    ok = _t_art([_t_quarantine("silver")], inverse=[_t_add("silver"), _t_reorder(["gold", "silver", "bronze"], ["silver"])])
+    ok = _t_art([_t_reorder(["gold", "bronze", "silver"], ["silver"]), _t_quarantine("silver")],
+                inverse=[_t_add("silver"), _t_reorder(["gold", "silver", "bronze"], ["silver"])])
     assert call(a, "plan", ok)["result"]["verdict"] != "rejected"
     plain = ChangeEngineAdapter(test_hooks=True)
     _at_rev1_with_options(plain)
@@ -629,26 +632,6 @@ def test_h1_an_inverse_add_on_a_list_the_forward_does_not_touch_blocks_the_first
     assert engine_backend.option_lists_without_reorder(None) is None
     assert engine_backend.option_lists_without_reorder([7]) is None
     assert engine_backend.option_lists_without_reorder([other]) == {"/entities/customer/fields/other/options"}
-
-
-def test_m1_a_production_adapter_refuses_the_option_kinds_at_plan_whatever_the_backend_says(engine_env):
-    """Eldon M1: this adapter's own lock (keyed on its `environment=`) covers the option kinds, so a production adapter
-    over a backend built in test (which itself accepts them) still never plans one."""
-    from change_engine.tests.erp_046_harness import DurableStandIn
-    from change_engine.tests.test_erp_046_component_binding import bound_initial
-
-    backend, _sim = _backend()
-    assert backend.accepts_step_kind("option.reorder")  # the backend alone would let it through
-    a = ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"), frappe_backend=backend)
-    init = copy.deepcopy(bound_initial())
-    init["steps"][0]["params"]["definition"]["fields"].append({"id": "tier", "type": "select", "labels": {"ar": "t", "en": "Tier"},
-                                                               "options": [{"value": v, "labels": {"ar": v, "en": v}} for v in ("gold", "silver", "bronze")]})
-    at_rev1(a, site_class="sandbox", initial=_seal(init))
-    for steps in ((_t_reorder(["bronze", "silver", "gold"]),), (_t_quarantine("silver"),),
-                  (_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"]))):
-        out = call(a, "plan", _t_art(steps))["result"]
-        assert out["verdict"] == "rejected" and out["steps"][0]["reasonCode"] == "unsupported_step_kind", out
-    assert _engine_values(a) == ["gold", "silver", "bronze"]
 
 
 def test_l2_on_the_engine_an_option_step_on_a_protected_entity_is_refused_before_any_read(engine_env, monkeypatch):

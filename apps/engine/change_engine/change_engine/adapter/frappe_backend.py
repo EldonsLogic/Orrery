@@ -203,11 +203,13 @@ _NO_CONSTRAINT = SimpleNamespace(unique=0, search_index=0)
 
 # Eldon F4 on ERP-046: the step kinds `execute_step` has a branch for. A kind outside this list and the next one is
 # refused before a session opens, and the engine adapter refuses it at plan, so it can never report `applied`.
-# BPL-050 slice 2a adds the option branches (ENGINE_OPTION_KINDS, dev and test only). BPL-033 slice 5 B: `field.reorder`
-# writes the type's field order (`_write_field_order`), proven on the real bench in the BPL-027 class.
+# BPL-050 adds the option branches (ENGINE_OPTION_KINDS), in every environment since its bench proof
+# (test_bpl_050_options_real_bench). BPL-033 slice 5 B: `field.reorder` writes the type's field order
+# (`_write_field_order`), proven on the real bench in the BPL-027 class.
 ENGINE_STEP_KINDS = frozenset({
     "settings.set", "location.upsert", "location.disable", "entity.add", "entity.quarantine",
     "field.add", "field.set_property", "field.quarantine", "field.reorder",
+    "option.add", "option.quarantine", "option.reorder",
     "relation.add", "relation.set_property", "relation.quarantine",
     "role.upsert", "role.disable", "workflow.upsert", "workflow.disable", "report.upsert", "report.disable",
 })
@@ -221,9 +223,8 @@ ENGINE_NO_WRITE_KINDS = frozenset({
 })
 
 
-# BPL-050 slice 2a: the option kinds write the field's options on the engine (read, change by `value`, write back as one
-# property setter). Until slice 2b's bench proof they run only outside production, like the no-write kinds above, so
-# no production site changes behaviour.
+# BPL-050: the option kinds write the field's options on the engine (read, change by `value`, write back as one property
+# setter). They ran in dev and test only until the bench proof; they are in ENGINE_STEP_KINDS now, in every environment.
 ENGINE_OPTION_KINDS = frozenset({"option.add", "option.quarantine", "option.reorder"})
 _OPTION_VALUE_RE = re.compile(r"[a-z][a-z0-9_]{1,63}")  # contracts/blueprint.schema.json `$defs/id`, used in full
 
@@ -245,10 +246,10 @@ def option_lists_without_reorder(steps: Any) -> set[str] | None:
 
 
 def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
-    """Whether the engine backend runs `kind`; the no-write and option kinds only outside production (Eldon's lock)."""
+    """Whether the engine backend runs `kind`; the no-write kinds only outside production (Eldon's lock)."""
     if not isinstance(kind, str):
         return False
-    return kind in ENGINE_STEP_KINDS or (production is False and (kind in ENGINE_NO_WRITE_KINDS or kind in ENGINE_OPTION_KINDS))
+    return kind in ENGINE_STEP_KINDS or (production is False and kind in ENGINE_NO_WRITE_KINDS)
 
 
 def _step_entity_id(step: dict[str, Any]) -> str:
@@ -3117,8 +3118,8 @@ class FrappeRuntimeBackend:
                 elif kind == "field.reorder":
                     self._write_field_order(f, dep, tenant_id, step)
 
-                elif kind in ENGINE_OPTION_KINDS and getattr(self, "_production", True) is False:
-                    self._write_options(f, dep, tenant_id, kind, segs, params)  # dev and test only until slice 2b
+                elif kind in ENGINE_OPTION_KINDS:
+                    self._write_options(f, dep, tenant_id, kind, segs, params)
 
                 elif kind in ENGINE_NO_WRITE_KINDS and getattr(self, "_production", True) is False:
                     pass  # dev and test only (Eldon's lock, see ENGINE_NO_WRITE_KINDS): no engine write
@@ -3147,11 +3148,25 @@ class FrappeRuntimeBackend:
         and the reorder `check_ready` requires puts it back in place. The compiler derives that reorder for a forward
         add only, not for the restore in the inverse of a single removal, so the engine adapter refuses such a forward
         at plan (Eldon H1 on #837) until the compiler derives it both ways."""
+        doctype, fieldname, current, new = self._option_plan(f, tenant_id, kind, segs, params)
+        if new != current:
+            self._apply_property_setter(dep, tenant_id, doctype, fieldname, "options", "\n".join(new), "Text")
+            dep.clear_doctype_cache(doctype)
+
+    def _option_plan(self, f: Any, tenant_id: str, kind: str, segs: list[str], params: dict[str, Any],
+                     projected: list[str] | None = None, at_plan: bool = False) -> tuple[str, str, list[str], list[str]]:
+        """(type, field, the values the engine holds, the values the step leaves) for one option step; read-only, every
+        refusal raised here. `at_plan`: the plan's read, where `projected` (when given) is the list the earlier steps of
+        the plan leave, judged instead of the engine's, and the default is left to `default_refusals`. BPL-050 L1: an add of a value the engine already holds, or a
+        quarantine of one it does not hold, changes nothing on the engine: someone changed the list, so it is refused
+        (`definition_conflict`), never reported as done. A reorder that leaves the list as it is stays allowed."""
         if len(segs) != (5 if kind == "option.reorder" else 6) or segs[0::2][:3] != ["entities", "fields", "options"]:
             raise self._refuse("definition_conflict")
         self._refuse_protected_entity(segs[1])  # second line behind plan's `_judge`, as on the field.add path (L2, #837)
         doctype = entity_to_doctype(segs[1])
         fieldname = _sanitize_custom_fieldname(segs[3])
+        if not self._doctype_exists(f, doctype):
+            raise self._refuse("subject_missing")  # the engine's meta read raises on a missing type, outside our refusals
         meta = f.get_meta(doctype)
         field = meta.get_field(fieldname)
         if field is None:
@@ -3161,7 +3176,7 @@ class FrappeRuntimeBackend:
         if getattr(field, "fieldtype", None) != "Select" or not self._adapter_placed(f, tenant_id, doctype, fieldname):
             raise self._refuse("protected_subject")
         raw = getattr(field, "options", None)
-        current = str(raw).split("\n") if raw else []
+        current = list(projected) if projected is not None else (str(raw).split("\n") if raw else [])
         if len(set(current)) != len(current) or not all(_OPTION_VALUE_RE.fullmatch(v) for v in current):
             raise self._refuse("definition_conflict")  # not a list this adapter wrote: never rewrite it
         if kind == "option.reorder":
@@ -3176,14 +3191,60 @@ class FrappeRuntimeBackend:
                 kind == "option.add" and not (isinstance(defn, dict) and defn.get("value") == value)
             ):
                 raise self._refuse("definition_conflict")
-            if kind == "option.add":
-                new = current if value in current else [*current, value]  # labels are not stored on the engine
-            else:
-                new = [v for v in current if v != value]
-        if new != current:
+            if (value in current) == (kind == "option.add"):
+                raise self._refuse("definition_conflict")  # L1: the engine list is not what the record holds
+            new = [*current, value] if kind == "option.add" else [v for v in current if v != value]  # labels not stored
+        if new != current and not at_plan:  # at plan `default_refusals` judges the default as earlier steps leave it
             self._refuse_illegal_default(f, doctype, fieldname, "options", "\n".join(new))  # fix round 2 (Eldon 18)
-            self._apply_property_setter(dep, tenant_id, doctype, fieldname, "options", "\n".join(new), "Text")
-            dep.clear_doctype_cache(doctype)
+        return doctype, fieldname, current, new
+
+    def option_refusals(self, tenant_id: str, steps: list[Any], inverse_steps: list[Any] | None = None) -> dict[int, str]:
+        """BPL-050 L1 and L3: the plan's read of `_option_plan`, so a plan never approves an option step that apply refuses.
+        The indices of the refused option steps, each with its plan reason (`subject_missing`, `protected_subject`, else
+        `definition_conflict`), judged in step order on the list the earlier steps leave. Also refused: an `option.add`
+        with no later reorder of its list (`option_lists_without_reorder`, which `check_ready` refuses before the first
+        step). Then the stored inverse, on the lists the whole forward leaves, so a rollback or a compensation that could
+        not run is refused before any write; its refusal marks the forward option step of that list, else step 0. An
+        option step on a field an earlier step adds is not judged here (execute judges it). Read-only."""
+        refused: dict[int, str] = {}
+        lacking = option_lists_without_reorder(steps) or set()
+        with self._site_session(tenant_id) as (f, _):
+            made: set[tuple[str, str]] = set()
+            lists: dict[tuple[str, str], list[str] | None] = {}  # None: refused before, no longer projected
+            first: dict[str, int] = {}  # list pointer -> the first forward option step on it
+            for side, todo in ((0, steps), (1, inverse_steps or [])):
+                for i, step in enumerate(todo):
+                    if not isinstance(step, dict):
+                        continue
+                    kind = step.get("kind")
+                    if kind in ("field.add", "relation.add"):
+                        made.add(self._step_field(step))
+                    if kind not in ENGINE_OPTION_KINDS:
+                        continue
+                    pointer = str(step.get("pointer") or "")
+                    listed = pointer if kind == "option.reorder" else pointer.rsplit("/", 1)[0]
+                    if not side:
+                        first.setdefault(listed, i)
+                    segs = [s.replace("~1", "/").replace("~0", "~") for s in pointer.split("/")[1:]]
+                    key = (entity_to_doctype(segs[1]), _sanitize_custom_fieldname(segs[3])) if len(segs) >= 4 else None
+                    if key in made:
+                        continue
+                    where = i if not side else first.get(listed, 0)
+                    if key is not None and key in lists and lists[key] is None:
+                        continue  # this list is refused already
+                    try:
+                        if not side and kind == "option.add" and listed in lacking:
+                            raise self._refuse("definition_conflict")
+                        _, _, _, new = self._option_plan(f, tenant_id, kind, segs, step.get("params") or {},
+                                                         lists.get(key) if key is not None else None, at_plan=True)
+                        lists[key] = new
+                    except FrappeBackendError as exc:
+                        code = exc.details.get("reasonCode")
+                        refused.setdefault(where, code if code in ("subject_missing", "protected_subject") and not side
+                                           else "definition_conflict")
+                        if key is not None:
+                            lists[key] = None
+        return refused
 
     # ------------------------------------------------------------------ field order (BPL-033 slice 5 B)
     def _field_order_stamps(self, f: Any, tenant_id: str, doctype: str) -> list[tuple[Any, str]]:

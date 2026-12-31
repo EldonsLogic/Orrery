@@ -347,8 +347,8 @@ cannot be read and no readable one names the report, every new report of the sit
 fail closed, the family of L4 of #1115) until the engine owner repairs that row. A site from before this rule where a plan
 already took a direct report keeps it a plan's report (an adapter row names it). Not proven: one of ours deleted and made again by hand
 in the adapter's module under the same name. `entity.quarantine` hides journaled fields only when every one is a field
-the adapter placed (`_adapter_placed`, at readiness and before the first write). Option steps (dev and test only) change
-only a select field the adapter placed, and never remove the default choice. Report, workflow, role and location ids
+the adapter placed (`_adapter_placed`, at readiness and before the first write). Option steps change only a select field
+the adapter placed, and never remove the default choice. Report, workflow, role and location ids
 must be Blueprint ids (`[a-z][a-z0-9_]{1,63}`, so no id the engine's name rules fold onto another), a location's
 definition must name its pointer id (it is written and undone by that id), a field or relation step names one field (its
 pointer, its one parent, `subject.id`, an add's definition, the parent and field ids Blueprint ids) on execute, and the
@@ -431,7 +431,7 @@ in the list, so a new setting fails the test until it is classified. The list to
 - a `workflow.upsert` (fix round 1): the workflow's and its stages' `labels`, a stage's `locksEditing` when true, and on a
   transition its `guards` and its `approval` (the engine does not check them: anyone allowed to take the step takes it),
   `notify`, `kind` and the Arabic action name;
-- an `option.add` (dev and test only): the choice's labels; and every step of a kind with no engine write
+- an `option.add`: the choice's labels; and every step of a kind with no engine write
   (`ENGINE_NO_WRITE_KINDS`: components, approvals, `entity.set_property`; dev and test only, refused elsewhere).
 `provenance` is metadata, written nowhere. `meta`, `integrations`, `branding`, `assistants` and `modules` are carried by
 no step kind (a plan cannot point there), so the list cannot name them. Not in the list because they need an engine read: `submit` and `cancel` on a
@@ -746,6 +746,33 @@ undo its own way and can still go back clean; that is left for the next part of 
   (a field with no rule whose only hide went with it, or a site whose roles were written before N4), the roles that read
   it in that moment read the column before the plan already. The engine's hidden mark stops no record read: shown on the
   real bench (`TestBpl033HiddenMarkOnLevel0` in `test_bpl_068_real_bench.py`, green in CI).
+
+## Option steps on the engine (BPL-050)
+
+`option.add`, `option.quarantine` and `option.reorder` write a select field's options on the engine in every environment,
+proven on the pinned bench (`test_bpl_050_options_real_bench`, run by `run_real_bench_ci.py` with the backend in
+production): a reorder of the options and of the fields, a removal of two options as the compiler emits it, a removal
+with its reorder, a re-add after quarantine (back in its former place), the rollback of each, and a compensation after
+a fault, each read on the engine itself. Before any write:
+
+- the plan reads every option step on the engine as the earlier steps leave its list, and the stored inverse on the
+  lists the forward leaves (`option_refusals`), so it never approves a step that apply, a rollback or a compensation
+  refuses: a native or hand-made field (`protected_subject`), a missing field (`subject_missing`), a list this adapter
+  did not write, a reorder that does not name exactly the values held, and an `option.add` with no later reorder of its
+  list (`definition_conflict`); a type the engine does not hold is `subject_missing`;
+- an add of a value the engine already holds, or a quarantine of one it does not hold, changes nothing there: a person
+  changed the list, so it is refused (`definition_conflict`) at plan and at the write, never reported as done;
+- derived reorders come in pairs: a forward derived reorder needs an inverse reorder at its pointer (any adapter), and
+  on the engine an inverse derived option reorder needs a forward reorder at its pointer; else the step is blocked;
+- an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.
+
+Known limits:
+
+- a single option removal cannot be applied: the compiler gives a forward quarantine and an inverse add with no reorder,
+  and the engine cannot put the restored option back in its former place, so the plan refuses it (`definition_conflict`).
+  It lifts when the compiler derives the option reorder in both directions for every change of an option list;
+- a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
+  is refused until a person picks one of the offered values (seen on the bench).
 
 **A report's `filters` are refused** (Q-961 option 1, both founders 2026-12-24; card 52 round of BPL-033). Nothing applies
 them (the engine gets them written empty), so a `report.upsert` whose definition carries a filter is refused at plan,

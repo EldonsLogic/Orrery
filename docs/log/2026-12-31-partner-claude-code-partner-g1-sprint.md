@@ -325,6 +325,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 18:53Z: #1244 (Eldon's side, BPL-050 and ERP-046): first full read with RULES 42 started, Claude Sonnet 5.5 at high.
 - 18:52Z: PLT-011 part 4 = #1245 opened at 04607ab3 (builder Claude Opus 5.5, 2 advisor calls); first full read with RULES 42 started, Claude Sonnet 5.5 at high. The administrator step has to follow Q-1040 (a call that never left costs nothing) and changes in the first fix round.
 - 18:56Z: ERP-046, #1239: fix round 1 (Claude Opus 5.5, 2 advisor calls; one Medium, four Lows) pushed at 60cea591; fix-check with RULES 42, round 2 of 2, started, Claude Sonnet 5.5 at high.
+- 19:03Z: #1243 (records) is green on the eight required checks but cannot merge: the plan edit sits inside the commit that joins main (coordinator 461's mistake; merge-bookkeeping red). Asked the partner for the word to close it and open a clean copy.
+- 19:03Z: Eldon's side named #1242 at c8d74903 and #1237 at 5af6e836 as final; both fix-checks with RULES 42 started, one child, Claude Sonnet 5.5 at high.
+- 19:08Z: coordinator 461 hands over to 462 (context limit). Four readers run: #1244, #1245, #1239, and #1242 with #1237.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

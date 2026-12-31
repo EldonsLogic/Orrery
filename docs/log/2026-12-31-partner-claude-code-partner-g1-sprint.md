@@ -105,6 +105,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 10:14Z coordinator 434 (Claude Opus 5.6) takes over from 433 (context limit). Two builders of 433 go on: BPL-033 and ERP-025.
 - 10:15Z Eldon's side named the seven joined heads (8250966604, 8251083478). Three reads started, all Claude Sonnet 5.5 at high effort: the seven joins with their text commits, the first full read of #1046 (SEC-026), and #1218 (RULES 42).
 - 10:17Z CMP-046 joined with main 11bdc03a (six lines in PLAN, INDEX, Q-1029, the UAE tax invoice page and a docstring now carry both founders' answers), 542 tests pass again; pull request being opened.
+- 10:19Z #1219 opened (CMP-046: both founders' answers in ADR-0188; an answer of the UAE tax invoice is cleared when the facts it rests on change). Being read by Claude Sonnet 5.5 (RULES 42). Its log gate is red for one missing market tag line; it goes in with the fixes of the read.
+- 10:30Z #1218 read by Claude Sonnet 5.5 (6573110020): RULES 42 FIX FIRST, one High and five Medium in the text of ADR-0185. Fix round 1 started (Claude Opus 5.5).
+- 10:31Z the seven joined heads of Eldon's side read by Claude Sonnet 5.5: clean, RULES 42 PASS, six Lows. The formal approvals follow when python-tests has ended.
+- BPL-033: the builder has built the one-step replacement of an approval rule; follow-up started so that the row can close with this one pull request.
+- 10:31Z coordinator 434 hands over to 435 (context limit).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

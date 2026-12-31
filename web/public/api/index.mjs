@@ -1,5 +1,7 @@
-// Vercel function entry. Keys come from the environment; the real backend port is the gateway adapter (WEB-061). Until it
-// exists every route fails closed with 503, except on a preview deploy that opts into the synthetic adapter (preview.mjs).
+// Vercel function entry. Keys come from the environment; the backend port is the signed client of the gateway adapter (WEB-061,
+// gateway-port.mjs). Until its three variables are set every route fails closed with 503, except on a preview deploy that opts into
+// the synthetic adapter (preview.mjs).
+import { gatewayPortFromEnv } from '../src/gateway-port.mjs';
 import { createHandler } from '../src/handler.mjs';
 import { previewPortFromEnv } from '../src/preview.mjs';
 import { storeFromEnv } from '../src/sharedstore.mjs';
@@ -17,7 +19,7 @@ const payHosts = (process.env.PUBLIC_PAY_HOSTS ?? '').split(',').map((h) => h.tr
 const handler = createHandler({
   keys,
   store: storeFromEnv(process.env, console, keys) ?? undefined,
-  port: previewPortFromEnv(process.env, payHosts),
+  port: previewPortFromEnv(process.env, payHosts) ?? gatewayPortFromEnv(process.env, console, keys),
   production: process.env.VERCEL_ENV === 'production',
   payHosts,
 });

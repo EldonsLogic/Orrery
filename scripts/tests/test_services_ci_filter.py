@@ -203,7 +203,7 @@ class ServiceFilterTests(unittest.TestCase):
         self.assertEqual(self.triggers()[0].strip(), '')
         found = jobs()
         self.assertEqual(head(found['python-tests'])['if'], '${{ always() }}')
-        self.assertRegex(found['python-tests'], r'(?m)^        if: \$\{\{ always\(\) \}\}$')  # its one step as well
+        self.assertIn('        if: ${{ always() }}\n        env:\n          PARTS: ${{ toJSON(needs) }}\n        run: |\n', found['python-tests'])
         self.assertEqual(found['python-tests'].count('      - '), 1)
         self.assertEqual([key for key, job in found.items() if head(job)['name'] == 'python-tests'], ['python-tests'])
 
@@ -212,10 +212,11 @@ class ServiceFilterTests(unittest.TestCase):
         found = jobs()
         parts = set(found) - OUTSIDE - {'pick-suites'}
         self.assertGreaterEqual(len(parts), 2)
-        self.assertEqual(head(found['python-tests'])['needs'], f"[{', '.join(k for k in found if k not in OUTSIDE)}]")
+        self.assertCountEqual(re.findall(r'[\w-]+', head(found['python-tests'])['needs']), parts | {'pick-suites'})
         self.assertNotIn('needs', head(found['pick-suites']))
         for key in parts:
             self.assertEqual(head(found[key])['needs'], 'pick-suites', key)
+            self.assertLessEqual(int(head(found[key])['timeout-minutes']), 40, f'{key}: split a slow part, do not give it more time')
         for key in parts | {'pick-suites'}:
             self.assertNotIn('if', head(found[key]), key)
         self.assertNotIn('continue-on-error', ''.join(found.values()))
@@ -235,6 +236,7 @@ class ServiceFilterTests(unittest.TestCase):
         """INF-006: a suite whose choice got lost on the way would be left out of a part that still passes."""
         found, choice = jobs(), dict.fromkeys(KEYS, 'false') | {'studio': 'true'}
         self.assertIn('\n    outputs:\n      suites: ${{ toJSON(steps.filter.outputs) }}\n    steps:\n', '\n' + found['pick-suites'])
+        self.assertEqual(found['pick-suites'].count('\n        id: filter\n'), 1)
         used = set()
         for key in set(found) - OUTSIDE - {'pick-suites'}:
             with self.subTest(part=key):
@@ -244,7 +246,8 @@ class ServiceFilterTests(unittest.TestCase):
                 self.assertNotIn('steps.filter', before)
                 code, handed_on = run_step(found[key], name, SUITES=json.dumps(choice))
                 self.assertEqual((code, dict(line.split('=', 1) for line in handed_on.splitlines())), (0, choice))
-                for lost in ('', '{}', 'null', json.dumps(choice | {'studio': ''}), json.dumps(choice | {'studio': None})):
+                for lost in ('', '{}', 'null', json.dumps(choice | {'studio': ''}), json.dumps(choice | {'studio': None}),
+                             *(json.dumps({k: v for k, v in choice.items() if k != gone}) for gone in ('scripts', 'studio'))):
                     self.assertNotEqual(run_step(found[key], name, SUITES=lost)[0], 0, lost)
                 used |= set(re.findall(r'steps\.filter\.outputs\.(\w+)', step))
         self.assertEqual(used, KEYS)

@@ -5,7 +5,8 @@ name: Tests
 # It runs on every pull request; the first job picks the suites by fail-closed path filters with cross-service
 # dependency triggers, and the parts (tests-*) run them side by side. python-tests, the required check, closes
 # the run: it passes only when every part has passed. To split a long part, cut it between two sections, give the
-# new part the same first four steps, install there what its suites need, and add it to `needs` of python-tests.
+# new part `needs: pick-suites` and the same first four steps, install there what its suites need, and add it to
+# `needs` of python-tests. A new suite also raises the number of suites that every part asks for.
 # Pushes to main use the same filters on the pushed commits (github.event.before..github.sha),
 # falling back to the full suite when that range is unknown; workflow_dispatch runs the full suite.
 # Jobs run on GitHub-hosted ubuntu-latest runners (GOV-049; free once the repo is public).
@@ -180,7 +181,8 @@ jobs:
           echo "infra=$(check_path '^(infra/|apps/engine/)')" >> "$GITHUB_OUTPUT"
           echo "components=$(check_path '^(components/|apps/engine/|services/blueprint/)')" >> "$GITHUB_OUTPUT"
 
-      # --- the parts ---
+      # --- end of the choice ---
+
   # A part has no condition of its own: with no suite chosen it still runs and passes, so a skipped part is a fault.
   tests-services:
     name: tests-services
@@ -207,7 +209,7 @@ jobs:
         env:
           SUITES: ${{ needs.pick-suites.outputs.suites }}
         run: |
-          jq -er 'if length > 0 and all(.[]; . == "true" or . == "false") then to_entries[] | "\(.key)=\(.value)"
+          jq -er 'if length == 13 and all(.[]; . == "true" or . == "false") then to_entries[] | "\(.key)=\(.value)"
                   else error("no usable choice of suites") end' <<< "$SUITES" >> "$GITHUB_OUTPUT"
 
       # --- connectors ---
@@ -401,7 +403,7 @@ jobs:
         env:
           SUITES: ${{ needs.pick-suites.outputs.suites }}
         run: |
-          jq -er 'if length > 0 and all(.[]; . == "true" or . == "false") then to_entries[] | "\(.key)=\(.value)"
+          jq -er 'if length == 13 and all(.[]; . == "true" or . == "false") then to_entries[] | "\(.key)=\(.value)"
                   else error("no usable choice of suites") end' <<< "$SUITES" >> "$GITHUB_OUTPUT"
 
       # --- services/studio ---
@@ -442,7 +444,7 @@ jobs:
         env:
           SUITES: ${{ needs.pick-suites.outputs.suites }}
         run: |
-          jq -er 'if length > 0 and all(.[]; . == "true" or . == "false") then to_entries[] | "\(.key)=\(.value)"
+          jq -er 'if length == 13 and all(.[]; . == "true" or . == "false") then to_entries[] | "\(.key)=\(.value)"
                   else error("no usable choice of suites") end' <<< "$SUITES" >> "$GITHUB_OUTPUT"
 
       # --- apps/engine ---

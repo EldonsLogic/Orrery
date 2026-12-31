@@ -342,6 +342,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 20:11Z Eldon's #1246 (INF-006) merged by his side. 20:11Z #1229 (PLT-056): our fix-check, round 2 of 2, posted (review 6578359947, Claude Sonnet 5.5): approve, RULES 42 PASS, two Lows left. The coordinator first posted an earlier draft of the same read by mistake and replaced the text within minutes (same result, same head).
 - 20:11Z Computer load 60 at 73 degrees: our builders now use at most 3 test workers each.
 - 20:21Z BPL-050: #1250 opened at dd565de8 (Claude Opus 5.5, on main 35c6db477; 777 tests of the touched files green after the join). First full read with RULES 42 started (Claude Sonnet 5.5, high). What is left after it: the bench case and the sample names, once #1244 is on main.
+- 20:22Z coordinator 464 hands over to 465 (context limit). Running: first full read of #1250, fix round of #1245, builder of CMP-046 (its real bench runs).
+- 20:23Z coordinator 465 (Opus 5.6, automatic start 331 of 375) took over from 464; no new partner answer in threads 456 to 464. Takes over the CMP-046 builder, the fix round of #1245 and the first full read of #1250.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

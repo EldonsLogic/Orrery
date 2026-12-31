@@ -288,10 +288,17 @@ def test_a_question_that_names_nobody_keeps_its_answer(text, question):
     assert (found.question, found.about, found.topic) == (question, None, None)
 
 
-@pytest.mark.parametrize("text,question", [("balance of customers", "bank_balance"), ("what about our orders", "who_approves"), ("bank and customers", "bank_balance"), ("كم لدينا من المال", "bank_balance")])
+@pytest.mark.parametrize("text,question", [("what about our orders", "who_approves"), ("bank and customers", "bank_balance"), ("كم لدينا من المال", "bank_balance")])
 def test_an_ai_pick_is_still_an_answer_when_nobody_is_named(text, question):
     out = ask(text, PLAN, MONTH, [], "en", Chooser(question))
     assert (out["kind"], out["question"], out["by"]) == ("answer", question, "ai")
+
+
+def test_the_balance_of_customers_is_what_they_owe_us_and_never_what_is_in_the_bank():
+    for pick in (None, "bank_balance", "receivables"):
+        out = ask("balance of customers", PLAN, MONTH, [], "en", pick and Chooser(pick))
+        asked = [n["question"] for n in out["near"]]
+        assert out["kind"] == "unsure" and "figure" not in out and "receivables" in asked[:2] and asked[0] == (pick or "receivables")
 
 
 def test_a_customer_or_supplier_of_the_records_is_known_in_the_same_places():

@@ -213,6 +213,15 @@ def test_no_ai_is_asked_about_it_and_none_could_answer(text):
     assert not choose.seen and "bank_balance" not in A.find(text, MONTH).pickable
 
 
+@pytest.mark.parametrize("text", split("customer balance|balance of customers|balance with our customers|the balances of our clients|supplier balance|what is the balance of our suppliers|invoice balance|purchases balance|orders balance|balance to pay|how much cash did we spend|"
+                                       "how much money have we spent|رصيد العملاء|كم رصيد العميل|رصيد الزبائن|رصيد الموردين|رصيد الفواتير|رصيد المشتريات|كم صرفنا كاش"))
+def test_the_balance_of_a_customer_or_supplier_is_never_the_banks_whatever_the_ai_names(text):
+    for pick in A.IDS:
+        out = ask(text, PLAN, MONTH, HELD, "en", Chooser(pick))
+        assert out.get("question") != "bank_balance" and (out["kind"] != "answer" or out["question"] == pick), (text, pick)
+    assert {"receivables", "payables", "purchases_month", "record_state"} & set(near(ask(text, PLAN, MONTH, HELD, "en")))   # what is owed, bought or open is among the buttons
+
+
 def test_beside_every_word_the_reader_knows_a_balance_is_the_banks_only_with_a_few():
     for concept, words in A.LEXICON.items():
         for word in words.split():
@@ -232,7 +241,8 @@ def test_two_arabic_questions_written_as_one_are_both_offered(text, two):
     assert near(ask(text, PLAN, MONTH, HELD, "ar"))[:2] == two.split()
 
 
-@pytest.mark.parametrize("text,pick", [("bank and customers", "bank_balance"), ("do we have enough cash to pay suppliers", "bank_balance"), ("كم فلوس عندنا الحين؟", "bank_balance"), ("Do we have money?", "bank_balance"), ("what is left in the bank for purchases", "bank_balance")])
+@pytest.mark.parametrize("text,pick", [("bank and customers", "bank_balance"), ("do we have enough cash to pay suppliers", "bank_balance"), ("كم فلوس عندنا الحين؟", "bank_balance"), ("Do we have money?", "bank_balance"), ("what is left in the bank for purchases", "bank_balance"), ("do we have enough cash to spend", "bank_balance"),
+                                       ("cash in the bank from customers", "bank_balance"), ("who approves payments from the bank", "who_approves")])
 def test_a_pick_that_fits_is_still_an_answer(text, pick):
     out = ask(text, PLAN, MONTH, HELD, "en", Chooser(pick))
     assert (out["kind"], out["question"], out["by"]) == ("answer", pick, "ai")

@@ -79,7 +79,7 @@ def test_a_longer_field_is_applied_and_never_offered_for_a_rollback(client, s):
     client.post("/api/apply", {})
     _set_max_length(s, "customer", "customer_name", 200)
     comp = client.post("/api/compile")[1]
-    assert comp["irreversibleCount"] == 0 and comp["reversible"] is False
+    assert comp["irreversibleCount"] == 0 and comp["reversible"] is False and comp["incremental"] is True
     assert client.post("/api/apply", {})[1]["ok"]
     assert client.get("/api/state")[1]["site"]["canRollback"] is False
     hash_before = client.get("/api/export")[1]["exportHash"]
@@ -136,8 +136,15 @@ def test_new_ui_strings_exist_in_both_languages():
     for key in ("compile.incremental", "steps.irreversible", "apply.history", "apply.kind", "apply.incremental", "apply.full", "steps.reversible", "apply.rolledBack", "reason.irreversible_step",
                 "reason.length_reduction", "reason.type_change", "reason.link_target_change", "reason.precision_reduction",
                 "reason.no_inverse", "reason.not_latest", "code.rollback_not_possible", "code.STUDIO-NO-CHANGES",
-                "compile.reversible", "compile.notReversibleInitial", "compile.notReversibleSteps", "compile.unchanged"):
+                "compile.reversible", "compile.notReversibleInitial", "compile.notReversibleSteps", "compile.notReversibleUndo", "compile.unchanged",
+                "code.CMP-ART-010", "code.CMP-ART-011"):
         assert len(re.findall(r"'%s':" % re.escape(key), src)) == 2, key
+
+
+def test_only_a_first_build_is_told_that_it_has_no_stored_undo():
+    """A later change whose undo is not exact has an undo, and its own words."""
+    src = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "r.incremental ? t('compile.notReversibleUndo') : t('compile.notReversibleInitial')" in src
 
 
 def test_every_reason_of_a_module_change_that_cannot_be_undone_has_words():

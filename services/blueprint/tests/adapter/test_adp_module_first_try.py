@@ -33,6 +33,8 @@ def _corrected(on, key, number=2):
 def _undone(key="crm", frm=(), stage="reconcile", adapter=None):
     """(site on revision 1 on which the first switch-on failed and was undone, revision 1, the revision that failed, its artifact)."""
     off, on = revision(frm, 1), revision((*frm, key), 2)
+    for other in frm:  # as it was: a new link to what `key` brings could not be undone, and stands in no plan with a switch-on
+        on["modules"][other] = copy.deepcopy(off["modules"][other])
     h, _ = through(off, adapter=adapter)
     art = next_plan(h, off, on)
     h.fault(stage, step_seq=None)
@@ -120,11 +122,12 @@ def test_adp_c_088_a_stored_value_that_a_setting_defines_keeps_the_settings_as_t
     assert judged(h, art) == {} if free else _blocked(h, art) is None
 
 
-def test_adp_c_088_the_same_word_on_an_entity_that_the_module_does_not_bind_means_something_else():
+def test_adp_c_088_such_a_value_counts_on_every_entity():
+    """5.6: no record on the site. A customer can name a lead source of the undone try as well as an enquiry can."""
     h, off, on, _ = _undone()
     other = next(e for e in off["entities"] if e["id"] not in on["modules"]["crm"]["entities"].values())
     h.data_probe(f"/entities/{other['id']}/fields/{other['fields'][0]['id']}", "price")
-    assert judged(h, next_plan(h, off, _corrected(on, "crm"))) == {}
+    _blocked(h, next_plan(h, off, _corrected(on, "crm")))
 
 
 def test_adp_c_088_a_change_of_a_module_that_is_not_on_is_missing_it():

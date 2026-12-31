@@ -144,3 +144,10 @@ def judged(h, artifact):
     steps = {s["seq"]: s for s in artifact["steps"]}
     return {(steps[s["seq"]]["kind"], steps[s["seq"]]["pointer"]): s["reasonCode"] for s in plan(h, artifact)["steps"]
             if s["disposition"] == "blocked"}
+
+
+def together_plan(h, base, target):
+    """Like `next_plan`, for an artifact that the compiler refuses to make (9.5: what cannot be undone goes first, in a plan of its
+    own). An adapter has to judge it all the same, because nobody proves to it who made an artifact."""
+    h.adapter.use_mapping(M.mapping_for(target), target["meta"]["revision"])
+    return M.between(base, target)

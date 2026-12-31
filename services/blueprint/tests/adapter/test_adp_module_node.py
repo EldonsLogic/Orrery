@@ -208,11 +208,10 @@ def test_adp_c_079_an_undo_on_its_own_is_checked_too():
 
 def test_adp_c_079_a_change_that_cannot_be_undone_exactly_is_applied_and_not_rolled_back():
     base, target = (revision(("crm", "projects"), n) for n in (1, 2))
-    target["modules"]["crm"]["pipeline"]["stages"][0]["id"] = "first"
     status = next(s for s in target["modules"]["projects"]["taskStatuses"] if s["engineStatus"] == "working")
     status["engineStatus"] = "pending_review"
     art = compiled(target, base)
-    assert [(s["pointer"], s["reversible"]) for s in art["steps"]] == [("/modules/crm", True), ("/modules/projects", False)]
+    assert [(s["pointer"], s["reversible"]) for s in art["steps"]] == [("/modules/projects", False)]
     h = site_on(base, art, FakeAdapter())
     assert apply(h, art)["status"] == "applied"
     out = rollback(h, art)

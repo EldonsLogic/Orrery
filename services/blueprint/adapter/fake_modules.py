@@ -8,7 +8,7 @@ from validator.versions import load_versions
 
 from .contract import canon, validator_for
 from .fake_documents import any_of, in_use
-from .fake_model import _esc, _Site
+from .fake_model import _Site
 
 # Always held for the gate (9.5): the storage a module needs is the adapter's own, and the artifact cannot know it.
 MODULE_KINDS = {"module.configure": "gated", "module.disable": "gated", "module.enable": "gated"}
@@ -68,15 +68,14 @@ def refusal(on: dict, step: dict, steps: list[dict]) -> str | None:
 def mended(site: _Site, step: dict) -> bool:
     """5.6: whether this switch-on may bring other settings than the site holds of the module. Only while every run that switched it
     on was undone to its end, and nothing on the site can hold what their settings meant: no document of the module in any
-    state, and no value that one of them defines on an entity it binds. Never `marketing`, whose sends and consent are records of
-    their own, nor a node with what a certified component writes."""
+    state, and no value that one of them defines, on any entity: a customer can name a lead source too. Never `marketing`, whose sends
+    and consent are records of their own, nor a node with what a certified component writes."""
     key, tried = step["subject"]["id"], site.tried.get(step["subject"]["id"], [])
     if step["kind"] != "module.enable" or not tried or key == "marketing" or any(
             certified_only(key, node) for node in [*tried, step["params"]["definition"]]) or any_of(site, key):
         return False
     meant = {v for node in tried for v in _defined(node)}
-    bound = tuple(f"/entities/{_esc(e)}/" for node in tried for e in node["entities"].values())
-    return not any(p.startswith(bound) and _holds(value, meant) for p, value in site.data.items())
+    return not any(_holds(value, meant) for value in site.data.values())
 
 
 def _defined(node: dict) -> set[str]:

@@ -21,15 +21,20 @@ it in the points named here.
    `apply` refuses every undo.
 3. **An undo step that is not reversible refuses the rollback** (amends decision 5, which speaks of the forward step). The
    plan of the forward artifact says `cannotBeUndone` before anybody approves.
-4. **What cannot be undone goes first, in a plan of its own,** when a change also switches a module on. This is a duty of
-   the compiler. It is not built yet.
+4. **What cannot be undone goes first, in a plan of its own,** when the change also has a module step that can go back. This is
+   a duty of the compiler. It refuses the one plan and names each such step (`CMP-ART-010`), and a pure function gives the
+   Blueprint revision in between (`revision_between`). The two compiles are the caller's: each plan has its own approval, and
+   the revision in between is approved and stored like any other. What was agreed names the switch-on only; a switch-off and
+   a changed setting are treated the same, because their rollback is worth as much. A step that needs the rest of the change
+   cannot go first and is refused (`CMP-ART-011`).
 5. **Every step has its other half in the undo,** else a 0.5.0 artifact is refused before it runs.
 6. **A first switch-on that was undone may come on with corrected settings** (amends the consequence "a module that was
    switched off comes back as it was"). Only when no run that finished ever had the module on, every try was undone to its
    end, and nothing on the site can hold what the old settings meant. `marketing`, `manufacturing` and `projects` with
    billing keep the old rule. ADR-0187 open point 3, a module whose old definition is no longer valid, stays open.
 7. **A right that was taken away does not come back with an entity** that is removed and added again while its module is off,
-   its range included (amends decision 10).
+   its range included (amends decision 10). It is compared with every range the role had since the entity left, also one that
+   was widened again later.
 8. **Jobs of a module are held while the site is being changed or waits for a person** (amends decision 10). A list in
    engine-adapter.md 5.6.7 says what keeps running.
 
@@ -43,6 +48,12 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
   value could still carry the old meaning. The partner's side named the stricter condition, and it was taken.
 - Refuse a right on every entity that no mapping names (Eldon's side's first wording): the trading template gives rights on
   such entities, so it would have refused what has to pass.
+- Let the compiler return two artifacts for one call: every caller would have to handle a pair, and one that did not could
+  approve or apply half of it. A refusal cannot be overlooked.
+- Put the step first inside one artifact: the undo of a plan runs whole, so the order inside it changes nothing.
+- Number the target anew when no number is free: an approval is for its hash, so it would no longer be for this target.
+- Bring what the first steps need into the first plan as well: more would then be impossible to undo than the person asked for,
+  and the module itself can be what they need.
 - Switch on first and make the field longer afterwards: a rollback works on the newest plan only, so the switch-on would be
   stuck behind a plan that cannot go back.
 
@@ -53,8 +64,10 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
   version. A person handles it.
 - `carriedOutBy` and `cannotBeUndone` are in answers at 0.5 only. A plan without a module change keeps its older version, so
   whoever shows it reads the artifact: its `kind`, and `risk.irreversibleSteps` of it and of its inverse.
-- The compiler still puts a switch-on and a step that cannot be undone into one artifact (decision 4). Until that is built such a
-  plan says `cannotBeUndone`, and its rollback is refused.
+- A change that compiled as one plan before, with a module step and a step that cannot be undone, is refused now. No screen can
+  make one today: Studio edits neither fields nor modules, and the publisher compiles first builds only. Whoever builds
+  that screen shows the two plans, asks for both approvals, and says before the first that it cannot be undone.
+- An adapter still judges an artifact that has both, because nothing proves to it who made it: `cannotBeUndone`, and no rollback.
 
 ## Open
 - May a plan turn the billing of `projects` off while unbilled hours are there ([Q-1038](../open-questions.md))? It goes further than

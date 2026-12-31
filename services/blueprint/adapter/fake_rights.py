@@ -89,8 +89,8 @@ def refused_role(config: dict, step: dict, known: set, away: set, gone: dict[str
 
 
 def left_with(left: dict[str, dict], roles: dict[str, dict], gone: set, config: dict) -> dict[str, dict]:
-    """`_Site.left` after a finished run: for each entity that left the site the roles as they were then (`gone`: in this run, from
-    `roles`), and every range that a role had since. The range is the one part of a right that can change meanwhile."""
+    """`_Site.left` after a run that finished, or that ended for a person to repair: for each entity that left
+    the site the roles as they were then (`gone`: in this run, from `roles`), and every range that a role had since. The range is the one part of a right that can change meanwhile."""
     now, out = {r["id"]: r["scope"] for r in config["roles"]}, {}
     for name, kept in {**left, **{name: {"roles": roles, "ranges": {}} for name in gone}}.items():
         ranges = {r: [s for s in kept["ranges"].get(r, []) if s != now.get(r)] for r in {*kept["ranges"], *now}}

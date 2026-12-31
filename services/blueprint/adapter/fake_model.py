@@ -181,7 +181,7 @@ class _Site:
         self.waiting: dict[str, dict] = {}  # restored entity -> its relations and link whose own steps have not run yet (5.6.4)
         self.built: tuple[dict, dict] | None = None  # what the mappings and the Blueprint said when the records were built
         self.undo: dict[str, dict] = {}  # artifactId applied here -> digest of its inverse, whether that is exact, the roles before, what it changed
-        self.left: dict[str, dict] = {}  # entity that a finished run took off the site -> the roles as they were then, and their ranges since
+        self.left: dict[str, dict] = {}  # entity that a run took off the site for good -> the roles as they were then, and their ranges since
         self.bound: dict[str, list[str]] = {}  # entity -> its concepts, as a run finds them and its own entity.add steps say
         self.data: dict[str, Any] = {}
         self.members: dict[str, dict] = {}

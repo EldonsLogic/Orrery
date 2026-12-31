@@ -8,7 +8,7 @@ import pytest
 
 from adapter import testkit as t
 from conftest import assert_no_effect
-from module_build import M, apply, compiled, new_site, next_plan, plan, revision, rollback, sample, send, site_on, through
+from module_build import M, apply, compiled, new_site, next_plan, plan, revision, rollback, sample, send, site_on, through, together_plan
 from test_adp_module_off import _changed, _next, _off, _set
 
 NOT_CURRENT = ("blocked", "undo_not_current")
@@ -89,7 +89,7 @@ def _longer(on=("crm",)):
     for bp, length in ((off, 40), (target, 60)):
         bp["entities"][0]["fields"][0].update(type="string", maxLength=length)
     h, _ = through(off)
-    return h, next_plan(h, off, target)
+    return h, (together_plan if on else next_plan)(h, off, target)
 
 
 def test_adp_c_086_a_plan_that_cannot_be_undone_says_so_before_anybody_approves():

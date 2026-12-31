@@ -14,6 +14,8 @@ computed or chosen here; every value in a step is copied verbatim from the Bluep
     result.ok, result.artifact, result.errors
 
 A change of modules also takes base_mapping, the mapping the base revision was applied with (engine-mapping.md rule 11).
+When it stands beside a change that cannot be undone it is refused (CMP-ART-010, CMP-ART-011) and takes two plans, base to
+revision_between(base, target, registry).blueprint and from there to the target (split.py).
 
 Open questions (conservative reading taken; to move to docs/open-questions.md):
 1. Initial build source diff. The contract compiles from diff(base, target), but an initial build has no base.
@@ -55,7 +57,8 @@ from .artifact import COMPILER, content_hash, to_bytes
 from .core import compile_blueprint
 from .plan import plan_view
 from .result import CompileResult, Issue
+from .split import revision_between
 
 compile = compile_blueprint  # noqa: A001  (the name in the plan row; compile_blueprint avoids the builtin)
 
-__all__ = ["compile_blueprint", "compile", "plan_view", "CompileResult", "Issue", "COMPILER", "content_hash", "to_bytes"]
+__all__ = ["compile_blueprint", "compile", "plan_view", "revision_between", "CompileResult", "Issue", "COMPILER", "content_hash", "to_bytes"]

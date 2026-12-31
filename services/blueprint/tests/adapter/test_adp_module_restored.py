@@ -11,7 +11,7 @@ import pytest
 from adapter import testkit as t
 from adapter.fake import FakeAdapter
 from conftest import assert_no_effect
-from module_build import H, M, WithCertified, apply, compile_blueprint, compiled, judged, new_site, next_plan, plan, revision, rollback, send, through
+from module_build import H, M, WithCertified, apply, compile_blueprint, compiled, judged, new_site, next_plan, plan, revision, rollback, send, through, together_plan
 from test_adp_module_off import (ALL, ENTITY, FULL, REP, WAITS, _changed, _drop_row, _granting, _mapping, _next, _off, _permission,
                                  _reach, _rep, _row, _scope, _set)
 
@@ -81,6 +81,25 @@ def test_adp_c_081_an_entity_that_comes_back_brings_no_right_back_that_was_taken
     gone = way(h, off, less)
     _waits(h, _next(h, gone, _back(gone, off)))
     _go(h, gone, _back(gone, less))  # the right that the role had last comes back with it
+    assert _reach(h) == READ
+
+
+@pytest.mark.parametrize("fault", ["finalize", "compensate"])
+def test_adp_c_081_no_right_comes_back_after_a_removal_that_a_person_had_to_repair(fault):
+    """The run took the entity away and ended `recovery_required`. A person releases the site as the run left it."""
+    h, off, less = _narrowed()
+    gone = _away(less)
+    art = _next(h, less, gone)
+    if fault == "finalize":
+        h.fault("finalize")
+    else:
+        h.fault("reconcile", during_compensation=True)
+    assert apply(h, art)["status"] == "recovery_required"
+    site = h.adapter.sites["t_alpha"]
+    assert ENTITY not in {e["id"] for e in site.config["entities"]}
+    site.state, site.applied = "ready", {"artifactId": art["artifactId"], "revision": copy.deepcopy(art["blueprint"]["target"])}
+    _waits(h, _next(h, gone, _back(gone, off)))
+    _go(h, gone, _back(gone, less))
     assert _reach(h) == READ
 
 
@@ -390,13 +409,13 @@ def _field(bp, prop=None, value=None):
     return field
 
 
-def _switched_on_with(prop, was, then):
+def _switched_on_with(prop, was, then, made=next_plan):
     """Manufacturing comes on for the first time, and the same plan changes a field of `bom`."""
     off, on = M._with((), 1), M._with(("manufacturing",), 2)
     _field(off, prop, was), _field(on, prop, then)
     h, _ = through(off, mappings={1: _granting(off)})
     before = t.export(h)["export"]
-    art = next_plan(h, off, on)
+    art = made(h, off, on)
     assert "field.set_property" in [s["kind"] for s in art["steps"]] and apply(h, art)["status"] == "applied"
     return h, art, before
 
@@ -419,7 +438,7 @@ def _refused_undo(h, art, reason="unsupported_value_type"):
 
 def test_adp_c_079_an_undo_step_that_is_not_reversible_is_refused():
     """The compiler marks the step from 60 back to 40 `reversible: false`: a longer value may be there by then."""
-    h, art, _ = _switched_on_with("maxLength", 40, 60)
+    h, art, _ = _switched_on_with("maxLength", 40, 60, together_plan)
     back = next(s for s in art["inverse"]["steps"] if s["kind"] == "field.set_property")
     assert not back["reversible"] and all(s["reversible"] for s in art["steps"])
     _refused_undo(h, art, "irreversible_step")

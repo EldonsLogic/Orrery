@@ -267,15 +267,17 @@ class Running:
                 ran = {e["step"]["subject"]["id"] for e in journal if e["executed"] and e["step"]["kind"] == "module.enable"}
                 nodes = {k: [*nodes, *([copy.deepcopy(on[k])] if k in ran else [])] for k, nodes in tried.items()}
                 site.tried = {k: found for k, found in nodes.items() if found}
+            else:  # a person repairs the site: what the run took off it stays known as gone (5.6.6, "An entity that comes back")
+                site.left = left_with(site.left, roles, entities - {e["id"] for e in site.config["entities"]}, site.config)
             return
         site.waiting.clear()  # every step ran, so whatever a restored entity waited for is active again
+        before_left, gone = site.left, entities - {e["id"] for e in site.config["entities"]}
+        site.left = left_with(site.left, roles, gone, site.config)  # also when the run ends for a person below
         if self._take_fault("finalize"):
             site.state = "recovery_required"
             stages.append({"stage": "finalize", "status": "failed"})
             finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error())
             return
-        before_left, gone = site.left, entities - {e["id"] for e in site.config["entities"]}
-        site.left = left_with(site.left, roles, gone, site.config)
         if operation == "rollback":
             site.left = site.undo.get(counterpart["artifactId"], {}).get("left", site.left)  # exactly as before the run undone
             site.history.pop()

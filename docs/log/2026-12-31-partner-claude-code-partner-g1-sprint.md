@@ -92,6 +92,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 09:40Z coordinator 433 took over from 432 (context reset, same log). #1192 (09:41Z) and #1210 merged by Eldon's side. Eldon's side joins its seven pull requests as one chain (8250423796).
 - 09:45Z four builders started (Opus 5.5, effort as configured), one for each row: BPL-033 (an approval rule replaced in one step), ERP-025 (customer statements as PDF with both founders' limits), CMP-046 (the answers on the exact totals, on top of #1199), SEC-024 (ADR-0185 with both founders' answers, text only). Results in the coordinator's state folder.
 - 09:46Z PLT-028: the plan change that closes the row is written (parts move to PLT-032 and SEC-011 on the partner's answer of 09:22Z, 8250066667); tested against 15 open pull requests, no new conflict. #950 told; card on the real engine test sent to Eldon's side.
+- 09:58Z #1217 merged (6465b7ed0, documents only, all 8 required checks green): PLT-028 is DONE, the first row finished today; ERP-051 added as `todo`.
+- 09:58Z SEC-024: ADR-0185 with both founders' answers is written (nine cards). Three points that Eldon accepted by button (8235633028) were never put to the partner: a card goes to them now. A small second part runs: the stricter outcome of ADR-0184 for an entry that is missing from the log.
+- 09:55Z #1199: 8 of 8 green at b0e14f9f; waits for the new approval of Eldon's side.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

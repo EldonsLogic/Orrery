@@ -64,7 +64,7 @@ The answer names the company and the invoice it is for, and one state:
 
 | State | What it says |
 |---|---|
-| `open` | The payer can pay what is due now at `redirect_url` until `expires_at`. Only this state carries `checkout_id`, `redirect_url` and `expires_at` |
+| `open` | The payer can pay what is due now at `redirect_url` until `expires_at`, 24 hours from now at most. Only this state carries `checkout_id`, `redirect_url` and `expires_at` |
 | `pending` | A payment is being confirmed |
 | `paid` | Nothing is left to pay |
 | `ended` | Something is left to pay, and no money can come in any more on the checkout of this key |
@@ -74,10 +74,11 @@ The answer names the company and the invoice it is for, and one state:
 3. **A key whose amount has changed,** for example after a part payment, gets no `idempotency_conflict`, because the caller sent no amount. The service ends that checkout at the payment company, reads it again, and answers `ended`. A payment on it that is not settled yet is `pending`. If the end cannot be confirmed, the call fails.
 4. **`ended` is a promise that no money can come in any more on that checkout.** It is for good: every later call with that key gets it again. The caller cannot check it and opens the next checkout on it, so a wrong `ended`, or a wrong `expires_at`, can make a customer pay twice. Money that comes in all the same is over-collected (5.6), and a refund needs two people. A service that is not certain fails the call.
 5. **On any doubt the call fails.** The caller then keeps the key, because its checkout may be payable, and tells a person at the second failure in a row. The service keeps to the time it was given; the caller cannot cut it off.
-6. **A link that is withdrawn, or a company that is removed, ends no checkout.** The caller tells the service nothing of it, so a payer who has the hosted page open can pay until `expires_at`, 24 hours at most (`expires_in_s`). Who wants it ended sooner ends it here.
-7. **Who submits it is open** ([Q-1035](../docs/open-questions.md)): row `AP-PAY-01` asks for a human at the company, and here the payer clicks. No real pay link goes out before both founders have answered.
+6. **A checkout lives 24 hours at most,** the upper end of `expires_in_s`. This call carries no such field, so the service sets the time itself. The caller refuses an `expires_at` more than 24 hours and 5 minutes away (5 minutes for clocks that differ) like any malformed answer: nothing of it is saved, the payer gets no address, and the key stays. That the payment company really closes the page at that time only the service can hold.
+7. **A link that is withdrawn, or a company that is removed, ends no checkout.** The caller tells the service nothing of it, so a payer who has the hosted page open can pay until `expires_at`. Who wants it ended sooner ends it here.
+8. **Who submits it is open** ([Q-1035](../docs/open-questions.md)): row `AP-PAY-01` asks for a human at the company, and here the payer clicks. No real pay link goes out before both founders have answered.
 
-**The check a real service has to pass** before a real pay link goes out: `AmountTests` in [test_web_061_adapter_postgres.py](../services/gateway/tests/test_web_061_adapter_postgres.py), run against that service in place of the synthetic one, with its sandbox at the payment company.
+**The check a real service has to pass** before a real pay link goes out: the cases of `AmountTests` in [test_web_061_adapter_postgres.py](../services/gateway/tests/test_web_061_adapter_postgres.py). As they stand they drive a stand-in: they set what is owed, lose answers, hold back an end, and read the amount out of the stand-in's address. **The harness that does the same with a real service and its sandbox at the payment company is still to be written.** It also has to check two things that `AmountTests` does not: that `ended` stays `ended` for the same key, and that a checkout can no longer be paid after 24 hours.
 
 ## 4. Refund, void and connect
 ### 4.1 Refund and void (`kind: "refund_request"`)

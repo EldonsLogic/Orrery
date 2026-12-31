@@ -308,6 +308,20 @@ class PayTests(AdapterCase):
                 pg.DB.admin(f"SELECT gateway_public.{function}('r2', {marks})", self.claimed(), *args, role="runtime")
         self.assertEqual(self.pay()["status"], "ok")
 
+    def test_a_checkout_that_ends_later_than_the_contract_allows_is_not_taken_and_no_second_one_is_opened(self):
+        self.payments.life = timedelta(days=365)
+        for _ in range(3):
+            with self.assertRaises(PublicLinksUnavailable):
+                self.pay()
+            self.assertEqual(pg.DB.admin("SELECT reason FROM gateway_public.audit WHERE status = 'refused' "
+                                         "AND reason <> 'payments_stuck' ORDER BY id DESC LIMIT 1")[0][0], "payments_bad_answer")
+        self.assertEqual([tuple(r) for r in pg.DB.admin("SELECT checkout_id, expires_at FROM gateway_public.pay_session")],
+                         [(None, None)])
+        self.assertEqual(self.alerts, [("public_links_checkout_stuck", self.ref)])
+        self.payments.life = timedelta(hours=1)
+        self.assertEqual(self.pay()["status"], "ok")
+        self.assertEqual(len({key for *_, key in self.payments.asked}), 1)
+
     def test_a_checkout_that_had_already_expired_is_replaced_once(self):
         self.payments.life = timedelta(seconds=-1)
         with self.assertRaises(PublicLinksUnavailable):

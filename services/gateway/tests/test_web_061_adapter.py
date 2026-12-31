@@ -208,13 +208,20 @@ class AdapterCase(unittest.TestCase):
         for answer in (TimeoutError("host pay.internal"), paying(state="done"),
                        paying(redirect_url="http://pay.example.test"),
                        paying(redirect_url="https://pay.example.test/a b"), paying(checkout_id=None),
-                       paying(expires_at=None), paying(expires_at=datetime(2030, 1, 1))):
+                       paying(expires_at=None), paying(expires_at=datetime(2030, 1, 1)),
+                       paying(expires_at=datetime.now(timezone.utc) + timedelta(days=1, minutes=6)),
+                       paying(expires_at=datetime.max.replace(tzinfo=timezone.utc))):
             with self.subTest(answer=answer):
                 self.make(payments=FakePayments(answer))
                 with self.assertRaises(PublicLinksUnavailable) as caught:
                     self.call("pay-start")
                 self.assertNotIn("pay.internal", str(caught.exception))
                 self.assertEqual(self.store.names(), ["claim_request", "pay_begin", "pay_failed"])
+
+    def test_a_checkout_of_24_hours_is_taken_also_when_the_clocks_are_a_little_apart(self):
+        for minutes in (0, 4):
+            self.make(payments=FakePayments(paying(expires_at=datetime.now(timezone.utc) + timedelta(days=1, minutes=minutes))))
+            self.assertEqual(self.call("pay-start")["status"], "ok")
 
     def test_the_payments_service_gets_the_time_that_is_left_and_a_late_answer_is_not_used(self):
         clock = [0.0]

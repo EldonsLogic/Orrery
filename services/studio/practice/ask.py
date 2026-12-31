@@ -429,7 +429,7 @@ CALLED_SO = frozenset(_plain("may total together money business right value impo
 _MONEY = r"balances?|receivables?|payables?|sales|sold|sell|revenues?|turnover|debts?|purchases|invoices?|bills|payments?|orders?|stock|inventory|vat|outstanding|overdue|unpaid|late|waiting|pending"
 _MONEY_AR = "مستحق مستحقه مستحقات مستحقاتنا رصيد رصيدنا مبيعات مبيعاتنا بعنا ايراد ايرادات ايراداتنا ديون ديوننا مشتريات مشترياتنا اشترينا فواتير متاخرات ضريبه مخزون طلبات حساب اشتري اشترت دفع دفعت سدد سداد يدين تدين يدفع".replace(" ", "|")
 _NEXT = r"(?:from|to|by|for|of|with|at|on|in|against|than|is|are|was|were|do|does|did|has|have|had|can|could|should|must|that|which|who|when|how|what|or|if|until)\b"
-_TO = r"to(?! (?:pay|be|have|see|know|do|get|collect|receive|settle|approve|sign|buy(?= (?:from|for|in)\b|$)|order|sell|make|reorder|restock|date|spend|come|enter|run)\b)"
+_TO = r"to(?! (?:pay|be|have|see|know|do|get|collect|receive|settle|approve|sign|buy(?= (?:from|for|in|more of)\b|$)|order|sell|make|reorder|restock|date|spend|come|enter|run)\b)"
 _AFTER, _BEFORE = rf"(?!{_NEXT})(.+?)(?= {_NEXT}|$)", rf"(?:^|\b{_NEXT} )((?:(?!{_NEXT})\w+ )+?)"
 # Where; whether a word that no list has is a name there; which words beside the plain ones are none there.
 NAME_PLACES = tuple((re.compile(place), strange, frozenset(beside.split())) for place, strange, beside in (

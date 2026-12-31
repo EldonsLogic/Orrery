@@ -71,7 +71,7 @@ FIRST = {   # certain enough for the first button, not for a figure
     "overdue": "Did anyone forget to pay?|who pays late|Who is behind on payment?|Who should I call first about money?|مين نسي يدفع؟",
     "sales_month": "How is business?|كيف حال الشغل؟|How are we doing this month?|What did we make this month?",
     "waiting": "sign|my signature|ما المطلوب مني",
-    "low_stock": "order again|which goods do we have to get more of",
+    "low_stock": "order again|which goods do we have to get more of|What do I need to buy more of?",
 }
 
 
@@ -83,7 +83,8 @@ def test_an_everyday_question_that_may_mean_more_has_its_button_first(text, ques
 
 
 @pytest.mark.parametrize("text,two", [("Did we sell more than we bought?", "sales_month purchases_month"), ("هل بعنا أكثر مما اشترينا؟", "sales_month purchases_month"), ("sales and stock", "sales_month stock_on_hand"),
-                                      ("What should I restock and what needs my signature?", "low_stock waiting"), ("Is our financial position good?", "bank_balance receivables")])
+                                      ("What should I restock and what needs my signature?", "low_stock waiting"), ("Is our financial position good?", "bank_balance receivables"),
+                                      ("what should we buy more of", "low_stock best_item"), ("What do I need to buy more of?", "low_stock best_item"), ("what should we order more of", "low_stock best_item")])
 def test_where_two_questions_fit_both_come_first(text, two):
     assert set(near(ask(text, PLAN, MONTH, HELD, "en"))[:2]) == set(two.split())
 

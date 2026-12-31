@@ -25,8 +25,17 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - PLT-056 stays `doing`.
 
 ## Security review of the own diff
-- Not a review by another model (RULES 42); that is still to come.
-- The SQL has been parsed on this machine, not run. The first run on a real server is the step on GitHub.
+- The SQL is parsed on this machine and run on GitHub only. First real run at e8e081faf: 95 passed.
+- Review by another model (Claude Sonnet 5.6) of e8e081faf: changes asked, one Medium, six Lows, three notes. All are fixed here:
+  - one due moment runs once, whatever the version, a cancelled run included; the run keeps its moment
+  - a restore raises schedule versions, and nothing due before the reopening runs
+  - the regular check tells the witness of a write that it missed
+  - a confirmation ends with the owner's session version
+  - a killed or suspended grant comes back only as a release
+  - a login with a function too many is refused; two unused rights are gone
+  - row-level security has a test; the clock is read after the wait; the 2 s promise names its exceptions
+- Found on the way and fixed: a pause after a kill would have opened a way around the release, and a restore turned a kill into a suspension.
+- `test_each_rule_refuses_and_nothing_else_would` makes a database without each rule in CI and shows that the probe then fails.
 
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.
@@ -35,4 +44,4 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 Unknown.
 
 ## Next step
-PLT-056: read the PostgreSQL step on GitHub, then review by another model, then the second pull request.
+PLT-056: re-review of the fixes by another model, then the second pull request.

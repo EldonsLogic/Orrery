@@ -28,7 +28,11 @@ CREATE TABLE agents.store (
 );
 CREATE TABLE agents.runtime_login (login name PRIMARY KEY, runtime_id text NOT NULL UNIQUE CHECK (runtime_id <> ''));
 -- How many writes each company has made. The witness, in another place, remembers the same number.
-CREATE TABLE agents.company_head (tenant_id text COLLATE "C" PRIMARY KEY, n bigint NOT NULL CHECK (n >= 0));
+CREATE TABLE agents.company_head (
+  tenant_id text COLLATE "C" PRIMARY KEY,
+  n bigint NOT NULL CHECK (n >= 0),
+  reopened_at bigint NOT NULL DEFAULT -1  -- what was due until then may have run in the time that a restore lost
+);
 CREATE TABLE agents.agent_grant (
   tenant_id text COLLATE "C" NOT NULL,
   grant_id text COLLATE "C" NOT NULL CHECK (grant_id <> ''),
@@ -54,6 +58,7 @@ CREATE TABLE agents.confirmed_schedule (
   start_at bigint NOT NULL CHECK (start_at >= 0),
   cadence_s bigint NOT NULL CHECK (cadence_s > 0),
   window_s bigint NOT NULL CHECK (window_s > 0 AND window_s <= cadence_s),  -- a slot may start this long after it is due
+  session_version bigint NOT NULL CHECK (session_version > 0),  -- the owner's at that moment: it ends with their sessions
   active boolean NOT NULL DEFAULT true,
   PRIMARY KEY (tenant_id, schedule_id),
   FOREIGN KEY (tenant_id, grant_id) REFERENCES agents.agent_grant
@@ -73,13 +78,16 @@ CREATE TABLE agents.agent_run (
   version bigint NOT NULL DEFAULT 1,
   session_id text COLLATE "C",   -- of a chat run. No function writes one yet: identity has no source for its thread
   schedule_id text COLLATE "C",
+  due_at bigint,  -- the moment of the schedule that this run is for: start_at + slot * cadence_s
   end_reason text,
   PRIMARY KEY (tenant_id, run_id),
   FOREIGN KEY (tenant_id, grant_id) REFERENCES agents.agent_grant,
   CHECK (num_nonnulls(session_id, schedule_id) = 1),
+  CHECK ((schedule_id IS NULL) = (due_at IS NULL)),
   CHECK (schedule_id IS NULL OR thread_id IS NULL)  -- a scheduled run has no chat (Q-937)
 );
 CREATE UNIQUE INDEX one_open_run ON agents.agent_run (tenant_id, schedule_id) WHERE status = 'running';
+CREATE UNIQUE INDEX one_run_a_moment ON agents.agent_run (tenant_id, schedule_id, due_at);
 CREATE INDEX open_runs ON agents.agent_run (started_at) WHERE status = 'running';
 
 DO $$ DECLARE t text; BEGIN
@@ -128,7 +136,7 @@ CREATE FUNCTION agents.begin_write(p_tenant text, p_seen bigint) RETURNS bigint 
 DECLARE head bigint;
 BEGIN
   PERFORM agents.enter(p_tenant, p_seen);
-  INSERT INTO agents.company_head AS h VALUES (p_tenant, 1) ON CONFLICT (tenant_id) DO UPDATE SET n = h.n + 1
+  INSERT INTO agents.company_head AS h (tenant_id, n) VALUES (p_tenant, 1) ON CONFLICT (tenant_id) DO UPDATE SET n = h.n + 1
     RETURNING h.n INTO head;  -- holds the company's turn until the end of this transaction
   RETURN head;
 END $$;
@@ -175,14 +183,19 @@ BEGIN
 END $$;
 
 -- Grants and schedules -----------------------------------------------------------------------------------------------
--- Version 1 is a new grant, any other follows exactly the one before it. Every write gives the company's new number.
+-- Version 1 is a new grant, any other follows exactly the one before it. A killed or suspended grant comes back only as a
+-- release (agent-least-privilege sections 12 and 15). Every write gives the company's new number.
 CREATE FUNCTION agents.put_grant(p_tenant text, p_seen bigint, p_grant text, p_agent text, p_owner text, p_version bigint,
-    p_class text, p_expires bigint, p_terms text) RETURNS bigint
+    p_class text, p_expires bigint, p_terms text, p_release boolean) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE head bigint; done bigint;
 BEGIN
   head := agents.begin_write(p_tenant, p_seen);
   IF (p_expires > agents.now_s()) IS NOT TRUE THEN RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_expired'; END IF;
+  IF p_version <> 1 AND p_release IS NOT TRUE AND EXISTS (SELECT FROM agents.agent_grant g WHERE g.tenant_id = p_tenant
+      AND g.grant_id = p_grant AND g.state IN ('suspended', 'killed')) THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_stopped';
+  END IF;
   IF p_version = 1 THEN
     INSERT INTO agents.agent_grant VALUES (p_tenant, p_grant, p_agent, p_owner, 1, 'active', p_class, p_expires, p_terms)
       ON CONFLICT DO NOTHING;
@@ -197,16 +210,16 @@ BEGIN
   PERFORM agents.end_open_runs(p_tenant, p_grant, NULL, 'grant_changed');
   RETURN head;
 END $$;
--- A revoked grant stays revoked, and stopping it again changes nothing.
+-- A stop never weakens an earlier one: a killed grant that is paused stays killed. Then nothing changes.
 CREATE FUNCTION agents.stop_grant(p_tenant text, p_seen bigint, p_grant text, p_state text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE head bigint; was text;
+DECLARE head bigint; was text; ranks text[] := ARRAY['active', 'paused', 'expired', 'suspended', 'killed', 'revoked'];
 BEGIN
   head := agents.begin_write(p_tenant, p_seen);
   SELECT g.state INTO was FROM agents.agent_grant g WHERE g.tenant_id = p_tenant AND g.grant_id = p_grant;
   IF was IS NULL THEN RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_unknown'; END IF;
-  IF (p_state <> 'active') IS NOT TRUE THEN RAISE EXCEPTION 'not a stop'; END IF;
-  IF was <> 'revoked' THEN
+  IF (array_position(ranks, p_state) > 1) IS NOT TRUE THEN RAISE EXCEPTION 'not a stop'; END IF;
+  IF array_position(ranks, p_state) > array_position(ranks, was) THEN
     UPDATE agents.agent_grant g SET state = p_state, version = g.version + 1
       WHERE g.tenant_id = p_tenant AND g.grant_id = p_grant;
   END IF;
@@ -215,7 +228,8 @@ BEGIN
 END $$;
 -- On the owner's own grant, exactly as it is now. The same owner may confirm a later version.
 CREATE FUNCTION agents.confirm_schedule(p_tenant text, p_seen bigint, p_schedule text, p_version bigint, p_owner text,
-    p_agent text, p_grant text, p_grant_version bigint, p_start bigint, p_cadence bigint, p_window bigint) RETURNS bigint
+    p_agent text, p_grant text, p_grant_version bigint, p_start bigint, p_cadence bigint, p_window bigint,
+    p_session_version bigint) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE head bigint; done bigint;
 BEGIN
@@ -226,10 +240,10 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_other';
   END IF;
   INSERT INTO agents.confirmed_schedule AS s VALUES (p_tenant, p_schedule, p_version, p_owner, p_agent, p_grant,
-      p_grant_version, p_start, p_cadence, p_window, true)
+      p_grant_version, p_start, p_cadence, p_window, p_session_version, true)
     ON CONFLICT (tenant_id, schedule_id) DO UPDATE SET version = excluded.version, agent_id = excluded.agent_id,
       grant_id = excluded.grant_id, grant_version = excluded.grant_version, start_at = excluded.start_at,
-      cadence_s = excluded.cadence_s, window_s = excluded.window_s, active = true
+      cadence_s = excluded.cadence_s, window_s = excluded.window_s, session_version = excluded.session_version, active = true
     WHERE excluded.version > s.version AND excluded.owner_id = s.owner_id;
   GET DIAGNOSTICS done = ROW_COUNT;
   IF done <> 1 THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'schedule_raced'; END IF;
@@ -250,32 +264,45 @@ END $$;
 -- Runs ---------------------------------------------------------------------------------------------------------------
 -- The caller names a slot of a schedule and the owner's session version. All else comes from what the owner confirmed, from
 -- the grant and from the login, so there is no field to put another person, agent, grant, thread or runtime in.
+-- A moment runs once, however that run ended and whatever version the schedule has now: a cancelled run may have done a part
+-- of its work. After an edit only moments later than the last one that ran are left.
 CREATE FUNCTION agents.start_scheduled(p_tenant text, p_seen bigint, p_schedule text, p_version bigint, p_slot bigint,
     p_session_version bigint, OUT head bigint, OUT run agents.agent_run)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE s agents.confirmed_schedule; me text; since numeric; at bigint := agents.now_s();
+DECLARE s agents.confirmed_schedule; me text; since numeric; at bigint; due bigint;
 BEGIN
   head := agents.begin_write(p_tenant, p_seen);
+  at := agents.now_s();  -- after the wait for the company's turn
   SELECT l.runtime_id INTO me FROM agents.runtime_login l WHERE l.login = session_user;
   IF me IS NULL THEN RAISE EXCEPTION 'this login has no runtime account'; END IF;
   SELECT c.* INTO s FROM agents.confirmed_schedule c WHERE c.tenant_id = p_tenant AND c.schedule_id = p_schedule;
   IF s.schedule_id IS NULL THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'schedule_unknown'; END IF;
   IF NOT s.active THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'schedule_off'; END IF;
   IF p_version IS DISTINCT FROM s.version THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'schedule_other'; END IF;
+  IF p_session_version IS DISTINCT FROM s.session_version THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'confirmation_ended';
+  END IF;
   since := at - s.start_at - p_slot::numeric * s.cadence_s;  -- numeric: a huge slot is refused, not an overflow
   IF (p_slot >= 0 AND since >= 0 AND since < s.window_s) IS NOT TRUE THEN
     RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'slot_not_due';
+  END IF;
+  due := at - since;
+  IF due <= (SELECT h.reopened_at FROM agents.company_head h WHERE h.tenant_id = p_tenant) THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'slot_before_restore';
+  END IF;
+  IF due <= (SELECT max(r.due_at) FROM agents.agent_run r WHERE r.tenant_id = p_tenant AND r.schedule_id = p_schedule) THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'slot_used';
   END IF;
   IF NOT EXISTS (SELECT FROM agents.agent_grant g WHERE g.tenant_id = p_tenant AND g.grant_id = s.grant_id
       AND g.version = s.grant_version AND g.state = 'active' AND at < g.expires_at) THEN
     RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_other';
   END IF;
   INSERT INTO agents.agent_run AS r (tenant_id, run_id, runtime_id, agent_id, grant_id, grant_version, on_behalf_of,
-      obo_session_version, started_at, schedule_id)
-    VALUES (p_tenant, format('srun_%s_v%s_%s', p_schedule, p_version, p_slot), me, s.agent_id, s.grant_id,
-      s.grant_version, s.owner_id, p_session_version, at, p_schedule)
+      obo_session_version, started_at, schedule_id, due_at)
+    VALUES (p_tenant, format('srun_%s_v%s_%s', p_schedule, p_version, due), me, s.agent_id, s.grant_id,
+      s.grant_version, s.owner_id, s.session_version, at, p_schedule, due)
     ON CONFLICT DO NOTHING RETURNING r.* INTO run;
-  IF run.run_id IS NULL THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'run_id_used'; END IF;
+  IF run.run_id IS NULL THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'run_open'; END IF;
 END $$;
 -- One conditional write. The row lock orders it with an end: whichever comes second finds the version moved.
 CREATE FUNCTION agents.claim_mint(p_tenant text, p_seen bigint, p_run text, p_version bigint) RETURNS boolean
@@ -333,21 +360,23 @@ END $$;
 
 -- The way back after an old copy was restored, by an administrator and for one company: no service login may run it.
 -- `p_witness` is the witness's number. Nothing is trusted to be still allowed: open runs end, grants are suspended,
--- schedules are off, and their owners decide again. Grant versions go above any that the lost writes can have used.
+-- schedules are off, and their owners decide again. Versions of grants and schedules go above any that the lost writes can
+-- have used, and no moment that was due until now runs again.
 CREATE FUNCTION agents.reopen_company(p_tenant text, p_witness bigint) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE lost bigint;
 BEGIN
   PERFORM agents.enter(p_tenant, 0);
-  INSERT INTO agents.company_head VALUES (p_tenant, 0) ON CONFLICT DO NOTHING;
+  INSERT INTO agents.company_head (tenant_id, n) VALUES (p_tenant, 0) ON CONFLICT DO NOTHING;
   SELECT p_witness - h.n INTO lost FROM agents.company_head h WHERE h.tenant_id = p_tenant FOR UPDATE;
   IF (lost > 0) IS NOT TRUE THEN RAISE EXCEPTION 'this company is not behind its witness'; END IF;
   UPDATE agents.agent_run r SET status = 'cancelled', version = r.version + 1, end_reason = 'restored'
     WHERE r.tenant_id = p_tenant AND r.status = 'running';
-  UPDATE agents.confirmed_schedule s SET active = false WHERE s.tenant_id = p_tenant;
+  UPDATE agents.confirmed_schedule s SET active = false, version = s.version + lost + 1
+    WHERE s.tenant_id = p_tenant;
   UPDATE agents.agent_grant g SET version = g.version + lost + 1,
-      state = CASE g.state WHEN 'revoked' THEN g.state ELSE 'suspended' END WHERE g.tenant_id = p_tenant;
-  UPDATE agents.company_head h SET n = p_witness + 1 WHERE h.tenant_id = p_tenant;
+      state = CASE WHEN g.state IN ('revoked', 'killed') THEN g.state ELSE 'suspended' END WHERE g.tenant_id = p_tenant;
+  UPDATE agents.company_head h SET n = p_witness + 1, reopened_at = agents.now_s() WHERE h.tenant_id = p_tenant;
   RETURN p_witness + 1;
 END $$;
 
@@ -359,5 +388,5 @@ GRANT EXECUTE ON FUNCTION agents.start_scheduled, agents.end_own_run TO agents_r
 GRANT EXECUTE ON FUNCTION agents.end_any_run, agents.stop_grant, agents.stop_schedule, agents.stale_companies,
   agents.sweep_company TO agents_control;
 GRANT EXECUTE ON FUNCTION agents.grant_of, agents.schedule_of, agents.run_of, agents.heads, agents.put_grant,
-  agents.confirm_schedule, agents.stop_grant, agents.stop_schedule, agents.claim_mint TO agents_identity;
+  agents.confirm_schedule, agents.claim_mint TO agents_identity;
 COMMIT;

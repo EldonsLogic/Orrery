@@ -3,6 +3,7 @@ restored copies and the migrations. The shared rules are in test_agent_store_con
 import os
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from multiprocessing import get_context
@@ -13,7 +14,9 @@ import pytest
 from agents_pg import PgAgents, Proxy, skip_or_fail, store_in_a_process
 from identity import IdentityError
 from identity.run_registry import RunStatus
-from test_agent_store_contract import grant, pg, ready, refused, schedule  # noqa: F401
+from identity import agent_pg
+from test_agent_store_contract import again, grant, moment, pg, ready, refused, schedule  # noqa: F401
+import test_agent_store_contract as contract
 
 if skip_or_fail():
     pytest.skip(skip_or_fail(), allow_module_level=True)
@@ -21,8 +24,7 @@ if skip_or_fail():
 FOUR = ("runtime", "control", "identity", "witness")
 MAY = {"runtime": {"region", "start_scheduled", "end_own_run"},
        "control": {"region", "end_any_run", "stop_grant", "stop_schedule", "stale_companies", "sweep_company"},
-       "identity": {"region", "grant_of", "schedule_of", "run_of", "heads", "put_grant", "confirm_schedule", "stop_grant",
-                    "stop_schedule", "claim_mint"}}
+       "identity": {"region", "grant_of", "schedule_of", "run_of", "heads", "put_grant", "confirm_schedule", "claim_mint"}}
 
 
 @pytest.fixture
@@ -113,6 +115,18 @@ def warm(store):
             pytest.fail("no connection")
 
 
+def test_a_login_with_one_function_too_many_is_not_used(db, store, monkeypatch):
+    store.put_grant(grant())
+    extra = f"FUNCTION agents.reopen_company(text, bigint) {{}} {db.name}_identity"
+    db.admin("GRANT EXECUTE ON " + extra.format("TO"))
+    try:
+        refused(lambda: db.database("identity").call("heads"), "IDN-078")
+        monkeypatch.setattr(agent_pg, "_TOO_MUCH_TO_RUN", "")  # without this part nobody notices
+        assert len(db.database("identity").call("heads")) == 1
+    finally:
+        db.admin("REVOKE EXECUTE ON " + extra.format("FROM"))
+
+
 # -- two processes -------------------------------------------------------------------------------------------------------------
 def _racer(logins, run_id, act, gate, out):
     try:
@@ -194,12 +208,13 @@ def test_a_run_outlives_its_process_and_the_sweep_ends_it(db, store):
     done = subprocess.run([sys.executable, "-c", CRASH, json.dumps({who: db.login(who) for who in FOUR})],
                           env=os.environ | {"PYTHONPATH": f"{here}{os.pathsep}{here.parents[1]}"})
     assert done.returncode == 9
-    assert store.get_run("t-a", "srun_s1_v1_0").status is RunStatus.RUNNING and store.sweep() == ()
+    run_id = moment(store)
+    assert store.get_run("t-a", run_id).status is RunStatus.RUNNING and store.sweep() == ()
     for age in ("- 602", "+ 700"):  # too old, or dated ahead
         db.past_the_triggers("UPDATE agents.agent_run SET status = 'running', started_at = "
                              f"extract(epoch FROM now())::bigint {age}")
-        assert store.sweep() == (("t-a", "srun_s1_v1_0"),) and store.sweep() == ()
-        assert store.get_run("t-a", "srun_s1_v1_0").status is RunStatus.FINISHED
+        assert store.sweep() == (("t-a", run_id),) and store.sweep() == ()
+        assert store.get_run("t-a", run_id).status is RunStatus.FINISHED
 
 
 def test_a_write_is_not_reported_done_when_the_witness_did_not_hear_of_it(store):
@@ -227,8 +242,8 @@ def test_a_connection_lost_at_the_start_means_no_run(db, store, proxy):
     refused(lambda: far.end_run("t-a", "none", "failed"), "IDN-079")  # connected
     proxy.cut = True
     refused(lambda: far.start_scheduled("t-a", "s1", 1, 0, 1), "IDN-078")
-    assert store.get_run("t-a", "srun_s1_v1_0") is None
-    assert start().run_id == "srun_s1_v1_0"
+    assert store.get_run("t-a", moment(store)) is None
+    assert start().run_id == moment(store)
 
 
 @pytest.mark.parametrize("connected", [True, False])
@@ -278,7 +293,8 @@ def test_an_old_copy_is_refused_company_by_company_until_a_person_reopens_it(db)
     kept = store.get_grant("t-a", "gr_1")
     assert kept.active is False and kept.version > 2  # above the version that the lost stop had used
     assert store.get_run("t-a", run.run_id).status is RunStatus.CANCELLED
-    assert store.get_schedule("t-a", "s1").active is False and store.get_grant("t-c", "gr_1") is None
+    kept = store.get_schedule("t-a", "s1")
+    assert kept.active is False and kept.version > 1 and store.get_grant("t-c", "gr_1") is None
     fails(lambda: db.admin("SELECT agents.reopen_company('t-b', $1)", store._witness.read("t-b")), "not behind")
 
 
@@ -292,6 +308,149 @@ def test_a_sweep_does_not_help_an_old_copy_to_catch_up(db):
     for _ in range(3):
         assert store.sweep() == ()
     assert store.behind() == ("t-a",)
+
+
+@pytest.mark.parametrize("looked", [True, False])
+def test_a_write_that_the_witness_missed_is_told_to_it_by_the_regular_check(db, looked):
+    ready(db.store())
+    db.copy()
+    store = db.store()
+
+    def lost(*_):
+        raise IdentityError("IDN-078", "store")
+    real, store._witness.raise_to = store._witness.raise_to, lost
+    refused(lambda: store.stop_grant("t-a", "gr_1", "killed"), "IDN-078")
+    store._witness.raise_to = real
+    if looked:
+        assert store.behind() == ()
+    db.restore()
+    store = db.store()
+    if looked:
+        refused(lambda: store.get_grant("t-a", "gr_1"), "IDN-078", "store_rolled_back")
+    else:  # the gap until the next check, as ADR-0120 says
+        assert store.get_grant("t-a", "gr_1").active
+
+
+# -- each rule on its own: it refuses, and in a database that was made without it the same probe fails ----------------------------
+def reopened(db, lose):
+    """`lose` is done after the backup, which is then restored. Gives the store after the company was opened again."""
+    ready(db.store())
+    db.copy()
+    lose(db.store())
+    db.restore()
+    store = db.store()
+    db.admin("SELECT agents.reopen_company('t-a', $1)", store._witness.read("t-a"))
+    return store
+
+
+def probe_versions_after_a_restore(db):
+    store = reopened(db, lambda s: again(s, cadence_s=600))
+    store.put_grant(grant(version=store.get_grant("t-a", "gr_1").version + 1), release=True)
+    now = store.get_grant("t-a", "gr_1").version
+    refused(lambda: store.confirm_schedule(schedule(version=2, grant_version=now)), "IDN-079", "schedule_raced")
+
+
+def probe_a_lost_moment_does_not_run_again(db):
+    kept = schedule(schedule_id="s2")
+
+    def lose(store):
+        store.confirm_schedule(kept)
+        store.end_run("t-a", store.start_scheduled("t-a", "s2", 1, 0, 1).run_id, "completed")
+    store = reopened(db, lose)
+    now = store.get_grant("t-a", "gr_1").version + 1
+    store.put_grant(grant(version=now), release=True)
+    store.confirm_schedule(contract.replace(kept, grant_version=now))
+    refused(lambda: store.start_scheduled("t-a", "s2", 1, 0, 1), "IDN-079", "slot_before_restore")
+
+
+def probe_a_kill_outlives_a_restore(db):
+    ready(db.store())
+    db.store().stop_grant("t-a", "gr_1", "killed")
+    db.copy()
+    db.store().put_grant(grant(tenant_id="t-a", version=3), release=True)
+    db.restore()
+    db.admin("SELECT agents.reopen_company('t-a', $1)", db.store()._witness.read("t-a"))
+    states = [r[0] for r in db.admin("SELECT state FROM agents.agent_grant")]
+    assert states == ["killed"], "the kill is gone"
+
+
+def probe_the_clock_is_read_after_the_wait(db):
+    store, began, got = db.store(), int(time.time()), []
+    start = ready(store, start_at=began, window_s=3)
+    store.get_run("t-a", "none")
+
+    def act():
+        try:
+            got.append(start().run_id)
+        except IdentityError as exc:
+            got.append(exc.reason)
+    waiting = threading.Thread(target=act)
+    with held(db, "t-a"):
+        waiting.start()
+        time.sleep(max(0, began + 3.3 - time.time()))
+    waiting.join(20)
+    assert got == ["slot_not_due"], "it used the time from before the wait"
+
+
+def probe_a_table_shows_one_company(db):
+    store = db.store()
+    for tenant_id in ("t-a", "t-b"):
+        store.put_grant(grant(tenant_id=tenant_id))
+        store.confirm_schedule(schedule(tenant_id=tenant_id))
+        store.start_scheduled(tenant_id, "s1", 1, 0, 1)
+    for table in ("company_head", "agent_grant", "confirmed_schedule", "agent_run"):
+        sql = f"SELECT tenant_id FROM agents.{table}"
+        assert [r[0] for r in db.as_owner(sql, "t-a")] == ["t-a"], "rows of another company"
+        assert db.as_owner(sql) == [], "rows of another company"
+
+
+def on_a_store(probe, *args):
+    return lambda db: probe(db.store(), *args)
+
+
+USED = """  IF due <= (SELECT max(r.due_at) FROM agents.agent_run r WHERE r.tenant_id = p_tenant AND r.schedule_id = p_schedule) THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'slot_used';
+  END IF;
+"""
+INDEX = "CREATE UNIQUE INDEX one_run_a_moment ON agents.agent_run (tenant_id, schedule_id, due_at);\n"
+TURN = "  head := agents.begin_write(p_tenant, p_seen);\n", "  at := agents.now_s();  -- after the wait for the company's turn\n"
+NOT_RAISED = "DID NOT RAISE"
+RULES = {  # name: the probe, what is taken out, and how the probe fails then
+    "a moment runs once": (on_a_store(contract.test_a_due_moment_runs_once_however_it_ended_and_whatever_the_version, "cancelled"),
+                           [(USED, ""), (INDEX, "")], NOT_RAISED),
+    "an edit leaves later moments": (on_a_store(contract.test_an_edit_leaves_only_later_moments), [(USED, "")], NOT_RAISED),
+    "one open run": (on_a_store(contract.test_the_next_slot_waits_for_an_open_run_and_then_starts),
+                     [("CREATE UNIQUE INDEX one_open_run", "CREATE INDEX one_open_run")], NOT_RAISED),
+    "a confirmation ends with the sessions": (
+        on_a_store(contract.test_a_confirmation_ends_with_the_owners_sessions),
+        [("IF p_session_version IS DISTINCT FROM s.session_version THEN", "IF false THEN")], NOT_RAISED),
+    "a release is said": (on_a_store(contract.test_a_killed_or_suspended_grant_comes_back_only_as_a_release, "killed"),
+                          [("AND g.state IN ('suspended', 'killed')) THEN", "AND false) THEN")], NOT_RAISED),
+    "a stop is not weakened": (on_a_store(contract.test_a_killed_or_suspended_grant_comes_back_only_as_a_release, "killed"),
+                               [("IF array_position(ranks, p_state) > array_position(ranks, was) THEN", "IF was <> 'revoked' THEN")],
+                               NOT_RAISED),
+    "versions after a restore": (probe_versions_after_a_restore, [("active = false, version = s.version + lost + 1", "active = false")],
+                                 NOT_RAISED),
+    "moments after a restore": (probe_a_lost_moment_does_not_run_again, [(", reopened_at = agents.now_s()", "")], NOT_RAISED),
+    "a kill after a restore": (probe_a_kill_outlives_a_restore, [("g.state IN ('revoked', 'killed') THEN", "g.state = 'revoked' THEN")],
+                               "the kill is gone"),
+    "the clock after the wait": (probe_the_clock_is_read_after_the_wait, [("".join(TURN), "".join(reversed(TURN)))],
+                                 "from before the wait"),
+    "row-level security": (probe_a_table_shows_one_company, [("ENABLE ROW LEVEL SECURITY, FORCE", "ENABLE ROW LEVEL SECURITY, NO FORCE")],
+                           "rows of another company"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RULES))
+def test_each_rule_refuses_and_nothing_else_would(db, name):
+    probe, taken_out, failure = RULES[name]
+    probe(db)
+    weak = PgAgents(without=taken_out)
+    try:
+        with pytest.raises((AssertionError, pytest.fail.Exception), match=failure):
+            probe(weak)
+    finally:
+        weak.drop()
 
 
 # -- the migrations ------------------------------------------------------------------------------------------------------------------

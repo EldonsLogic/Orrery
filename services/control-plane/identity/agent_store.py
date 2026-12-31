@@ -38,30 +38,33 @@ class ConfirmedSchedule:
     start_at: int
     cadence_s: int
     window_s: int  # a slot may start this long after it is due
+    session_version: int  # the owner's when they confirmed: when their sessions are revoked, they confirm again
     active: bool = True
 
     def __post_init__(self):
         if (not all(_is_str(v) for v in (self.tenant_id, self.schedule_id, self.owner_id, self.agent_id, self.grant_id))
-                or not all(_is_int(v) and v >= 1 for v in (self.version, self.grant_version, self.cadence_s, self.window_s))
+                or not all(_is_int(v) and v >= 1 for v in (self.version, self.grant_version, self.cadence_s, self.window_s,
+                                                          self.session_version))
                 or not _is_int(self.start_at) or self.start_at < 0 or self.window_s > self.cadence_s
                 or type(self.active) is not bool):
             raise IdentityError("IDN-051")
 
 
 class AgentStore(Protocol):
-    """With `AgentGrantPort` and `AgentRunPort`: every method ends by itself in under 2 s, and what it wrote is durable
-    when it returns."""
+    """With `AgentGrantPort` and `AgentRunPort`: what a method wrote is durable when it returns, and every method but
+    `sweep` ends by itself in under 2 s."""
 
     def get_grant(self, tenant_id: str, grant_id: str) -> Optional[AgentGrant]: ...
 
     def grant_of_agent(self, tenant_id: str, agent_id: str) -> Optional[AgentGrant]:
         """The one grant of this agent that is not revoked."""
 
-    def put_grant(self, grant: AgentGrant) -> None:
-        """Version 1 is new; any other replaces exactly the one before, unless that is revoked. Ends its open runs."""
+    def put_grant(self, grant: AgentGrant, *, release: bool = False) -> None:
+        """Version 1 is new; any other replaces exactly the one before, unless that is revoked. Ends its open runs. A killed or
+        suspended grant needs `release`; who may release it is for the caller to check (agent-least-privilege section 12)."""
 
     def stop_grant(self, tenant_id: str, grant_id: str, state: str) -> None:
-        """Off, a new version and its open runs ended, in one write. A revoked grant stays revoked."""
+        """Off, a new version and its open runs ended, in one write. A stop never weakens an earlier one."""
 
     def get_schedule(self, tenant_id: str, schedule_id: str) -> Optional[ConfirmedSchedule]: ...
 
@@ -73,7 +76,8 @@ class AgentStore(Protocol):
     def start_scheduled(self, tenant_id: str, schedule_id: str, version: int, slot: int,
                         session_version: int) -> AgentRun:
         """Agent, person and grant come from the confirmed schedule, the account from the caller's login, the id and the
-        time from the store. Only the slot that is due, and each slot once."""
+        time from the store. Only the slot that is due, and each due moment once, however its run ended and whatever the
+        version: after an edit only a moment later than the last one that ran. `session_version` is the owner's now."""
 
     def get_run(self, tenant_id: str, run_id: str) -> Optional[AgentRun]: ...
 
@@ -83,7 +87,7 @@ class AgentStore(Protocol):
         """False: it had ended before, and that end stands. Without `control`, only a run of the runtime's own account."""
 
     def sweep(self) -> tuple:
-        """Ends the runs whose process is gone. The (company, run id) of each."""
+        """Ends the runs whose process is gone, company by company. The (company, run id) of each."""
 
 
 def check_terms(terms) -> None:
@@ -98,12 +102,16 @@ def check_terms(terms) -> None:
         raise IdentityError("IDN-051", "terms")
 
 
+_RANKS = ("active", "paused", "expired", "suspended", "killed", "revoked")  # a stop only goes to the right
+
+
 class InMemoryAgentStore:
     """For tests: gone with its process, so no route may use it (Q-151)."""
 
     def __init__(self, runtime_id: str = "svc-runtime", clock=time.time):
         self._runtime, self._clock, self._lock = runtime_id, clock, threading.Lock()
         self._grants, self._states, self._schedules, self._runs = {}, {}, {}, {}
+        self._last_due = {}
 
     def _now(self) -> int:
         return int(self._clock())
@@ -122,12 +130,14 @@ class InMemoryAgentStore:
                 if key[0] == tenant_id and g.agent_id == agent_id and self._states[key] != "revoked":
                     return replace(g, active=self._live(key))
 
-    def put_grant(self, grant):
+    def put_grant(self, grant, *, release=False):
         check_terms(grant.terms)
         key = (grant.tenant_id, grant.grant_id)
         with self._lock:
             if grant.expires_at <= self._now():
                 raise IdentityError("IDN-077", "grant_expired")
+            if grant.version != 1 and not release and self._states.get(key) in ("suspended", "killed"):
+                raise IdentityError("IDN-077", "grant_stopped")
             old = self._grants.get(key)
             taken = any(k[0] == key[0] and g.agent_id == grant.agent_id and self._states[k] != "revoked"
                         for k, g in self._grants.items())
@@ -145,7 +155,7 @@ class InMemoryAgentStore:
         with self._lock:
             if key not in self._grants:
                 raise IdentityError("IDN-077", "grant_unknown")
-            if self._states[key] != "revoked":
+            if _RANKS.index(state) > _RANKS.index(self._states[key]):
                 self._grants[key] = replace(self._grants[key], version=self._grants[key].version + 1)
                 self._states[key] = state
             self._end_open(tenant_id, grant_id=grant_id)
@@ -183,18 +193,23 @@ class InMemoryAgentStore:
             s, now = self._schedules.get((tenant_id, schedule_id)), self._now()
             for refused, why in ((s is None, "schedule_unknown"), (s and not s.active, "schedule_off"),
                                  (s and s.version != version, "schedule_other"),
+                                 (s and s.session_version != session_version, "confirmation_ended"),
                                  (s and not (slot >= 0 and 0 <= now - s.start_at - slot * s.cadence_s < s.window_s),
-                                  "slot_not_due")):
+                                  "slot_not_due"),
+                                 (s and s.start_at + slot * s.cadence_s <= self._last_due.get((tenant_id, schedule_id), -1),
+                                  "slot_used")):
                 if refused:
                     raise IdentityError("IDN-079", why)
             if not self._live((tenant_id, s.grant_id)) or self._grants[(tenant_id, s.grant_id)].version != s.grant_version:
                 raise IdentityError("IDN-077", "grant_other")
-            key = (tenant_id, f"srun_{schedule_id}_v{version}_{slot}")
-            if key in self._runs or any(k[0] == tenant_id and r.schedule_id == schedule_id and r.status is RunStatus.RUNNING
-                                        for k, r in self._runs.items()):
-                raise IdentityError("IDN-079", "run_id_used")
+            due = s.start_at + slot * s.cadence_s
+            key = (tenant_id, f"srun_{schedule_id}_v{version}_{due}")
+            if any(k[0] == tenant_id and r.schedule_id == schedule_id and r.status is RunStatus.RUNNING
+                   for k, r in self._runs.items()):
+                raise IdentityError("IDN-079", "run_open")
             self._runs[key] = AgentRun(*key, self._runtime, s.agent_id, s.grant_id, s.grant_version, s.owner_id,
                                        session_version, None, now, schedule_id=schedule_id)
+            self._last_due[(tenant_id, schedule_id)] = due
             return self._runs[key]
 
     def get_run(self, tenant_id, run_id):

@@ -1,12 +1,13 @@
 """One contract for both agent stores (PLT-056): the in-memory fake, and PostgreSQL, which runs in CI (agents_pg.py). Times
 are real, because the durable store has a clock of its own."""
 import time
+from dataclasses import replace
 
 import pytest
 
 from agents_pg import PgAgents, skip_or_fail
 from identity import IdentityError
-from identity.agent_store import STOPPED, ConfirmedSchedule, InMemoryAgentStore
+from identity.agent_store import ENDS, STOPPED, ConfirmedSchedule, InMemoryAgentStore
 from identity.agent_tokens import AgentGrant, issue_run_token, verify_run_token
 from identity.run_registry import RunStatus
 from test_agent_run_mint_caller import _cfg, _service_token, _world
@@ -49,8 +50,14 @@ def grant(**over):
 
 def schedule(**over):
     row = dict(tenant_id="t-a", schedule_id="s1", version=1, owner_id="p-owner", agent_id="agt_1", grant_id="gr_1",
-               grant_version=1, start_at=int(time.time()) - 5, cadence_s=300, window_s=300)
+               grant_version=1, start_at=int(time.time()) - 5, cadence_s=300, window_s=300, session_version=1)
     return ConfirmedSchedule(**row | over)
+
+
+def again(store, **over):
+    """The next version of s1, the same but for `over`, confirmed."""
+    kept = store.get_schedule("t-a", "s1")
+    store.confirm_schedule(replace(kept, version=kept.version + 1, **over))
 
 
 def ready(store, **over):
@@ -83,12 +90,33 @@ def test_every_stop_makes_a_grant_inactive_raises_its_version_and_ends_its_runs(
 
 def test_off_then_on_never_uses_a_version_again(store):
     store.put_grant(grant())
-    store.stop_grant("t-a", "gr_1", "suspended")
+    store.stop_grant("t-a", "gr_1", "paused")
     for used in (1, 2):
         refused(lambda: store.put_grant(grant(version=used)), "IDN-077", "grant_raced")
     store.put_grant(grant(version=3))
     assert store.get_grant("t-a", "gr_1").active and store.get_grant("t-a", "gr_1").version == 3
     refused(lambda: store.put_grant(grant(version=5)), "IDN-077", "grant_raced")
+
+
+@pytest.mark.parametrize("state", ["suspended", "killed"])
+def test_a_killed_or_suspended_grant_comes_back_only_as_a_release(store, state):
+    store.put_grant(grant())
+    store.stop_grant("t-a", "gr_1", state)
+    refused(lambda: store.put_grant(grant(version=3)), "IDN-077", "grant_stopped")
+    for weaker in ("paused", "expired"):  # no way around it
+        store.stop_grant("t-a", "gr_1", weaker)
+        next_one = store.get_grant("t-a", "gr_1").version + 1
+        refused(lambda: store.put_grant(grant(version=next_one)), "IDN-077", "grant_stopped")
+    assert next_one == 3 and store.get_grant("t-a", "gr_1").active is False
+    store.put_grant(grant(version=3), release=True)
+    assert store.get_grant("t-a", "gr_1").active
+
+
+def test_a_kill_is_not_weakened_to_a_suspension(store):
+    store.put_grant(grant())
+    for state, version in (("suspended", 2), ("killed", 3), ("suspended", 3), ("revoked", 4)):
+        store.stop_grant("t-a", "gr_1", state)
+        assert store.get_grant("t-a", "gr_1").version == version
 
 
 def test_revoked_is_final_and_its_id_is_not_used_again(store):
@@ -130,13 +158,19 @@ def test_what_nobody_has_is_none_or_refused(store):
     refused(lambda: store.end_run("t-a", "r9", "whatever"), "IDN-051")
 
 
+def moment(store, version=1, slot=0):
+    """The id of the run of this slot: it names the moment, start_at + slot * cadence."""
+    s = store.get_schedule("t-a", "s1")
+    return f"srun_s1_v{version}_{s.start_at + slot * s.cadence_s}"
+
+
 # -- the second check (Q-936) ----------------------------------------------------------------------------------------------
 def test_a_run_is_made_from_what_the_owner_confirmed(store):
     before = int(time.time())
     run = ready(store)()
     assert (run.tenant_id, run.run_id, run.runtime_id, run.agent_id, run.grant_id, run.grant_version, run.on_behalf_of,
             run.thread_id, run.schedule_id, run.session_id, run.status, run.version) == (
-        "t-a", "srun_s1_v1_0", "svc-runtime", "agt_1", "gr_1", 1, "p-owner", None, "s1", None, RunStatus.RUNNING, 1)
+        "t-a", moment(store), "svc-runtime", "agt_1", "gr_1", 1, "p-owner", None, "s1", None, RunStatus.RUNNING, 1)
     assert before - 1 <= run.started_at <= time.time() + 1
     assert store.get_run("t-a", run.run_id) == run
 
@@ -148,7 +182,7 @@ def test_a_run_is_made_from_what_the_owner_confirmed(store):
 def test_only_the_due_slot_of_the_confirmed_schedule_starts(store, named, reason):
     start = ready(store)
     refused(lambda: start(**named), "IDN-079", reason)
-    assert store.get_run("t-a", "srun_s1_v1_0") is None
+    assert store.get_run("t-a", moment(store)) is None
 
 
 def test_a_slot_starts_only_inside_its_window(store):
@@ -162,15 +196,22 @@ def test_a_schedule_needs_the_owners_own_grant_exactly_as_it_is(store):
     assert store.get_schedule("t-a", "s1") is None
 
 
+def test_an_old_confirmation_starts_nothing_on_a_changed_grant(store):
+    start = ready(store)
+    store.put_grant(grant(version=2))
+    refused(start, "IDN-077", "grant_other")
+
+
 def test_a_changed_grant_needs_a_new_confirmation(store):
     start = ready(store)
     run = start()
     store.put_grant(grant(version=2))
     assert store.get_run("t-a", run.run_id).status is RunStatus.CANCELLED
-    refused(start, "IDN-077", "grant_other")
     refused(lambda: store.confirm_schedule(schedule(grant_version=2)), "IDN-079", "schedule_raced")
-    store.confirm_schedule(schedule(version=2, grant_version=2))
-    assert start(version=2).run_id == "srun_s1_v2_0"
+    again(store, grant_version=2)
+    refused(lambda: start(version=2), "IDN-079", "slot_used")  # the cancelled run was for this moment
+    again(store, start_at=int(time.time()))
+    assert start(version=3).grant_version == 2
 
 
 def test_a_schedule_that_is_off_or_changed_ends_its_run(store):
@@ -180,22 +221,63 @@ def test_a_schedule_that_is_off_or_changed_ends_its_run(store):
     assert store.get_run("t-a", run.run_id).status is RunStatus.CANCELLED
     assert store.get_schedule("t-a", "s1").active is False
     refused(start, "IDN-079", "schedule_off")
-    store.confirm_schedule(schedule(version=2))
-    second = start(version=2)
-    store.confirm_schedule(schedule(version=3))
+    again(store)
+    refused(lambda: start(version=2), "IDN-079", "slot_used")
+    again(store, start_at=int(time.time()))
+    second = start(version=3)
+    again(store)
     assert store.get_run("t-a", second.run_id).status is RunStatus.CANCELLED
+
+
+@pytest.mark.parametrize("why", sorted(ENDS))
+def test_a_due_moment_runs_once_however_it_ended_and_whatever_the_version(store, why):
+    start = ready(store)
+    store.end_run("t-a", start().run_id, why, control=True)
+    again(store)
+    refused(lambda: start(version=2), "IDN-079", "slot_used")
+
+
+def test_an_edit_leaves_only_later_moments(store):
+    now = int(time.time())
+    start = ready(store, start_at=now - 100)
+    first = start()  # late: it began after the next moment below was due, and that one is still free
+    store.end_run("t-a", first.run_id, "completed")
+    again(store, start_at=now - 50)
+    store.end_run("t-a", start(version=2).run_id, "completed")
+    again(store, start_at=now - 200, cadence_s=120, window_s=120)  # slot 1 was due 80 s ago
+    refused(lambda: start(version=3, slot=1), "IDN-079", "slot_used")
+    again(store, start_at=now - 30, cadence_s=200, window_s=200)
+    assert start(version=4).run_id == moment(store, version=4)
+
+
+def test_the_next_slot_waits_for_an_open_run_and_then_starts(store):
+    began = int(time.time())
+    start = ready(store, start_at=began, cadence_s=3, window_s=3)
+    first = start()
+    time.sleep(max(0, began + 3.2 - time.time()))
+    refused(lambda: start(slot=1), "IDN-079", "run_open")
+    store.end_run("t-a", first.run_id, "completed")
+    assert start(slot=1).run_id == moment(store, slot=1)
+
+
+def test_a_confirmation_ends_with_the_owners_sessions(store):
+    ready(store)
+    for now_is in (2, 0):
+        refused(lambda: store.start_scheduled("t-a", "s1", 1, 0, now_is), "IDN-079", "confirmation_ended")
+    again(store, session_version=2)
+    assert store.start_scheduled("t-a", "s1", 2, 0, 2).obo_session_version == 2
 
 
 # -- a run's identity and end ------------------------------------------------------------------------------------------------
 def test_a_run_id_is_used_once_and_an_end_is_final(store):
     start = ready(store)
     run = start()
-    refused(start, "IDN-079", "run_id_used")
+    refused(start, "IDN-079", "slot_used")
     assert store.end_run("t-a", run.run_id, "completed") is True
     assert store.end_run("t-a", run.run_id, "killed", control=True) is False
     kept = store.get_run("t-a", run.run_id)
     assert (kept.status, kept.version) == (RunStatus.FINISHED, 2) and store.claim_mint("t-a", run.run_id, 2) is False
-    refused(start, "IDN-079", "run_id_used")
+    refused(start, "IDN-079", "slot_used")
 
 
 def test_one_company_never_sees_or_changes_another_ones_rows(store):
@@ -212,7 +294,7 @@ def test_ids_are_compared_byte_for_byte(store):
     store.confirm_schedule(schedule(schedule_id="S1"))
     store.confirm_schedule(schedule(schedule_id="\u00e9"))
     small, large = start(), start("S1")
-    assert {small.run_id, large.run_id} == {"srun_s1_v1_0", "srun_S1_v1_0"}
+    assert small.run_id.startswith("srun_s1_v1_") and large.run_id.startswith("srun_S1_v1_")
     store.end_run("t-a", small.run_id, "failed")
     assert store.get_run("t-a", large.run_id).status is RunStatus.RUNNING
     refused(lambda: start("e\u0301"), "IDN-079", "schedule_unknown")

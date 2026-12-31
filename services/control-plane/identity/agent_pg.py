@@ -31,7 +31,8 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _REFUSED = {"AG001": "IDN-078", "AG077": "IDN-077", "AG079": "IDN-079"}
 _WORDS = frozenset({"store_rolled_back", "grant_expired", "grant_raced", "grant_unknown", "grant_other", "schedule_raced",
-                    "schedule_unknown", "schedule_off", "schedule_other", "slot_not_due", "run_id_used", "run_unknown"})
+                    "schedule_unknown", "schedule_off", "schedule_other", "slot_not_due", "slot_used",
+                    "slot_before_restore", "confirmation_ended", "grant_stopped", "run_open", "run_unknown"})
 # $1 its role, $2 the schema. A login that can do more than run the functions of its role is a mistake of the deployment.
 _TOO_MUCH = """SELECT NOT pg_has_role($1::name, 'MEMBER')
     OR EXISTS (SELECT FROM pg_roles r WHERE r.rolname IN (current_user, $1::name)
@@ -40,6 +41,9 @@ _TOO_MUCH = """SELECT NOT pg_has_role($1::name, 'MEMBER')
     OR EXISTS (SELECT FROM pg_class c WHERE c.relnamespace = $2::text::regnamespace AND c.relkind = 'r'
         AND (has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
              OR has_table_privilege(c.oid, 'DELETE, TRUNCATE, TRIGGER')))"""
+_TOO_MUCH_TO_RUN = """
+    OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = $2::text::regnamespace
+        AND has_function_privilege(p.oid, 'EXECUTE') AND NOT has_function_privilege($1::name, p.oid, 'EXECUTE'))"""
 
 
 def _down(reason: str) -> IdentityError:
@@ -111,7 +115,7 @@ class AgentDatabase:
             "application_name": "identity-agents", "statement_timeout": wait, "lock_timeout": wait,
             "synchronous_commit": "on", "default_transaction_isolation": "read committed"})
         try:
-            if await conn.fetchval(_TOO_MUCH, self._role, self._schema) is not False:
+            if await conn.fetchval(_TOO_MUCH + _TOO_MUCH_TO_RUN, self._role, self._schema) is not False:
                 raise ValueError("the login may do more than its role")
             if self._region is not None and await conn.fetchval("SELECT agents.region()") != self._region:
                 raise ValueError("another region's database")
@@ -167,9 +171,13 @@ class PostgresAgentStore:
         return row
 
     def behind(self) -> tuple:
-        """The companies whose rows are an older copy, or are missing. For the start of the process and a regular check."""
+        """The companies whose rows are an older copy, or are missing. For the start of the process and a regular check. It
+        also raises the witness for a company that is ahead of it: a write was saved there and the witness did not hear."""
         seen = self._witness.companies()  # first, so that a write meanwhile is no alarm
         here = dict(self._identity.call("heads"))
+        for tenant_id, n in here.items():
+            if n > seen.get(tenant_id, 0):
+                self._witness.raise_to(tenant_id, n)
         return tuple(sorted(t for t, n in seen.items() if here.get(t, 0) < n))
 
     def get_grant(self, tenant_id, grant_id):
@@ -178,10 +186,10 @@ class PostgresAgentStore:
     def grant_of_agent(self, tenant_id, agent_id):
         return _first(self._ask(self._identity, "grant_of", tenant_id, None, agent_id), AgentGrant)
 
-    def put_grant(self, grant):
+    def put_grant(self, grant, *, release=False):
         check_terms(grant.terms)
         self._write(self._identity, "put_grant", grant.tenant_id, grant.grant_id, grant.agent_id, grant.owner_id,
-                    grant.version, grant.max_data_class, grant.expires_at, grant.terms)
+                    grant.version, grant.max_data_class, grant.expires_at, grant.terms, release)
 
     def stop_grant(self, tenant_id, grant_id, state):
         if state not in STOPPED:
@@ -194,7 +202,7 @@ class PostgresAgentStore:
     def confirm_schedule(self, schedule):
         s = schedule
         self._write(self._identity, "confirm_schedule", s.tenant_id, s.schedule_id, s.version, s.owner_id, s.agent_id,
-                    s.grant_id, s.grant_version, s.start_at, s.cadence_s, s.window_s)
+                    s.grant_id, s.grant_version, s.start_at, s.cadence_s, s.window_s, s.session_version)
 
     def stop_schedule(self, tenant_id, schedule_id):
         self._write(self._control, "stop_schedule", tenant_id, schedule_id)
@@ -217,7 +225,8 @@ class PostgresAgentStore:
         return self._write(db, function, tenant_id, run_id, why, select="x.*")["ended"]
 
     def sweep(self):
-        """Company by company, so that one which cannot be swept keeps no other waiting; it is logged, and tried again."""
+        """Company by company, so that one which cannot be swept does not stop the others; it is logged, and tried again.
+        Each company takes as long as one write, so this belongs in a job of its own, not in a request."""
         gone = []
         for (tenant_id,) in self._control.call("stale_companies", select="x"):
             try:

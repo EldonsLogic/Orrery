@@ -34,7 +34,10 @@ def skip_or_fail():
 
 
 class PgAgents:
-    def __init__(self):
+    """`without`: pairs of a text of 0001_agents.sql and what stands there instead, to show what a rule is good for."""
+
+    def __init__(self, without=()):
+        self._without = without
         self.port, self.password = int(os.environ["AGENTS_PG_PORT"]), secrets.token_hex(16)
         self.name = f"plt056_{secrets.token_hex(6)}"
         self.side = self.name + "_w"
@@ -65,7 +68,28 @@ class PgAgents:
     admin = run
 
     def script(self, name, database=None):
-        self.run((MIGRATIONS / name).read_text(encoding="utf-8"), database=database, script=True)
+        text = (MIGRATIONS / name).read_text(encoding="utf-8")
+        for old, new in self._without if name == "0001_agents.sql" else ():
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+        self.run(text, database=database, script=True)
+
+    def as_owner(self, sql, tenant_id=None):
+        """As the owner of the tables, whom the functions run as."""
+        async def ask():
+            import asyncpg
+
+            conn = await asyncpg.connect(host="127.0.0.1", port=self.port, user="postgres", ssl=False, database=self.name,
+                                         password=os.environ["AGENTS_PG_PASSWORD"])
+            try:
+                async with conn.transaction():
+                    await conn.execute("SET LOCAL ROLE agents_owner")
+                    if tenant_id is not None:
+                        await conn.execute("SELECT set_config('agents.tenant', $1, true)", tenant_id)
+                    return await conn.fetch(sql)
+            finally:
+                await conn.close()
+        return asyncio.run(ask())
 
     def as_login(self, who, sql, *args):
         return self.run(sql, *args, user=f"{self.name}_{who}", password=self.password)

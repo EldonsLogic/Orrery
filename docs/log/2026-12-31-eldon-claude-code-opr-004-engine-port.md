@@ -34,3 +34,4 @@ OPR-004 stays `doing`. Next without an answer: duty (d), then the plan loader wi
 - `services/operate/README.md`: the full list of what the real record store owes.
 - Port duty (b) is built on our side against a made-up store. It is met when a real store keeps that list on the bench.
 - Guards again: 58 removals and changes, one at a time, in `engine_port.py`, `authorize.py` (the two new lines) and `calls.py`; a test failed each time, and the unchanged control passed. Six checks that others already covered were taken out.
+- One more test after that: a role of one branch names only the records of that branch, also when the record moves before the write.

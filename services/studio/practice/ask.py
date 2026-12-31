@@ -3,7 +3,7 @@ out and the page that shows it. Code works out every answer, with the functions 
 question in the visitor's words. A figure of what customers owe and buy, or of what we owe and buy, is for the sentences of `sides`
 alone. For the other questions a word that no list here has may be a name, a place, a day or a condition: then no figure is shown,
 and the visitor chooses between the three nearest questions. Only when code is unsure may the caller's `choose` name one id of the
-fixed list `IDS`: an answer when that figure has no side, a button otherwise; anything else it says counts as none. It gets the
+fixed list `IDS`: an answer when that figure has no side, the first button otherwise; anything else it says counts as none. It gets the
 visitor's masked words, without digits, document numbers and the names of the month's customers, suppliers and items, and never a
 figure. A name typed another way, or of anyone else, stays in the words. The visitor's words are never part of an answer, and no
 sentence holds a number: figures stand beside the text.
@@ -133,6 +133,8 @@ class Found(NamedTuple):
     pickable: tuple = ()         # the questions an AI's pick may answer: those a word of the visitor is about
     papers: tuple = ()           # the documents named
     money: str = ""              # what the words ask of the document's money: "paid", the "day" it is due, or "left" for all the rest; of the VAT: "out" on sales, "in" on purchases
+    lead: tuple = ()             # the questions that everyday words bring to the front of `near` (sides.HINTS) and the one the code heard but may not answer
+    both: bool = False           # the words are about money, invoices, bills or orders: the first three questions have one of each side
 
 
 _FOLD = {**{ord(a): b for a, b in zip("أإآٱىیکةؤئ", "ااااييكهوي")}, ord("ء"): None, ord("ـ"): None, **{c: None for c in range(0x64B, 0x660)}, 0x670: None}
@@ -377,6 +379,10 @@ SAYS_WHO = frozenset(_plain("we i us me my our ours you your they them he she hi
 DOCUMENT_SIDE = {"sales_invoice": sides.IN, "purchase_invoice": sides.OUT}
 OWN_DOCUMENT = {sides.IN: "customer", sides.OUT: "supplier"}   # "supplier invoice 2" is a supplier's bill
 LISTED, OF_CUSTOMER = (sides.spelled(forms, _plain) for forms in (sides.FORMS, sides.OF_CUSTOMER))
+EVERYDAY = {question: sides.pattern(lines, _FOLD) for question, lines in sides.EVERYDAY.items()}
+HINTS = tuple((questions.split(), *(re.compile(shape.translate(_FOLD)) if shape else None for shape in shapes)) for questions, *shapes in sides.HINTS)
+OUTSIDE = re.compile(sides.OUTSIDE.translate(_FOLD))
+BESIDE_OUTSIDE = {"future", "other_time", "today", "when", "who", "need", "state", "best", "worst", "large", "largest"}   # these say nothing about a company by themselves
 OF_DOCUMENT = {side: sides.spelled({side: forms}, _plain) for side, forms in sides.OF_DOCUMENT.items()}
 NAMED_NEAR = ("customer_orders", "receivables", "payables")   # "what do we owe Al Khaima", who is a customer
 OF_A_SIDE = frozenset("owe to_us by_us paid unpaid due late aging invoice bill order buy sell".split())   # beside one of these the buttons begin with one of each side
@@ -641,6 +647,19 @@ def _nearest(c: set, person: Optional[str]) -> tuple:
     return tuple(sorted(IDS, key=lambda q: (-score[q], IDS.index(q))))
 
 
+def _hinted(line: str) -> tuple:
+    """The questions that everyday words of the line may mean, the narrower ones first."""
+    return tuple(dict.fromkeys(q for questions, shape, but in HINTS if shape.search(line) and not (but and but.search(line)) for q in questions))
+
+
+def _in_front(first: tuple, near: tuple, both: bool) -> tuple:
+    """All questions with `first` in front. With `both`, the first three have one of each side: then at most two of `first` stand before what is missing."""
+    lead, missing = first[:NEAREST - 1] if both else first, ()
+    while both and len(missing := [next(q for q in near if sides.SIDE[q] == side) for side in (sides.IN, sides.OUT) if side not in map(sides.SIDE.get, lead)]) > NEAREST - len(lead):
+        lead = lead[:-1]
+    return tuple(dict.fromkeys([*lead, *(q for q in near if q in missing), *first, *near]))
+
+
 def _ids(words: list, records: list) -> set:
     """Which of these records the words name."""
     names = _phrases(records)
@@ -656,7 +675,7 @@ def _listed(words: list, line: str, people: list, month: dict) -> Optional[str]:
         line = re.sub(rf"(?:\b(?:in|for|during|في|شهر|في شهر|لشهر) )?\b{name}\b(?: {year}\b)?", said, line)
     line = re.sub(r"^(?:(?:please|pls|plz|kindly|ok|okay|and|من فضلك|لو سمحت) )+|^و(?=(?:كم|ما|من|مين|متي|هل|اي|لمن) )", "", line)   # "pls total sales": `_bare` leaves it before words that ask nothing
     if not people:
-        return LISTED.get(line)
+        return LISTED.get(line) or next((question for question, whole in EVERYDAY.items() if whole.fullmatch(line)), None)
     names, line = _phrases(month["customers"]), line.replace("شركه customer", "customer")
     if len(people) == 1 and not any(_named(words, i, names, [word])[0] for i, word in enumerate(words)):   # «للسحاب»
         line = re.sub(r"\bcustomer\b", "للعميل", line)
@@ -791,22 +810,29 @@ def find(text: str, month: dict) -> Found:
     pickable = tuple(q for q in pickable if not sides.SIDE[q])
     near = _nearest(c, person)
     near = (guess, *(q for q in near if q != guess)) if guess else near
+    hints = () if people or papers or missing or one else _hinted(line)
+    if c <= BESIDE_OUTSIDE and not (hints or people or papers or missing) and OUTSIDE.search(line):
+        question, topic = None, "outside"
+    lead, of_a_side = tuple(dict.fromkeys([*hints, *([guess] if guess else [])])), False
     if question is None and topic is None and not (c.isdisjoint(OF_A_SIDE - {"buy", "sell"} if one else OF_A_SIDE) and {"لنا", "علينا"}.isdisjoint(words)):
-        first = NAMED_NEAR if person else {next(q for q in near if sides.SIDE[q] == side) for side in (sides.IN, sides.OUT)}
-        near = tuple(sorted(near, key=lambda q: q not in first))
+        if person:
+            near = tuple(sorted(near, key=lambda q: q not in NAMED_NEAR))
+        else:
+            of_a_side = True
+    near = _in_front(lead, near, of_a_side)
     if papers or missing:
-        near = ("record_state", *(q for q in near if q != "record_state"))
+        near, lead, of_a_side = ("record_state", *(q for q in near if q != "record_state")), (), False
     if len(both) > 1:
-        near = tuple(both) + tuple(q for q in near if q not in both)
+        near, lead, of_a_side = tuple(both) + tuple(q for q in near if q not in both), (), False
     # The mask reads the text as typed, so it comes first; then the names and numbers of our records go too, every other digit and every sign.
     masked, *_ = _take_names(_plain(re.sub(r"\[pd:\w+\]", " hidden ", mask(text))), month)
     for part, word in (("customers", "customer"), ("suppliers", "supplier"), ("items", "item")):
         masked = _without(masked, month[part], word)
     # No AI reads what may be a name ("Welling", «سلام متى بيدفع»), nor a question that no answer fits: how many there are, who does not owe us, what a supplier owes us.
     how_much = question is None and re.search(r"\bكم (\w+)", line)   # «كم للموردين عندنا»
-    kept = other or any(s in TWO_OF for w in about for s in _stems(w)) or (how_much and about.get(how_much[1]) in COUNTED) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
+    kept = other or {"supplier", "to_us"} <= c or any(s in TWO_OF for w in about for s in _stems(w)) or (how_much and about.get(how_much[1]) in COUNTED) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
     readable = re.sub(r"\d+", "number", " ".join(masked)) if not kept and any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
-    return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "")
+    return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "", lead, of_a_side)
 
 
 # ----- the texts (Arabic is a draft until a native reader has checked it) -------------------------------------------
@@ -899,6 +925,7 @@ WORDS = {
         "cannot.other_time": "The practice company has one month. It can't tell a single day, another month or a year.",
         "cannot.act": "This box answers questions. It doesn't send, pay, change or approve anything.",
         "cannot.unknown_name": "I can't match every word to a customer or a supplier of the practice company.",
+        "cannot.outside": "That isn't about your practice company. This page answers a fixed set of questions about its sales, money, stock and approvals.",
         "vat.before": "The amounts are before VAT.", "vat.with": "Amounts include VAT.",
         "cannot.one": "Ask answers for the whole company",
         "cannot.one_customer": "It can't work this out for one customer. Reports shows the sales of each customer.",
@@ -993,6 +1020,7 @@ WORDS = {
         "cannot.staff": "لا يضم الشهر التجريبي رواتب ولا سجلات موظفين.", "cannot.future": "يضم الشهر التجريبي ما حدث فقط، ولا يخمّن ما سيأتي.",
         "cannot.other_time": "للشركة التجريبية شهر واحد. لا يمكنها عرض يوم بعينه ولا شهر آخر ولا سنة.",
         "cannot.unknown_name": "لا يمكنني مطابقة كل كلمة مع عميل أو مورد في الشركة التجريبية.",
+        "cannot.outside": "هذا السؤال ليس عن شركتك التجريبية. تجيب هذه الصفحة عن مجموعة ثابتة من الأسئلة عن مبيعاتها وأموالها ومخزونها وموافقاتها.",
         "cannot.act": "هذا المربع يجيب عن الأسئلة فقط. لا يرسل شيئًا ولا يدفع ولا يغيّر ولا يعتمد.",
         "vat.before": "المبالغ قبل الضريبة.", "vat.with": "المبالغ شاملة الضريبة.",
         "cannot.one": "الإجابات هنا عن الشركة كلها",
@@ -1350,11 +1378,11 @@ def _near(found: Found, month: dict, lang: str, but: str = "") -> list:
             for q in [q for q in found.near if q != but][:NEAREST]]
 
 
-def _for_one(found: Found, one: dict, month: dict, lang: str) -> dict:
-    """The answer to a question about one record that only the company has a figure for."""
+def _for_one(found: Found, one: dict, month: dict, lang: str, first: tuple = ()) -> dict:
+    """The answer to a question about one record that only the company has a figure for. `first` is the question an AI named."""
     near = NAMED_NEAR if one["topic"] == "one_customer" and "payables" in found.near[:NEAREST] else ONE_NEAR[one["topic"]]
     return _out(month, {"kind": "cannot", "question": None, "title": WORDS[lang]["cannot.one"], "text": WORDS[lang][f"cannot.{one['topic']}"], "page": one["page"],
-                        "near": _near(found._replace(near=near), month, lang)})
+                        "near": _near(found._replace(near=tuple(dict.fromkeys([*first, *near]))), month, lang)})
 
 
 def _which_amount(out: dict, asked: str, plan: dict, lang: str) -> dict:
@@ -1415,16 +1443,16 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
             out = {**out, "title": row["label"], "figure": row["value"]}
         return {**out, "text": WORDS[lang]["record_state.missing"]} if found.missing and out["kind"] == "which" else _which_amount(out, found.vat, plan, lang)
     chosen: Any = None
-    if choose is not None and found.words and found.pickable:
+    if choose is not None and found.words:
         try:
             chosen = choose(found.words, IDS)
         except Exception:  # noqa: BLE001 - no AI, a limit or a broken reply: the visitor chooses
             chosen = None
     if isinstance(chosen, str) and chosen in IDS:
         if not found.papers and (found.named and chosen not in ("customer_orders", "receivables", "who_approves") or (found.named > 1 and chosen == "receivables")):
-            return _for_one(found, _one_customer(chosen), month, lang)
+            return _for_one(found, _one_customer(chosen), month, lang, (chosen,))
         if found.unknown or chosen not in found.pickable:   # the AI can't tell either whether a word names somebody the records don't have: its pick is the first button, and the visitor presses it
-            return _out(month, {"kind": "unsure", "question": None, "near": _near(found._replace(near=(chosen, *(q for q in found.near if q != chosen))), month, lang)})
+            return _out(month, {"kind": "unsure", "question": None, "near": _near(found._replace(near=_in_front((chosen, *found.lead), found.near, found.both)), month, lang)})
         out = answer(chosen, plan, month, released, lang, found.about, approved_digest=approved_digest, made=made)   # about the customer who was named, or nobody
         return {**_which_amount(out, found.vat, plan, lang), "by": "ai", "near": _near(found, month, lang, chosen)}
     return _out(month, {"kind": "unsure", "question": None, "near": _near(found, month, lang)})

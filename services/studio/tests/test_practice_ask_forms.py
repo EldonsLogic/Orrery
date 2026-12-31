@@ -19,12 +19,14 @@ ANSWERS = {
                    "أي فواتير العملاء غير مدفوعة|هل لدينا فواتير عملاء غير مدفوعة|فواتير العملاء التي لم تُدفع|فواتير العملاء التي لم يسددها العملاء بعد",
     "overdue": "Which customer invoices are overdue?|which sales invoices are past due|overdue customer invoices|show all late sales invoices|are there any overdue customer invoices|do we have late customer invoices|"
                "are any customer invoices overdue|which customers are late|which clients are late paying us|who is late paying us|overdue customers|our late clients|فواتير العملاء المتأخرة|ما فواتير العملاء المتأخرة؟|"
-               "أي فواتير العملاء متأخرة|فواتير المبيعات تجاوزت موعدها|هل لدينا فواتير عملاء متأخرة|العملاء المتأخرين|من العملاء المتأخرون في الدفع|هل عندنا عملاء متأخرون",
+               "أي فواتير العملاء متأخرة|فواتير المبيعات تجاوزت موعدها|هل لدينا فواتير عملاء متأخرة|العملاء المتأخرين|من العملاء المتأخرون في الدفع|هل عندنا عملاء متأخرون|"
+               "Which customers are slow to pay?|which clients pay late|which customers forgot to pay us|which customer is behind on payment|which client pays late|who is slow to pay us|who pays us late|who forgot to pay us|who takes too long to pay us|"
+               "أي عميل تأخر في الدفع؟|مين الزباين اللي بيتأخروا في الدفع|من تأخر في السداد لنا",
     "owed_until": "When do customers have to pay?|when must our customers pay us|when will customers pay|when customers have to pay|when are the customer invoices due|when will the sales invoices be paid|customer invoices by due date|"
                   "who owes us and until when|how long do customers have left to pay|receivables aging|accounts receivable aging|متى يدفع لنا العملاء|متى يجب أن يدفع العملاء|متى تستحق فواتير العملاء|متى موعد سداد فواتير العملاء|"
                   "متى موعد سداد العملاء؟|من مدين لنا وحتى متى|أعمار الذمم المدينة",
     "sales_month": "How much did we sell this month?|how much have we sold|What were our sales this month?|how are sales|total sales|sales this month|what is our revenue|turnover for the month|show me the sales figures|"
-                   "tell me how much we sold|sales by month|this month's sales|كم بعنا هذا الشهر؟|كم مبيعاتنا هذا الشهر|إجمالي المبيعات|كم مبيعات هذا الشهر؟|ما هي مبيعات الشهر|إيرادات هذا الشهر|كم إيراداتنا",
+                   "tell me how much we sold|sales by month|this month's sales|بعنا بكام الشهر ده؟|كم بعنا هالشهر|كم بعنا هذا الشهر؟|كم مبيعاتنا هذا الشهر|إجمالي المبيعات|كم مبيعات هذا الشهر؟|ما هي مبيعات الشهر|إيرادات هذا الشهر|كم إيراداتنا",
     "sales_waiting": "Which sales are waiting for a person?|which sales are on hold|how many sales are pending|sales waiting for approval|are there any sales waiting for approval|pending sales|our unapproved sales|"
                      "أي مبيعات تنتظر قرار شخص؟|المبيعات المعلقة|كم المبيعات التي تنتظر الموافقة|مبيعات بانتظار الاعتماد",
     "sales_by_customer": "Sales by customer|sales per client this month|customer sales|sales to customers|revenue by client|How much did we sell to each customer?|how much did each customer buy|how much did every client spend with us|"

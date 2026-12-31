@@ -57,10 +57,13 @@ def about_one(line: str) -> bool:
     return any(not WHO.search(line[:said.start()]) and not (said["does"] and _SUBJECT.match(line, said.end())) for said in HIM_OR_HER.finditer(line))
 
 
+# "What should we order again" asks for something, "how much did we buy again" is a question put twice.
+_ONCE_MORE = "".join(f"(?<!{words} )" for words in ("^order", "^buy", *(f"{may} {we} {buy}" for may in ("should", "must") for we in ("we", "i") for buy in ("buy", "order")), "to buy", "to order", "be bought", "be ordered"))
+_ONCE_MORE_AR = "".join(f"(?<!{word} )" for word in ("نطلب", "نطلبه", "نطلبها", "اطلب", "اطلبه", "نشتري", "نشتريه", "نشتريها", "اشتري", "اشتريه"))
 END = re.compile(
     r"(?:^|(?<= ))(?:(?:and )?(?:many thanks|thanks|thank you|thx)(?: (?:a lot|so much|very much|again|in advance|sir|madam))*|please|pls|plz|if you (?:please|can|could|dont mind|know)|if (?:possible|i may(?: ask)?|(?:that|it)(?: is)? (?:ok|okay|possible))|"
-    r"by any chance|by the way|btw|when you (?:can|have (?:a|one) (?:moment|minute|second))|(?:do|would) you know|(?:can|could|would) you (?:please )?(?:tell|show) (?:me|us)|i wonder|exactly|actually|really|roughly|approximately|again|then|anyway|sir|madam|maam|seshna|sesh|"
-    rf"و?شكرا(?: (?:لك|لكم|جزيلا|مقدما))*|و?مشكور(?:ين)?|{_PLEASE}|(?:اذا|لو|ان) (?:ممكن|امكن)|لو تسمح|ما عليك امر|جزاك الله خيرا|بالضبط|تقريبا|فعلا|مره (?:اخري|ثانيه))$")
+    rf"by any chance|by the way|btw|when you (?:can|have (?:a|one) (?:moment|minute|second))|(?:do|would) you know|(?:can|could|would) you (?:please )?(?:tell|show) (?:me|us)|i wonder|exactly|actually|really|roughly|approximately|{_ONCE_MORE}again|then|anyway|sir|madam|maam|seshna|sesh|"
+    rf"و?شكرا(?: (?:لك|لكم|جزيلا|مقدما))*|و?مشكور(?:ين)?|{_PLEASE}|(?:اذا|لو|ان) (?:ممكن|امكن)|لو تسمح|ما عليك امر|جزاك الله خيرا|بالضبط|تقريبا|فعلا|{_ONCE_MORE_AR}مره (?:اخري|ثانيه))$")
 # Some of `END` may be a name: behind a question about "him" («كم يدين لنا مشكور»), or right behind what may be somebody's («رصيد لطفا», not «رصيدنا لطفا»).
 MAY_BE_A_NAME = frozenset("مشكور لطفا فضلا".split())
 WHOSE = re.compile(r"(?:^|(?:^| )(?!(?:ل?كل|اي|افضل|اكبر|اهم|اكثر|احسن|اعلي|اقوي|اضخم|best|top|largest|biggest|حسب|بدون|دون|مع|قبل|بعد|لدينا|عندنا|يوجد|توجد|هناك) )\S+ )[وب]?(?:رصيد|حساب|مبيعات|مشتريات|مستحقات|متاخرات|فواتير|فاتوره|ديون|دين|ايرادات?|طلبات|طلب|مخزون|دفعات|مدفوعات|ارباح|ربح|ضريبه|مبلغ|مبالغ|مجموع|اجمالي|قيمه|"

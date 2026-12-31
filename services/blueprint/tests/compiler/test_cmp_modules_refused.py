@@ -1,6 +1,6 @@
-"""The compiler has no rule for `modules` yet (ADR-0079; compiler support is BPL-061, G2): an added or changed
-`modules` block must be refused with CMP-ART-001, never compiled or skipped. Pins today's fail-closed behaviour
-(#395 review M3). Synthetic data only."""
+"""For an adapter that does not list compiled artifact 0.5.0, which is every adapter that exists, an added or changed
+`modules` block must be refused with CMP-ART-001, never compiled or skipped (#395 review M3, ADR-0079). What the compiler
+makes of it for an adapter that lists 0.5.0 is in test_cmp_modules.py (BPL-061). Synthetic data only."""
 import copy
 import json
 import sys

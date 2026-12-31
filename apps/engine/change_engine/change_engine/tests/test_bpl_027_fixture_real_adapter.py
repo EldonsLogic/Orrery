@@ -424,7 +424,9 @@ def expected_grants(f, bp: dict) -> dict:
             if "read" not in acts or withheld:
                 continue
             masked = bool(p.get("hiddenFields") or p.get("readOnlyFields"))
-            flags = {"read"} | {"export"} & acts | {"delete"} & acts
+            flags = {"read"} | {"delete"} & acts
+            if not masked and scope == "company":  # ERP-008 S2, ADR-0039 items 23 and 24: export only here
+                flags |= {"export"} & acts
             if not masked:
                 flags |= {"create"} & acts | ({"write"} if "update" in acts else set())
             if int(getattr(meta, "is_submittable", 0) or 0) and "write" in flags and "submit" in acts:
@@ -765,7 +767,9 @@ class TestBpl027Offline(unittest.TestCase):
         self.assertIsNone(engine.db.get_value("Role", "bp-payment_clerk", "name"))
 
         # Plan time on the compiled trading fixture: every role plans (gated, never blocked); with the Payment Entry
-        # grant added, only that one role.upsert step is blocked, with no writes.
+        # grant added, only that one role.upsert step is blocked, with no writes. On a fresh engine: the one above
+        # holds the fixture's workflows outside any adapter record, which a plan refuses (M1 of the first read of #1222).
+        engine = CaseInsensitiveEngine("bpl027.localhost")
         adapter = make_frappe_adapter(
             site_resolver=FrappeSiteResolver(site_map={TENANT: "bpl027.localhost"}),
             frappe_factory=lambda: engine,
@@ -2128,7 +2132,8 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             with site_db() as f:
                 for email, enabled, role in ((rep, 1, "sales_rep"), (aud, 1, "auditor"), (off, 0, "sales_rep")):
                     user = f.get_doc("User", email)
-                    self.assertEqual((int(user.enabled), [r.role for r in user.roles]), (enabled, [engine_role_name(role)]))
+                    held = [engine_role_name(role)] if enabled else []  # ERP-008 S2, RM-007: a disabled user holds no role
+                    self.assertEqual((int(user.enabled), [r.role for r in user.roles]), (enabled, held))
                     self.assertFalse(f.db.sql("select name from `__Auth` where doctype = 'User' and name = %s", (email,)))
                     self.assertNotIn("Synthetic Rep Name", json.dumps(user.as_dict(), default=str))
                 group = f.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
@@ -2174,6 +2179,27 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                     with self.assertRaises(Exception) as refused:
                         self.adapter._execute_as_caller(TENANT, bad, items)
                     self.assertEqual((getattr(refused.exception, "code", None), len(seen)), ("permission_denied", ran))
+            # ERP-008 S2 (#1207): a user the engine kept while the store lost the write (written here by the backend
+            # alone, as when the store's commit fails after the engine commit) is switched off, with no role, by the next
+            # `full` call that leaves it out. This also runs the one-query read of every shadow user on MariaDB.
+            lost = "m_bpl033a_lost"
+            self.adapter.frappe_backend.sync_members(TENANT, [{"memberRef": lost}], "delta",
+                                                     {lost: {"status": "active", "roleIds": ["sales_rep"]}})
+            self.assertEqual(self.adapter._execute_as_caller(TENANT, as_member(lost), lambda f: f.session.user),
+                             shadow_user_email(lost), "the engine kept the user the store does not know")
+            res = self.adapter.call("sync_members", identity, {
+                "idempotencyKey": "idemp_erp008_gap_sync_members", "mode": "full", "syncVersion": 2, "members": [
+                    {"memberRef": self.REP, "status": "active", "roleIds": ["sales_rep"]},
+                    {"memberRef": self.AUD, "status": "active", "roleIds": ["auditor"]},
+                    {"memberRef": self.OFF, "status": "disabled", "roleIds": ["sales_rep"]}]})
+            self.assertTrue(res["ok"], res)
+            with site_db() as f:
+                user = f.get_doc("User", shadow_user_email(lost))
+                self.assertEqual((int(user.enabled), [r.role for r in user.roles]), (0, []))
+                self.assertEqual(int(f.get_doc("User", aud).enabled), 1)  # allowed control
+            with self.assertRaises(Exception) as refused:
+                self.adapter._execute_as_caller(TENANT, as_member(lost), items)
+            self.assertEqual(getattr(refused.exception, "code", None), "permission_denied")
         finally:
             with site_db() as f:
                 for code in (self.ITEM_OWN, self.ITEM_ADMIN):

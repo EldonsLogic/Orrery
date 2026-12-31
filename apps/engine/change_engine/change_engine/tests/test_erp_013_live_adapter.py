@@ -332,9 +332,10 @@ def test_the_ledger_must_equal_the_approved_trial_balance_exactly():
 
 
 def test_one_invoice_per_row_with_its_own_control_account():
-    row = {"posting_date": "2026-01-01", "currency": "SAR", "amount": Decimal("12.34")}
+    row = {"posting_date": "2026-01-01", "currency": "SAR", "amount": Decimal("12.34"), "due_date": "2026-04-30"}
     invoice = live_post._invoice("AR", "Co", row, "C1", "1100 - Debtors - CO", "Temp", "Main", "Nos")
     assert invoice["debit_to"] == "1100 - Debtors - CO" and invoice["is_opening"] == "Yes"
+    assert invoice["due_date"] == "2026-04-30" and invoice["posting_date"] == "2026-01-01"  # point 6: the line's date
     assert invoice["items"][0]["rate"] == "12.34" and invoice["items"][0]["income_account"] == "Temp"
     bill = live_post._invoice("AP", "Co", row, "S1", "2100 - Creditors - CO", "Temp", "Main", "Nos")
     assert bill["credit_to"] == "2100 - Creditors - CO" and bill["items"][0]["expense_account"] == "Temp"
@@ -562,14 +563,43 @@ class PostingDB(FakeDB):
         self.sle = []  # #967 M3: stock ledger rows of submitted stock reconciliations
         self.float_precision = None  # #952 M1: unset, as on our sites (Q-514 b)
         self.report_types = {}  # #952 M2: account -> report type; every other account is a balance sheet one
+        # F1: stock ledger rows already in the books before the opening posts (item_code, warehouse, at, is_cancelled)
+        self.history = []
+        self.whole_units = {}  # F2: item -> its stock unit, for items whose unit must be a whole number
+        self.invoices = {}  # point 6: (doctype, name) -> {"company", "due_date"} of submitted invoices
 
     def sql(self, query, values=(), as_dict=False):
+        if "FROM `tabStock Ledger Entry`" in query and "posting_datetime" in query:
+            self.log.append("SLE BEFORE READ")  # F1: only the filters the query states are applied
+            rest = list(values)
+            cutoff = rest.pop(0) if "posting_datetime <= %s" in query else None
+            pairs = ({(rest[i], rest[i + 1]) for i in range(0, len(rest), 2)}
+                     if "(item_code=%s AND warehouse=%s)" in query else None)
+            return [{"item_code": r["item_code"], "warehouse": r["warehouse"]} for r in self.history
+                    if (cutoff is None or r["at"] <= cutoff) and (pairs is None or (r["item_code"], r["warehouse"]) in pairs)
+                    and not ("is_cancelled=0" in query and r["is_cancelled"])]
+        if "FROM `tabItem`" in query and "must_be_whole_number" in query:
+            self.log.append("WHOLE UNIT READ")  # F2: only the filters the query states are applied
+            whole = "must_be_whole_number=1" in query
+            return [{"name": n, "stock_uom": u} for n, u in self.whole_units.items() if whole and n in values]
         if "FROM `tabAccount` WHERE company=%s" in query and "report_type" in query:
             self.log.append("REPORT TYPE READ")  # #952 M2: filters the query leaves out are not applied
             company, *names = values
             wanted = "Balance Sheet" if "report_type='Balance Sheet'" in query else None
             return [{"name": n} for n in names if company == "Co"
                     and self.report_types.get(n, "Balance Sheet") == wanted]
+        if "due_date" in query and ("FROM `tabSales Invoice`" in query or "FROM `tabPurchase Invoice`" in query):
+            self.log.append("DUE DATE READ")  # point 6: only the filters the query states are applied
+            doctype = "Sales Invoice" if "`tabSales Invoice`" in query else "Purchase Invoice"
+            name, company = values
+            row = self.invoices.get((doctype, name))
+            return [(row["due_date"],)] if row and ("company=%s" not in query or row["company"] == company) else []
+        if "FROM `tabPayment Ledger Entry`" in query and "due_date" in query:
+            self.log.append("PLE DUE DATE READ")
+            company, voucher_type, voucher_no = values
+            return [(d,) for d in sorted({r["due_date"] for r in self.ple
+                                         if r["company"] == company and r["voucher_type"] == voucher_type
+                                         and r["voucher_no"] == voucher_no and not r["delinked"]})]
         if "FROM `tabPayment Ledger Entry`" in query:
             self.log.append("PLE READ")
             rest = list(values)
@@ -630,9 +660,28 @@ class Doc(SimpleNamespace):
     numbers = {}
 
     def insert(self):
+        if self.doctype == "Stock Reconciliation":
+            self.engine_checks()
+        if self.doctype in ("Sales Invoice", "Purchase Invoice") and self.due_date < self.posting_date:
+            # point 6: the pinned engine refuses a due date before the posting date (party.py:758-760)
+            raise ValueError("Due Date cannot be before Posting / Supplier Invoice Date")
         Doc.numbers[self.doctype] = Doc.numbers.get(self.doctype, 0) + 1
         self.name = f"{self.doctype[:2].upper()}-{Doc.numbers[self.doctype]:03d}"
         return self
+
+    def engine_checks(self):
+        """The pinned engine's own checks of an opening stock document at insert (erpnext 15.129.2): any stock ledger
+        entry of the pair up to the opening's date and time (stock_reconciliation.py:1097-1144), and a fraction on a
+        whole-number stock unit (:95, transaction_base.py:452-517)."""
+        db, cutoff = self.engine.db, f"{self.posting_date} {self.posting_time}"
+        for row in self.items:
+            pair = (row["item_code"], row["warehouse"])
+            if any((r["item_code"], r["warehouse"]) == pair and r["at"] <= cutoff and not r["is_cancelled"]
+                   for r in db.history):
+                raise ValueError("Rows 1: the items already have stock transactions in these warehouses")
+            qty = Decimal(row["qty"])
+            if row["item_code"] in db.whole_units and qty != qty.to_integral_value():
+                raise ValueError("Row 1: Quantity cannot be a fraction")
 
     def submit(self):
         raise AssertionError("submit() queues entries over 100 lines; the adapter must call _submit()")
@@ -653,12 +702,15 @@ class Doc(SimpleNamespace):
             else:
                 book(self.credit_to, 0, amount), book(item["expense_account"], amount, 0)
             sales = self.doctype == "Sales Invoice"
+            due = engine.due_edit.get(("invoice", self.doctype), self.due_date)
+            engine.db.invoices[(self.doctype, self.name)] = {"company": self.company, "due_date": due}
             party = engine.ple_party.get(self.doctype) or (self.customer if sales else self.supplier)
             engine.db.ple.append(engine.ple_edit({
                 "company": self.company, "voucher_type": self.doctype, "voucher_no": self.name,
                 "party_type": "Customer" if sales else "Supplier", "party": party,
                 "account": self.debit_to if sales else self.credit_to, "delinked": 0,
-                "amount": amount + engine.ple_skew.get(self.doctype, Decimal(0))}))
+                "amount": amount + engine.ple_skew.get(self.doctype, Decimal(0)),
+                "due_date": engine.due_edit.get(("ledger", self.doctype), self.due_date)}))
         elif self.doctype == "Stock Reconciliation":
             for item in self.items:
                 value = (Decimal(item["qty"]) * Decimal(item["valuation_rate"])).quantize(Decimal("0.01"))
@@ -690,6 +742,7 @@ def posting_engine(qty_places=3):
     f.submitted, f.skew, f.queue_after_submit, f.made = [], {}, [], []
     f.ple_skew, f.ple_party, f.ple_edit, f.fail_submit = {}, {}, (lambda row: row), set()
     f.sle_edit = lambda rows: rows  # #967 M3: change, add or drop the stock ledger rows a submit makes
+    f.due_edit = {}  # point 6: ("invoice" or "ledger", doctype) -> the due date the engine keeps instead
 
     def get_doc(values):
         doc = Doc(engine=f, flags=SimpleNamespace(), **values)
@@ -725,9 +778,9 @@ def pending(qty="3", ar="60.00", ap="40.00", stock="100.00"):
                          (3, {"account": "1300", "account_type": "Stock", "debit": stock, "credit": "0"}),
                          (4, {"account": "3000", "account_type": "Other", "debit": "0", "credit": "120.00"})],
         "AR": [(1, {"customer": "C1", "account": "1100", "amount": ar, "posting_date": "2026-01-01",
-                    "currency": "SAR"})],
+                    "currency": "SAR", "due_date": "2026-03-31"})],
         "AP": [(1, {"supplier": "S1", "account": "2100", "amount": ap, "posting_date": "2026-01-01",
-                    "currency": "SAR"})],
+                    "currency": "SAR", "due_date": "2026-03-31"})],
         "Stock": [(1, {"item_code": "SKU", "warehouse": "Main", "account": "1300", "qty": qty, "amount": stock})]}
 
 
@@ -738,7 +791,8 @@ def test_an_opening_posts_through_submit_and_its_ledger_equals_the_trial_balance
     assert [v[0] for v in vouchers] == ["Sales Invoice", "Purchase Invoice", "Stock Reconciliation", "Journal Entry"]
     assert f.submitted == [v[0] for v in vouchers]  # B7: every document through _submit, never submit()
     invoice = f.made[0]
-    assert invoice.due_date == invoice.posting_date == "2026-01-01"  # B12, M3: due on the batch date (open, B2)
+    # point 6 (partner's A, 2026-12-31): each line's own due date, never the batch date filled in for it
+    assert invoice.posting_date == "2026-01-01" and invoice.due_date == "2026-03-31"
 
 
 def test_a_ledger_one_cent_off_the_approved_balance_is_refused_and_rolled_back(monkeypatch):
@@ -811,6 +865,7 @@ def test_a_quantity_finer_than_the_engine_keeps_is_refused_with_its_row(monkeypa
         with pytest.raises(ImportFailure) as exc:
             live_post.post_opening(backend, OPENING, pending(qty=qty, stock=amount))
         assert (exc.value.code, exc.value.where) == ("IMP-NUMBER", {"list": "Stock", "rows": [1], "field": "qty"})
-        assert f.submitted == ["Sales Invoice", "Purchase Invoice"] and "IMP-PRECISION" != exc.value.code
+        # F1/F2 round: every stock line is checked before any opening document is made, invoices included
+        assert f.submitted == [] and "IMP-PRECISION" != exc.value.code
     else:
         assert len(live_post.post_opening(backend, OPENING, pending(qty=qty, stock=amount))) == 4

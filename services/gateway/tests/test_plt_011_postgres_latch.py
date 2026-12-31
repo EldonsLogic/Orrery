@@ -519,7 +519,7 @@ class LatchSqlTests(base.PgCase):
                                       "1, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, true, false, NULL, "
                                       "'0'::interval)", hold.hold_id)
                     await second.fetch("SET lock_timeout = '2s'")
-                    await second.fetch("SELECT gateway_budget.sweep('r1', '5 minutes')")
+                    await second.fetch("SELECT gateway_budget.sweep('r1', '5 minutes', '90 days')")
             finally:
                 await first.close()
                 await second.close()

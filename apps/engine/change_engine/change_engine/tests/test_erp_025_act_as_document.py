@@ -1,14 +1,16 @@
 """ERP-025 slices 7b part 2 and 7c: the method's success path and the lease store, offline (contracts/document-routes.md section 4).
 
 The engine is the stand-in of test_erp_025_act_as_hook; the reader and the PDF are replaced, so these tests prove the
-method's order and forms: no lease store gives `other` to everything, the body is parsed again, a statement is refused
-before any slot, read or render, the slot is taken before the reader and given back exactly once, and the PDF form
-carries exactly its headers. The Redis lease store's own rules are checked here with a recording client and on real
-Redis in the real-engine class.
+method's order and forms: no lease store gives `other` to everything, the body is parsed again, the slot is taken
+before the reader (a statement's ids are mapped inside it) and given back exactly once, a render starts only while its
+lease outlasts it, and the PDF form carries exactly its headers with the statement's entry count. Nothing outside the
+engine reaches the method yet (`RouteClosedTests`). The Redis lease store's own rules are checked here with a
+recording client and on real Redis in the real-engine class.
 """
 from __future__ import annotations
 
 import ast
+import io
 import json
 import unittest
 from unittest import mock
@@ -21,6 +23,7 @@ from change_engine.print_formats.document_reader import DocumentReadRefused
 from change_engine.tests import test_erp_025_act_as_hook as base  # the module, so its tests are not collected twice
 
 RECEIPT = "ACC-PAY-2026-00001"
+CUSTOMER_ID, COMPANY_ID = "rec_01KDQ0V3C70R000000000000C5", "rec_01KDQ0V3C70R000000000000C0"  # well-formed ids
 PDF = b"%PDF-1.7 synthetic receipt"
 
 
@@ -174,7 +177,7 @@ class RefusalTests(DocumentCase):
         for body in (b'{"kind":"payment_receipt","kind":"payment_receipt","name":"R"}', b'[1]', b'\xff',
                      b'{"kind":"tax_invoice","name":"R"}', b'{"kind":["payment_receipt"],"name":"R"}'):
             with self.subTest(direct=body), self.assertRaises(DocumentReadRefused) as caught:
-                hook._read_receipt(body, base.SITE)  # bodies the hook refuses first, refused here too
+                hook._read_document(body, base.SITE)  # bodies the hook refuses first, refused here too
             self.assertEqual(caught.exception.code, "document_request_invalid")
         self.assertEqual((self.reads, store.calls), ([], []))
         reader.render_document_pdf_pages.assert_not_called()
@@ -185,35 +188,84 @@ class RefusalTests(DocumentCase):
             with self.subTest(accepted=text):
                 self.reads.clear()
                 body = json.dumps({"kind": "payment_receipt", "name": text}).encode()
-                self.assertEqual(hook._read_receipt(body, base.SITE), (PDF, 2))
+                self.assertEqual(hook._read_document(body, base.SITE), (PDF, 0, 2))
                 self.assertEqual(self.reads[0][1], {"name": text})
         for text in base.IDS["refused"]:
             with self.subTest(refused=ascii(text)), self.assertRaises(DocumentReadRefused) as caught:
-                hook._read_receipt(json.dumps({"kind": "payment_receipt", "name": text}).encode(), base.SITE)
+                hook._read_document(json.dumps({"kind": "payment_receipt", "name": text}).encode(), base.SITE)
             self.assertEqual(caught.exception.code, "document_request_invalid")
 
-    def test_statement_waits_for_the_founders_cap(self):
-        """No statement takes a slot, maps an id, reads the ledger or reaches the render worker, though the account
-        mapping and the count are built (7c part 2): the method refuses it until both founders settle the cap."""
+    def statement(self, **over):
+        body = {"customer": CUSTOMER_ID, "from_date": "2026-11-01", "kind": "customer_statement",
+                "to_date": "2026-11-30", **over}
+        return json.dumps({k: v for k, v in body.items() if v is not None}, sort_keys=True,
+                          separators=(",", ":")).encode()
+
+    def test_a_statement_is_read_inside_the_slot_as_the_user_and_carries_its_entries(self):
+        """Cards 25 and 32: the method prints a statement; its ids are mapped inside the slot, the reader is the
+        route's statement, and `X-Document-Entries` is the reader's count."""
         store = self.store(Store())
-        for target, name in ((render_worker, "render_pdf"), (reader, "read_member_statement"),
-                             (reader, "render_document_pdf_pages"), (hook, "member_statement_request"),
-                             (hook, "_record_name")):
-            p = mock.patch.object(target, name, side_effect=AssertionError("reached " + name))
-            p.start()
-            self.addCleanup(p.stop)
-        customer, company = "rec_01KDQ0V3C70R000000000000C5", "rec_01KDQ0V3C70R000000000000C0"  # well-formed ids
-        for body in (b'{"customer":"C","from_date":"2026-01-01","kind":"customer_statement","to_date":"2026-01-31"}',
-                     b'{"company":"X","customer":"C","from_date":"2026-01-01","kind":"customer_statement",'
-                     b'"to_date":"2026-01-31"}',
-                     json.dumps({"customer": customer, "from_date": "2026-11-01", "kind": "customer_statement",
-                                 "to_date": "2026-11-30"}, sort_keys=True, separators=(",", ":")).encode(),
-                     json.dumps({"company": company, "customer": customer, "from_date": "2026-11-01",
-                                 "kind": "customer_statement", "to_date": "2026-11-30"}, sort_keys=True,
-                                separators=(",", ":")).encode()):
-            with self.subTest(body=body):
-                self.assertEqual(self.code(self.answer(body)), "document_kind_unsupported")
-        self.assertEqual((self.reads, store.calls), ([], []))
+        asked = []
+
+        def read(request):
+            asked.append((request, self.frappe.session.user, list(store.calls)))
+            return "<html>statement</html>", 7
+
+        names = {("customer", CUSTOMER_ID): "Customer A", ("company", COMPANY_ID): "Company A"}
+        with mock.patch.object(hook, "_record_name", side_effect=lambda entity, rid: names[(entity, rid)]), \
+                mock.patch.object(reader, "read_member_statement", side_effect=read):
+            for over, ask in (({}, {}), ({"company": COMPANY_ID}, {"company": "Company A"})):
+                with self.subTest(over=over):
+                    asked.clear()
+                    store.calls.clear()
+                    response = self.answer(self.statement(**over))
+                    self.assertEqual(response.get_data(), PDF)
+                    self.assertEqual((response.headers["X-Document-Entries"], response.headers["X-Document-Pages"]),
+                                     ("7", "2"))
+                    self.assertEqual(asked, [({"customer": "Customer A", "from_date": "2026-11-01",
+                                               "to_date": "2026-11-30", **ask}, base.shadow_user_email(base.MEMBER),
+                                              [("acquire", base.SITE)])])
+                    self.assertEqual(store.calls, [("acquire", base.SITE), ("release", "lease-1")])
+        reader.render_document_pdf_pages.assert_called_with("<html>statement</html>")
+
+    def test_statement_refusals_pass_their_codes_and_release_the_slot(self):
+        store = self.store(Store())
+        for code in ("statement_entries_on_other_account", "document_pdf_too_long", "document_not_available",
+                     "statement_account_not_receivable"):
+            with self.subTest(code=code), mock.patch.object(hook, "_record_name", return_value="Customer A"), \
+                    mock.patch.object(reader, "read_member_statement", side_effect=DocumentReadRefused(code, "x")):
+                store.calls.clear()
+                self.assertEqual(self.code(self.answer(self.statement())), code)
+                self.assertEqual(store.calls, [("acquire", base.SITE), ("release", "lease-1")])
+
+    def test_a_bad_period_answers_the_same_for_a_live_and_a_missing_id_before_any_lookup(self):
+        self.store(Store())
+        with mock.patch.object(hook, "_record_name", side_effect=AssertionError("looked up")), \
+                mock.patch.object(reader, "read_member_statement", side_effect=AssertionError("read")):
+            for customer in (CUSTOMER_ID, "rec_01KDQ0V3C70R0000000000ZZZZ"):
+                for dates in ({"from_date": "2026-12-01", "to_date": "2026-11-30"}, {"from_date": "2026-02-30"}):
+                    with self.subTest(customer=customer, dates=dates):
+                        self.assertEqual(self.code(self.answer(self.statement(customer=customer, **dates))),
+                                         "document_request_invalid")
+
+    def test_a_render_starts_only_while_its_lease_outlasts_it(self):
+        """Card 32 (never more renders at once than processors): a lease frees itself after `LEASE_SECONDS`, so a read
+        that leaves less than the render's wall limit and the kill refuses before the render, and the slot is given
+        back."""
+        room = render_leases.LEASE_SECONDS - render_worker.WALL_SECONDS - hook.KILL_SECONDS
+        self.assertEqual(room, 15)
+        for spent, code in ((room, None), (room + 0.01, "document_render_limit")):
+            with self.subTest(spent=spent):
+                store = self.store(Store())
+                reader.render_document_pdf_pages.reset_mock()
+                with mock.patch.object(hook, "_clock", side_effect=[100.0, 100.0 + spent]):
+                    response = self.answer()
+                if code is None:
+                    self.assertEqual(response.get_data(), PDF)
+                else:
+                    self.assertEqual(self.code(response), code)
+                    reader.render_document_pdf_pages.assert_not_called()
+                self.assertEqual(store.calls, [("acquire", base.SITE), ("release", "lease-1")])
 
     def test_no_free_slot_is_render_limit_and_nothing_is_read(self):
         store = self.store(Store(slots=0))
@@ -362,6 +414,11 @@ class RedisCalls:
 
 
 class RedisLeasesTests(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(render_leases, "host_slots", return_value=4)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_keys_are_per_site_and_per_host_without_the_site_prefix(self):
         redis = RedisCalls()
         lease = render_leases.RedisLeases(redis, host="engine-a").acquire("t-one.example")
@@ -400,6 +457,100 @@ class RedisLeasesTests(unittest.TestCase):
         import socket
 
         self.assertTrue(render_leases.RedisLeases(RedisCalls()).keys("s")[1].endswith(":" + socket.gethostname()))
+
+
+class HostSlotsTests(unittest.TestCase):
+    """Card 32: never more renders at once on a host than the processors it may use, and never more than 4."""
+
+    def slots(self, cpus, files):
+        files = {render_leases._PROC_CGROUP: "0::/\n", **files}  # a container's own cgroup namespace unless set
+
+        def read(path, *_, **__):
+            if path not in files:
+                raise FileNotFoundError(path)
+            if isinstance(files[path], Exception):
+                raise files[path]
+            return io.StringIO(files[path])
+
+        with mock.patch.object(render_leases.os, "sched_getaffinity", return_value=set(range(cpus)), create=True), \
+                mock.patch("builtins.open", side_effect=read):
+            return render_leases.host_slots()
+
+    def test_the_smallest_of_four_the_affinity_and_the_quota(self):
+        v2, q, p = render_leases._CPU_MAX, render_leases._CFS_QUOTA, render_leases._CFS_PERIOD
+        for cpus, files, want in ((16, {}, 4), (2, {}, 2), (1, {}, 1), (16, {v2: "max 100000\n"}, 4),
+                                  (16, {v2: "200000 100000\n"}, 2), (16, {v2: "150000 100000\n"}, 1),
+                                  (16, {v2: "50000 100000\n"}, 1), (3, {v2: "800000 100000\n"}, 3),
+                                  (16, {q: "200000\n", p: "100000\n"}, 2), (16, {q: "-1\n", p: "100000\n"}, 4)):
+            with self.subTest(cpus=cpus, files=files):
+                self.assertEqual(self.slots(cpus, files), want)
+
+    def test_any_doubt_is_one_slot(self):
+        v2 = render_leases._CPU_MAX
+        for files in ({v2: "lots 100000\n"}, {v2: "200000\n"}, {v2: "0 100000\n"}, {v2: "200000 0\n"},
+                      {v2: PermissionError("no")}, {render_leases._CFS_QUOTA: "x", render_leases._CFS_PERIOD: "1"}):
+            with self.subTest(files=files):
+                self.assertEqual(self.slots(16, files), 1)
+        with mock.patch.object(render_leases.os, "sched_getaffinity", side_effect=OSError("x"), create=True):
+            self.assertEqual(render_leases.host_slots(), 1)
+
+    def test_no_quota_file_below_the_cgroup_root_is_one_slot(self):
+        """#1221 review, Low 4: a container in the host's cgroup namespace (`--cgroupns=host --cpus=2` gave 4) or a
+        service under a systemd CPU quota shows no quota file at the root it sees: one slot, never the affinity."""
+        cg, v2, q, p = render_leases._PROC_CGROUP, render_leases._CPU_MAX, render_leases._CFS_QUOTA, \
+            render_leases._CFS_PERIOD
+        for files, want in (({cg: "0::/system.slice/docker-abc.scope\n"}, 1),
+                            ({cg: "0::/user.slice/user-1000.slice\n"}, 1),
+                            ({cg: "12:cpu,cpuacct:/docker/abc\n11:memory:/\n"}, 1),
+                            ({cg: ""}, 1), ({cg: "garbage\n"}, 1), ({cg: PermissionError("no")}, 1),
+                            ({cg: "0::/system.slice/x.scope\n", v2: "200000 100000\n"}, 2),  # a readable quota counts
+                            ({cg: "12:cpu,cpuacct:/docker/abc\n", q: "300000\n", p: "100000\n"}, 3),
+                            ({cg: "12:cpu,cpuacct:/\n11:memory:/\n"}, 4), ({cg: "0::/\n"}, 4)):
+            with self.subTest(files=files):
+                self.assertEqual(self.slots(16, files), want)
+        files = {v2: "max 100000\n"}  # no limit set, below the root: the file is read, the path does not matter
+        self.assertEqual(self.slots(16, {cg: "0::/system.slice/x.scope\n", **files}), 4)
+
+    def test_acquire_passes_the_host_slots_to_the_script(self):
+        redis = RedisCalls()
+        with mock.patch.object(render_leases, "host_slots", return_value=2):
+            render_leases.RedisLeases(redis, host="h").acquire("s")
+        self.assertEqual(redis.calls[0][-3:], (2, 2, 40))
+
+
+class RouteClosedTests(unittest.TestCase):
+    """Brief point 5: the gateway route stays closed. Nothing outside the engine names the method, its path or the
+    site key entry, and the engine method answers only after the hook accepted a proof."""
+
+    NAMES = (act_as.METHOD, "/v1/documents/pdf", act_as.CONF_KEY)
+
+    def test_nothing_outside_the_engine_names_the_method_the_route_or_the_key_entry(self):
+        root = base.PKG.parents[3]
+        tops = ("services", "infra", "web", "connectors")  # #1221 review, Low 6: the web apps and connectors too
+        if any((root / top).is_dir() for top in tops):  # a whole checkout: none of them may be missing
+            self.assertEqual([top for top in tops if not (root / top).is_dir()], [])
+        skip = {"tests", "node_modules", ".next", "dist", "build", "coverage"}  # tests and installed or built files
+        found = []
+        for top in tops:
+            for path in sorted((root / top).rglob("*")):
+                if not path.is_file() or skip & set(path.relative_to(root).parts) or path.suffix in (".pyc", ".png"):
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                found += [(str(path.relative_to(root)), name) for name in self.NAMES if name in text]
+        self.assertEqual(found, [])
+
+    def test_the_only_caller_of_the_routes_statement_is_the_method(self):
+        callers = []
+        for path in sorted(base.PKG.rglob("*.py")):
+            if "tests" in path.relative_to(base.PKG).parts:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "read_member_statement(" in text and path.name != "document_reader.py":
+                callers.append(path.name)
+        self.assertEqual(callers, ["act_as_hook.py"])
 
 
 if __name__ == "__main__":

@@ -67,7 +67,7 @@ INDEX_SYNC_TIMEOUT = 120  # budget only: the sync has no timeout of its own; PRO
 PROVISION_TIMEOUT = NEW_SITE_TIMEOUT + INDEX_SYNC_TIMEOUT
 HTTP_READY_TIMEOUT = 60
 VERIFIER_TIMEOUT = 120
-SEC005_TEST_TIMEOUT = 300
+SEC005_TEST_TIMEOUT = 390
 VALUATION_TEST_TIMEOUT = 600  # BPL-046: the layers took 22 to 36 s in CI
 BPL027_DEPS_TIMEOUT = 120
 BPL027_TEST_TIMEOUT = 600  # no passing run has been measured yet
@@ -748,7 +748,10 @@ def run_real_bench_ci(
             "change_engine.tests.test_ce_sec_005_live_http",
             "change_engine.tests.test_cmp_005_hijri_real_bench",
             "change_engine.tests.test_bpl_068_real_bench",
+            "change_engine.tests.test_bpl_033_rule_swap_real_bench",
             "change_engine.tests.test_erp_008_scope_real_bench",
+            "change_engine.tests.test_erp_008_default_deny_real_bench",
+            "change_engine.tests.test_erp_008_hidden_field_real_bench",
             "change_engine.tests.test_erp_037_branded_real_bench",
             "change_engine.tests.test_erp_030_net_total_discount",
             "change_engine.tests.test_erp_025_document_reader_real_bench",

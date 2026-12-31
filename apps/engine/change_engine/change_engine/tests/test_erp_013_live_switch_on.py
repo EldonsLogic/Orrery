@@ -12,19 +12,22 @@ from types import SimpleNamespace
 
 import pytest
 
-from change_engine.importer import ImportFailure, OpeningImporter, live_post, live_schema
+from change_engine.importer import ImportFailure, OpeningImporter, live_check, live_post, live_schema
 from change_engine.importer import live as live_module
 from change_engine.importer.engine import OpeningImporter as Engine
+from change_engine.importer import entry, validation
+from change_engine.importer.errors import MESSAGES
 from change_engine.importer.live_check import check_balance_sheet_accounts
 from change_engine.importer.validation import MAX_BATCH_ID, business_key, verify_upstream
 from change_engine.tests.test_erp_013_live_adapter import (KEPT, OPENING, STAMP, pending, posting_backend,
                                                           posting_engine)
 from change_engine.tests.test_erp_013_live_ledgers import (KEY, OURS, ROW, EngineDoc, SQLiteEngine, code_of, live,
                                                            store, updating)
-from change_engine.tests.test_erp_013_opening_importer import batch
+from change_engine.tests.test_erp_013_offline_answers import session_body
+from change_engine.tests.test_erp_013_opening_importer import backend, batch  # noqa: F401 (backend is a fixture)
 from change_engine.tests.test_erp_013_opening_parts import part
 
-__all__ = ["live", "store"]  # fixtures of test_erp_013_live_ledgers.py
+__all__ = ["backend", "live", "store"]  # fixtures of test_erp_013_opening_importer.py and test_erp_013_live_ledgers.py
 
 
 def stock_batch(qty, **changes):
@@ -614,3 +617,379 @@ def test_low_1_a_ledger_that_differs_only_off_the_approved_accounts_names_no_row
         live_post.post_opening(posting_backend(monkeypatch, f), OPENING, pending())
     assert (exc.value.code, exc.value.where) == ("IMP-RECONCILE", {"list": "TrialBalance",
                                                                    "not_named": ["rows", "field"]})
+
+
+# -- F1 and F2 of the bench job (README, switch list point 4) ------------------------------------------------------
+# F1: stock the warehouse held before the opening was refused by the engine's own check of an opening stock document,
+# so the owner got IMP-WRITE without a row. F2: a fraction on a whole-number unit the same way. Both are now read in
+# the books before any opening document is made, and refused with a row and a field of their own. The stand-in engine
+# refuses at insert as the pinned engine does (Doc.engine_checks), so a missing guard shows as IMP-WRITE.
+
+STOCK_NAMES = {"Account": {"1100": "1100 - Debtors", "2100": "2100 - Creditors", "1300": "1300 - Stock",
+                     "3000": "3000 - Equity"},
+         "Customer": {"C1": "Buyer One"}, "Supplier": {"S1": "Vendor"},
+         "Warehouse": {"Main": "Main - Co", "W1": "W1 - Co", "W2": "W2 - Co"},
+         "Item": {"SKU": "SKU", "SKU2": "SKU2"}}
+
+
+def stock_lines(*stock):
+    """The adapter's pending opening with these Stock rows (item, warehouse, qty, amount); the trial balance's stock
+    line and its equity offset follow their total."""
+    total = sum(float(amount) for *_, amount in stock)
+    rows = pending(stock=f"{total:.2f}")
+    rows["TrialBalance"][3] = (4, {"account": "3000", "account_type": "Other", "debit": "0",
+                                   "credit": f"{20 + total:.2f}"})
+    rows["Stock"] = [(i, {"item_code": item, "warehouse": wh, "account": "1300", "qty": qty, "amount": amount})
+                     for i, (item, wh, qty, amount) in enumerate(stock, 1)]
+    return rows
+
+
+def run_stock(monkeypatch, rows, *, history=(), whole=()):
+    """Post `rows`; return the refusal (or None) and the stand-in engine."""
+    f = posting_engine()
+    f.db.history = [dict(zip(("item_code", "warehouse", "at", "is_cancelled"), h)) for h in history]
+    f.db.whole_units = {item: "Nos" for item in whole}
+    backend = posting_backend(monkeypatch, f)
+    backend._docname = lambda tenant, company, target, value: STOCK_NAMES[target][value]
+    try:
+        with backend.transaction():
+            live_post.post_opening(backend, OPENING, rows)
+    except ImportFailure as exc:
+        assert "COMMIT" not in f.db.log and f.db.log[-1] == "ROLLBACK"
+        return exc, f
+    return None, f
+
+
+# -- F1: stock the warehouse held before the opening ---------------------------------------------------------------
+@pytest.mark.parametrize("history", [
+    [("SKU2", "Main - Co", "2025-12-15 10:00:00", 0)],
+    # a receipt and an issue back to zero: the engine still refuses on any earlier movement of the pair
+    [("SKU2", "Main - Co", "2025-12-15 10:00:00", 0), ("SKU2", "Main - Co", "2025-12-20 10:00:00", 0)],
+    [("SKU2", "Main - Co", "2026-01-01 00:00:00", 0)],  # exactly at the opening's time counts
+], ids=["held", "back-to-zero", "at-the-opening-time"])
+def test_f1_stock_held_before_the_opening_is_refused_with_its_row_before_any_document(monkeypatch, history):
+    two = stock_lines(("SKU", "Main", "3", "60.00"), ("SKU2", "Main", "2", "40.00"))
+    error, f = run_stock(monkeypatch, two, history=history)
+    assert (error.code, error.where) == ("IMP-STOCK-HELD", {"list": "Stock", "rows": [2], "field": "warehouse"})
+    assert f.submitted == [] and f.made == [], "refused before any opening document is made"
+    assert f.db.log[-2:] == ["SLE BEFORE READ", "ROLLBACK"], "the read, then the rollback: nothing else in between"
+    shown = error.to_dict()["messages"]
+    assert "already holds stock of this item" in shown["en"] and "before the opening date" in shown["en"]
+    assert shown["ar"] and "Main" not in str(error.to_dict())
+
+
+def test_f1_every_held_row_is_named(monkeypatch):
+    history = [("SKU", "Main - Co", "2025-12-15 10:00:00", 0), ("SKU2", "Main - Co", "2025-12-16 10:00:00", 0)]
+    error, _ = run_stock(monkeypatch, stock_lines(("SKU", "Main", "3", "60.00"), ("SKU2", "Main", "2", "40.00")),
+                         history=history)
+    assert error.where == {"list": "Stock", "rows": [1, 2], "field": "warehouse"}
+
+
+ONE_LINE = (("SKU", "Main", "3", "60.00"),)
+CROSS = (("SKU", "W2", "3", "60.00"), ("SKU2", "W1", "2", "40.00"))
+
+
+def test_f1_the_same_item_in_two_warehouses_holds_only_the_held_row(monkeypatch):
+    """#1223 read L1: the query returns the batch's held pairs; only the exact pair filter maps them to rows."""
+    rows = stock_lines(("SKU", "W1", "3", "60.00"), ("SKU", "W2", "2", "40.00"))
+    error, _ = run_stock(monkeypatch, rows, history=[("SKU", "W1 - Co", "2025-12-15 10:00:00", 0)])
+    assert error.where == {"list": "Stock", "rows": [1], "field": "warehouse"}
+
+
+def test_f1_three_rows_cross_pairs_name_only_the_held_ones(monkeypatch):
+    """#1223 read L1: neither "item held" nor "item among held items and warehouse among held warehouses" is a pair."""
+    rows = stock_lines(("SKU", "W1", "3", "60.00"), ("SKU", "W2", "2", "40.00"), ("SKU2", "W1", "1", "10.00"))
+    error, _ = run_stock(monkeypatch, rows, history=[("SKU", "W2 - Co", "2025-12-15 10:00:00", 0),
+                                                     ("SKU2", "W1 - Co", "2025-12-15 10:00:00", 0)])
+    assert error.where == {"list": "Stock", "rows": [2, 3], "field": "warehouse"}
+
+
+@pytest.mark.parametrize("stock,history", [
+    (ONE_LINE, [("SKU", "Main - Co", "2026-01-01 09:00:00", 0)]),  # later that day: IMP-STOCK-LATER's case, not this one
+    (ONE_LINE, [("SKU", "Main - Co", "2025-12-15 10:00:00", 1)]),  # cancelled
+    (CROSS, [("SKU", "W1 - Co", "2025-12-15 10:00:00", 0), ("SKU2", "W2 - Co", "2025-12-15 10:00:00", 0)]),
+], ids=["later-that-day", "cancelled", "other-pairs-of-the-same-items-and-warehouses"])
+def test_f1_a_later_cancelled_or_other_pair_movement_does_not_hold_the_row(monkeypatch, stock, history):
+    error, f = run_stock(monkeypatch, stock_lines(*stock), history=history)
+    assert error is None and "Stock Reconciliation" in f.submitted
+
+
+def test_f1_without_the_guard_the_engine_still_refuses_and_the_answer_names_no_row(monkeypatch):
+    """The backstop as it was (finding F1): the engine's own check refuses inside the submit."""
+    monkeypatch.setattr(live_post, "stock_held_before", lambda f, cutoff, rows: [])
+    error, f = run_stock(monkeypatch, stock_lines(("SKU", "Main", "3", "60.00")),
+                   history=[("SKU", "Main - Co", "2025-12-15 10:00:00", 0)])
+    assert (error.code, error.where) == ("IMP-WRITE", {"list": "Stock", "not_named": ["rows", "field"]})
+
+
+# -- F2: a fraction on a whole-number unit -------------------------------------------------------------------------
+def test_f2_a_fraction_on_a_whole_number_unit_is_refused_with_its_row_before_any_document(monkeypatch):
+    error, f = run_stock(monkeypatch, stock_lines(("SKU", "Main", "3", "60.00"), ("SKU2", "Main", "2.5", "40.00")),
+                   whole={"SKU", "SKU2"})
+    assert (error.code, error.where) == ("IMP-WHOLE-UNIT", {"list": "Stock", "rows": [2], "field": "qty"})
+    assert f.submitted == [] and f.made == [] and "WHOLE UNIT READ" in f.db.log
+    shown = error.to_dict()["messages"]
+    assert "only whole numbers" in shown["en"] and "unit that allows fractions" in shown["en"] and shown["ar"]
+
+
+@pytest.mark.parametrize("qty,whole", [("2.5", ()), ("2.00", {"SKU"}), ("2", {"SKU"})],
+                         ids=["fraction-on-a-unit-that-allows-it", "two-point-zero-zero", "whole"])
+def test_f2_a_fraction_on_another_unit_or_a_whole_quantity_posts(monkeypatch, qty, whole):
+    error, f = run_stock(monkeypatch, stock_lines(("SKU", "Main", qty, "60.00")), whole=whole)
+    assert error is None and "Stock Reconciliation" in f.submitted
+
+
+def test_eldon_1223_low_1_one_item_in_two_warehouses_held_in_one_and_a_fraction_on_the_first_line(monkeypatch):
+    """#1223, review for Eldon's side (a model's read, review 6574066620), Low 1: the same item in two warehouses. Held in the second only: that row alone is named
+    (a read keeping one warehouse per item, or a filter by item only, names the wrong rows). With nothing held, a
+    fraction on the first of the two lines of a whole-number item: that row is named (a unit check keeping one line
+    per item loses it, and the engine would refuse with no row)."""
+    rows = stock_lines(("SKU", "W1", "2.5", "60.00"), ("SKU", "W2", "2", "40.00"))
+    for held, row in (("W1 - Co", 1), ("W2 - Co", 2)):  # either warehouse, so neither "first" nor "last" passes
+        error, f = run_stock(monkeypatch, rows, history=[("SKU", held, "2025-12-15 10:00:00", 0)], whole={"SKU"})
+        assert (error.code, error.where) == ("IMP-STOCK-HELD", {"list": "Stock", "rows": [row], "field": "warehouse"})
+    error, f = run_stock(monkeypatch, rows, whole={"SKU"})
+    assert (error.code, error.where) == ("IMP-WHOLE-UNIT", {"list": "Stock", "rows": [1], "field": "qty"})
+    assert f.made == []
+
+
+def test_f2_without_the_guard_the_engine_still_refuses_and_the_answer_names_no_row(monkeypatch):
+    monkeypatch.setattr(live_post, "whole_unit_fractions", lambda f, rows: [])
+    error, _ = run_stock(monkeypatch, stock_lines(("SKU", "Main", "2.5", "60.00")), whole={"SKU"})
+    assert (error.code, error.where) == ("IMP-WRITE", {"list": "Stock", "not_named": ["rows", "field"]})
+
+
+def test_f1_and_f2_read_by_exact_pair_and_by_the_books_unit_only():
+    """The reads themselves: exact (item, warehouse) pairs, uncancelled, up to the opening's date and time; the
+    item's own stock unit and its whole-number flag."""
+    seen = []
+
+    class DB:
+        def sql(self, query, values=(), as_dict=False):
+            seen.append((" ".join(query.split()), list(values)))
+            return []
+
+    f = type("F", (), {"db": DB()})()
+    assert live_check.stock_held_before(f, "2026-01-01 00:00:00", [(1, "SKU", "W1"), (2, "SKU2", "W2")]) == []
+    query, values = seen[-1]
+    assert "is_cancelled=0" in query and "posting_datetime <= %s" in query
+    assert "(item_code=%s AND warehouse=%s) OR (item_code=%s AND warehouse=%s)" in query
+    assert values == ["2026-01-01 00:00:00", "SKU", "W1", "SKU2", "W2"]
+    assert live_check.whole_unit_fractions(f, [(1, "SKU", "2.5")]) == []
+    query, values = seen[-1]
+    assert "JOIN `tabUOM`" in query and "must_be_whole_number=1" in query and values == ["SKU"]
+    assert live_check.stock_held_before(f, "x", []) == [] and live_check.whole_unit_fractions(f, []) == []
+
+
+def test_the_new_texts_never_name_the_engine_and_have_both_languages():
+    for code in ("IMP-WHOLE-UNIT", "IMP-STOCK-HELD"):
+        en, ar = MESSAGES[code]
+        assert en and ar and not any(w in t.lower() for t in (en, ar) for w in ("frappe", "erpnext"))
+
+
+# -- switch-on point 6: a due date per opening invoice, never filled in (partner's A, #950 comment 8253059538) ----
+def ap_batch(due):
+    line = {"supplier": "S1", "account": "2100", "amount": "4.00"}
+    if due is not None:
+        line["due_date"] = due
+    return batch({"Supplier": [{"supplier_code": "S1"}],
+                  "Account": [{"account_number": "2100", "account_type": "Payable"},
+                              {"account_number": "3000", "account_type": "Other"}],
+                  "TrialBalance": [{"account": "2100", "account_type": "Payable", "debit": "0", "credit": "4.00"},
+                                   {"account": "3000", "account_type": "Other", "debit": "4.00", "credit": "0"}],
+                  "AP": [line]})
+
+
+def with_ar_due(*dues):
+    datasets = batch()["datasets"]  # a fresh copy each call; batch() then reports on the lines as changed
+    for line, due in zip(datasets["AR"], dues):
+        line.pop("due_date")
+        if due is not None:
+            line["due_date"] = due
+    return batch(datasets)
+
+
+@pytest.mark.parametrize("due,code", [(None, "IMP-DUE-DATE"), ("", "IMP-DUE-DATE"), ("  ", "IMP-DUE-DATE"),
+                                      ("31/03/2026", "IMP-DUE-DATE"), ("2026-3-31", "IMP-DUE-DATE"),
+                                      ("2026-02-30", "IMP-DUE-DATE"), ("٢٠٢٦-٠٣-٣١", "IMP-DUE-DATE"),
+                                      ("2026-03-31T00:00", "IMP-DUE-DATE"), (20260331, "IMP-DUE-DATE"),
+                                      ("20260331", "IMP-DUE-DATE"), ("2026-W14-2", "IMP-DUE-DATE"),
+                                      ("2025-12-31", "IMP-DUE-DATE-EARLY")])
+def test_point_6_a_customer_line_without_a_usable_due_date_is_refused_with_its_row(store, due, code):
+    result = OpeningImporter(store).preview(with_ar_due("2026-03-31", due))
+    error = result["errors"][0]
+    assert not result["ok"] and (error["code"], error["where"]) == (code, {"list": "AR", "rows": [2],
+                                                                           "field": "due_date"})
+
+
+@pytest.mark.parametrize("due,code", [(None, "IMP-DUE-DATE"), ("2025-12-31", "IMP-DUE-DATE-EARLY")])
+def test_point_6_a_supplier_line_is_refused_the_same_way(store, due, code):
+    error = OpeningImporter(store).preview(ap_batch(due))["errors"][0]
+    assert (error["code"], error["where"]) == (code, {"list": "AP", "rows": [1], "field": "due_date"})
+
+
+@pytest.mark.parametrize("due", ["2026-01-01", "2026-03-31", "2027-12-31"])
+def test_point_6_a_due_date_on_or_after_the_opening_date_is_kept_as_written(store, due):
+    result = OpeningImporter(store).preview(with_ar_due(due, due))
+    assert result["ok"], result
+    assert OpeningImporter(store).preview(ap_batch(due))["ok"]
+
+
+def test_point_6_a_part_with_a_line_without_a_due_date_is_refused_too(store):
+    error = code_of(OpeningImporter(store).stage, part({"AR": [{"customer": "C1", "amount": "1.00"}]}, 1, 2))
+    assert (error.code, error.where) == ("IMP-DUE-DATE", {"list": "AR", "rows": [1], "field": "due_date",
+                                                           "parts": [1]})
+
+
+def test_point_6_the_due_date_counts_in_the_fingerprint(store):
+    first = OpeningImporter(store).preview(with_ar_due("2026-03-31", "2026-03-31"))["plan_hash"]
+    second = OpeningImporter(store).preview(with_ar_due("2026-03-31", "2026-04-30"))["plan_hash"]
+    assert first != second
+
+
+def test_point_6_each_invoice_takes_its_own_line_date(monkeypatch):
+    f = posting_engine()
+    rows = pending()
+    rows["AP"][0][1]["due_date"] = "2026-05-15"
+    live_post.post_opening(posting_backend(monkeypatch, f), OPENING, rows)
+    sales, purchase = f.made[0], f.made[1]
+    assert (sales.due_date, purchase.due_date) == ("2026-03-31", "2026-05-15")
+    assert f.db.invoices[("Purchase Invoice", purchase.name)]["due_date"] == "2026-05-15"
+
+
+@pytest.mark.parametrize("where", ["invoice", "ledger"])
+@pytest.mark.parametrize("doctype,kind", [("Sales Invoice", "AR"), ("Purchase Invoice", "AP")])
+def test_point_6_a_due_date_the_books_keep_differently_is_refused_with_its_row(monkeypatch, where, doctype, kind):
+    f = posting_engine()
+    f.due_edit[(where, doctype)] = "2026-01-01"
+    error = code_of(live_post.post_opening, posting_backend(monkeypatch, f), OPENING, pending())
+    assert (error.code, error.where) == ("IMP-DUE-DATE-KEPT", {"list": kind, "rows": [1], "field": "due_date"})
+    en, ar = error.to_dict()["messages"].values()
+    assert "due date" in en and "Nothing was posted" in en and "تاريخ استحقاق" in ar and "لم يُرحَّل شيء" in ar
+
+
+def test_point_6_the_read_back_is_by_this_company_and_live_ledger_rows_only(monkeypatch):
+    f = posting_engine()
+    f.ple_edit = lambda row: {**row, "delinked": 1}  # no live ledger row is left for the invoice
+    error = code_of(live_post.post_opening, posting_backend(monkeypatch, f), OPENING, pending())
+    assert error.code == "IMP-RECONCILE"
+    seen = []
+    f = SimpleNamespace(db=SimpleNamespace(sql=lambda q, v: seen.append((q, v)) or [("2026-03-31",)]))
+    live_check.check_due_dates(f, "Co", [("AR", 1, "Sales Invoice", "SI-1", "2026-03-31")])
+    (invoice_q, invoice_v), (ledger_q, ledger_v) = seen
+    assert "`tabSales Invoice` WHERE name=%s AND company=%s" in invoice_q and invoice_v == ("SI-1", "Co")
+    assert "delinked=0" in ledger_q and "company=%s" in ledger_q and ledger_v == ("Co", "Sales Invoice", "SI-1")
+
+
+def test_point_6_without_the_preview_guard_the_engine_refuses_an_early_date_and_nothing_posts(monkeypatch):
+    f = posting_engine()
+    rows = pending()
+    rows["AR"][0][1]["due_date"] = "2025-12-31"
+    with pytest.raises(ImportFailure):
+        live_post.post_opening(posting_backend(monkeypatch, f), OPENING, rows)
+    assert f.submitted == []
+
+
+def test_point_6_the_due_date_texts_never_name_the_engine_and_have_both_languages():
+    for code in ("IMP-DUE-DATE", "IMP-DUE-DATE-EARLY", "IMP-DUE-DATE-KEPT"):
+        en, ar = MESSAGES[code]
+        assert en and ar and not any(w in t.lower() for t in (en, ar) for w in ("frappe", "erpnext"))
+        assert not any(ch.isdigit() for ch in (en + ar).replace("2026-03-31", ""))  # no amount, no other number
+
+
+@pytest.mark.parametrize("code", ["IMP-DUE-DATE", "IMP-DUE-DATE-EARLY"])
+def test_point_6_both_date_texts_say_gregorian_year_month_day(code):
+    en, ar = MESSAGES[code]
+    assert "Gregorian" in en and "year-month-day" in en and "ميلادي" in ar and "سنة-شهر-يوم" in ar
+
+
+def test_point_6_the_arabic_example_date_shows_in_the_order_the_import_takes():
+    # In a right-to-left line a bare 2026-03-31 is shown as 31-03-2026, which the import refuses.
+    assert "\u20662026-03-31\u2069" in MESSAGES["IMP-DUE-DATE"][1]
+    assert "2026-03-31" not in MESSAGES["IMP-DUE-DATE"][1].replace("\u20662026-03-31\u2069", "")
+
+
+@pytest.mark.parametrize("value", ["1447-09-15", "1446-01-01", "1499-12-30"])
+def test_point_6_a_hijri_date_written_year_month_day_is_refused_as_a_date_and_not_as_overdue(value):
+    error = code_of(validation.due_date, value, "2026-01-01")
+    assert error.code == "IMP-DUE-DATE"
+
+
+@pytest.mark.parametrize("value", ["2026-03-31 ", " 2026-03-31", "2026-03-31\t", "2026-03-31\n"])
+def test_point_6_a_due_date_with_a_space_around_it_is_refused(value):
+    assert code_of(validation.due_date, value, "2026-01-01").code == "IMP-DUE-DATE"
+    assert validation.due_date("2026-03-31", "2026-01-01") == "2026-03-31"
+
+
+# -- switch-on point 10: tenant, company and person from the trusted session only (Q-303) ----------------------
+def test_point_10_the_entry_fills_tenant_and_company_from_the_session_and_the_person_is_the_signed_in_user(backend):
+    importer = OpeningImporter(backend)
+    preview = entry.call(importer, "preview", session_body(batch()))
+    assert preview["ok"] and preview["plan_hash"] == importer.preview(batch())["plan_hash"]
+    assert entry.call(importer, "apply", session_body(batch()), plan_hash=preview["plan_hash"])["status"] == "applied"
+    row = backend.conn.execute("SELECT tenant_id, company, confirmed_by FROM import_batches").fetchone()
+    assert tuple(row) == ("tenant-a", "Synthetic Trading", "reviewer")
+
+
+@pytest.mark.parametrize("field,value", [("tenant_id", "tenant-a"), ("company", "Synthetic Trading"),
+                                         ("confirmed_by", "reviewer"), ("user_id", "reviewer"),
+                                         ("tenant_id", "tenant-b"), ("company", "Other Co")])
+def test_point_10_a_body_that_names_a_session_field_is_refused_even_with_the_sessions_own_value(backend, field, value):
+    importer = OpeningImporter(backend)
+    body = json.dumps({**json.loads(session_body(batch())), field: value}).encode()
+    result = entry.call(importer, "preview", body)
+    assert (result["errors"][0]["code"], result["errors"][0]["where"]) == ("IMP-SESSION", {"field": field})
+    error = code_of(lambda: entry.call(importer, "apply", body, plan_hash="0" * 64))
+    assert (error.code, error.where) == ("IMP-SESSION", {"field": field})
+    assert backend.conn.execute("SELECT COUNT(*) FROM import_batches").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("stage", ["confirm", "apply", "confirm_part", "apply_parts"])
+def test_point_10_the_person_who_confirms_is_never_an_argument_even_the_signed_in_one(backend, stage):
+    error = code_of(lambda: entry.call(OpeningImporter(backend), stage, session_body(batch()), confirmed_by="reviewer"))
+    assert (error.code, error.where) == ("IMP-SESSION", {"field": "confirmed_by"})
+
+
+@pytest.mark.parametrize("stage,arguments", [("preview", {"plan_hash": "0" * 64}), ("stage", {"part_hash": "0"}),
+                                             ("apply", {"owner_confirmed_distinct": []}),
+                                             ("apply", {"tenant": "tenant-a"}), ("withdraw_parts", {"user": "x"})])
+def test_point_10_an_argument_the_stage_does_not_take_is_refused(backend, stage, arguments):
+    def run():
+        result = entry.call(OpeningImporter(backend), stage, session_body(batch()), **arguments)
+        raise ImportFailure(result["errors"][0]["code"], where=result["errors"][0].get("where"))
+    error = code_of(run)
+    assert (error.code, error.where) == ("IMP-SCHEMA", None)
+
+
+@pytest.mark.parametrize("name", ["x" * 5000, "bad\nname", "line\r\nbreak"])
+@pytest.mark.parametrize("stage", ["preview", "apply"])
+def test_point_10_an_unknown_argument_name_never_comes_back(backend, stage, name):
+    """A name the caller sent is never named back (validation.py), whatever its length or characters."""
+    if stage == "preview":
+        result = entry.call(OpeningImporter(backend), stage, session_body(batch()), **{name: 1})
+        (error,) = result["errors"]
+        assert error["code"] == "IMP-SCHEMA" and "where" not in error
+        assert all(name not in str(v) for v in error["messages"].values())
+    else:
+        error = code_of(lambda: entry.call(OpeningImporter(backend), stage, session_body(batch()), **{name: 1}))
+        assert (error.code, error.where) == ("IMP-SCHEMA", None)
+        assert "where" not in error.to_dict()
+
+
+@pytest.mark.parametrize("companies", [[], ["Synthetic Trading", "Other Co"], "Synthetic Trading", [""], None])
+def test_point_10_a_session_without_exactly_one_company_gives_nothing_to_fill_in(backend, companies):
+    backend._session = lambda: {"user_id": "reviewer", "human": True, "tenant_id": "tenant-a",
+                                "companies": companies, "roles": ["Accounts Manager"]}
+    result = entry.call(OpeningImporter(backend), "preview", session_body(batch()))
+    assert result["errors"][0]["code"] == "IMP-AUTH"
+
+
+def test_point_10_a_session_without_a_tenant_is_refused_before_the_body_is_read(backend):
+    backend._session = lambda: {"user_id": "reviewer", "human": True, "companies": ["Synthetic Trading"],
+                                "roles": ["Accounts Manager"]}
+    assert entry.call(OpeningImporter(backend), "preview", b"{")["errors"][0]["code"] == "IMP-AUTH"
+
+
+def test_point_10_the_session_text_never_names_the_engine_and_has_both_languages():
+    en, ar = MESSAGES["IMP-SESSION"]
+    assert en and ar and not any(w in t.lower() for t in (en, ar) for w in ("frappe", "erpnext"))

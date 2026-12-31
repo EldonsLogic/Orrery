@@ -17,12 +17,13 @@
             "syncVersion": { "type": "integer", "minimum": 1, "description": "Monotonic per tenant, issued by the assignment store. Lower than or equal to the last applied version: stale_sync_version (a replay with the same idempotency key returns the stored result instead)." },
             "members": {
               "type": "array", "maxItems": 1000,
+              "description": "Each memberRef once: listed twice, the whole call is refused with invalid_request and nothing is written (engine-adapter.md 5.9). A schema cannot say this, so the adapter checks it.",
               "items": {
                 "type": "object", "required": ["memberRef", "status", "roleIds"], "additionalProperties": false,
                 "properties": {
                   "memberRef": { "type": "string", "pattern": "^m_[A-Za-z0-9]{8,64}$", "description": "Opaque, stable, per-tenant membership reference. Not an email, phone or global person id." },
                   "status": { "enum": ["active", "disabled"] },
-                  "roleIds": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" }, "description": "Blueprint role ids; each must be an active role in the site's applied configuration (else unknown_role, nothing changed)." },
+                  "roleIds": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" }, "description": "Blueprint role ids; each must be an active role in the site's applied configuration (else unknown_role, nothing changed). Two roles of an active member that share an entity have the same scope (else scope_conflict, nothing changed). Empty: an active member who holds no right." },
                   "displayName": { "type": "string", "minLength": 1, "maxLength": 140, "description": "Shown in the tenant's own records (for example 'created by'). Personal data." }
                 }
               }

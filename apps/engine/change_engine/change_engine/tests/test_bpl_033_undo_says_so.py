@@ -21,6 +21,8 @@ from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # no
 from change_engine.tests.test_bpl_033_held_points import VIEWER, _Built
 from change_engine.tests.test_bpl_033_nothing_ignored import (
     APPROVALS, TARGET, artifact, engine_view, entity, full_step, revision)
+from change_engine.tests.test_bpl_033_older_mediums import QUARANTINE, SECRET
+from change_engine.tests.test_bpl_033_unenforced_settings import field_add
 
 WH_C = {"id": "wh_c", "kind": "warehouse", "labels": {"en": "c"}}
 LOC_C = full_step(1, "location.upsert", "/locations/wh_c", WH_C, 3)
@@ -147,9 +149,11 @@ class TestAChangedPartThatDoesNotGoBack(_Undo):
         self.assertEqual(left(out), ("rejected", "rollback_not_possible",
                                      {"reasonCode": "undo_incomplete", "fields": ["/roles/viewer"], "actual": 1}))
         self.assertEqual(engine_view(self.eng), before)
-        # the stated limit: an apply from before this rule kept no record, and a wrong step at the right pointer passes
+        # an apply from before this rule kept no record: a role step in its undo is refused all the same (fail closed)
         with mock.patch.object(ChangeEngineAdapter, "_saved_baseline", lambda *_a: None):
-            self.assertEqual(left(self.rollback(fwd, "idemp_c402_wrong_nobase"))[0], "applied")
+            self.assertEqual(left(self.rollback(fwd, "idemp_c402_wrong_nobase")), ("rejected", "rollback_not_possible", {
+                "reasonCode": "undo_incomplete", "fields": ["/roles/viewer"], "actual": 1}))
+        self.assertEqual(engine_view(self.eng), before)
 
 
     def test_a_field_label_not_put_back_is_refused_and_nothing_is_written(self) -> None:
@@ -379,12 +383,32 @@ class TestASavedRecordThatDoesNotRead(_Undo):
         self.assertEqual(left(self.rollback(fwd, "idemp_c405_m1_empty_rb")), ("rejected", "rollback_not_possible", {
             "reasonCode": "undo_incomplete", "fields": ["/"], "actual": 1}))
 
-    def test_an_apply_from_before_this_rule_keeps_the_weaker_check(self) -> None:
-        """The row as an apply from before 0.4.3 wrote it (no `configBefore`): a forward step counts as left only when no
-        inverse step names its pointer. A stated limit (contract 0.4.3 note): this undo names both, so it passes."""
+    def test_an_apply_from_before_this_rule_with_a_role_in_its_undo_is_refused(self) -> None:
+        """The row as an apply from before 0.4.3 wrote it (no `configBefore`), never judged at plan: its undo names both
+        pointers, but its role step would keep `boss` live with every grant. Without the record nothing shows the role
+        ends with no more than before the change, so the undo is refused before any write (fail closed, BPL-033)."""
         fwd, op, payload = self.applied("idemp_c405_m1_old")
         _put(self.adapter, op, fwd, {k: v for k, v in payload.items() if k != "configBefore"})
-        self.assertEqual(left(self.rollback(fwd, "idemp_c405_m1_old_rb")), ("applied", None, None))
+        before = engine_view(self.eng)
+        out = self.rollback(fwd, "idemp_c405_m1_old_rb")
+        self.assertEqual(left(out), ("rejected", "rollback_not_possible", {
+            "reasonCode": "undo_incomplete", "fields": ["/roles/boss"], "actual": 1}), out)
+        self.assertEqual(engine_view(self.eng), before, "nothing was written on the engine")
+
+    def test_an_honest_apply_from_before_this_rule_with_no_role_in_its_undo_still_rolls_back(self) -> None:
+        fwd = self.forward([LOC_C], [LOC_C_OFF])
+        self.apply(fwd, "idemp_c434_old_honest")
+        (op, payload), = [r for r in _rows(self.adapter, fwd) if r[1].get("finalized") is True]
+        _put(self.adapter, op, fwd, {k: v for k, v in payload.items() if k != "configBefore"})
+        self.assertEqual(left(self.rollback(fwd, "idemp_c434_old_honest_rb")), ("applied", None, None))
+
+    def test_an_honest_apply_from_before_this_rule_that_switches_a_role_off_still_rolls_back(self) -> None:
+        """Switching a role off gives no access, so an undo that only does that needs no record to show it."""
+        fwd = self.forward([LOC_C, boss_up(2)], [LOC_C_OFF, boss_off(2)])
+        self.apply(fwd, "idemp_c434_old_off")
+        (op, payload), = [r for r in _rows(self.adapter, fwd) if r[1].get("finalized") is True]
+        _put(self.adapter, op, fwd, {k: v for k, v in payload.items() if k != "configBefore"})
+        self.assertEqual(left(self.rollback(fwd, "idemp_c434_old_off_rb")), ("applied", None, None))
 
     def test_an_apply_from_before_this_rule_still_needs_an_undo_step_per_forward_step(self) -> None:
         fwd = self.forward([LOC_C, boss_up(2)], [LOC_C_OFF])
@@ -409,6 +433,111 @@ class TestASavedRecordThatDoesNotRead(_Undo):
         (op2, p2), = [r for r in _rows(self.adapter, honest) if r[1].get("finalized") is True]
         _put(self.adapter, op2, honest, {**p2, "undone": True})
         self.assertEqual(left(self.rollback(honest, "idemp_c405_m1_undone_honest_rb")), ("applied", None, None))
+
+
+class TestAnApplyWithNoRecordAndAccess(_Undo):
+    """ADR-0193 item 5: with no record of the site before the apply, an undo step that may give access is refused."""
+
+    def no_record(self, fwd: dict) -> None:
+        for op, payload in _rows(self.adapter, fwd):
+            if payload.get("finalized") is True:
+                _put(self.adapter, op, fwd, {k: v for k, v in payload.items() if k != "configBefore"})
+
+    def test_which_undo_steps_count(self) -> None:
+        def step(kind: str, pointer: str = "/x/y", **params) -> dict:
+            return {"seq": 1, "kind": kind, "pointer": pointer, "params": params}
+        counts = [step("role.upsert"), step("workflow.upsert"), step("workflow.disable"), step("approval.upsert"),
+                  step("approval.disable"), step("report.upsert"),
+                  step("field.set_property", property="/visibleToRoles"), step("field.set_property", property="/readOnly"),
+                  step("field.set_property", property="not a pointer"), step("field.set_property"),
+                  {"seq": 1, "pointer": "/x"}, "not a step", {"kind": 7},
+                  # L2 of the first read of #1222: a kind not known to give none counts, an invented one too
+                  step("component.disable"), step("entity.add"), step("entity.set_property"), step("binding.add"),
+                  step("invented.kind"), step("field.set_property", property="/hidden"),
+                  step("field.set_property", property="/target"), step("field.set_property", property="/computed")]
+        free = [step("role.disable"), step("report.disable"), step("location.disable"), step("location.upsert"),
+                step("field.set_property", property="/labels/en"), step("field.add", definition={"id": "a"}),
+                step("field.add", definition={**SECRET, "readOnly": True}), step("field.quarantine"),
+                step("settings.set", property="/x"), step("entity.quarantine"), step("relation.add"),
+                step("option.add"), step("field.reorder"), step("field.set_property", property="/required")]
+        for s in counts:
+            with self.subTest(counts=s):
+                self.assertTrue(ChangeEngineAdapter._may_give(s))
+        for s in free:
+            with self.subTest(free=s):
+                self.assertFalse(ChangeEngineAdapter._may_give(s))
+
+    def refused_with_no_record(self, fwd_steps: list, back: list, key: str, field: str) -> None:
+        """L2 of the first read of #1222, end to end: the undo is refused before any write, the step named."""
+        fwd = self.forward([LOC_C, *fwd_steps], [LOC_C_OFF, *back])
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: False):
+            self.apply(fwd, key + "_fwd")
+        self.no_record(fwd)
+        before = engine_view(self.eng)
+        out = self.rollback(fwd, key + "_rb")
+        self.assertEqual(out["status"], "rejected", out)
+        self.assertEqual((out["error"]["code"], out["error"]["details"]["reasonCode"]),
+                         ("rollback_not_possible", "undo_incomplete"), out)
+        self.assertIn(field, out["error"]["details"]["fields"], out)
+        self.assertEqual(engine_view(self.eng), before, "nothing was written on the engine")
+
+    def test_a_workflow_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_held_points_fix1 import off, up
+        from change_engine.tests.test_bpl_033_nothing_ignored import FLOW
+        self.refused_with_no_record([{**up(2, FLOW)}], [off(2, FLOW)], "idemp_c437_l2_flow", "/workflows/customer_flow")
+
+    def test_an_approval_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_held_points_fix2 import APPROVAL
+        appr = {**APPROVAL, "approverRoles": ["viewer"]}
+        self.refused_with_no_record([full_step(2, "approval.upsert", "/approvals/big_order", appr, 9)],
+                                    [full_step(2, "approval.disable", "/approvals/big_order", appr, 12)],
+                                    "idemp_c437_l2_appr", "/approvals/big_order")
+
+    def test_a_report_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_nothing_ignored import CUSTOMER_REPORT
+        rep = full_step(2, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10)
+        self.refused_with_no_record([rep], [rep], "idemp_c437_l2_rep", "/reports/customer_list")
+
+    def test_a_field_access_property_in_the_undo_is_refused(self) -> None:
+        from change_engine.tests.test_bpl_033_held_points_fix2 import field_prop
+        rule = field_prop("secret", "/readOnly", False)
+        rule["seq"] = 2
+        label = field_prop("secret", "/labels/en", "Secret 2")
+        label["seq"], label["params"]["before"] = 2, (SECRET.get("labels") or {}).get("en")
+        self.refused_with_no_record([label], [rule], "idemp_c437_l2_prop", "/entities/customer/fields/secret")
+
+    def test_an_undo_that_brings_back_what_an_earlier_change_put_aside_is_refused(self) -> None:
+        """L3 of the second read of #1222: with no saved record, an undo step for something an earlier change put aside
+        is refused before any write."""
+        self.apply(self.forward([QUARANTINE], [field_add(1)]), "idemp_c443_l3_earlier")
+        self.refused_with_no_record([], [field_add(2)], "idemp_c443_l3", "/entities/customer/fields/secret")
+        self.assertIn("/entities/customer/fields/secret", self.record().retained)
+
+    def test_the_plain_undo_of_a_later_change_still_rolls_back(self) -> None:
+        self.apply(self.forward([QUARANTINE], [field_add(1)]), "idemp_c443_l3_plain_earlier")
+        fwd = self.forward([LOC_C], [LOC_C_OFF])
+        self.apply(fwd, "idemp_c443_l3_plain_fwd")
+        self.no_record(fwd)
+        self.assertEqual(left(self.rollback(fwd, "idemp_c443_l3_plain_rb")), ("applied", None, None))
+
+    def test_a_ruled_field_brought_back_as_it_was_still_rolls_back(self) -> None:
+        fwd = self.forward([QUARANTINE], [field_add(1)])
+        self.apply(fwd, "idemp_c434_restore_fwd")
+        self.no_record(fwd)
+        self.assertEqual(left(self.rollback(fwd, "idemp_c434_restore_rb")), ("applied", None, None))
+
+    def test_a_ruled_field_brought_back_without_its_rule_is_refused_before_any_write(self) -> None:
+        """Never judged at plan (an apply from before that check): the restore differs from the field put aside."""
+        bare = {k: v for k, v in SECRET.items() if k != "visibleToRoles"}
+        fwd = self.forward([QUARANTINE], [field_add(1, bare)])
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: False):
+            self.apply(fwd, "idemp_c434_bare_fwd")
+        self.no_record(fwd)
+        before = engine_view(self.eng)
+        out = self.rollback(fwd, "idemp_c434_bare_rb")
+        self.assertEqual((out["status"], out["error"]["code"], out["error"]["details"].get("reasonCode")),
+                         ("rejected", "plan_rejected", "definition_conflict"), out)
+        self.assertEqual(engine_view(self.eng), before, "nothing was written on the engine")
 
 
 class TestTheGuardsOfTheRecord(_Undo):

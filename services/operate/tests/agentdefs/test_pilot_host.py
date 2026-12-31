@@ -400,7 +400,9 @@ def test_more_rows_than_asked_for_end_the_run(world):
     assert said(last(world, sch)) == ("failed", "port_refused", "bad_answer", 0)
 
 
-@pytest.mark.parametrize("tool,field", [("customer.get", "customer_name"), ("sales_invoice.list", "outstanding_amount")])
+@pytest.mark.parametrize("tool,field", [
+    ("customer.get", "customer_name"), ("sales_invoice.list", "outstanding_amount"),
+    ("customer.get", "credit_limit")])  # the plan does not say what was paid, so what is open may tell the limit (ADR-0153 item 14)
 def test_what_the_persons_role_may_not_see_makes_no_draft_and_is_told(world, tool, field):
     tools = copy.deepcopy(world.ports["tool_defs"](A))
     next(t for t in tools if t["name"] == tool)["field_access"]["hidden_by_role"]["accountant"] = [field]
@@ -608,7 +610,9 @@ def test_a_right_taken_away_after_the_last_read_leaves_no_draft(world, tool, whe
     assert said(last(world, sch)) == ("failed", "port_refused", "permission_denied", 0) and items(world, sch) == []
     assert "right" in last(world, sch)["text"] and last(world, b, WHO_B)["drafts"] == 1
     told = [e["data"] for e in world.events if (e["type"], e["tenant_id"]) == ("agent.run_failed", A)]
-    assert [(t["code"], t["detail"], t["withheld"]) for t in told] == [("port_refused", "permission_denied", 4)]
+    # the read under way is asked about again before it is shown: without that right the run ends there, with no draft made
+    held_back = None if (tool, when) == ("customer.get", "during the last read") else 4
+    assert [(t["code"], t["detail"], t.get("withheld")) for t in told] == [("port_refused", "permission_denied", held_back)]
     assert told[0]["at"] == world.t and f"_{told[0]['slot']}" in told[0]["run_id"]
 
 
@@ -690,7 +694,7 @@ def test_no_call_goes_out_for_a_person_who_lost_the_role(world, nth, roles, deta
     world.engine.before = before
     world.host.tick()
     assert said(last(world, sch)) == ("failed", "port_refused", detail, 0)
-    assert len(calls) == len(world.rights.seen) == nth
+    assert len(calls) == nth and len(world.rights.seen) == 2 * nth, "asked before a read and again before it is shown"
     world.roles[(A, "u_owner")] = ("accountant",)
     assert items(world, sch) == []
 

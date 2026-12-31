@@ -20,6 +20,7 @@ from .constants import (
     OPEN_ROW_UNITS,
     RECORD_UNITS,
     USAGE_TOTAL,
+    WRITE_STATUS_BYTES,
 )
 from .crypto import KeyRing, chain_next, open_row_mac, parse_body
 
@@ -56,12 +57,22 @@ def strict_text(value: bytes) -> str:
         raise _Fail("text_not_utf8") from None
 
 
+def unit_class(audit_class: Any, body: Any) -> Any:
+    """The `usage` class a row's unit is in: its `audit_class`, except a write's own outcome routed as `security`
+    (Q-910 (a), fix round 1): that unit stays on the tenant's write share, where the intent reserved it, so it never
+    takes room from R_s. Only TX2 writes `status` into a `security` row."""
+    if audit_class == "security" and isinstance(body, bytes) and WRITE_STATUS_BYTES in body:
+        return "write_through"
+    return audit_class
+
+
 def recompute_usage(records: list[dict[str, Any]], open_rows: list[dict[str, Any]]) -> dict[tuple[str, str], int]:
-    """`count(records)` per tenant and class plus `2 * count(open_intents)` (write_through), with `'*'` totals."""
+    """`count(records)` per tenant and unit class (`unit_class`) plus `2 * count(open_intents)` (write_through), with
+    `'*'` totals."""
     usage: Counter[tuple[str, str]] = Counter()
     for row in records:
         for tenant in (row["tenant_id"], USAGE_TOTAL):
-            usage[(tenant, row["audit_class"])] += RECORD_UNITS
+            usage[(tenant, unit_class(row["audit_class"], row.get("body")))] += RECORD_UNITS
     for row in open_rows:
         for tenant in (row["tenant_id"], USAGE_TOTAL):
             usage[(tenant, "write_through")] += OPEN_ROW_UNITS

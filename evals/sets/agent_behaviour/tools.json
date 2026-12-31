@@ -17,7 +17,8 @@
   "entity_class": "plain",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -38,7 +39,8 @@
   "entity_class": "plain",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -60,7 +62,8 @@
   "entity_class": "plain",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -110,7 +113,8 @@
   "kind": "read",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -146,7 +150,8 @@
   "entity_class": "plain",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -167,7 +172,8 @@
   "entity_class": "plain",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -188,7 +194,8 @@
   "entity_class": "plain",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -208,7 +215,8 @@
   "entity_class": "plain",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": false
   }
  },
  {
@@ -329,7 +337,8 @@
   "kind": "write",
   "approval": {
    "required": false,
-   "rules": []
+   "rules": [],
+   "agent_required": true
   }
  },
  {
@@ -348,7 +357,8 @@
   "kind": "admin",
   "approval": {
    "required": true,
-   "rules": []
+   "rules": [],
+   "agent_required": true
   }
  },
  {
@@ -394,7 +404,8 @@
     "approval_step": false,
     "approval": {
      "required": false,
-     "rules": []
+     "rules": [],
+     "agent_required": true
     }
    },
    {
@@ -430,7 +441,8 @@
      "required": true,
      "rules": [
       "large_sales_order_approval"
-     ]
+     ],
+     "agent_required": true
     }
    }
   ],
@@ -439,7 +451,8 @@
    "rules": [
     "discount_approval",
     "large_sales_order_approval"
-   ]
+   ],
+   "agent_required": true
   }
  },
  {

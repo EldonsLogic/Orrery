@@ -53,7 +53,7 @@ CLIENT_PATIENCE = 30.0  # seconds: `idleTimeoutMs` in web/app/src/updates/ssePor
 TOOL = {"name": "leave_request.get", "kind": "read", "entity": "leave_request",
         "requires": {"roles": ["hr"], "scopes_by_role": {"hr": {"type": "company"}}},
         "output_schema": {"type": "object", "properties": {"subject": {"type": "string"}}},
-        "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+        "field_access": {"hidden_by_role": {}, "read_only_by_role": {}, "unread_by_role": {}}}
 
 
 @dataclass(frozen=True)
@@ -148,7 +148,7 @@ async def watch(world: World, tenant: str, person: str, polls: int, opened: list
 
 async def _run(world: World, polls: int, people: int, every: float) -> dict:
     opened, threads, stuck, number, calls, began = [], 0, 0, 0, Counter(), time.monotonic()
-    others = threading.active_count()  # of the cells before this one: their idle threads stay until the process ends
+    others = set(threading.enumerate())  # of the cells before this one: they may end at any moment, or stay
     tasks = [asyncio.create_task(watch(world, t, f"u{i}", polls, opened)) for t in TENANTS for i in range(people)]
     try:
         while len(opened) < len(tasks) and not any(t.done() for t in tasks):
@@ -162,7 +162,7 @@ async def _run(world: World, polls: int, people: int, every: float) -> dict:
                     world.happen(tenant, number)
             again = time.monotonic() + every
             while time.monotonic() < again:
-                threads = max(threads, threading.active_count() - others)
+                threads = max(threads, len(set(threading.enumerate()) - others))
                 counted = world.cfg._calls, world.cfg._connecting, world.cfg.feed._calls
                 stuck = max(stuck, sum(calls_.stuck() for calls_ in counted))
                 await asyncio.sleep(min(every, 0.05))

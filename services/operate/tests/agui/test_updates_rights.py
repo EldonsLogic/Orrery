@@ -285,6 +285,23 @@ def test_a_name_from_a_field_hidden_from_the_role_is_left_out(tools):
     assert rights.authorize(person("auditor"), notice(rights)) == frozenset()
 
 
+@pytest.mark.parametrize("hides", [True, False])
+def test_a_name_made_through_a_link_to_a_hidden_record_is_left_out(hides):
+    """OPR-004, ADR-0153 item 14: code writes the title of a leave request from the employee, and the plan hides a field of
+    employees from this role. The leave request itself hides nothing, so its own definition alone would show the name."""
+    plan = copy.deepcopy(BLUEPRINT)
+    fields = plan["entities"][1]["fields"]
+    fields += [{"id": "employee", "type": "link", "target": "employee", "labels": text("employee")},
+               {"id": "title", "type": "string", "labels": text("title"), "readOnly": True,
+                "computed": {"function": "sample.title", "inputs": ["employee"]}}]
+    plan["roles"][1]["permissions"].append({"entity": "employee", "actions": ["read"],
+                                            **({"hiddenFields": ["employee_name"]} if hides else {})})
+    made = generate_tool_api(plan, registry={"source": "test", "entity_classes": {"leave_request": "plain", "employee": "plain"}})
+    assert made.ok, made.errors
+    rights = rights_for(made.tools, replace(LEAVE, title_field="title", title="Layla, 777"))
+    assert rights.authorize(person("hr_lead"), notice(rights)) == (frozenset() if hides else {"name"})
+
+
 @pytest.mark.parametrize("field", ["iqama_number", "not_a_field", ""])
 def test_a_name_from_an_identity_field_or_no_known_field_is_shown_to_nobody(tools, field):
     rights = rights_for(tools, Record("t_acme", "employee", "rec_1", title_field=field, title="2345678901"))

@@ -180,7 +180,7 @@ class ComparisonTests(Case):
             (at(2, c[2], 6, OTHER), "store_head_beyond_local_head"),  # ahead, by one record
             (at(2, c[2], 5, OTHER), "head_chain_differs"),
             (at(2, c[2], 2, OTHER), "head_chain_differs_at_anchor"),
-            (at(3, c[3], 2, c[2]), "store_checkpoint_malformed"),
+            (at(3, c[3], 2, c[2]), "store_checkpoint_malformed"),  # #1178 C: readable, so a stop as on `main`
         )
         for answer, why in cases:
             for deferred in (False, True):
@@ -255,7 +255,7 @@ class ComparisonTests(Case):
         """Each would pass 4.7 but for the names. `tenant` and `preauth` each ask for, and get, their own."""
         c = self.file_of(2)
         good = at(0, ZERO, 2, c[2])
-        for wrong in (dict(instance_id="gw-test-2"), dict(stream="preauth"), dict(instance_id=None, stream=None)):
+        for wrong in (dict(instance_id="gw-test-2"), dict(stream="preauth")):  # no names: no answer (Q-917 (3) (b))
             with self.subTest(wrong=wrong):
                 fake = FakeAuditStore()
                 fake.answer = lambda: dataclasses.replace(good, **wrong)
@@ -272,14 +272,32 @@ class ComparisonTests(Case):
         self.assertTrue(self.spools[-2].writes_ready)
 
     def test_malformed_answer_never_passes_and_never_escapes(self) -> None:
+        """Q-917 (3) (b), on recommendation (the partner's own yes to (3) (b) came on 2026-12-30; Eldon's side: comment
+        8202827930): an answer that cannot be read is no answer, asked again, paged at once; never a pass."""
         c = self.file_of(1)
         good = at(0, ZERO, 1, c[1])
         for bad in ({}, False, 0, "x", (0, ZERO, 1, c[1]), *(dataclasses.replace(good, **change) for change in (
-                dict(wm_seq=False), dict(wm_seq=-1), dict(head_seq=2**63), dict(head_seq=1.0), dict(head_seq="1"),
-                dict(wm_chain=bytes(31)), dict(head_chain=c[1].hex()), dict(head_chain=c[1] + b"x")))):
+                dict(wm_seq=False), dict(head_seq=1.0), dict(head_seq="1"), dict(head_chain=c[1].hex())))):
             with self.subTest(bad=bad):
                 fake = FakeAuditStore()
                 fake.answer = lambda: bad
+                s = self.start(store=fake)
+                self.assertEqual((s.writes_ready, s.stop_reasons(), s.waiting_store, s.store_compared, s.may_forward),
+                                 (True, (), True, False, False))
+                self.assertEqual([p for p in s.pages if p[0] == "store_answer_unusable"],
+                                 [("store_answer_unusable", "tenant: store_answer_malformed")])
+                self.assertFalse(os.path.exists(s.path + ".wt_stopped.store_mismatch"))
+                s.close()
+
+    def test_readable_but_impossible_answer_stops(self) -> None:
+        """#1178 C (Eldon's side, PR #950 comment 8206294982, point C): the types are right but the values are impossible, so
+        it stops as on `main`."""
+        c = self.file_of(1)
+        good = at(0, ZERO, 1, c[1])
+        for change in (dict(wm_seq=-1), dict(head_seq=2**63), dict(wm_chain=bytes(31)), dict(head_chain=c[1] + b"x")):
+            with self.subTest(change=change):
+                fake = FakeAuditStore()
+                fake.answer = lambda: dataclasses.replace(good, **change)
                 s = self.start(store=fake)
                 self.assert_mismatch(s, "store_answer_malformed")
                 self.reset(s)

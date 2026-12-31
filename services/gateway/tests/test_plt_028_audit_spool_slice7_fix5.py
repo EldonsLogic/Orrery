@@ -217,6 +217,7 @@ class LiveTests(s7.Case):
             with self.subTest(how=how):
                 t, place = self.live()
                 fix3.page_of(self.db, "records")  # w0 in the main file; w2 written again into the -wal below
+                self.outside_write_done()  # that checkpoint ran on a second connection (README 20 (a))
                 t.write_intent("w3", "t2", FIELDS)
                 if how == "cut":
                     os.truncate(self.db + "-wal", 0)

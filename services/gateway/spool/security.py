@@ -13,7 +13,7 @@ from typing import Any, Callable, Mapping
 
 from . import rows
 from .constants import (
-    KEY_ID_MAX_BYTES, MALFORMED_PLACEHOLDER, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SECURITY_FILE_BURST,
+    KEY_ID_MAX_BYTES, RECORD_UNITS, RECOVERY_SEQ_BOUND, SECURITY_FILE_BURST,
     SECURITY_FILE_INTERVAL_NS, SECURITY_RESERVE_UNITS, SECURITY_SOURCE_BURST, SECURITY_SOURCE_INTERVAL_NS,
     SECURITY_SOURCE_TABLE, SOURCE_MAC_TAG, STATE_KEY_MISSING, STATE_SERVING,
     UNRECORDED_PAGE_NS, USAGE_TOTAL,
@@ -129,19 +129,11 @@ class SecurityRefusals:
     def _fit_security_record(self, record: dict[str, Any], audit_id: str, tenant_id: str) -> None:
         """The requester picks some of the route fields (`method`, for one). Text that cannot be written becomes the
         #825 M2 placeholder, the longest first, until the body fits: nothing is cut short (1) and the refusal is still
-        recorded. What no placeholder can fix raises, and `record_security_refusal` counts it."""
+        recorded. Only a text longer than the placeholder, or one that is not UTF-8, is replaced (#1178 N1). What no
+        placeholder can fix raises, and `record_security_refusal` counts it."""
         spool_fields = self._spool_fields(
             RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES, "outcome", audit_id, tenant_id, "security")
-        while True:
-            try:
-                self._encode(dict(record, **spool_fields))
-                return
-            except (BodyTooLarge, RecordRefused):
-                texts = [n for n in ROUTE_FIELDS
-                         if isinstance(record.get(n), str) and record[n] != MALFORMED_PLACEHOLDER]
-                if not texts:
-                    raise
-                record[max(texts, key=lambda n: _text_size(record[n]))] = MALFORMED_PLACEHOLDER
+        rows.fit_texts(record, lambda r: self._encode(dict(r, **spool_fields)), (BodyTooLarge, RecordRefused))
 
     def _release_security(self, tenant_id: str) -> None:
         with self._ledger.mutex:
@@ -172,12 +164,6 @@ def _counted_tenant(tenant_id: Any) -> str:
     except RecordRefused:
         return ""
     return tenant_id
-
-
-def _text_size(text: str) -> tuple[bool, int]:
-    """Text that is not valid UTF-8 (a lone surrogate) sorts above any length."""
-    data = text.encode("utf-8", "surrogatepass")
-    return data != text.encode("utf-8", "replace"), len(data)
 
 
 def _unrecorded_reason(exc: Exception, state: str) -> str:

@@ -12,7 +12,7 @@ import importlib
 import os
 import re
 import sys
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from .fake import FakeAdapter, HooksDisabled
 
@@ -81,6 +81,52 @@ class AdapterHarness(abc.ABC):
         """A fresh instance built like production, with no fault hooks (ADP-C-069)."""
         raise NotImplementedError
 
+    # --- since 0.5.0: asked only of an adapter that lists artifact schema 0.5.0 (ADP-C-080, 083, 085 and 089; 5.6.6, 5.9, 9.4
+    # item 8), so a harness that predates it stays as it is. All of them are for test builds.
+    def use_mapping(self, mapping: dict, revision: int = 0) -> None:
+        """The engine mapping (contracts/engine-mapping.md) that fits this Blueprint revision and each later one, until a later
+        one is given its own. Given before the artifact that leads to the revision is planned."""
+        raise NotImplementedError
+
+    def right_probe(self, role_id: str, entity_id: str, tenant_id: str | None = None) -> dict | None:
+        """What a role reaches on the records of an entity, read on the site itself and not through the gateway: {"actions" (sorted),
+        "closed" (field -> 1 read-only, 2 hidden), "scope" (as in the Blueprint)}, or None when it reaches nothing."""
+        raise NotImplementedError
+
+    def open_document(self, kind: str, document_id: str, status: str, hours: Sequence[dict] | None = (), tenant_id: str | None = None) -> None:
+        """Somebody opens a document on the site, or brings it into another status. kind: work_order, timesheet, task, opportunity
+        or send; hours: those of a timesheet, {"billable", "invoice"} each, with the status of the invoice that the hour is on
+        (draft, submitted or cancelled) or None without one; None in place of the hours: the adapter cannot read them.
+        `document_id` is an id of the case."""
+        raise NotImplementedError
+
+    def kept_record(self, audit_id: str) -> dict | None:
+        """The adapter's own record of the documents that a run counted in `keptDocuments`: {"operationId", "documents": {module:
+        [document_id, ...]}}, with the ids of `open_document`; None when the run left no record."""
+        raise NotImplementedError
+
+    def add_job(self, module: str, job_id: str, after_seconds: int | None = None, tenant_id: str | None = None) -> None:
+        """A job that the adapter runs for a module: due after so many seconds of the adapter's clock, or, with None, already
+        waiting in the queue."""
+        raise NotImplementedError
+
+    def run_jobs(self, tenant_id: str | None = None) -> None:
+        """The worker of the site comes by once: it starts what is due and works the queue off."""
+        raise NotImplementedError
+
+    def jobs(self, tenant_id: str | None = None) -> dict[str, str]:
+        """The view of the jobs of a site: job_id -> scheduled, queued, done (it had its effect) or ended (without effect)."""
+        raise NotImplementedError
+
+    def lose_member(self, member_ref: str, tenant_id: str | None = None) -> None:
+        """The adapter's own record loses a member. The shadow user stays on the site as it is, so an active one can still act."""
+        raise NotImplementedError
+
+    def lost_accounts(self, tenant_id: str | None = None) -> list[dict]:
+        """The lines that the adapter wrote to its own log about such accounts of a tenant, oldest first: {"auditId" of the call,
+        "tenant", "site" (an opaque id), "accounts" (how many it switched off)}."""
+        raise NotImplementedError
+
     def requires_binding(self) -> bool:
         """Whether the adapter refuses a pre-binding artifact (schema 0.1.0 or 0.2.0) on a production site (contract
         4.4, ADP-C-075). Defaults to False, so a harness that predates 0.3.0 keeps passing unchanged; an adapter that
@@ -137,6 +183,33 @@ class FakeHarness(AdapterHarness):
 
     def execution_journal(self):
         return self.adapter.execution_journal()
+
+    def use_mapping(self, mapping, revision=0):
+        self.adapter.use_mapping(mapping, revision)
+
+    def right_probe(self, role_id, entity_id, tenant_id=None):
+        return self.adapter.right_probe(tenant_id or self.default_tenant, role_id, entity_id)
+
+    def open_document(self, kind, document_id, status, hours=(), tenant_id=None):
+        self.adapter.open_document(tenant_id or self.default_tenant, kind, document_id, status, hours)
+
+    def kept_record(self, audit_id):
+        return self.adapter.kept_record(audit_id)
+
+    def add_job(self, module, job_id, after_seconds=None, tenant_id=None):
+        self.adapter.add_job(tenant_id or self.default_tenant, module, job_id, after_seconds)
+
+    def run_jobs(self, tenant_id=None):
+        self.adapter.run_jobs(tenant_id or self.default_tenant)
+
+    def jobs(self, tenant_id=None):
+        return self.adapter.jobs(tenant_id or self.default_tenant)
+
+    def lose_member(self, member_ref, tenant_id=None):
+        self.adapter.lose_member(tenant_id or self.default_tenant, member_ref)
+
+    def lost_accounts(self, tenant_id=None):
+        return self.adapter.lost_accounts(tenant_id or self.default_tenant)
 
     def requires_binding(self):
         return self.adapter.require_binding

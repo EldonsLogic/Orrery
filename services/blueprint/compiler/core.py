@@ -19,6 +19,7 @@ from .incremental import ledger_or_tax, steps_from_diff
 from .mapping import check_mapping, mapping_conflicts
 from .result import CompileResult, Issue, Refused, sort_issues
 from .backward import forward_refs
+from .split import refusals
 from .steps import (closed_cycle_gate, duplicate_step_keys, ledger_or_tax_subjects, post_conditions, risk, skeleton,
                     split_gate, steps_from_ops)
 
@@ -42,8 +43,10 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
     condition: 0.4.0 plus the module steps (modules.py). Such a change needs `base_mapping`, the engine mapping that the
     base revision was applied with, which the compiler cannot prove: each revision passes every gate with its own mapping,
     and the two are compared (CMP-MAP-013, engine-mapping.md rule 11). Every other change has one mapping, which has to
-    fit both revisions, and `base_mapping` is not read. Returns CompileResult(ok, artifact | errors); never raises for
-    bad input."""
+    fit both revisions, and `base_mapping` is not read. A change that cannot be undone is refused beside a module step that can
+    (CMP-ART-010, or CMP-ART-011 when it needs the rest of the change): it goes first, in a plan of its own, and compile_plans
+    gives both plans or none (split.py).
+    Returns CompileResult(ok, artifact | errors); never raises for bad input."""
     try:
         bound = _binding(environment, artifact_schemas)
         listed = artifact_schemas if isinstance(artifact_schemas, (list, tuple)) else ()
@@ -157,8 +160,8 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
         engine_target={"adapter": target["adapter"], "versionSet": target["versionSet"]},
         components=art.component_entries(resolved, bound),
         steps=steps, skipped=skipped, post_conditions=post_conditions(steps, to),
-        risk=risk(d["risk"], steps, ledger_or_tax(steps, both, frm, to) or (
-            with_modules and modules.ledger_or_tax(steps, _hot(both), frm, to))),
+        # the module rule holds for a plan without a module step as well, in every version (9.5, ADR-0187 open point 2)
+        risk=risk(d["risk"], steps, ledger_or_tax(steps, both, frm, to) or modules.ledger_or_tax(steps, _hot(both), frm, to)),
         kind="inverse" if inverse is None else "forward", inverse=inverse, bound=bound, backward=backward,
         with_modules=with_modules)
     _refuse_if(art.check(artifact))
@@ -196,7 +199,9 @@ def _compile_change(base: Any, bp: Any, registry: Any, mapping: Any, environment
         _needs_split(features, art.MODULE_SCHEMA)
         bound = backward = True
     inverse = _side(bpdiff.invert(d), bp, base, base_resolved, both, None, features, bound, backward, with_modules)
-    return _side(d, base, bp, resolved, both, inverse, features, bound, backward, with_modules)
+    forward = _side(d, base, bp, resolved, both, inverse, features, bound, backward, with_modules)
+    _refuse_if(refusals(forward, base, registry) if with_modules else [])
+    return forward
 
 
 def _changes_modules(base: Any, bp: Any) -> bool:

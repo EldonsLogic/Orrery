@@ -127,7 +127,8 @@ def test_0_5_is_the_whole_format_also_for_an_adapter_that_lists_nothing_else():
 
 def test_a_plan_without_a_module_change_keeps_its_bytes():
     """Decision 3: with modules on, a new field is the artifact it was, whether 0.5.0 is listed or not, and it has one
-    mapping: the base mapping is for a module change only."""
+    mapping: the base mapping is for a module change only. The two review flags on what manufacturing binds are the
+    exception (test_cmp_module_samples.py)."""
     base, target = edited(lambda m: None)
     lead = next(e for e in target["entities"] if e["id"] == "lead")
     lead["fields"].append({"id": "note", "type": "text", "labels": {"ar": "ملاحظة", "en": "Note"}})

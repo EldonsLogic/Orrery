@@ -421,9 +421,9 @@ def test_what_stays_is_counted_by_module_and_not_named(kept, ok):
     assert adapter("apply", "outcome").is_valid(out) is ok
 
 
-@pytest.mark.parametrize("status,ok", [("compensated", True), ("recovery_required", True), ("in_progress", False), ("applied", False),
+@pytest.mark.parametrize("status,ok", [("compensated", True), ("recovery_required", True), ("in_progress", False), ("applied", True),
                                        ("already_applied", False), ("rejected", False), ("failed_clean", False)])
-def test_only_a_run_that_was_undone_counts_documents(status, ok):
+def test_only_a_run_that_came_to_its_end_counts_documents(status, ok):
     out = load(KEPT_SAMPLE)["result"]
     out["status"] = status
     if status in ("in_progress", "applied", "already_applied"):
@@ -487,14 +487,34 @@ OFF = {"role": "sales_rep", "entity": "crm_activity", "module": "crm"}
     ({"reasonCode": "unsupported_value_type"}, True),
 ])
 def test_a_step_that_waits_for_a_module_names_role_entity_and_module(more, ok):
-    plan = {"planToken": "pln_example000000000001", "artifactId": sample("enable")["artifactId"], "siteConfigHash": "sha256:" + "0" * 64,
-            "verdict": "rejected", "steps": [{"seq": 1, "disposition": "blocked", "ddlImpact": "none", **more}],
-            "storage": {"additive": 0, "semantic": 0, "statementCount": 0}, "evidenceRef": "evd_example01", "expiresInSeconds": 900}
-    assert adapter("plan", "plan").is_valid(plan) is ok
+    assert adapter("plan", "plan").is_valid(_plan(more)) is ok
+
+
+def _plan(step, **more):
+    return {"planToken": "pln_example000000000001", "artifactId": sample("enable")["artifactId"], "siteConfigHash": "sha256:" + "0" * 64,
+            "verdict": "rejected", "steps": [{"seq": 1, "disposition": "blocked", "ddlImpact": "none", **step}],
+            "storage": {"additive": 0, "semantic": 0, "statementCount": 0}, "evidenceRef": "evd_example01", "expiresInSeconds": 900, **more}
+
+
+@pytest.mark.parametrize("more,ok", [
+    ({}, True), ({"carriedOutBy": "rollback"}, True), ({"carriedOutBy": "apply"}, True), ({"carriedOutBy": "plan"}, False), ({"carriedOutBy": None}, False),
+    ({"cannotBeUndone": True}, True), ({"cannotBeUndone": False}, False),  # what is not said is not denied: an older answer never has it
+    ({"undoneBy": "rollback"}, False),
+])
+def test_a_plan_says_who_carries_it_out_and_that_it_cannot_be_undone(more, ok):
+    assert adapter("plan", "plan").is_valid(_plan({"reasonCode": "undo_not_current"}, **more)) is ok
+
+
+def test_the_sample_plan_of_a_stored_undo_stands_for_a_rollback():
+    answer, art = load("engine-adapter-plan-stored-undo.json"), sample("enable")
+    assert not list(Draft202012Validator({"$ref": "urn:platform:contract:engine-adapter:plan:0.1.0"}, registry=_REG).iter_errors(answer))
+    out = answer["result"]
+    assert out["artifactId"] == art["inverse"]["artifactId"] and out["carriedOutBy"] == "rollback"
+    assert [s["seq"] for s in out["steps"]] == [s["seq"] for s in art["inverse"]["steps"]] and out["verdict"] == "needs_gate_approval"
 
 
 def test_the_plan_reason_codes_of_the_text_are_those_of_the_schema():
     codes = json.loads((C / "engine-adapter/plan.schema.json").read_text(encoding="utf-8"))["$defs"]["reasonCode"]["enum"]
     text = (C / "engine-adapter.md").read_text(encoding="utf-8")
     line = text[text.index("### 5.4 Plan reason codes"):].splitlines()[1]
-    assert {c for c in codes if f"`{c}`" in line} == set(codes) and "module_off" in codes
+    assert {c for c in codes if f"`{c}`" in line} == set(codes) and {"module_off", "undo_not_current"} <= set(codes)

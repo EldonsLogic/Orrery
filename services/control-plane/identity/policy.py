@@ -47,10 +47,15 @@ class RoleResolver(Protocol):
 
 def well_formed(role) -> bool:
     """A `RoleInfo` whose fields have their types, so no rule about owners, admins or scopes reads it wrongly."""
-    return (isinstance(role, RoleInfo) and isinstance(role.name, str) and role.name != ""
-            and isinstance(role.is_admin, bool) and isinstance(role.functions, frozenset)
-            and all(isinstance(f, str) for f in role.functions)
+    return (isinstance(role, RoleInfo) and isinstance(role.is_admin, bool) and isinstance(role.functions, frozenset)
             and (role.scope_type is None or isinstance(role.scope_type, str)))
+
+
+def fit_to_change(role) -> bool:
+    """`well_formed`, with a name and with functions that are all text: asked of the roles that a change of a role is
+    about. Ending sessions, a suspension and a removal do not ask it, so a badly stored role keeps nobody in."""
+    return (well_formed(role) and isinstance(role.name, str) and role.name != ""
+            and all(isinstance(f, str) for f in role.functions))
 
 
 def resolve_roles(resolver, tenant_id: str, person_id: str) -> tuple:
@@ -112,8 +117,12 @@ def has_admin_rights(role: RoleInfo) -> bool:
 
 def forms_of(resolver, tenant_id: str, role: RoleInfo, target: tuple) -> tuple:
     """This role as the company defines it now and as `target`, the roles of the member, still has it. The two differ once
-    a new version of the Blueprint changed it; what one of them says about admin rights or an owner counts."""
-    return tuple(r for r in (*defined_roles(resolver, tenant_id), *target) if r.name == role.name)
+    a new version of the Blueprint changed it; what one of them says about admin rights or an owner counts. IDN-012 if a
+    role in either list is not `fit_to_change`: it could be this one."""
+    stored = (*defined_roles(resolver, tenant_id), *target)
+    if not all(map(fit_to_change, stored)):
+        raise IdentityError("IDN-012")
+    return tuple(r for r in stored if r.name == role.name)
 
 
 def check_role_change_people(resolver, tenant_id, starter_id, approver_id, person_id, role, can_sign_in) -> None:

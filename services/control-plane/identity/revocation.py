@@ -17,8 +17,8 @@ from .bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, ROLE_GRANT, ROLE_REMOVE, S
 from .errors import IdentityError
 from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, TenantChange,
                      TenantState, TenantStatus)
-from .policy import (RoleInfo, defined_roles, forms_of, has_admin_rights, is_company_owner, is_company_owner_or_admin,
-                     is_owner, resolve_roles, role_requires_mfa, well_formed)
+from .policy import (RoleInfo, defined_roles, fit_to_change, forms_of, has_admin_rights, is_company_owner,
+                     is_company_owner_or_admin, is_owner, resolve_roles, role_requires_mfa)
 from .reason import MAX_REASON_LEN, reason_ok
 from .repository import AUDITED
 from .tokens import own_tenant
@@ -41,29 +41,31 @@ class Revocation:
 
     # -- customer sessions and members ---------------------------------------------------
     def _bump_all(self, memberships, **fields) -> None:
-        """Bump every row even if one is busy; raise IDN-075 at the end, so one busy
-        row never spares the others. A row gone meanwhile has no session left."""
-        busy = False
+        """Bump every row even if one is busy or cannot be written, so that one never spares the others; the first
+        error is raised at the end. A row gone meanwhile has no session left."""
+        failed = None
         for m in memberships:
             try:
                 self._bump(m, **fields)
-            except IdentityError as err:
-                if err.code != "IDN-075":
-                    raise
-                busy = True
-        if busy:
-            raise IdentityError("IDN-075")
+            except Exception as err:
+                failed = failed or err
+        if failed is not None:
+            raise failed
 
     def _end_person_sessions(self, person_id, reason: str = "mfa_change") -> None:
-        """Every session of the person in every tenant ends: refresh families are
-        tombstoned and each membership's session version is bumped. No caller check:
-        only for `end_own_sessions` and for `MfaService` after a factor change (SEC-005)."""
+        """Every session of the person in every tenant ends: each membership's session version is bumped, one write
+        for each, which ends its access and refresh tokens. Then the refresh families from before are tombstoned, also
+        where the bump failed: what is left there ends with the access token, and the caller gets the error and asks again.
+        No caller check: only for `end_own_sessions` and for `MfaService` after a factor change (SEC-005)."""
         with self.decision("session.revoke_all", Realm.CUSTOMER, person_id, None, reason):
             members = self.repo.memberships_for_person(person_id)
-            for m in members:
-                for family_id in self.repo.families_for(person_id, m.tenant_id):
+            # listed before the bumps, so that a sign-in right after them keeps its own
+            families = [f for m in members for f in self.repo.families_for(person_id, m.tenant_id)]
+            try:
+                self._bump_all(members, end_invites=reason == "logout")
+            finally:
+                for family_id in families:
                     self.repo.revoke_family(family_id)
-            self._bump_all(members, end_invites=reason == "logout")
 
     def end_own_sessions(self, caller) -> None:
         """Sign out everywhere: every session of the caller in every tenant, this one too. The invites they sent
@@ -144,16 +146,11 @@ class Revocation:
     def remove_membership(self, caller, person_id, tenant_id, step_up_ticket=None) -> None:
         """An owner or admin removes a member, or any member leaves on their own: the same ticket, with
         their own id. Keeps the session high-water mark so a re-admission starts above every
-        old token, and tombstones every refresh family of the membership. IDN-075 (the
-        row stayed busy), a late IDN-082 (the other owner went at the same moment) or a late
-        IDN-009 (the caller did) means not removed: the refresh families are already revoked,
-        access tokens live until expiry."""
+        old token, and tombstones every refresh family of the membership, all in the one write that
+        deletes the row. IDN-075 (the row stayed busy), a late IDN-082 (the other owner went at the same
+        moment) or a late IDN-009 (the caller did) means not removed, and nothing has changed for them."""
         with self._ending(MEMBER_REMOVE, caller, person_id):
             owners = self._pay_to_end(MEMBER_REMOVE, caller, person_id, tenant_id, step_up_ticket)
-            for family_id in self.repo.families_for(person_id, tenant_id):
-                self.repo.revoke_family(family_id)
-            # delete only the row whose version was recorded, so a bump that lands
-            # in between is counted in the high-water mark (#651 review)
             if not self.repo.remove_membership_recording_version(person_id, tenant_id, caller, owners,
                                                                  at=self.now()):
                 raise IdentityError("IDN-083")
@@ -181,12 +178,20 @@ class Revocation:
     # Never for oneself, neither giving nor taking (ADR-0060 item 6). `role` is the tenant's own definition from that
     # store, and both checks compare it. The ticket is `ROLE_GRANT` or `ROLE_REMOVE`, the person id and
     # `role_change_digest(...)`.
-    def _an_owner_can_take_part(self, person_id, tenant_id, role) -> None:
-        """An owner who can sign in is there, to start or to approve; whose owner role is being taken does not count. The
-        role is judged as the store will judge it, so no session ends for a change that would be refused for this."""
+    def _judge_as_the_store_will(self, caller, person_id, tenant_id, role, *, last_owner="IDN-091") -> dict | None:
+        """The role in both its forms (`forms_of`), so that no session ends for a change that the store would refuse
+        whoever approves. An owner starts if one of them is an owner role (IDN-081). If one has admin rights, an owner who
+        can sign in is there, to start or to approve; whose owner role is being taken does not count. The answer: those
+        owners."""
         forms = forms_of(self.roles, tenant_id, role, resolve_roles(self.roles, tenant_id, person_id))
-        if any(map(has_admin_rights, forms)) and self._other_owners(tenant_id, person_id) is None:
-            raise IdentityError("IDN-091")
+        if is_owner(forms) and not is_company_owner(self.caller_roles(caller, tenant_id)):
+            raise IdentityError("IDN-081")
+        if not any(map(has_admin_rights, forms)):
+            return None
+        owners = self._other_owners(tenant_id, person_id)
+        if owners is None:
+            raise IdentityError(last_owner)
+        return owners
 
     def check_role_grant(self, caller, person_id, tenant_id, role: RoleInfo, step_up_ticket=None) -> None:
         """An owner or admin gives a role; only an owner gives an owner role. A role that needs MFA needs an
@@ -200,7 +205,7 @@ class Revocation:
                 if role not in defined_roles(self.roles, tenant_id):
                     raise IdentityError("IDN-012", "role_not_defined")  # it could hide that it is an owner role
                 name_it()
-                self._an_owner_can_take_part(person_id, tenant_id, role)
+                self._judge_as_the_store_will(caller, person_id, tenant_id, role)
                 self.active_membership(person_id, tenant_id)
                 if strong and not self.repo.get_person(person_id).mfa_enrolled:
                     raise IdentityError("IDN-014")
@@ -224,13 +229,10 @@ class Revocation:
                 if role not in resolve_roles(self.roles, tenant_id, person_id):
                     raise IdentityError("IDN-012")  # another definition could hide that it is the owner role
                 name_it()
-                if not is_company_owner((role,)):
-                    self._an_owner_can_take_part(person_id, tenant_id, role)
-                    return None
-                owners = self._other_owners(tenant_id, person_id)
-                if owners is None:
-                    raise IdentityError("IDN-082")
-                return owners
+                if is_company_owner((role,)):  # the write asks for the owners who stay
+                    return self._judge_as_the_store_will(caller, person_id, tenant_id, role, last_owner="IDN-082")
+                self._judge_as_the_store_will(caller, person_id, tenant_id, role)
+                return None
             owners = self._pay(check, caller, step_up_ticket, ROLE_REMOVE, person_id,
                                role_change_digest(ROLE_REMOVE, tenant_id, person_id, role))
             ending = {"owner_roles_ending": lambda names: names | {role.name}} if owners is not None else {}
@@ -246,11 +248,11 @@ class Revocation:
             def name_it():
                 ctx["detail"] = f"person={person_id} role={role.name} scope={role.scope_type}"
             mine = own_tenant(caller)
-            if mine and well_formed(role) and self._answer(lambda: role in defined_roles(self.roles, mine)):
+            if mine and fit_to_change(role) and self._answer(lambda: role in defined_roles(self.roles, mine)):
                 name_it()
             if getattr(caller, "subject", None) == person_id:
                 raise IdentityError("IDN-090")
-            if not well_formed(role):
+            if not fit_to_change(role):
                 raise IdentityError("IDN-012")
             yield name_it
 

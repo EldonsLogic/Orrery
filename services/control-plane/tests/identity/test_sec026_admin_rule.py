@@ -6,12 +6,12 @@ import dataclasses
 import pytest
 from conftest import ADMIN, FINANCE, OWNER, SALES
 from test_plt034 import code
-from test_sec026_caller_checks import s, unspent  # noqa: F401  (s is a fixture)
+from test_sec026_caller_checks import pay, run, s, unspent  # noqa: F401  (s is a fixture)
 from test_sec026_own_roles_and_owners import before_the_write
 from test_sec026_reasons_and_roles import change
 from test_sec026_role_scope import NOT_COMPANY, hold, scoped
 
-from identity import MembershipStatus, RoleInfo
+from identity import IdentityError, MembershipStatus, RoleInfo
 from identity.bindings import ROLE_GRANT, ROLE_REMOVE, role_change_digest
 from identity.errors import MESSAGES, PUBLIC_TEXT, PUBLIC_TEXT_AR
 from identity.policy import check_role_change_people, has_admin_rights
@@ -173,6 +173,34 @@ def test_a_role_that_has_admin_rights_in_one_of_its_two_forms_needs_an_owner_to_
     change(w, action, c, "p-acct", PLAIN)
 
 
+def test_an_admin_does_not_start_taking_a_role_that_is_an_owner_role_by_now(w):
+    boss = dataclasses.replace(PLAIN, functions=frozenset({"owner"}))
+    hold(w, "p-acct", PLAIN)
+    w.resolver.defined = (OWNER, ADMIN, SALES, boss)
+    row = w.repo.get_membership("p-acct", "t-a")
+    assert code(lambda: two(w, "p-admin", "p-owner", PLAIN)) == "IDN-081"  # the store's answer
+    assert code(lambda: change(w, ROLE_REMOVE, w.claims("p-admin"), "p-acct", PLAIN)) == "IDN-081"
+    assert w.repo.get_membership("p-acct", "t-a") == row
+    change(w, ROLE_REMOVE, w.claims("p-owner"), "p-acct", PLAIN)
+
+
+ODD = [RoleInfo(None, scope_type="branch"), RoleInfo("", scope_type="branch"),
+       RoleInfo("x", functions=frozenset({"sales", 7}), scope_type="branch")]
+
+
+@pytest.mark.parametrize("odd", ODD, ids=["no name", "an empty name", "a function that is no text"])
+def test_a_badly_stored_role_stops_a_role_change_and_not_the_end_of_access(w, odd):
+    hold(w, "p-acct", SALES, odd)
+    w.resolver.defined += (odd,)
+    for action, role in ((ROLE_REMOVE, SALES), (ROLE_GRANT, PLAIN), (ROLE_REMOVE, odd), (ROLE_GRANT, odd)):
+        assert code(lambda: change(w, action, w.claims("p-owner"), "p-acct", role, None)) == "IDN-012"
+    w.login("p-acct")
+    for act in ("revoke", "suspend", "remove"):
+        c = w.claims("p-admin")
+        run(w, act, c, "p-acct", pay(w, act, c, "p-acct"))
+    assert w.repo.get_membership("p-acct", "t-a") is None
+
+
 def test_taking_a_role_while_the_definitions_cannot_be_read_ends_no_session(w):
     ready(w, ROLE_REMOVE, SALES)
     w.resolver.role_definitions = fail
@@ -268,3 +296,48 @@ def test_the_new_refusals_have_plain_words_in_both_languages():
         assert c in MESSAGES and c in PUBLIC_TEXT and c in PUBLIC_TEXT_AR
     assert "authenticator app" in PUBLIC_TEXT["IDN-091"] and "تطبيق المصادقة" in PUBLIC_TEXT_AR["IDN-091"]
     assert "owner of the whole company" in PUBLIC_TEXT["IDN-091"] and "مالك للشركة كلها" in PUBLIC_TEXT_AR["IDN-091"]
+
+
+# --- what identity lets start, the store can carry out ----------------------------------------------------------------
+FORMS = {f"{kind}, {scope}": RoleInfo("x", is_admin=kind == "admin", functions=frozenset({"owner"} if kind == "owner" else ()),
+                                      scope_type=scope) for kind in ("plain", "admin", "owner") for scope in ("company", "branch")}
+
+
+def answer(act):
+    """The code of the refusal, or None for a yes."""
+    try:
+        return act()
+    except IdentityError as e:
+        return e.code
+
+
+@pytest.mark.parametrize("owners", ["owners there", "owners paused", "a bad entry in the list", "no list"])
+@pytest.mark.parametrize("defined", FORMS)
+def test_identity_starts_nothing_that_the_store_refuses_whoever_approves(w, owners, defined):
+    """Else the member's sessions end for a change that can never be written. Every form of the role as the member holds
+    it, as the company defines it and as it is asked for; started by an owner and by an admin."""
+    w.resolver.defined = (OWNER, ADMIN, SALES, FORMS[defined], *((ODD[1],) if owners == "a bad entry in the list" else ()))
+    if owners == "no list":
+        w.resolver.role_definitions = fail
+    started = 0
+    for held in (None, *FORMS):
+        for action, asked in ((ROLE_GRANT, FORMS[defined]), (ROLE_REMOVE, FORMS.get(held))):
+            for starter in ("p-owner", "p-admin"):
+                if asked is None:
+                    continue
+                pause(w, "p-owner", "p-owner2", status=MembershipStatus.ACTIVE)
+                hold(w, "p-acct", SALES, *((FORMS[held],) if held else ()))
+                c, row = w.claims(starter), w.repo.get_membership("p-acct", "t-a")
+                if owners == "owners paused":
+                    pause(w, *{"p-owner", "p-owner2"} - {starter})
+                got = answer(lambda: change(w, action, c, "p-acct", asked))
+
+                def here(pid):
+                    return w.repo.get_membership(pid, "t-a").status is MembershipStatus.ACTIVE
+                store = {answer(lambda: two(w, starter, other, asked, signed_in=here))
+                         for other in ("p-owner", "p-owner2", "p-admin", "p-admin2")}
+                if None in store:
+                    started += got is None
+                else:
+                    assert got is not None and w.repo.get_membership("p-acct", "t-a") == row, (action, held, starter, store)
+    assert (started > 0) is (owners in ("owners there", "owners paused"))

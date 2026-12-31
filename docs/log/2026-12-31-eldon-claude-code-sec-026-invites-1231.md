@@ -44,6 +44,12 @@ Invites: only a role for the whole company may invite, an open invite can be wit
 - Q-975, fifth: Eldon's answer is recorded; the partner's is open, `contracts/build-states.md` is unchanged.
 - Tests for L2 and the nit first, seen red; those of L1 hold what was already so. Identity 1636 passed, members 65 passed, on the Mac. 14 conditions removed or weakened once each: a test failed every time.
 
+## Round 5, after the read at 8d9fd066c (Claude Sonnet 5.6, fix first; one Medium, four Lows)
+- M1: a removal is one write now. Before, it ended the refresh tokens and raised the session mark first, so one that was refused in its last step left a member whose later invites let nobody in. An invite is judged by its sender's row alone.
+- L1: an invite of a version above the sender's row, or of none, is refused. L2: a badly stored role stops a role change and no longer the end of a member's access. L3: the owner rule (IDN-081) asks both forms of a role. L4: a sentence in ADR-0159 for whoever builds the route.
+- Every step at which a removal, leaving, a suspension, a sign-out, a role change or a joining can stop was cut in a test (`test_sec026_stopped_halfway.py`); the table is in ADR-0118. Found with it and put right: signing out everywhere stopped at the first company whose row could not be written, and ended a sign-in made right after it; taking an owner role ended sessions while the company's roles could not be read.
+- Tests first, seen red. Identity 1715 passed, members 65 passed, on the Mac. 25 conditions removed or weakened once each: a test failed every time.
+
 ## Tokens or cost
 Unknown.
 

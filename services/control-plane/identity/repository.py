@@ -193,13 +193,18 @@ class Repository(ABC):
     @abstractmethod
     def _cas_membership(self, expected, new) -> bool:
         """Write `new` only if the stored membership still equals `expected`, in one
-        atomic step (a conditional UPDATE); `new` None deletes it (a conditional
-        DELETE). False otherwise."""
+        atomic step (a conditional UPDATE). False otherwise."""
     @abstractmethod
     def _cas_membership_by(self, actor, expected, new, other_owners) -> bool:
         """`_cas_membership` for an act of `actor` on a member. In the same atomic step, with
         nothing written: IDN-082 unless `other_owners` is None or `has_active_member(tenant,
         other_owners)`, and IDN-009 unless `still_signed_in(actor, tenant)`."""
+    @abstractmethod
+    def _delete_membership(self, actor, expected, other_owners, at: int) -> bool:
+        """Delete the membership only if it still equals `expected`, after the questions of `_cas_membership_by` (none if
+        both are None). The same atomic step raises the session high-water mark to its version, keeps `at` as the time of
+        leaving (neither ever goes down) and tombstones every refresh family of this person here. False or a refusal:
+        nothing at all is written, so nobody is half out."""
     @abstractmethod
     def _cas_person(self, expected, new) -> bool:
         """Write `new` only if the stored person still equals `expected` (None: no row yet), atomically."""
@@ -230,10 +235,12 @@ class Repository(ABC):
         if not self.still_signed_in(actor, tenant_id):
             raise IdentityError("IDN-009", "caller_gone")
 
-    def _write_membership(self, cur, new, actor, other_owners) -> bool:
-        """`actor`: the verified claims of somebody who acts on another member, leaves or changes a role; None
-        for one's own sessions and for the service's own steps. `other_owners`: the owners who stay after this
+    def _write_membership(self, cur, new, actor, other_owners, at=None) -> bool:
+        """`new` None ends the membership at the time `at`. `actor`: the verified claims of somebody who acts on another
+        member, leaves or changes a role; None for one's own sessions and for the service's own steps. `other_owners`: the owners who stay after this
         write, one of whom has to be able to sign in (`has_active_member`), or None if nobody has to."""
+        if new is None:
+            return self._delete_membership(actor, cur, other_owners, at)
         if actor is None and other_owners is None:
             return self._cas_membership(cur, new)
         return self._cas_membership_by(actor, cur, new, other_owners)
@@ -301,7 +308,8 @@ class Repository(ABC):
         row in between) or does the mark check and the insert in one statement. An
         INSERT that fails on the key plus a plain read of the mark is not enough
         under the usual isolation level (#673 review F8). In the same step: False if the
-        person left at `invited_at` or later, so an older invite is no way back."""
+        person left at `invited_at` or later, so an older invite is no way back. The row is stored with
+        `invites_from_session` at its own version: what this person sent in an earlier membership stays ended."""
 
     def set_tenant_fields(self, tenant_id: str, actor, **fields) -> bool:
         """Set only `mfa_for_all` (a bool) on the current tenant row, so a concurrent
@@ -373,16 +381,14 @@ class Repository(ABC):
 
     def remove_membership_recording_version(self, person_id: str, tenant_id: str, actor=None,
                                             other_owners=None, *, at: int) -> bool:
-        """Raise the session high-water mark to the current row's version, then
-        delete that row only if it is unchanged, so a bump landing in between is
-        never lost from the mark. False if there is no row. `at` is kept with the mark
+        """End the membership in one step (`_delete_membership`): the row goes only if it is unchanged, so a bump
+        landing in between is never lost from the mark. False if there is no row. `at` is kept with the mark
         (`left_at`): invites from until then do not bring this person back."""
         for _ in range(self._CAS_TRIES):
             cur = self.get_membership(person_id, tenant_id)
             if cur is None:
                 return False
-            self.raise_session_high_water(person_id, tenant_id, cur.session_version, at)
-            if self._write_membership(cur, None, actor, other_owners):
+            if self._write_membership(cur, None, actor, other_owners, at):
                 return True
         raise IdentityError("IDN-075")
 
@@ -538,16 +544,16 @@ class Repository(ABC):
 
     def invite_refused(self, invite: Invite) -> Optional[str]:
         """Why this invite lets nobody in, or None. Its sender has to be in the company still, with an active account
-        and membership, and the invite has to be from after they last left (every version up to the high-water mark) and
-        from no session before `invites_from_session`. Versions and no clock, so nothing slips in between. That it has
-        ended (`expires_at`) is asked by the reader and by `accept_invite`."""
+        and membership, and the invite has to be from a session version between `invites_from_session` and the one of
+        their row now. Only that row is asked, and no clock, so an invite sent in a live session always counts and nothing
+        slips in between. That it has ended (`expires_at`) is asked by the reader and by `accept_invite`."""
         if invite.used_at is not None or invite.withdrawn_at is not None:
             return "used" if invite.used_at is not None else "withdrawn"
         p, m = self.get_person(invite.created_by), self.get_membership(invite.created_by, invite.tenant_id)
-        if p is None or p.active is not True or m is None or m.status is not MembershipStatus.ACTIVE \
-                or invite.sender_session <= self.get_session_high_water(invite.created_by, invite.tenant_id):
+        if p is None or p.active is not True or m is None or m.status is not MembershipStatus.ACTIVE:
             return "sender_gone"
-        if invite.sender_session < m.invites_from_session:
+        sent = invite.sender_session
+        if type(sent) is not int or not max(1, m.invites_from_session) <= sent <= m.session_version:
             return "sender_signed_out"
         return None
 
@@ -569,10 +575,6 @@ class Repository(ABC):
     @abstractmethod
     def get_session_high_water(self, person_id: str, tenant_id: str) -> int:
         """Highest session version ever used for this person and tenant; 0 if none."""
-    @abstractmethod
-    def raise_session_high_water(self, person_id: str, tenant_id: str, version: int,
-                                 left_at: Optional[int] = None) -> None:
-        """Set the mark to max(current, version), and `left_at` on the same row likewise; neither goes down."""
     @abstractmethod
     def left_at(self, person_id: str, tenant_id: str) -> Optional[int]:
         """When this person last left or was removed from this tenant; None if never."""
@@ -721,8 +723,7 @@ class InMemoryRepository(Repository):
             return self._swap_membership(expected, new)
 
     def _swap_membership(self, expected, new):
-        row = new if new is not None else expected
-        key = (row.person_id, row.tenant_id)
+        key = (expected.person_id, expected.tenant_id)
         if self._members.get(key) != expected:
             return False
         if new is None:
@@ -730,6 +731,20 @@ class InMemoryRepository(Repository):
         else:
             self._members[key] = new
         return True
+
+    def _delete_membership(self, actor, expected, other_owners, at):
+        person_id, tenant_id = expected.person_id, expected.tenant_id
+        with self._staff_lock:
+            if other_owners is not None and not self.has_active_member(tenant_id, other_owners):
+                raise IdentityError("IDN-082")
+            if actor is not None or other_owners is not None:
+                self._refuse_if_gone(actor, tenant_id)
+            if not self._swap_membership(expected, None):
+                return False
+            self.raise_session_high_water(person_id, tenant_id, expected.session_version, at)
+            for family_id in self.families_for(person_id, tenant_id):
+                self.revoke_family(family_id)
+            return True
 
     def _cas_tenant(self, expected, new, actor):
         with self._staff_lock:
@@ -781,7 +796,7 @@ class InMemoryRepository(Repository):
                 or version <= self._high_water.get(key, 0)
                 or (invited_at is not None and invited_at <= self._left_at.get(key, invited_at - 1))):
             return False
-        self._members[key] = membership
+        self._members[key] = replace(membership, invites_from_session=version)
         return True
 
     def _cas_person(self, expected, new):
@@ -862,6 +877,7 @@ class InMemoryRepository(Repository):
         return self._high_water.get((person_id, tenant_id), 0)
 
     def raise_session_high_water(self, person_id, tenant_id, version, left_at=None):
+        """Part of `_delete_membership` and set-up of tests; on its own it is no write of the port."""
         key = (person_id, tenant_id)
         self._high_water[key] = max(self._high_water.get(key, 0), version)
         if left_at is not None:

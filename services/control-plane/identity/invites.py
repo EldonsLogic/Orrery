@@ -98,7 +98,7 @@ class InviteService:
             version = self.idn.next_session_version(person_id, invite.tenant_id)
             now = self.idn.now()
             membership = Membership(person_id, invite.tenant_id, invited_by=invite.created_by,
-                                    created_at=now, session_version=version)
+                                    created_at=now, session_version=version, invites_from_session=version)
             # one write (SEC-026): the invite is asked again and used, and the membership stored only if there is
             # none, its version is above the high-water mark, and the person has not left since the invite
             refused = self.idn.repo.accept_invite(h, now, membership)

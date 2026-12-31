@@ -379,7 +379,7 @@ def test_an_invite_that_ends_in_the_last_moment(w):
 
 def test_using_the_invite_and_joining_are_one_write(w):
     secret = invite(w)
-    m = Membership("p-new", "t-a", session_version=1)
+    m = Membership("p-new", "t-a", session_version=1, invites_from_session=1)
     assert w.repo.accept_invite("unknown", w.clock(), m) == "unknown"
     assert w.repo.accept_invite(secret_hash(secret), w.clock(), m.__class__("p-new", "t-b")) == "unknown"
     assert w.repo.accept_invite(secret_hash(secret), w.clock(), m) is None

@@ -300,6 +300,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 17:38Z: CMP-046: one more check for #1238 is being built (Claude Opus 5.5).
 - 17:41Z: PLT-011: our side's advice on the field `estimate` of the usage record posted on #950 (8261240968); a card on the link field is with the partner.
 - 17:41Z: coordinator 457 hands over to 458 (context limit).
+- 17:44Z: ERP-025: #1235 (his) got one text commit after our approval (643208a5, our Low 7); fix-check by Claude Sonnet 5.5: fixed, RULES 42 pass; the formal approval is repeated when the eight checks are green.
+- 17:45Z: PLT-011: questions Q-1042, Q-1043 and Q-1044 given to the partner as cards.
+- 17:49Z: ERP-008 is done: plan pull request #1240 merged (b8a7776b). The answers of 31 December for Q-1039, Q-1040, Q-1041 and Q-661 are being written into docs/open-questions.md (Claude Sonnet 5.5), now that #1215 is on main.
+- 17:50Z: PLT-043: Eldon answered both open points of ADR-0160 by button (8261240465): only what a person starts in the chat; records and chat up to the most sensitive class. No yes to the record as a whole yet, so the main part still waits.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

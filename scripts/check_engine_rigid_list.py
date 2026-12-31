@@ -3,23 +3,24 @@
 fails when the list and the source differ (BPL-047). Run it when a pin in infra/dev/docker/engine-pins.json moves, and
 when the list or a table below changes:
 
-    python3 scripts/check_engine_rigid_list.py              downloads the pinned commits (about 1 minute)
+    python3 scripts/check_engine_rigid_list.py              downloads the pinned commits (about 2 minutes)
     python3 scripts/check_engine_rigid_list.py --source DIR  DIR/frappe, DIR/erpnext and DIR/hrms hold the source
 
-The source is only parsed, never run. What the search finds: (1) every frappe record but PLAIN; (2) records whose save,
-submit or cancel reaches a call that sends, or that changes configuration or access; (3) records that a scheduled job
-reads while it sends or writes, and records that hold an expression or a template the engine evaluates; (4) records that a file shipped with the apps attaches a notification, a workflow or
-another automation to; (5) row types that only listed records hold. Each record found is in the list, or in LEFT_OUT
-with the reason. Each name in the list is found, or in BY_HAND with the reason.
+The source is only parsed, never run. What belongs on the list: (1) every frappe record but PLAIN; (2) records whose save,
+submit, cancel or deletion reaches a call that sends, changes configuration or access, writes a record found here, or cannot be
+followed; (3) records that a scheduled job names in its own file while it sends or writes, or in any file on the way to such a
+call; (4) records that hold an expression or a template the engine evaluates; (5) records that a file shipped with the apps
+attaches a notification, a workflow or another automation to; (6) row types that only listed records hold. A record found by (3),
+(5) or (6) is in the list or in LEFT_OUT with the reason. A name in the list is found, or in BY_HAND with the reason.
 
-What it cannot see: a method picked by name at run time (getattr, run_method, an unusual receiver), a send from the
-browser code or a template, what a button does, and anything outside the three apps. It reads calls, not behaviour.
-The two ledger lists and `switchFields` are kept by hand; it only checks that their names are in the source.
+The search fails closed: what it cannot follow puts the record on the list. Its limits are the entries of
+scripts/engine_rigid_exceptions.py and the tables that file names; an entry fails here when it no longer matches the source. It searches what the engine does with a
+record that is written; a button and the code in the browser are no part of that. The two ledger lists and `switchFields` are kept
+by hand; it only checks that their names are in the source.
 """
 from __future__ import annotations
 
 import argparse
-import ast
 import io
 import json
 import re
@@ -30,10 +31,13 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
+import engine_rigid_exceptions
+from engine_rigid_source import APPS, Source, deep, paths_of
+from engine_rigid_walk import Reach, Walk
+
 REPO = Path(__file__).resolve().parents[1]
 LIST = REPO / "contracts" / "engine-rigid-fields.json"
 PINS = REPO / "infra" / "dev" / "docker" / "engine-pins.json"
-APPS = ("frappe", "erpnext", "hrms")
 
 # frappe records that hold plain data. Every other frappe record is the framework's own and is on the list.
 PLAIN = frozenset(n.strip() for n in """Address; Color; Communication; Communication Link; Contact; Contact Email;
@@ -44,20 +48,32 @@ SWITCH = "its fields that switch something on are in switchFields"
 INPUT = "a scheduled job reads it as data; the record that turns the job on is listed"
 OWN = "a scheduled job sets its status and writes nothing else from it"
 WRITTEN = "a scheduled job writes it; the record that turns the job on is listed"
-# Found by the search and not on the list, with the reason. A record under SWITCH needs an entry in `switchFields`.
+
+
+def names(text: str) -> list[str]:
+    return [" ".join(n.split()) for n in text.split(";")]
+
+
+# Found by a scheduled job, a shipped file or a row type and not on the list, with the reason. What a record's own save, submit,
+# cancel or deletion does is never covered here. A record under SWITCH needs an entry in `switchFields`.
 LEFT_OUT = {
-    **dict.fromkeys(("Bank", "Bank Account", "Contact", "Customer", "Event", "Manufacturing Settings", "Project", "Supplier"), SWITCH),
-    "Task": "closing a task tells the user who assigned it, and only when it is assigned",
+    **dict.fromkeys(names("""Bank; Bank Account; Contact; Customer; Event; Manufacturing Settings; Project; Supplier"""), SWITCH),
+    **dict.fromkeys(names("""Account; Accounting Period; Address; Asset Capitalization; Asset Category; Asset Category Account; Asset Finance Book;
+    Asset Repair; BOM; Bank Transaction; Batch; Brand; Budget; Budget Account; Closed Document; Closing Stock Balance;
+    Communication; Cost Center; Coupon Code; Currency; Delivery Note; Delivery Note Item; Depreciation Schedule; Dynamic
+    Link; Event Participants; Interview Feedback; Item; Item Group; Item Reorder; Job Applicant; Journal Entry Account;
+    Note; POS Invoice; POS Invoice Item; Packed Item; Packing Slip; Packing Slip Item; Payment Entry; Payment Entry
+    Reference; Price List; Product Bundle; Project Template; Prospect; Purchase Invoice; Purchase Invoice Advance;
+    Purchase Invoice Item; Purchase Order; Purchase Order Item; Purchase Receipt; Purchase Receipt Item; Purchase Receipt
+    Item Supplied; Purchase Taxes and Charges; Purchase Taxes and Charges Template; Quotation; Quotation Item; Sales
+    Invoice; Sales Invoice Advance; Sales Invoice Item; Sales Order; Sales Order Item; Sales Partner; Sales Taxes and
+    Charges; Sales Team; Serial No; Serial and Batch Bundle; Serial and Batch Entry; Shipping Rule; Staffing Plan;
+    Staffing Plan Detail; Stock Entry; Stock Entry Detail; Stock Reconciliation; Stock Reconciliation Item; Subcontracting
+    Order; Subcontracting Receipt; Subcontracting Receipt Item; Subcontracting Receipt Supplied Item; Supplier Quotation;
+    Supplier Quotation Item; Tag; Task Depends On; Task Type; ToDo; UOM; UOM Conversion Detail; Warehouse; Work Order"""), INPUT),
+    **dict.fromkeys(names("""Contract; Issue; Job Opening; Lead; Opportunity; Payment Schedule; Task"""), OWN),
+    **dict.fromkeys(names("""Attendance; Exchange Rate Revaluation; Job Requisition; Journal Entry; Leave Encashment; Quality Review"""), WRITTEN),
     "Campaign": "it holds the schedule of an Email Campaign, which is listed and does the sending",
-    **dict.fromkeys(("Account", "Asset Category", "Asset Category Account", "Asset Finance Book", "Bank Transaction",
-                     "Communication", "Cost Center",
-                     "Depreciation Schedule", "Event Participants", "Interview Feedback", "Item", "Item Reorder", "Job Applicant",
-                     "Journal Entry Account", "Payment Entry Reference", "Purchase Invoice Advance", "Sales Invoice Advance",
-                     "Note", "Purchase Order Item", "ToDo", "UOM", "UOM Conversion Detail", "Warehouse"), INPUT),
-    **dict.fromkeys(("Delivery Note", "Packing Slip", "Payment Entry", "Purchase Invoice", "Purchase Order", "Purchase Receipt",
-                     "Quotation", "Sales Invoice", "Sales Order", "Supplier Quotation"), INPUT),
-    **dict.fromkeys(("Asset Maintenance Log", "Issue", "Job Opening", "Lead", "Opportunity", "Payment Schedule"), OWN),
-    **dict.fromkeys(("Attendance", "Exchange Rate Revaluation", "Journal Entry", "Quality Review"), WRITTEN),
 }
 SETTING = "a setting that sending reads"
 SCORES = "it scores suppliers, and a score can mail one"
@@ -66,271 +82,91 @@ MAILS = "it mails or posts for many records from its own buttons"
 ACCESS = "it grants access or sets who may approve"
 # On the list for a reason the search does not look for.
 BY_HAND = {
-    **dict.fromkeys(("Appointment Booking Settings", "Delivery Settings"), SETTING),
-    **dict.fromkeys(("Supplier Scorecard Standing", "Supplier Scorecard Variable"), SCORES),
+    "Delivery Settings": SETTING,
+    "Supplier Scorecard Standing": SCORES,
     **dict.fromkeys(("BOM Update Tool", "Bank Clearance", "Bank Reconciliation Tool", "Bulk Salary Structure Assignment",
-                     "Bulk Transaction Log", "Chart of Accounts Importer", "Employee Attendance Tool", "Import Supplier Invoice",
-                     "Leave Control Panel", "Opening Invoice Creation Tool", "Payment Reconciliation", "Rename Tool",
+                     "Bulk Transaction Log", "Employee Attendance Tool", "Import Supplier Invoice", "Leave Control Panel",
+                     "Opening Invoice Creation Tool", "Payment Reconciliation", "Rename Tool",
                      "Shift Assignment Tool", "Upload Attendance"), TOOL),
     **dict.fromkeys(("Delivery Trip", "SMS Center"), MAILS),
-    **dict.fromkeys(("Authorization Control", "Authorization Rule", "Portal User", "Project User"), ACCESS),
+    **dict.fromkeys(("Authorization Control", "Authorization Rule", "Portal User"), ACCESS),
     "Leave Policy": "its rows say what a daily job allocates",
     "Subscription Settings": "a setting of the daily job that makes invoices",
-    "Repost Accounting Ledger Settings": "it sets which documents may be posted again",
 }
-
-SKIP = re.compile(r"/(tests?|patches|demo|commands|node_modules)/|/test_[^/]*$|/(parallel_test_runner|boilerplate)\.py$")
-# Methods the engine calls by itself when a record is written.
-LIFECYCLE = tuple("""autoname before_insert after_insert before_validate validate before_save on_update after_save on_change
-before_submit on_submit before_cancel on_cancel before_update_after_submit on_update_after_submit on_trash after_delete
-before_rename after_rename db_insert db_update""".split())
-# Calls that send: mail, notices, assignments, text messages, push, and requests to an outside service.
-SENDS = frozenset("""sendmail sendmail_to_system_managers send_sms _send_sms enqueue_create_notification notify_mentions
-make_notification_logs notify_assignment send_notification_to_user send_notification_to_topic make_request
-make_get_request make_post_request make_put_request make_patch_request make_delete_request get_request_session
-urlopen""".split())
-OUTSIDE = frozenset("requests googleapiclient pyyoutube plaid boto3 dropbox smtplib imaplib poplib urllib3 httpx ldap3".split())
-CONFIGURES = frozenset("""make_property_setter create_custom_field create_custom_fields add_roles append_roles remove_roles
-add_docshare add_user_permission add_permission update_permission_property""".split())
-WRITES = frozenset("insert submit save new_doc copy_doc bulk_insert".split())
-# Text that the engine evaluates: a save that checks it, and the fields that hold it.
-EVALUATES = frozenset(("validate_template", "safe_eval", "safe_exec"))
 CODE = frozenset(("PythonExpression", "Python", "Jinja", "JS", "Javascript"))
 # Framework records that any document may get. Making one is no configuration, access or send.
 EVERYDAY = frozenset(("Comment", "File", "Document Follow", "Version", "DefaultValue", "Activity Log", "Error Log", "Transaction Log"))
-# Not followed: what the framework does for every record alike, and functions that wait for a listed record, a click or a failure.
-STOP = ("frappe.model.", "frappe.database.", "frappe.utils.background_jobs", "frappe.desk.form.document_follow",
-        "frappe.website.website_generator", "frappe.website.utils", "frappe.utils.jinja", "frappe.utils.safe_exec",
-        "frappe.automation.doctype.assignment_rule.assignment_rule.",  # does nothing without an Assignment Rule
-        "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.notify_error_to_stock_managers",
-        "erpnext.setup.utils.get_exchange_rate",  # sends two currency codes and a date, as Currency Exchange Settings say
-        "erpnext.selling.doctype.customer.customer.send_emails")  # the button of a credit limit message
 # Shipped files that attach an automation to a record: which key names the record.
 SHIPPED = {"Notification": "document_type", "Workflow": "document_type", "Assignment Rule": "document_type",
            "Milestone Tracker": "document_type", "Webhook": "webhook_doctype", "Auto Repeat": "reference_doctype",
            "Server Script": "reference_doctype", "Energy Point Rule": "reference_doctype", "Client Script": "dt"}
-TABLE = re.compile(r"`?tab([A-Z][A-Za-z0-9 ]*?)`")
 
 
-class Source:
-    """The three apps as record types, functions and who calls whom."""
+class Exceptions:
+    """The tables of scripts/engine_rigid_exceptions.py, taken apart."""
 
-    def __init__(self, root: Path):
-        self.types: dict[str, dict] = {}
-        self.shipped: dict[str, set[str]] = defaultdict(set)
-        self.funcs: dict[str, dict] = {}
-        self.classes: dict[str, list] = {}
-        self.imports: dict[str, dict[str, str]] = {}
-        self.hooks: dict[str, dict[str, ast.AST]] = {}
-        self.by_name: dict[str, set[str]] = defaultdict(set)
-        for app in APPS:
-            base = root / app / app
-            if not base.is_dir():
-                raise ValueError(f"{base} is missing")
-            files = [p for p in sorted(base.rglob("*")) if p.suffix in (".json", ".py")
-                     and not SKIP.search("/" + p.relative_to(base).as_posix())]
-            for p in files:
-                parts = p.relative_to(root / app).with_suffix("").parts
-                if p.suffix == ".json":
-                    self._json(p, app, ".".join(parts))
-                else:
-                    mod = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
-                    self._module(mod, ast.parse(p.read_text(encoding="utf-8")), parts[-1] == "__init__")
-        self.controllers = {k.lower(): k for k in self.classes}
+    def __init__(self, guarded: dict[str, str], not_followed: dict[str, str], opened: dict[str, str]):
+        self.guards = [g for names in guarded for g in names.split("; ")]
+        self.cuts = dict(p.partition("=")[::2] for block in (*guarded.values(), *not_followed.values()) for p in block.split())
+        lines = [line.split(" | ") for block in opened.values() for line in block.strip().splitlines()]
+        self.digests = {path.strip(): digest for path, _, digest in lines}
+        self.open = frozenset((path.strip(), call) for path, calls, _ in lines for call in calls.split("; "))
 
-    def lifecycle(self, name: str, classes: tuple = ()) -> list[str]:
-        """The methods that run when this record is written, those of the given classes too."""
-        own = self.controllers.get(f"{self.types[name]['path']}.{re.sub('[ -]', '', name)}".lower())
-        return [m for c in (own, *classes) for hook in LIFECYCLE if (m := self.method(c, hook))]
-
-    def _json(self, path: Path, app: str, dotted: str) -> None:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:
-            return
-        for doc in data if isinstance(data, list) else [data]:
-            if not isinstance(doc, dict):
-                continue
-            if doc.get("doctype") == "DocType" and path.stem == path.parent.name:
-                self.types[doc["name"]] = {**doc, "app": app, "path": dotted}
-            target = doc.get(SHIPPED.get(str(doc.get("doctype")), ""))
-            if target:
-                self.shipped[target].add(f"the shipped {doc['doctype']} '{path.stem}'")
-
-    def _module(self, mod: str, tree: ast.Module, package: bool) -> None:
-        names = self.imports.setdefault(mod, {})
-        for n in ast.walk(tree):
-            if isinstance(n, ast.ImportFrom):
-                src = n.module or ""
-                if n.level:
-                    base = mod.split(".")
-                    src = ".".join([*base[:len(base) - n.level + package], *([n.module] if n.module else [])])
-                names.update({a.asname or a.name: f"{src}.{a.name}" for a in n.names})
-            elif isinstance(n, ast.Import):
-                names.update({a.asname or a.name.split(".")[0]: a.name if a.asname else a.name.split(".")[0] for a in n.names})
-        body = [m for n in tree.body for m in (ast.walk(n) if isinstance(n, (ast.If, ast.Try)) else [n])]
-        for n in body:
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self._function(f"{mod}.{n.name}", n, mod, None)
-            elif isinstance(n, ast.ClassDef):
-                cls = f"{mod}.{n.name}"
-                self.classes[cls] = [d for b in n.bases if (d := self._dotted(b, mod))]
-                for m in n.body:
-                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        self._function(f"{cls}.{m.name}", m, mod, cls)
-            elif isinstance(n, ast.Assign) and mod in [f"{a}.hooks" for a in APPS] and isinstance(n.targets[0], ast.Name):
-                self.hooks.setdefault(mod.split(".")[0], {})[n.targets[0].id] = n.value
-
-    def _function(self, name: str, node: ast.AST, mod: str, cls: str | None) -> None:
-        self.funcs[name] = {"node": node, "mod": mod, "cls": cls}
-        self.by_name[name.rsplit(".", 1)[1]].add(name)
-
-    def _dotted(self, node: ast.AST, mod: str) -> str | None:
-        parts = []
-        while isinstance(node, ast.Attribute):
-            parts.append(node.attr)
-            node = node.value
-        if not isinstance(node, ast.Name):
-            return None
-        return ".".join([self.imports.get(mod, {}).get(node.id, f"{mod}.{node.id}"), *reversed(parts)])
-
-    def resolve(self, dotted: str | None, depth: int = 0) -> str | None:
-        """A dotted name as a known function or class, through re-exports."""
-        if not dotted or depth > 5:
-            return None
-        if dotted in self.funcs or dotted in self.classes:
-            return dotted
-        mod, _, name = dotted.rpartition(".")
-        return self.resolve(self.imports.get(mod, {}).get(name), depth + 1)
-
-    def method(self, cls: str | None, name: str, seen: tuple = ()) -> str | None:
-        if cls is None or cls in seen:
-            return None
-        if f"{cls}.{name}" in self.funcs:
-            return f"{cls}.{name}"
-        found = (self.method(self.resolve(b), name, (*seen, cls)) for b in self.classes.get(cls, []))
-        return next((m for m in found if m), None)
-
-    def facts(self, name: str) -> dict:
-        """What one function does itself: what it sends, configures and writes, whom it calls, which records it names."""
-        func = self.funcs[name]
-        if "facts" in func:
-            return func["facts"]
-        out = func["facts"] = {"acts": set(), "calls": set(), "names": set(), "makes": set()}
-        mod, cls = func["mod"], func["cls"]
-        for n in ast.walk(func["node"]):
-            if isinstance(n, ast.Constant) and isinstance(n.value, str):
-                out["names"].update(t for t in (n.value, *TABLE.findall(n.value)) if t in self.types)
-                if n.value.split(".")[0] in APPS and (target := self.resolve(n.value)) in self.funcs:
-                    out["calls"].add(target)  # enqueue and friends take a dotted path
-                    if target.rsplit(".", 1)[1] in SENDS:
-                        out["acts"].add("sends")
-            elif isinstance(n, ast.Dict):
-                out["makes"].update(v.value for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant)
-                                    and k.value == "doctype" and isinstance(v, ast.Constant) and v.value in self.types)
-            elif isinstance(n, ast.Call):
-                self._call(n, mod, cls, out)
-        if "writes" in out["acts"]:  # a record it makes runs its own methods
-            out["calls"].update(m for made in out["makes"] - EVERYDAY for m in self.lifecycle(made))
-        return out
-
-    def _call(self, n: ast.Call, mod: str, cls: str | None, out: dict) -> None:
-        for arg in [*n.args, *(k.value for k in n.keywords)]:  # a function handed over, such as enqueue(func)
-            own = isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name) and arg.value.id == "self"
-            target = self.method(cls, arg.attr) if own else self.resolve(self._dotted(arg, mod))
-            if target in self.funcs:
-                out["calls"].add(target)
-            if (self._dotted(arg, mod) or "").rsplit(".", 1)[-1] in SENDS:
-                out["acts"].add("sends")
-        fn = n.func
-        attr = fn.attr if isinstance(fn, ast.Attribute) else fn.id if isinstance(fn, ast.Name) else None
-        if attr is None:
-            return
-        dotted = self._dotted(fn, mod) or ""
-        if attr in SENDS or dotted.split(".")[0] in OUTSIDE or dotted.startswith("frappe.desk.form.assign_to.") and "add" in attr:
-            out["acts"].add("sends")
-        if attr in CONFIGURES or dotted == "frappe.share.add":
-            out["acts"].add("configures")
-        if attr in EVALUATES:
-            out["acts"].add("evaluates")
-        if attr in WRITES:
-            out["acts"].add("writes")
-        if attr == "new_doc" and n.args and isinstance(n.args[0], ast.Constant) and n.args[0].value in self.types:
-            out["makes"].add(n.args[0].value)
-        target = self.resolve(dotted)
-        if target in self.classes:
-            target = self.method(target, "__init__")
-        if target:
-            out["calls"].add(target)
-        elif isinstance(fn, ast.Attribute):
-            on = fn.value
-            if isinstance(on, ast.Name) and on.id == "self":
-                target = self.method(cls, attr)
-            elif isinstance(on, ast.Call) and isinstance(on.func, ast.Name) and on.func.id == "super":
-                target = next((m for b in self.classes.get(cls or "", []) if (m := self.method(self.resolve(b), attr))), None)
-            if target:
-                out["calls"].add(target)
-            elif attr not in LIFECYCLE and len(self.by_name[attr]) <= 2:  # a rare name: follow it on any receiver
-                out["calls"].update(m for m in self.by_name[attr] if self.funcs[m]["cls"])
-
-    def reach(self, roots: list[str]) -> set[str]:
-        """Every function that runs from these, without what STOP names."""
-        seen = {r for r in roots if r in self.funcs and not r.startswith(STOP)}
-        todo = list(seen)
-        while todo:
-            new = {c for c in self.facts(todo.pop())["calls"] if c not in seen and c in self.funcs and not c.startswith(STOP)}
-            seen |= new
-            todo += new
-        return seen
-
-    def hook_paths(self, app: str, key: str) -> list[tuple[list[str], list[str]]]:
-        """(record names, dotted paths) for each entry of a hook that is a dict; no record names where it has none."""
-        node = self.hooks.get(app, {}).get(key)
+    def problems(self, src: Source, refused: set[str], switches: dict, met: set[str], used: set[tuple]) -> list[str]:
+        """The entries that no longer match the source, the list or the search."""
         out = []
-        for k, v in zip(node.keys, node.values) if isinstance(node, ast.Dict) else []:
-            names = [c.value for c in ast.walk(k) if isinstance(c, ast.Constant)] if k else []
-            out.append((names, [c.value for c in ast.walk(v) if isinstance(c, ast.Constant) and isinstance(c.value, str) and "." in c.value]))
-        return out
+        for guard in self.guards:
+            name, _, field = guard.partition(".")
+            if field not in switches.get(name, []) if field else name not in refused:
+                out.append(f"exception {guard}: a mapping can set it up now, so the functions it guards count")
+        for path, digest in (*self.cuts.items(), *self.digests.items()):
+            if path.endswith("."):
+                continue
+            if path not in src.funcs:
+                out.append(f"exception {path}: the function is not in the source")
+            elif (now := src.digest(path)) != digest:
+                out.append(f"exception {path}: the function changed, read its reason again (its digest is now {now})")
+        out += [f"exception {path}: the search never meets it" for path in sorted(self.cuts.keys() - met)]
+        return out + [f"exception {path} | {call}: no record needs it" for path, call in sorted(self.open - used)]
 
 
-def found(src: Source, refused: set[str]) -> dict[str, set[str]]:
-    """Record -> why the search takes it for one that belongs on the list."""
-    out: dict[str, set[str]] = defaultdict(set)
-    tools = {n for n, t in src.types.items() if t["app"] == "frappe"} & refused - EVERYDAY
+EXCEPTIONS = Exceptions(engine_rigid_exceptions.GUARDED, engine_rigid_exceptions.NOT_FOLLOWED, engine_rigid_exceptions.OPEN)
+
+
+def found(src: Source, refused: set[str], exceptions: Exceptions) -> tuple[dict[str, set[str]], dict[str, set[str]], set[str], set[tuple]]:
+    """(record -> why its own save puts it on the list, record -> why something else does, functions cut, exceptions used)."""
+    saved, other = defaultdict(set), defaultdict(set)
     for name, kind in src.types.items():
         if kind["app"] == "frappe" and name not in PLAIN:
-            out[name].add("a record of the framework")
-    events, classes = defaultdict(list), defaultdict(list)
-    for app in APPS:
-        for names, paths in src.hook_paths(app, "doc_events"):
-            for name in names:
-                events[name] += [p for p in map(src.resolve, paths) if p]
-        for names, paths in src.hook_paths(app, "override_doctype_class"):
-            for name in names:
-                classes[name] += [c for c in map(src.resolve, paths) if c]
+            other[name].add("a record of the framework")
+    config = frozenset(n for n in refused - EVERYDAY if n in src.types and (src.types[n]["app"] == "frappe" or src.types[n].get("issingle")))
+    walk = Walk(src, tuple(exceptions.cuts))
+    writes = Reach(walk, {n: walk.lifecycle(n) for n in src.types}, config, exceptions.open)
+    for name, why in writes.flagged().items():
+        saved[name] |= why
     held = {n for n, t in src.types.items() for f in t.get("fields", []) if f.get("fieldtype") == "Code" and f.get("options") in CODE}
     for name, kind in src.types.items():
         if name in held or any(f.get("options") in held for f in kind.get("fields", []) if f.get("fieldtype") == "Table"):
-            out[name].add("it holds an expression that the engine evaluates")
-        for f in src.reach([*src.lifecycle(name, tuple(classes[name])), *events[name]]):
-            facts = src.facts(f)
-            if "evaluates" in facts["acts"] and src.funcs[f]["mod"] == kind["path"]:
-                out[name].add("its save checks text that the engine evaluates")
-            out[name] |= {f"its save {act}" for act in facts["acts"] & {"sends", "configures"}} | {f"its save makes {m}" for m in facts["makes"] & tools}
-    for app in APPS:
-        for path in sorted({p for _, paths in src.hook_paths(app, "scheduler_events") for p in paths}):
-            job = src.resolve(path)
-            if job is None:
-                raise ValueError(f"the scheduled job {path} is not in the source")
-            ran = src.reach([job])
-            if any(src.facts(f)["acts"] for f in ran):
-                for f in ran:
-                    if src.funcs[f]["mod"] == src.funcs[job]["mod"]:
-                        for name in src.facts(f)["names"]:
-                            out[name].add(f"the scheduled job {path.rsplit('.', 1)[1]} reads it")
-    for name, why in src.shipped.items():
-        out[name] |= why
-    return {n: why for n, why in out.items() if why and n in src.types}
+            saved[name].add("it holds an expression that the engine evaluates")
+        if any("evaluates" in walk.run(k)["acts"] and src.funcs[k[0]]["mod"] == kind["path"] for k in writes.ran[name]):
+            saved[name].add("its save checks text that the engine evaluates")
+    jobs = {p for app in APPS for p in paths_of(src.hooks[app].get("scheduler_events") or {}) if "." in p}
+    runs = Reach(walk, {p: [walk.key(src.function(p, "the scheduled job"), None, {})] for p in jobs}, config, exceptions.open, into=True)
+    flagged = {n for n, why in saved.items() if why}
+    risky = runs.risky(flagged)
+    for path, keys in runs.each(flagged, risky).items():
+        facts = [walk.run(k) for k in keys]
+        if not any(f["acts"] or f["sets"] or f["writes"] or f["open"] for f in facts):
+            continue
+        own = src.funcs[src.function(path, "the scheduled job")]["mod"]
+        for k, f in zip(keys, facts):
+            if k in risky or src.funcs[k[0]]["mod"] == own:
+                for name in f["names"]:
+                    other[name].add(f"the scheduled job {path.rsplit('.', 1)[1]} reads it")
+    for name, why in src.attached.items():
+        if name in src.types:
+            other[name] |= why
+    return ({n: why for n, why in saved.items() if why}, {n: why for n, why in other.items() if why}, walk.cut_met, writes.used | runs.used)
 
 
 def rows_of(src: Source, refused: set[str]) -> set[str]:
@@ -346,15 +182,18 @@ def rows_of(src: Source, refused: set[str]) -> set[str]:
     return out
 
 
-def problems(src: Source, data: dict, left_out=None, by_hand=None) -> list[str]:
+def problems(src: Source, data: dict, left_out=None, by_hand=None, exceptions=None) -> list[str]:
     """Every difference between the list and the source."""
     left_out, by_hand = LEFT_OUT if left_out is None else left_out, BY_HAND if by_hand is None else by_hand
+    exceptions = EXCEPTIONS if exceptions is None else exceptions
     ledger, listed = {*data["ledgerRecords"], *data["ledgerRepostRecords"]}, set(data["engineConfigRecords"])
     refused, switches, out = ledger | listed, data["switchFields"], []
-    hits = found(src, refused)
+    saved, other, met, used = deep(found, src, refused, exceptions)
+    hits = {n: saved.get(n, set()) | other.get(n, set()) for n in saved.keys() | other.keys()}
     rows = rows_of(src, refused - {n for n in listed if n not in hits and n not in by_hand})
-    for name in sorted(hits.keys() - refused - left_out.keys()):
-        out.append(f"{name} is missing from the list: {'; '.join(sorted(hits[name])[:3])}")
+    for name in sorted(hits.keys() - refused):
+        if name in saved or name not in left_out:  # a reason in LEFT_OUT never covers what the record's own save does
+            out.append(f"{name} is missing from the list: {'; '.join(sorted(saved.get(name) or hits[name])[:3])}")
     out += [f"{n} is missing from the list: only listed records hold this row type" for n in sorted(rows - refused - left_out.keys())]
     out += [f"{n} is on the list and the search has no reason for it" for n in sorted(listed - hits.keys() - rows - by_hand.keys())]
     out += [f"{n} is on the list and not in the source" for n in sorted(refused - src.types.keys())]
@@ -363,9 +202,9 @@ def problems(src: Source, data: dict, left_out=None, by_hand=None) -> list[str]:
     out += [f"{n} is in BY_HAND and not on the list, or the search finds it" for n in sorted(by_hand) if n not in listed or n in hits.keys() | rows]
     out += [f"{n} is left out for its switch fields and has none" for n, why in sorted(left_out.items()) if why == SWITCH and n not in switches]
     for name, fields in switches.items():
-        has = {f.get("fieldname") for f in src.types.get(name, {}).get("fields", [])}
+        has = src.fields.get(name, {})
         out += [f"{name}.{f} is in switchFields and not in the source" for f in fields if f not in has]
-    return out
+    return out + src.unknown_names() + exceptions.problems(src, refused, switches, met, used)
 
 
 def pinned() -> dict[str, str]:
@@ -395,8 +234,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         if args.source is None:
             download(Path(tmp))
-        src = Source(args.source or Path(tmp))
-    bad = problems(src, data)
+        src = Source(args.source or Path(tmp), SHIPPED)
+        bad = problems(src, data)
     if data.get("searchedAt") != pinned():
         bad.append(f"searchedAt in {LIST.name} differs from the pinned commits; set it after the list fits the source")
     print("\n".join(bad) or f"Engine list OK ({len(src.types)} record types, {len(data['engineConfigRecords'])} on the list)")

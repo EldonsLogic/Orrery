@@ -62,7 +62,7 @@ Reposting Settings; Appointment Booking Settings; Support Settings; Video Settin
 Exchange Settings; Supplier Scorecard Standing; Supplier Scorecard Criteria; Supplier Scorecard Variable;
 Supplier Scorecard Period; PWA Notification; HR Settings; Payroll Settings; Leave Application; Expense
 Claim; Shift Request; Salary Slip; Payroll Entry; Interview; Exit Interview; Employee Onboarding; Employee
-Separation; Material Request; Training Event; Training Result; Retention Bonus; Video
+Separation; Material Request; Training Event; Training Result; Retention Bonus; Video; Asset Maintenance Log
 """)
 SCHEDULED = _split("""
 Subscription; Subscription Settings; Asset; Asset Depreciation Schedule; Fiscal Year; Quality Goal; Shift
@@ -72,7 +72,7 @@ Schedule; Shift Assignment; Employee Checkin; Ledger Health Monitor
 CONFIGURES = _split("""
 Company; Global Defaults; Accounts Settings; Selling Settings; Buying Settings; CRM Settings; Inventory
 Dimension; Service Level Agreement; Repost Accounting Ledger Settings; Employee; Portal User; Authorization
-Rule; Authorization Control
+Rule; Authorization Control; Employee Promotion; Employee Transfer; POS Profile
 """)
 BULK = _split("""
 Rename Tool; BOM Update Tool; BOM Update Log; Opening Invoice Creation Tool; Chart of Accounts Importer;
@@ -83,6 +83,11 @@ Upload Attendance; Bulk Salary Structure Assignment
 EVALUATED = _split("""
 Appraisal; Appraisal Cycle; Contract Template; Dunning Type; Pricing Rule; Quality Inspection; Quality
 Inspection Template; Salary Component; Salary Structure; Terms and Conditions
+""")
+# Records whose save, submit or cancel reaches a call that the search of the source cannot follow.
+UNFOLLOWED = _split("""
+Employee Tax Exemption Declaration; Employee Tax Exemption Proof Submission; Full and Final Statement;
+Landed Cost Voucher; POS Closing Entry; Payment Order; Period Closing Voucher
 """)
 ROWS = _split("""
 Accounting Dimension Detail; Appointment Booking Slots; Asset Maintenance Task; BOM Update Batch; Bank
@@ -101,10 +106,13 @@ Transaction Deletion Record Details; Transaction Deletion Record Item; Unreconci
 Appraisal Goal; Appraisal KRA; Appraisee; Contract Template Fulfilment Terms; Dunning Letter Text; Item
 Quality Inspection Parameter; Leave Policy Detail; Ledger Health Monitor Company; Material Request Item;
 Quality Inspection Reading; Salary Component Account; Salary Detail; Training Event Employee; Training
-Result Employee
+Result Employee; Employee Property History; Employee Tax Exemption Declaration Category; Employee Tax
+Exemption Proof Submission Detail; Full and Final Asset; Full and Final Outstanding Statement; Landed Cost
+Item; Landed Cost Purchase Receipt; POS Closing Entry Detail; POS Closing Entry Taxes; POS Customer Group;
+POS Invoice Reference; POS Item Group; POS Payment Method; POS Profile User; Payment Order Reference
 """)
 
-NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *ROWS]
+NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *UNFOLLOWED, *ROWS]
 SWITCHES = {"Bank": ["plaid_access_token"], "Bank Account": ["integration_id"],
             "Contact": ["google_contacts", "sync_with_google_contacts"],
             "Customer": ["portal_users"], "Event": ["google_calendar", "send_reminder", "sync_with_google_calendar"],

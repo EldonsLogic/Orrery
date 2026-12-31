@@ -17,7 +17,7 @@ W = apphost.LABELS
 STORE = "no, we are a store in Riyadh registered for VAT"
 FACTORY = "no, we are a factory in Jeddah, VAT registered"
 NUMBER = {"en": "What is your VAT registration number", "ar": "ما الرقم الضريبي"}
-REGISTERED = {"en": "Is your company registered for VAT?", "ar": "هل شركتكم مسجلة في ضريبة القيمة المضافة؟"}
+REGISTERED = {"en": "Is your company registered for VAT?", "ar": "هل شركتك مسجلة في ضريبة القيمة المضافة؟"}
 FILING = "Do you file VAT returns monthly or quarterly?"
 IDK = {"en": "I don't know", "ar": "لا أعرف"}
 
@@ -302,6 +302,28 @@ def test_a_number_of_another_country_is_asked_again_and_reaches_no_plan(host, co
     replies = [say(host, "yes"), *rest(host)]
     assert any(NUMBER["en"] in r for r in replies) and not any(number in r for r in replies)
     assert "vatNumber" not in draft(host)[1]["blueprint"]["company"]
+
+
+@pytest.mark.parametrize("country,number,stays", [("Egypt", VAT, False), ("Saudi Arabia", EGYPT_VAT, False), ("Saudi Arabia", VAT, True),
+                                                  ("the UAE", VAT, True), ("Egypt", EGYPT_VAT, True), ("Qatar", VAT, True)])
+def test_a_number_from_before_the_country_is_asked_again_where_a_plan_needs_another_length(host, country, number, stays):  # noqa: F811
+    s = at(host, "q_country")
+    s.answers.update({q: {"values": v, "source": "owner", "status": "confirmed"} for q, v in (("q_vat_registered", {"vat_registered": True}), ("q_vat_number", {"vat_number": number}))})
+    say(host, country)
+    if s.answers["q_country"]["status"] == "proposed":
+        say(host, "yes")
+    assert s.answers["q_country"]["status"] == "confirmed" and ("q_vat_number" in s.answers) == stays
+    if not stays:
+        replies = rest(host)
+        assert any(NUMBER["en"] in r for r in replies)
+        assert not any("cannot be used in a draft" in r for r in replies) and "vatNumber" not in draft(host)[1]["blueprint"]["company"]
+
+
+@pytest.mark.parametrize("country,read", [("eg", False), ("sa", True)])
+@pytest.mark.parametrize("locale,text", [("en", f"our VAT number is {VAT}"), ("ar", f"رقمنا الضريبي {VAT}")])
+def test_fifteen_digits_in_a_sentence_are_an_egyptian_companys_number_at_no_question(host, locale, text, country, read):  # noqa: F811
+    s = at(host, "q_branches", {"q_country": {"country": country}})
+    assert (VAT in say(host, text, locale=locale)) == read == ("q_vat_number" in s.answers)
 
 
 # ---- "we are not registered" away from the two questions about VAT, and a confirmed Yes

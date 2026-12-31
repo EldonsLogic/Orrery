@@ -270,6 +270,37 @@ def test_in_egypt_nine_digits_in_a_sentence_are_asked_for_on_their_own_and_then_
     assert one.plan()["blueprint"]["company"]["vatNumber"] == "123456789" and one.approve().status == 200
 
 
+def asked_for(one, qid):
+    s = one.session()
+    s.retries.pop(qid, None)
+    s.current, s.state = qid, "asking"
+    return s
+
+
+@pytest.mark.parametrize("country,qid,text,number", [
+    ("eg", NUMBER, "TRN 123456789", "123456789"), ("eg", NUMBER, "vat-123-456-789", "123456789"), ("eg", NUMBER, "TIN ١٢٣٤٥٦٧٨٩", "123456789"),
+    ("ae", "q_cr_number", "CR 1010123456", "1010123456"), ("ae", "q_cr_number", "CRN 1010-123-456", "1010123456"),
+    *(("eg", NUMBER, x, "123456789") for x in ("Trn 123456789", "trn 123456789", "Vat 123456789", "TRN: 123456789", "trn:123456789", "T.R.N. 123456789",
+                                               "V.A.T: 123-456-789", "tax 123 456 789.", "Tin: ١٢٣٤٥٦٧٨٩")),
+    *((c, "q_cr_number", x, "1010123456") for c in COUNTRY for x in ("Cr 1010123456", "CR: 1010123456", "C.R. 1010123456", "c.r.n: 1010 123456")),
+    ("eg", "q_cr_number", "CR 2050 123456", "2050123456")])
+def test_a_number_with_only_its_own_name_in_front_is_read_as_one_on_its_own(judge, country, qid, text, number):
+    s = asked_for(one := judge(country), qid)
+    assert number in one.say(text) and one.next() == ["confirm"]
+    one.say(YES["en"])
+    assert list(s.answers[qid]["values"].values()) == [number]
+
+
+@pytest.mark.parametrize("qid,text", [(NUMBER, "CRN 123456789"), (NUMBER, "TRN 12345678"), ("q_cr_number", "TRN 1010123456"), (NUMBER, "trn: 12345678"),
+                                      (NUMBER, "Tel: 123456789"), (NUMBER, "cr: 123456789"), ("q_cr_number", "vat: 1010123456"),
+                                      # two numbers behind the name, such as a year and a file number, are not one VAT number
+                                      *((NUMBER, x) for x in ("TRN 2026 12345", "trn: 2026 12345", "VAT-2024-12345", "Vat 2024/12345", "TRN 12 3456789", "TRN 1234 56789", "tax ٢٠٢٦ ١٢٣٤٥")),
+                                      ("q_cr_number", "CR 2026 123456"), ("q_cr_number", "CR 12 34567890")])
+def test_the_name_of_another_number_or_another_length_is_not_taken(judge, qid, text):
+    s = asked_for(one := judge("eg"), qid)
+    assert W["en"]["saved"] not in one.say(text) and qid not in s.answers and one.next() != ["confirm"]
+
+
 @pytest.mark.parametrize("country,text", [("sa", "123456789"), ("sa", "our VAT number is 123456789"), ("eg", VAT), ("eg", f"our VAT number is {VAT}")])
 def test_such_a_number_leaves_an_approved_plan_as_it_is(judge, country, text):
     one = judge(country)

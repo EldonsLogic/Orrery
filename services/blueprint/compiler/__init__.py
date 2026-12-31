@@ -2,8 +2,9 @@
 
 Contracts: compiled-artifact.schema.json 0.3.0 (bound: components carry certificationLevel and manifestDigest, ADR-0106;
 always for production, for sandbox when the adapter lists 0.3.0; else 0.1.0, or 0.2.0 with a derived step), or 0.4.0
-when the adapter lists it (0.3.0 plus backward-only step references, ADR-0115 Proposed), engine-adapter.md 0.4.0
-section 9, engine-mapping.schema.json 0.1.0.
+when the adapter lists it (0.3.0 plus backward-only step references, ADR-0115 Proposed), or 0.5.0 when the adapter
+lists that and the diff touches /modules (0.4.0 plus module steps, modules.py, ADR-0187 Proposed), engine-adapter.md
+0.5.0 section 9, engine-mapping.md 0.5.0.
 Deterministic and pure. It emits configuration only: no ledger, tax, e-invoice or payroll figure, rate or rule is
 computed or chosen here; every value in a step is copied verbatim from the Blueprint (ADR-0030, ADR-0033).
 
@@ -11,6 +12,8 @@ computed or chosen here; every value in a step is copied verbatim from the Bluep
     result = compile_blueprint(blueprint, registry, mapping, environment="sandbox")
     change = compile_blueprint(target, registry, mapping, environment="sandbox", base=base)  # with its inverse
     result.ok, result.artifact, result.errors
+
+A change of modules also takes base_mapping, the mapping the base revision was applied with (engine-mapping.md rule 11).
 
 Open questions (conservative reading taken; to move to docs/open-questions.md):
 1. Initial build source diff. The contract compiles from diff(base, target), but an initial build has no base.

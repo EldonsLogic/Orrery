@@ -15,7 +15,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from . import rows
 from .constants import (
     BODY_MAX_BYTES, KEY_ID_MAX_BYTES, MALFORMED_PLACEHOLDER, MISSING_AT_RECONCILE, MISSING_PAGE_ID_CHARS,
-    MISSING_PAGE_IDS, READ_OUTCOME_FIELD, RECOVERY_SEQ_BOUND, STAFF_SUBJECT_PATTERN, STATE_SERVING, STATE_STARTING,
+    MISSING_PAGE_IDS, RECOVERY_SEQ_BOUND, STAFF_SUBJECT_PATTERN, STATE_SERVING, STATE_STARTING,
     STORE_RETRY_SECONDS,
 )
 from .errors import BodyTooLarge, RecordRefused, SpoolError, SpoolNotServing, SpoolStartRefused, is_corrupt
@@ -39,10 +39,6 @@ class MalformedList(Exception):
     that failed, never the store's own."""
 
 
-# In a canonical body these bytes are the field itself: inside a string value each quote has a backslash before it.
-_READ_OUTCOME = f'"{READ_OUTCOME_FIELD}":true'.encode()
-
-
 def missing_intents(listed: Iterable[Intent], local: Iterable[Intent], above_h0: Iterable[Intent],
                     closed: Iterable[Intent]) -> dict[str, str]:
     """4.4 step 7: `Q` is what the store holds open and every local intent at or below `h0`. An intent above `h0` was
@@ -52,11 +48,12 @@ def missing_intents(listed: Iterable[Intent], local: Iterable[Intent], above_h0:
 
 def read_local(conn: sqlite3.Connection, h0: int) -> tuple[set[Intent], set[Intent], set[Intent]]:
     """The last three arguments of `missing_intents`, in the caller's read transaction. The outcome of a read (TX3)
-    closes no write: under an id that was used twice it would hide a write which the store holds open."""
+    closes no write: under an id that was used twice it would hide a write which the store holds open. Nor does a TX12
+    record; a write's own outcome routed as `security` (Q-910 (a)) does."""
     intents = conn.execute("SELECT audit_id, tenant_id, seq FROM records WHERE phase = 'intent' "
                            "UNION ALL SELECT audit_id, tenant_id, seq FROM open_intents").fetchall()
     closed = conn.execute("SELECT audit_id, tenant_id FROM records WHERE phase IN ('outcome', 'reconcile') "
-                          "AND audit_class = 'write_through' AND instr(body, ?) = 0", (_READ_OUTCOME,)).fetchall()
+                          f"AND {rows.CLOSES_WRITE_SQL}", rows.CLOSES_WRITE_ARGS).fetchall()
     return ({(a, t) for a, t, seq in intents if seq <= h0}, {(a, t) for a, t, seq in intents if seq > h0}, set(closed))
 
 

@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -54,8 +55,8 @@ class PolicyStoreError(RuntimeError):
 _LOG = logging.getLogger(__name__)
 # ERP-022 (#1052 seam 8): first make sure the database is this company's; the command refuses when another site
 # folder on this bench (the old site's too) has a settings file naming this same database, which the run book's case
-# covers. Proposed by ERP-022, not decided: a move into a database that holds another company's state copy waits for
-# both founders (run book, that case, step 6); this text does not state it as a rule, the command does not enforce it.
+# covers. Both founders' rule (run book, that case, step 6): rules move into a database that holds another company's
+# data only when both founders say yes. This text does not state it to the operator; the command does not enforce it.
 _REKEY_HINT = ("first make sure this database belongs to this company (run book adapter-recovery-required, case: "
                "another tenant's copy, step 6); "
                "then bench --site <this site> execute change_engine.guarded_apply.policy_store.rekey_site_policies_command "
@@ -658,13 +659,41 @@ def _site_db(sites_path: str, site: str) -> Optional[str]:
     return _db_named_in(os.path.join(sites_path, site, "site_config.json"))
 
 
+def _no_site_lost_and_found(name: str, path: str) -> bool:
+    """ERP-022 (review 6530812409 Low 1a): True only for the folder that making an ext file system leaves at its top,
+    when the sites folder is such a top: named exactly `lost+found`, a real folder (not a link) owned by root. The
+    caller passes it only when looking inside it is refused (the bench user may not read it); a readable one is looked
+    at like any other folder. Why this is certain enough: a `+` cannot be in a host name (RFC 1123), the setup script
+    refuses such a site name (`validate_site_name`), and a folder the bench user cannot read is no site this bench
+    serves. Any other folder that cannot be looked at still refuses, whatever its name or owner."""
+    if name != "lost+found":
+        return False
+    try:
+        st = os.lstat(path)
+    except Exception:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == 0
+
+
+def _this_sites_own_folder(sites_path: str, site: str) -> Optional[os.stat_result]:
+    """The stat of this site's own folder when it is a real folder (not a link), else None. Then no link counts as an
+    alias of this site: with `<site>` a link to company A's folder, A's own folder would otherwise look like this one."""
+    own = os.lstat(os.path.join(sites_path, site))
+    return own if stat.S_ISDIR(own.st_mode) else None
+
+
 def _other_site_on_this_database(sites_path: str, site: str, this_db: str, cannot: str) -> None:
     """ERP-022 (#1130 read F8): refuse when any other folder in the sites folder has a site_config.json that names this
     database (compared without case, as the setup script's look does): a live company here may use it. A folder
     without a site_config.json is no site (`assets`) and is passed; a dangling link, a settings file that is not a
     regular file, too large, unreadable, not an object or without a database name is a refusal naming the folder.
+    Two harmless layouts are passed (review 6530812409 Low 1): a root-owned `lost+found` the bench user may not read
+    (`_no_site_lost_and_found`), and a link (a domain alias) that resolves to this site's own folder, told by device
+    and inode, never by name, and only while this site's own folder is a real folder. A link to another site's
+    folder, a link to nothing and every real folder are looked at as before.
     Bounded in entries and bytes; no file text ever reaches a message."""
     try:
+        own = _this_sites_own_folder(sites_path, site)
         with os.scandir(sites_path) as entries:
             for count, entry in enumerate(entries, 1):
                 if count > _MAX_SITE_ENTRIES:
@@ -679,11 +708,17 @@ def _other_site_on_this_database(sites_path: str, site: str, this_db: str, canno
                     raise PolicyStoreError(f"{shown} in the sites folder is a link to nothing: {cannot}")
                 if not entry.is_dir():
                     continue  # common_site_config.json, apps.txt and other plain files
+                if own is not None and entry.is_symlink() and os.path.samestat(os.stat(path), own):
+                    continue  # a domain alias: this site's own folder and settings file
                 conf_path = os.path.join(path, "site_config.json")
                 try:
                     os.lstat(conf_path)
                 except FileNotFoundError:
                     continue  # no site (assets); only a certain "no such file" passes, any other error refuses
+                except PermissionError:
+                    if _no_site_lost_and_found(entry.name, path):
+                        continue
+                    raise PolicyStoreError(strange) from None
                 except Exception:
                     raise PolicyStoreError(strange) from None
                 try:
@@ -710,7 +745,16 @@ def _refuse_a_live_old_site_on_this_database(site: str, from_site: str) -> None:
     then only when no other site folder here names this database either (#1130 read F8: company A renamed, its file
     names this database, and this site's file is a copy of it). Fail closed when it cannot be told: this site's own
     file must be found through the same sites folder and name this database; an old folder without a readable file
-    with a database name is a refusal (half a restore). It cannot see a site on another bench."""
+    with a database name is a refusal (half a restore). An old site id that is a link to this site's own folder (an
+    alias) is refused here as well: requests under that name may still read the old id's rows.
+
+    It cannot see a site on another bench, nor a live company whose folder is not in this sites folder while this
+    site's settings file names that company's database (review 6530812409 Low 4). No sign in the database tells that
+    case apart for certain: the rows that hold a site name or a tenant id (these rules and their audit rows, the state
+    copy, the adapter's own tables) and their times are carried over whole by a restore or a copy, so no stored row
+    shows which copy is live; and another tenant's state copy is also what a right move into a new tenant after a
+    restore finds (ADR-0155). So nothing here refuses on it. The run book carries it as a rule both founders set:
+    rules move into a database that holds another company's data only when both founders say yes."""
     local = getattr(policy_store._frappe, "local", None)
     sites_path, conf = getattr(local, "sites_path", None), getattr(local, "conf", None)
     this_db = getattr(conf, "db_name", None) if conf is not None else None

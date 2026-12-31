@@ -53,7 +53,7 @@ MODULES = (
     "change_engine.tests.test_erp_013_live_bench_two_connections",
     "change_engine.tests.test_erp_013_live_bench_switch_on",  # last: its store-layout case moves the state tables aside
 )
-MINIMUM_TESTS = 15 + 4 + 7  # test_01 to test_15; two connections; switch-on points (an infra test pins the count)
+MINIMUM_TESTS = 15 + 4 + 9  # test_01 to test_15; two connections; switch-on points (an infra test pins the count)
 TEST_TIMEOUT = 1500
 PHASES = (
     ("image pull and build", rb.IMAGE_TIMEOUT),

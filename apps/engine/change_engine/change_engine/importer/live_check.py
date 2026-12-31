@@ -160,3 +160,54 @@ def check_stock_ledger(f, company, voucher, approved):
         where = {"list": "Stock", "rows": sorted(wrong)}
         where.update({"field": fields.pop()} if len(fields) == 1 and None not in fields else {"not_named": ["field"]})
         raise ImportFailure("IMP-RECONCILE", where=where)
+
+
+def stock_held_before(f, cutoff, rows):
+    """F1 (bench job finding): the 1-based Stock rows whose item and warehouse already have a stock ledger entry up
+    to the opening's date and time. Read only, before any opening document is made.
+
+    Mirrors the pinned engine's own check of an opening stock document (erpnext 15.129.2, `validate_opening_stock`
+    and `get_existing_ledger_entries`, stock_reconciliation.py:1097-1144: any uncancelled entry of the pair with
+    `posting_datetime` up to the document's date and time), which otherwise refuses inside the submit with no row.
+    Two differences, both on purpose stricter (the safe direction). (1) The engine leaves out entries of an older
+    opening stock document; those are refused here too (an opening entered by hand is refused earlier,
+    IMP-OPENING-MANUAL, and an older import of the pair would end in IMP-STOCK-HELD at the read-back,
+    check_stock_ledger). (2) The engine drops a row equal to the pair's current quantity and rate before its own
+    check (`remove_items_with_no_change`, stock_reconciliation.py:537); such a row holds stock already, so it is
+    refused here too (before, the read-back missed the pair and refused with IMP-RECONCILE). Exact pairs: the query
+    returns the held pairs of the whole batch and only the last line maps them back to rows, so an item held in
+    another warehouse never holds this row (#1223 read L1: two tests pin it).
+
+    The second layer for this read is the read-back after posting (check_stock_ledger; by reading the pinned source).
+    hand_opening (IMP-OPENING-MANUAL) covers opening documents only. `rows` holds (row, item, warehouse) engine names. A movement after
+    the opening's time is IMP-STOCK-LATER's case (check_item_reposts), not this one.
+    """
+    if not rows:
+        return []
+    match = " OR ".join(["(item_code=%s AND warehouse=%s)"] * len(rows))
+    hits = f.db.sql(f"""SELECT DISTINCT item_code, warehouse FROM `tabStock Ledger Entry`
+        WHERE is_cancelled=0 AND posting_datetime <= %s AND ({match})""",
+                    [cutoff, *(v for _, item, warehouse in rows for v in (item, warehouse))], as_dict=True)
+    held = {(h["item_code"], h["warehouse"]) for h in hits}
+    return sorted(index for index, item, warehouse in rows if (item, warehouse) in held)
+
+
+def whole_unit_fractions(f, rows):
+    """F2 (bench job finding): the 1-based Stock rows with a fraction on an item whose stock unit must be a whole
+    number in the books. Read only, before any opening document is made.
+
+    The pinned engine refuses such a quantity on the opening stock document (stock_reconciliation.py:95
+    `validate_uom_is_integer("stock_uom", "qty")`; transaction_base.py:452-517: the row's stock unit, fetched from
+    the item, with `must_be_whole_number` set on the unit) inside the submit, with no row. `rows` holds (row, item,
+    qty); the quantity already passed the decimal places check, so the engine's rounding to the field's precision
+    changes nothing here and an exact Decimal compare is used: 2.00 is whole.
+    """
+    if not rows:
+        return []
+    items = sorted({item for _, item, _ in rows})
+    marks = ",".join(["%s"] * len(items))
+    whole = {r["name"] for r in f.db.sql(f"""SELECT i.name, i.stock_uom FROM `tabItem` i JOIN `tabUOM` u
+        ON u.name = i.stock_uom WHERE u.must_be_whole_number=1 AND i.name IN ({marks})""", items, as_dict=True)}
+    with localcontext(WIDE):
+        return sorted(index for index, item, qty in rows
+                      if item in whole and Decimal(str(qty)) != Decimal(str(qty)).to_integral_value())

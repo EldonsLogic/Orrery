@@ -17,6 +17,7 @@ from decimal import Decimal
 from unittest import mock
 
 from change_engine.print_formats import document_reader as reader
+from change_engine.print_formats import render_worker
 from change_engine.print_formats.customer_statement import StatementRefused
 from change_engine.print_formats.document_reader import DocumentReadRefused
 from change_engine.print_formats.payment_receipt import PaymentReceiptRefused
@@ -56,7 +57,8 @@ class _Doc(dict):
 def _gle(day, dr, cr, **change):
     """One stored ledger entry; the database sums its decimals exactly."""
     return {"account": ACC, "party_type": "Customer", "party": CUST, "company": CO,
-            "posting_date": day, "is_cancelled": 0, DR: Decimal(dr), CR: Decimal(cr), **change}
+            "posting_date": day, "is_cancelled": 0, "is_opening": "No", DR: Decimal(dr), CR: Decimal(cr),
+            **change}
 
 
 # Entries the ledger sum must leave out, one per filter: each breaks exactly one of them.
@@ -69,13 +71,22 @@ DECOYS = {"account": _gle("2026-11-05", "0.01", "0", account="1320 - Other - ANT
 
 
 class _Meta:
-    """The ledger entry's link fields, as the framework's meta gives them."""
+    """The ledger entry's link fields, field permission levels and the levels the user may read, as the meta gives."""
 
-    def __init__(self, links):
-        self.links = links
+    def __init__(self, links, fields=None, levels=(0,), calls=None):
+        self.links, self.fields, self.levels, self.calls = links, fields or {}, levels, calls
 
     def get_link_fields(self):
         return [dict(link) for link in self.links]
+
+    def get_permlevel_access(self, permission_type="read", parenttype=None, *, user=None):
+        if self.calls is not None:
+            self.calls.append(("get_permlevel_access", permission_type, user))
+        return list(self.levels)
+
+    def get_field(self, fieldname):
+        level = self.fields.get(fieldname)
+        return None if level is None else {"fieldname": fieldname, "permlevel": level}
 
 
 class FakeEngine:
@@ -132,6 +143,8 @@ class FakeEngine:
             ("project", "Project"), ("finance_book", "Finance Book"),
             ("party_type", "DocType"), ("voucher_type", "DocType"))]
         self.role = {"read": 1, "select": 1, "if_owner": {}}
+        self.field_levels = {f: 0 for f in reader.LEDGER_FIELDS}  # every field at level 0, as the engine ships it
+        self.read_levels = (0,)
         self.user_permissions = {"Company": [{"doc": CO, "applicable_for": None}],
                                  "Customer": [{"doc": CUST, "applicable_for": None}]}
         engine = self
@@ -151,7 +164,9 @@ class FakeEngine:
 
     def get_meta(self, doctype):
         self.calls.append(("get_meta", doctype))
-        return _Meta(self.links if doctype == "GL Entry" else [])
+        if doctype != "GL Entry":
+            return _Meta([])
+        return _Meta(self.links, self.field_levels, self.read_levels, self.calls)
 
     @staticmethod
     def _row(name, posted, vtype, subtype, number, dr, cr):
@@ -187,6 +202,8 @@ class FakeEngine:
             raise _Denied("tabGL Entry")
         if fields and len(fields) == 1 and fields[0].startswith("sum("):
             return self._sum(filters, fields[0])
+        if fields == ["count(name) as value"]:
+            return [{"value": len([r for r in self.ledger if self._keep(r, filters)])}]
         names = filters["name"][1]
         return [{f: {"name": n, "company": self.gl_meta[n][0], "is_cancelled": self.gl_meta[n][1],
                      "account_currency": self.gl_meta[n][2]}[f] for f in fields}
@@ -197,21 +214,34 @@ class FakeEngine:
             raise _Denied("tabGL Entry")
         side, alias = re.fullmatch(r"sum\((\w+)\) as (\w+)", field).groups()
 
-        def keep(row):
-            for key, want in filters.items():
-                if key == self.dropped_filter:
-                    continue
-                if isinstance(want, list):
-                    op, value = want
-                    assert op == "<=", op
-                    if not row[key] <= value:
-                        return False
-                elif row[key] != want:
-                    return False
-            return True
-
-        rows = [r for r in self.ledger if keep(r)]
+        rows = [r for r in self.ledger if self._keep(r, filters)]
         return [{alias: sum((r[side] for r in rows), Decimal(0)) if rows else None}]
+
+    def _keep(self, row, filters):
+        for key, want in filters.items():
+            if key == self.dropped_filter:
+                continue
+            if isinstance(want, list):
+                op, value = want
+                if op == "!=":
+                    if row[key] == value:
+                        return False
+                    continue
+                if op == "between":
+                    if not value[0] <= row[key] <= value[1]:
+                        return False
+                    continue
+                if op == "is":  # "set": not blank; a stored entry without the field has none
+                    assert value == "set", value
+                    if row.get(key) in (None, ""):
+                        return False
+                    continue
+                assert op == "<=", op
+                if not row[key] <= value:
+                    return False
+            elif row[key] != want:
+                return False
+        return True
 
     def get_attr(self, path):
         return {"frappe.desk.query_report.run": self._run,
@@ -533,8 +563,8 @@ class TestNoLedgerEntryHidden(unittest.TestCase):
                 overrides = {"company": OTHER_CO}
             elif case == "missing customer":
                 overrides = {"customer": "CUST-9999"}
-            else:
-                fm.get_attr = lambda path: (_ for _ in ()).throw(_Denied(path))
+            else:  # the report only: the hidden-row check before it also reads through get_attr (ADR-0145 3.1)
+                fm._run = lambda *args, **kwargs: (_ for _ in ()).throw(_Denied("report"))
             with self.assertRaises(DocumentReadRefused) as caught:
                 _statement(fm, **overrides)
             answers.add((caught.exception.code, str(caught.exception)))
@@ -764,10 +794,37 @@ class _Fatal(BaseException):
 
 
 class TestPdfFetchesNothing(unittest.TestCase):
+    def setUp(self):
+        # The WeasyPrint call runs in the worker's child (ERP-025 slice 7c); these tests run that same call in this
+        # process, so the mocked library below is the one it sees. test_erp_025_render_worker covers the child.
+        p = mock.patch.object(render_worker, "render_pdf", render_worker.render_here)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_every_worker_refusal_becomes_the_readers_refusal_with_its_code(self):
+        for code in render_worker.CODES + ("document_pdf_too_long",):
+            with self.subTest(code=code), mock.patch.object(render_worker, "render_pdf",
+                                                            side_effect=render_worker.RenderRefused(code)):
+                self.assertEqual(_code(self, lambda: reader.render_document_pdf("<html></html>")), code)
+
     def test_without_the_pdf_library_the_pdf_is_refused(self):
-        with mock.patch.dict("sys.modules", {"weasyprint": None}):
-            self.assertEqual(_code(self, lambda: reader.render_document_pdf("<html></html>")),
-                             "document_pdf_unavailable")
+        with mock.patch.dict("sys.modules", {"weasyprint": None}), self.assertRaises(DocumentReadRefused) as caught:
+            reader.render_document_pdf("<html></html>")
+        self.assertEqual((caught.exception.code, caught.exception.lock), ("document_pdf_unavailable", "no_library"))
+
+    def test_the_lock_word_is_carried_and_only_for_the_unavailable_code(self):
+        """#1183 L5: the worker's word for why reaches the hook's log line; no other code carries one."""
+        for code, word, kept in (("document_pdf_unavailable", "landlock", "landlock"),
+                                 ("document_pdf_unavailable", "made_up", None),
+                                 ("document_pdf_failed", "landlock", None)):
+            refusal = render_worker.RenderRefused(code)
+            refusal.reason = word  # set past the worker's own check: the reader checks again
+            with self.subTest(code=code, word=word), mock.patch.object(render_worker, "render_pdf",
+                                                                     side_effect=refusal), \
+                    self.assertRaises(DocumentReadRefused) as caught:
+                reader.render_document_pdf("<html></html>")
+            self.assertEqual((caught.exception.code, caught.exception.lock), (code, kept))
+            self.assertNotIn(word, str(caught.exception))
 
     def test_the_fetcher_allows_data_only_and_stops_on_any_other_url(self):
         captured = {}
@@ -814,7 +871,7 @@ class TestPdfFetchesNothing(unittest.TestCase):
         self.assertEqual(seen, {"Title": "x"})
 
     def test_a_statement_longer_than_the_pdf_cap_is_refused_before_rendering(self):
-        # Review medium 4: 1,000 entries print as a PDF, 1,001 do not; the HTML keeps 5,000.
+        # Review medium 4, cap lowered to 500 in slice 7c (ADR-0145 3.1), then 250 (card 32): 250 print, 251 do not.
         from change_engine.tests import test_erp_025_customer_statement as stmt
 
         started = []
@@ -828,8 +885,8 @@ class TestPdfFetchesNothing(unittest.TestCase):
 
         weasy = type("W", (), {"HTML": HTML})
         urls = type("U", (), {"URLFetcher": lambda **kw: object(), "FatalURLFetchingError": _Fatal})
-        self.assertEqual(reader.PDF_MAX_STATEMENT_ENTRIES, 1000)
-        for count, ok in ((0, True), (1000, True), (1001, False)):
+        self.assertEqual(reader.PDF_MAX_STATEMENT_ENTRIES, 250)
+        for count, ok in ((0, True), (250, True), (251, False)):
             with self.subTest(count=count):
                 data = stmt._statement()
                 data["entries"] = [stmt._entry("2026-11-03", "Sales Invoice", "Sales Invoice",

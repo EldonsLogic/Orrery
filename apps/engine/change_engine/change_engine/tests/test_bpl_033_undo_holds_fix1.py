@@ -236,7 +236,8 @@ class TestL3OfThe1128ReadACompensationNamesALostRead(_Site):
         writes `mgr` is compensated with `secret` hidden from it (the engine alone): the read is lost and named."""
         plain = role("mgr", "customer", scope="company")
         self.build([field_add(1)])
-        self.applies([role_up(1, plain)], [role_up(1, plain)], "idemp_c358_l3_real_1", old=True)
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: None):  # held point 2: the
+            self.applies([role_up(1, plain)], [role_up(1, plain)], "idemp_c358_l3_real_1", old=True)  # set-up's inverse
         self.applies([quarantine(1, SECRET)], [field_add(1, SECRET)], "idemp_c358_l3_real_2", old=True)
         self.assertTrue(can_read(self.eng, "bp-mgr", "Customer", "custom_secret"), "set-up: mgr still reads it")
         before = read_map(self.eng)

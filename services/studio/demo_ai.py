@@ -23,7 +23,7 @@ from services.gateway.router import (MeteredGatewayRouter, ModelCallRequest, Mod
 
 DEMO_TENANT = "tnt_demo_synthetic"  # the demo host's one company, `apphost.TENANT`; a real one is refused (ADR-0139)
 MODEL = "claude-opus-5-5"
-PROMPT_VERSION = "web-062-3"
+PROMPT_VERSION = "web-062-4"
 MAX_OUTPUT, MIN_OUTPUT = 6000, 1500
 CHOICE_VERSION, CHOICE_OUTPUT = "web-062-ask-1", 1000
 TIMEOUT_S = 45.0
@@ -53,7 +53,10 @@ Leave out anything the owner did not say. Never guess, work out or fill in a usu
 the question in `asked`. If the owner corrects themselves, return only the corrected value.
 
 other_requests: copy the exact words of anything the owner asks us to do that is not describing the business or
-correcting an answer, for example filing a tax return or sending an invoice. Otherwise an empty list."""
+correcting an answer, for example filing a tax return or sending an invoice. Otherwise an empty list.
+A sentence about this chat itself is not such a request: leave it out. Examples: asking us to ask questions or to begin, how this
+works, what we need from the owner, whether they can write in Arabic, a greeting, thanks. A real request in the same message
+is still copied, without the words about the chat."""
 
 
 def _schema(qids: list) -> dict:

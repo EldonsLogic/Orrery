@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Synthetic tenants. Every expected value is worked out by hand in minor units (integers), from docs/specs/golden-path-trading-sale.md. Rounding is half away from zero (spec section 2), valuation is moving average. A posting row is [ref, account, debit, credit].",
+  "note": "Synthetic tenants. Every expected value is worked out by hand in minor units (integers), from docs/specs/golden-path-trading-sale.md; steps the spec does not have show their sums under working. Rounding is half away from zero (spec section 2), valuation is moving average. A posting row is [ref, account, debit, credit].",
   "tenants": [
     {
       "id": "golden_sar", "currency": "SAR", "exponent": 2,
@@ -10,16 +10,27 @@
         {"op": "deliver", "key": "DN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "10", "expect": "duplicate"},
         {"op": "deliver", "key": "DN-2", "item": "ITEM-001", "warehouse": "W1", "qty": "91", "expect": "rejected"},
         {"op": "invoice", "key": "SI-1", "delivery": "DN-1", "qty": "10", "rate": "15.00", "discount_pct": "0"},
-        {"op": "invoice", "key": "SI-2", "delivery": "DN-1", "qty": "11", "rate": "15.00", "discount_pct": "0", "expect": "rejected"}
+        {"op": "invoice", "key": "SI-2", "delivery": "DN-1", "qty": "11", "rate": "15.00", "discount_pct": "0", "expect": "rejected"},
+        {"op": "deliver", "key": "DN-3", "item": "ITEM-001", "warehouse": "W1", "qty": "7"},
+        {"op": "invoice", "key": "SI-3", "delivery": "DN-3", "qty": "7", "rate": "15.05", "discount_pct": "0"}
+      ],
+      "working": [
+        "DN-3 and SI-3 are a sale whose total is not a whole riyal.",
+        "DN-3: 7 units at the one cost of 10.00 = 70.00. Left: 90 - 7 = 83 units, 900.00 - 70.00 = 830.00.",
+        "SI-3: 7 x 15.05 = 105.35, owed in full. A total rounded to whole riyals would be 105.00.",
+        "Receivable 150.00 + 105.35 = 255.35 = sales. Cost of goods sold 100.00 + 70.00 = 170.00.",
+        "Check: 830.00 + 255.35 + 170.00 - 255.35 - 1000.00 = 0."
       ],
       "expected": {
         "postings": [
           ["OPEN-1", "Inventory", 100000, 0], ["OPEN-1", "Opening equity", 0, 100000],
           ["DN-1", "Cost of goods sold", 10000, 0], ["DN-1", "Inventory", 0, 10000],
-          ["SI-1", "Accounts receivable", 15000, 0], ["SI-1", "Sales", 0, 15000]
+          ["SI-1", "Accounts receivable", 15000, 0], ["SI-1", "Sales", 0, 15000],
+          ["DN-3", "Cost of goods sold", 7000, 0], ["DN-3", "Inventory", 0, 7000],
+          ["SI-3", "Accounts receivable", 10535, 0], ["SI-3", "Sales", 0, 10535]
         ],
-        "trial_balance": {"Inventory": 90000, "Accounts receivable": 15000, "Cost of goods sold": 10000, "Sales": -15000, "Opening equity": -100000},
-        "stock": {"ITEM-001@W1": "90"}
+        "trial_balance": {"Inventory": 83000, "Accounts receivable": 25535, "Cost of goods sold": 17000, "Sales": -25535, "Opening equity": -100000},
+        "stock": {"ITEM-001@W1": "83"}
       }
     },
     {
@@ -27,16 +38,28 @@
       "txns": [
         {"op": "opening_stock", "key": "OPEN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "100", "unit_cost": "10.00"},
         {"op": "deliver", "key": "DN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "10"},
-        {"op": "invoice", "key": "SI-1", "delivery": "DN-1", "qty": "10", "rate": "15.00", "discount_pct": "10"}
+        {"op": "invoice", "key": "SI-1", "delivery": "DN-1", "qty": "10", "rate": "15.00", "discount_pct": "10"},
+        {"op": "opening_stock", "key": "OPEN-2", "item": "ITEM-001", "warehouse": "W1", "qty": "30", "unit_cost": "14.00"},
+        {"op": "deliver", "key": "DN-2", "item": "ITEM-001", "warehouse": "W1", "qty": "20"}
+      ],
+      "working": [
+        "OPEN-2 is a second lot at another cost, so that the valuation methods give different figures.",
+        "Before: 90 units, 900.00 (100 at 10.00, 10 delivered).",
+        "OPEN-2: 30 x 14.00 = 420.00. Now 120 units, 1320.00: moving average 1320.00 / 120 = 11.00.",
+        "DN-2: 20 x 11.00 = 220.00. First in, first out would take 20 x 10.00 = 200.00; last in, first out 20 x 14.00 = 280.00.",
+        "Left: 100 units, 1320.00 - 220.00 = 1100.00. Cost of goods sold 100.00 + 220.00 = 320.00. Opening equity 1000.00 + 420.00 = 1420.00.",
+        "Check: 1100.00 + 135.00 + 320.00 - 135.00 - 1420.00 = 0."
       ],
       "expected": {
         "postings": [
           ["OPEN-1", "Inventory", 100000, 0], ["OPEN-1", "Opening equity", 0, 100000],
           ["DN-1", "Cost of goods sold", 10000, 0], ["DN-1", "Inventory", 0, 10000],
-          ["SI-1", "Accounts receivable", 13500, 0], ["SI-1", "Sales", 0, 13500]
+          ["SI-1", "Accounts receivable", 13500, 0], ["SI-1", "Sales", 0, 13500],
+          ["OPEN-2", "Inventory", 42000, 0], ["OPEN-2", "Opening equity", 0, 42000],
+          ["DN-2", "Cost of goods sold", 22000, 0], ["DN-2", "Inventory", 0, 22000]
         ],
-        "trial_balance": {"Inventory": 90000, "Accounts receivable": 13500, "Cost of goods sold": 10000, "Sales": -13500, "Opening equity": -100000},
-        "stock": {"ITEM-001@W1": "90"}
+        "trial_balance": {"Inventory": 110000, "Accounts receivable": 13500, "Cost of goods sold": 32000, "Sales": -13500, "Opening equity": -142000},
+        "stock": {"ITEM-001@W1": "100"}
       }
     },
     {

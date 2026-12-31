@@ -6,7 +6,8 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: BPL-050
 
 ## Summary
-Second BPL-050 pull request: everything left of the row on our side except the bench case that needs #1244 on main.
+Second BPL-050 pull request: most of what is left of the row on our side; the bench case that needs #1244 on main, the
+hand-set choice order witness and two tests (fix round 2) follow.
 A production adapter now needs the field reorder with every new field on a type the site already holds; the phase order
 has its two missing tests; the direct workflow endpoints refuse inside the engine outside dev and test machines; the
 README states the hand-set choice order as a known limit.
@@ -36,7 +37,9 @@ README states the hand-set choice order as a known limit.
   the derived reorder out of the 0.3.0 sample (a patch from Eldon's side, #950 comment 8265423766); the new BPL-050 test
   file uses the same helper, so both files hold with the sample as it is and with the derived reorder added (that
   sample simulated here, as it is not written yet).
-- `docs/PLAN.md`: the BPL-050 row, "Left" only (still `doing`).
+- `docs/PLAN.md`: the BPL-050 row, "Left" (fix round 1) and "Done" and "Left" (fix round 2), still `doing`.
+- `docs/decisions/ADR-0197-new-fields-carry-their-reorder-and-workflows-change-only-through-the-adapter.md` (new,
+  Proposed) and its line in `docs/decisions/INDEX.md` (fix round 2).
 
 ## Decisions
 - Hand-set choice order: stated as a known limit, not refused (option lists have no stored witness of our last write,
@@ -66,10 +69,29 @@ README states the hand-set choice order as a known limit.
 - Every test step of the `tests-engine` job, in its CI form, one process per step: green (45 steps; the other five
   install libraries or choose the suites).
 
+## Fix round 2 (review of a5d2158e, texts only)
+- Finding 1 (Medium): new decision record `docs/decisions/ADR-0197-new-fields-carry-their-reorder-and-workflows-change-only-through-the-adapter.md`
+  (Proposed; neither founder has read it) with its line in `docs/decisions/INDEX.md`: a production adapter refuses a new
+  field on an entity the site holds when no reorder of that entity in the same artifact places it, and a workflow on a
+  customer's site changes only through the adapter, so the direct workflow deploy and revert refuse. The contract
+  sentence, its conformance case and the 0.3.0 add-field sample with its reorder follow in Eldon's contract 0.6.0 after
+  this pull request and #1244; until then the contract's "adapter's guardrails" (5.3) covers it.
+- Finding 2 (Low): the BPL-050 row in `docs/PLAN.md` names what this pull request adds under "Done", and "Left" now also
+  lists the hand-set choice order, the contract 0.6.0 items and the two tests of finding 4.
+- Finding 3 (Low): `adapter/README.md` says that a workflow the direct endpoint put on a machine that now runs as a
+  customer's site is no longer reverted by that endpoint; with the name and type of a workflow the record holds, the
+  next approved change of it through the adapter writes the Blueprint's definition over it (read, not run); one the
+  record does not hold that is on blocks every workflow step on its type (`protected_subject`), so a person asks both
+  founders (no plan row yet); one that is off and named otherwise stays as it is.
+- Finding 4 (Low): both tests are listed under "Left" and go with the row's last pull request.
+- No code or test changed in this round; the docs checks were run (see the pull request).
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
 BPL-050: after #1244 is on main, the bench case of a single option removal in the compiler's shape with its rollback,
 and the five engine test files and the phase-0 proofs script moved to the versioned 0.1.0 sample names (prepared, not
-committed here); then the row can close.
+committed here); the hand-set choice order witness for option lists; the two tests of fix round 2 (a revert with the
+record as the durable audit table keeps it, a fault between a new field and its reorder); in Eldon's lane the contract
+0.6.0 items for ADR-0197 and the removal of the three old 0.1.0 sample copies; then the row can close.

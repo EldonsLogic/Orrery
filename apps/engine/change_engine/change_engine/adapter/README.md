@@ -525,8 +525,13 @@ through the adapter there is never a moment with no workflow on its type:
   revert of a workflow deployment) refuse inside the engine unless `CHANGE_ENGINE_ENV` names a dev or test machine (unset
   or unknown counts as production; a check that cannot be read refuses), with `DIRECT_WORKFLOW_CLOSED`: the deploy before
   any workflow write (`adapter_only`), the revert before its hold (`direct_workflow_revert_closed`; a workflow deployment
-  the adapter made is refused earlier, `adapter_rollback_only`) (BPL-050). On such a site a workflow changes only through
-  the adapter.
+  the adapter made is refused earlier, `adapter_rollback_only`) (BPL-050, ADR-0197). On such a site a workflow changes only
+  through the adapter. A workflow that the direct endpoint put on a machine that now runs as such a site is no longer
+  reverted by that endpoint. If it has the name and type of a workflow the record holds, the next approved change of
+  that workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). If the record
+  does not hold it and it is on, every workflow step on its type is refused (`protected_subject`, below) and this code
+  has no way back: a person stops and asks both founders; no plan row covers it yet. One that is off and has another
+  name does not stop the adapter's steps and stays on the engine as it is.
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
   and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). It
@@ -802,7 +807,7 @@ a fault, each read on the engine itself. Before any write:
   (`definition_conflict`), at plan, at apply and at rollback (the stored inverse); with it, the engine holds the record's
   field order. A restore of a removed field and a field of a type the same artifact adds are not judged; neither are
   pre-binding artifacts nor an adapter that is not production (for those, the field order section above says how the
-  engine places a field until the first reorder of its type);
+  engine places a field until the first reorder of its type; ADR-0197);
 - a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
   a Blueprint field the engine no longer holds stays `subject_missing`;
 - an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.

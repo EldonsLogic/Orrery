@@ -340,22 +340,23 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(getattr(broken, SOURCE), "c-c")
 
     def test_an_answer_is_cleared_when_the_facts_it_rests_on_change(self):
-        # Registration rests on the customer, the TRN and the billing address; Implementing State on the customer and
-        # both addresses; reverse charge also on the buyer's answer. A cleared answer is asked at posting.
+        # Registration rests on the TRN and the billing address; Implementing State on both addresses; reverse charge on
+        # both addresses and the buyer's answer. A cleared answer is asked at posting. On every save that suggests
+        # nothing.
         first = self._fill(_Invoice())
         self.assertEqual((getattr(first, REG), getattr(first, IS), getattr(first, SOURCE)), ("Yes", "No", "c-cccc"))
-        for away in ({"company": "Riyadh Co"}, {"is_return": 1}):
-            for facts_changed, cleared in (({"tax_id": "100000000000011"}, (REG,)), ({"customer": "CUST-2"}, (REG, IS)),
+        for no_defaults in ({"company": "Riyadh Co"}, {"is_return": 1}):
+            for facts_changed, cleared in (({"tax_id": "100000000000011"}, (REG,)),
                                            ({"customer_address": "Abu Dhabi office"}, (REG, IS)),
                                            ({"shipping_address_name": "Abu Dhabi office"}, (IS,)), ({}, ())):
-                with self.subTest(away=away, facts=facts_changed):
+                with self.subTest(save=no_defaults, facts=facts_changed):
                     answers = {REG: "No", IS: "Yes"}
-                    saved = self._fill(self._saved(first, **away, **answers, **facts_changed))
+                    saved = self._fill(self._saved(first, **no_defaults, **answers, **facts_changed))
                     record = "".join("p" if f in cleared else c for f, c in zip(facts.ANSWER_FIELDS, "c-cccc"))
                     self.assertEqual(getattr(saved, SOURCE), record)
                     for field, answer in answers.items():
                         self.assertEqual(getattr(saved, field), "" if field in cleared else answer)
-        # An answer that is code's own value stays as stored.
+        # Code's own value stays as stored: renewed at the next UAE draft save, asked again by the save that posts.
         same = self._fill(self._saved(first, company="Riyadh Co", tax_id="100000000000011"))
         self.assertEqual((getattr(same, REG), getattr(same, SOURCE)), ("Yes", "c-cccc"))
         # Reverse charge and the buyer's answer.
@@ -374,6 +375,8 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual((getattr(cancelled, REG), getattr(cancelled, SOURCE)), ("No", "c-cccc"))
 
     def test_an_answer_is_kept_while_its_facts_stand(self):
+        # A person's answer under code's letter is kept while its facts stand and its suggestion holds; checked at
+        # posting.
         first = self._fill(_Invoice())
         saved = self._fill(self._saved(first, company="Riyadh Co", **{IS: "Yes"}))
         draft = self._fill(self._saved(saved, company="Gulf LLC"))
@@ -397,6 +400,7 @@ class TestDefaults(unittest.TestCase):
             facts.check_before_posting(self._fill(self._saved(draft, docstatus=1)), frappe_module=self.engine)
 
     def test_a_cleared_answer_is_refused_at_posting(self):
+        # The save that posts keeps such an answer only when the stored invoice was a UAE draft that is not a note.
         first = self._fill(_Invoice())
         saved = self._fill(self._saved(first, company="Riyadh Co", **{IS: "Yes"}))
         posted = self._fill(self._saved(saved, company="Gulf LLC", docstatus=1, **ANSWERED_BUT(IS)))
@@ -407,6 +411,135 @@ class TestDefaults(unittest.TestCase):
         posted = self._fill(self._saved(draft, docstatus=1))
         self.assertEqual((getattr(posted, IS), getattr(posted, SOURCE)), ("Yes", "cpcccc"))
         facts.check_before_posting(posted, frappe_module=self.engine)
+
+    def test_reverse_charge_is_cleared_when_either_address_changes_alone(self):
+        # Its suggestion rests on the billing and the delivery address (and the buyer's answer), each on its own.
+        unregistered = self._fill(self._saved(self._fill(_Invoice(tax_id="")), **{REG: "No"}))
+        self.assertEqual((getattr(unregistered, RC), getattr(unregistered, SOURCE)), ("No", "pccccc"))
+        for no_defaults in ({"company": "Riyadh Co"}, {"is_return": 1}):
+            for moved, cleared in (({"customer_address": "Abu Dhabi office"}, True),
+                                   ({"shipping_address_name": "Abu Dhabi office"}, True), ({}, False)):
+                with self.subTest(save=no_defaults, moved=moved):
+                    saved = self._fill(self._saved(unregistered, **no_defaults, **moved, **{RC: "Yes"}))
+                    self.assertEqual((getattr(saved, RC), getattr(saved, SOURCE)),
+                                     ("", "ppcccc") if cleared else ("Yes", "pccccc"))
+
+    def test_a_kept_answer_is_cleared_when_its_suggestion_turns_blank(self):
+        # The address record keeps its name and its country changes: the suggestion no longer holds, so it is asked.
+        first = self._fill(_Invoice())
+        saved = self._fill(self._saved(first, company="Riyadh Co", **{IS: "Yes"}))
+        self.engine.rows[("Address", "Dubai office")] = "France"
+        draft = self._fill(self._saved(saved, company="Gulf LLC"))
+        self.assertEqual((getattr(draft, IS), getattr(draft, SOURCE)[4]), ("", "p"))
+
+    def test_the_save_that_posts_keeps_such_an_answer_only_from_a_uae_draft_that_is_not_a_note(self):
+        first = self._fill(_Invoice())
+        given = self._fill(self._saved(first, company="Riyadh Co", **{IS: "Yes"}))
+        self.assertEqual((getattr(given, IS), getattr(given, SOURCE)[4]), ("Yes", "c"))
+        for stored, back, kept in (({}, {}, True), ({"is_return": 1}, {"is_return": 0}, False),
+                                   ({"is_debit_note": 1}, {"is_debit_note": 0}, False), ({"docstatus": 1}, {}, False)):
+            with self.subTest(stored=stored):
+                saved = _Invoice(**{**_stored(given), "company": "Gulf LLC", **stored})
+                posted = self._fill(self._saved(saved, docstatus=1, **back, **ANSWERED_BUT(IS)))
+                self.assertEqual((getattr(posted, IS), getattr(posted, SOURCE)[4]), ("Yes", "c") if kept else ("", "p"))
+                if not kept:
+                    with self.assertRaises(_Refused):
+                        facts.check_before_posting(posted, frappe_module=self.engine)
+
+    def test_a_new_customer_asks_all_six_again_on_every_save(self):
+        # ADR-0142 point 1: "When the customer changes, all five answers are asked again" (six today), also on a save
+        # that suggests nothing; an answer typed in that same save too. Never on a posted or cancelled invoice.
+        first = self._fill(self._saved(self._fill(_Invoice()),
+                                       **{REG: "No", IS: "Yes", RBB: "Yes", SUPPLY: "2026-12-20"}))
+        self.assertEqual(getattr(first, SOURCE), "pcpcpc")
+        for no_defaults in ({"company": "Riyadh Co"}, {"is_return": 1}, {"is_debit_note": 1}):
+            with self.subTest(save=no_defaults):
+                saved = self._fill(self._saved(first, **no_defaults, customer="CUST-2", **{AGENT: "Yes"}))
+                self.assertEqual((set(_answers(saved).values()), getattr(saved, SOURCE)), ({""}, "------"))
+                self.assertEqual(getattr(saved, SUPPLY), "2026-12-20")
+                with self.assertRaises(_Refused):  # straight to posting: nothing was suggested, so it is asked
+                    facts.check_before_posting(self._fill(self._saved(saved, docstatus=1, is_return=0, is_debit_note=0,
+                                                                      company="Gulf LLC")), frappe_module=self.engine)
+                draft = self._fill(self._saved(saved, is_return=0, is_debit_note=0, company="Gulf LLC"))
+                self.assertEqual((_answers(draft), getattr(draft, SOURCE)),
+                                 ({REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: "No"}, "c-cccc"))
+        # Two saves, and changed back: the first customer's answers do not return.
+        for second in ({"customer": "CUST-2"}, {"customer": "CUST-1"}):
+            with self.subTest(second=second):
+                one = self._fill(self._saved(first, company="Riyadh Co", **({} if second["customer"] == "CUST-2"
+                                                                            else {"customer": "CUST-2"})))
+                two = self._fill(self._saved(one, **second))
+                self.assertEqual((set(_answers(two).values()), getattr(two, SOURCE)), ({""}, "------"))
+        # An invoice first saved for another company; a new customer still clears what it carries.
+        other = self._fill(_Invoice(company="Riyadh Co", **ANSWERED))
+        self.assertEqual(getattr(other, SOURCE), "cc--c-")
+        other = self._fill(self._saved(other, customer="CUST-2"))
+        self.assertEqual((set(_answers(other).values()), getattr(other, SOURCE)), ({""}, "------"))
+        # The save that posts for another company clears them too; a posted or a cancelled invoice is not touched.
+        posting = self._fill(self._saved(first, company="Riyadh Co", docstatus=1, customer="CUST-2"))
+        self.assertEqual((set(_answers(posting).values()), getattr(posting, SOURCE)), ({""}, "------"))
+        posted = _Invoice(**{**_stored(first), "company": "Riyadh Co", "docstatus": 1})
+        for status in (1, 2):
+            with self.subTest(status=status):
+                doc = self._fill(self._saved(posted, docstatus=status, customer="CUST-2"))
+                self.assertEqual((_answers(doc), getattr(doc, SOURCE)), (_answers(first), "pcpcpc"))
+
+    def test_an_amendment_asks_all_six_again_on_its_first_save(self):
+        # ADR-0142 point 1: "code asks all five answers again on its first save" (six today), also on a save that
+        # suggests nothing; the date of supply stays as copied. Then suggested afresh on the next UAE draft save.
+        for no_defaults in ({"company": "Riyadh Co"}, {"is_return": 1}, {"is_debit_note": 1}):
+            with self.subTest(save=no_defaults):
+                amended = self._fill(_Invoice(amended_from="SINV-1", **no_defaults, **{**ANSWERED, IS: "Yes",
+                                                                                         SOURCE: "pppppp"}))
+                self.assertEqual((set(_answers(amended).values()), getattr(amended, SOURCE)), ({""}, "------"))
+                self.assertEqual(getattr(amended, SUPPLY), "2026-12-20")
+                with self.assertRaises(_Refused):
+                    facts.check_before_posting(self._fill(self._saved(amended, docstatus=1, is_return=0, is_debit_note=0,
+                                                                      company="Gulf LLC")),
+                                               frappe_module=self.engine)
+                draft = self._fill(self._saved(amended, is_return=0, is_debit_note=0, company="Gulf LLC"))
+                self.assertEqual((_answers(draft), getattr(draft, SOURCE)),
+                                 ({REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: "No"}, "c-cccc"))
+                # Only the first save: an answer given after it is kept while its facts stand.
+                later = self._fill(self._saved(amended, **{IS: "Yes"}))
+                back = self._fill(self._saved(later, is_return=0, is_debit_note=0, company="Gulf LLC"))
+                self.assertEqual((getattr(back, IS), getattr(back, SOURCE)[4]), ("Yes", "c"))
+        # Not an amendment: a new invoice for another company keeps what it carries.
+        plain = self._fill(_Invoice(company="Riyadh Co", **ANSWERED))
+        self.assertEqual((getattr(plain, REG), getattr(plain, SOURCE)), ("Yes", "cc--c-"))
+
+    def test_an_answer_given_where_nothing_is_suggested_stays_tied_to_its_facts(self):
+        # Registration, reverse charge and Implementing State given on a note or another company's draft, also after
+        # being cleared there, are cleared or renewed when one of their facts changes later; posting then asks for them.
+        first = self._fill(_Invoice())
+        for no_defaults, back in (({"is_return": 1}, {"is_return": 0}),
+                                  ({"company": "Riyadh Co"}, {"company": "Gulf LLC"})):
+            with self.subTest(save=no_defaults):
+                cleared = self._fill(self._saved(first, **no_defaults, shipping_address_name="Abu Dhabi office",
+                                                 **{IS: "Yes"}))
+                self.assertEqual((getattr(cleared, IS), getattr(cleared, SOURCE)[4]), ("", "p"))
+                given = self._fill(self._saved(cleared, **{IS: "No"}))
+                self.assertEqual(getattr(given, SOURCE)[4], "c")
+                posted = self._fill(self._saved(given, docstatus=1, **back, shipping_address_name="Paris office",
+                                                **ANSWERED_BUT(IS)))
+                self.assertEqual(getattr(posted, IS), "")
+                with self.assertRaises(_Refused):
+                    facts.check_before_posting(posted, frappe_module=self.engine)
+                # Registration: given again after being cleared, then the billing address moves abroad.
+                cleared = self._fill(self._saved(first, **no_defaults, tax_id="100000000000011", **{REG: "No"}))
+                self.assertEqual((getattr(cleared, REG), getattr(cleared, SOURCE)[0]), ("", "p"))
+                given = self._fill(self._saved(cleared, **{REG: "Yes"}))
+                posted = self._fill(self._saved(given, docstatus=1, **back, customer_address="Paris office",
+                                                **ANSWERED_BUT(REG)))
+                self.assertEqual(getattr(posted, REG), "")
+                with self.assertRaises(_Refused):
+                    facts.check_before_posting(posted, frappe_module=self.engine)
+                # A first answer there, nobody's before: the same.
+                blank = self._fill(self._saved(self._fill(_Invoice(shipping_address_name="Paris office")),
+                                               **no_defaults, **{IS: "Yes"}))
+                self.assertEqual(getattr(blank, SOURCE)[4], "c")
+                moved = self._fill(self._saved(blank, shipping_address_name="Abu Dhabi office"))
+                self.assertEqual((getattr(moved, IS), getattr(moved, SOURCE)[4]), ("", "p"))
 
     def test_an_answer_field_not_installed_keeps_the_stored_record(self):  # PR 1193 review Low 4
         first = self._fill(_Invoice())

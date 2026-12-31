@@ -1,6 +1,6 @@
 """One signed call of the public pages in, one answer out (WEB-061; wire rules in web/public/README.md).
 
-The caller has already checked the signature and the time. Then, in this order: the request id (once), the shape of the
+The caller (`route.py`) has already checked the signature and the time. Then: the request id (once), the shape of the
 fields, the link. A field that does not belong is refused, a company field included: the company comes from the stored
 link and nowhere else. `unknown` means that the store looked and refuses the link; why stays in the audit row.
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import logging
 import re
+import threading
 import time
 from typing import Any, Callable, Mapping, NoReturn
 
@@ -72,6 +73,7 @@ _FIELDS: Mapping[str, Mapping[str, Callable[[Any], bool]]] = {
                "locale": lambda v: v in ("ar", "en"), "link_kid": lambda v: v is None or _KEY_ID(v)},
     "storefront": {"slug": _match(r"[a-z0-9-]{1,48}")},
 }
+OPERATIONS = tuple(_FIELDS)
 _ALERTS = {"not_issued": "public_links_number_not_issued", "no_link": "public_links_ref_not_issued",
            "other_kind": "public_links_other_kind"}
 _REFUSED = ("unknown", "removed", *_ALERTS)
@@ -83,14 +85,15 @@ _STATUSES = {"pay-start": ("ok", "used", "pending", "unknown"), "unsubscribe": (
 
 class PublicLinks:
     """`alert(event, ref)` must reach a person and return at once. `budget_s` is below the five seconds after which the
-    page gives up."""
+    page gives up. `most_waiting` calls may wait for the payments service at once and the next one is a fault right
+    away; keep it below the number of calls one process serves, so a slow payments service cannot stop an opt-out."""
 
     def __init__(self, store: PostgresLinkStore, payments: Payments, *, alert: Callable[[str, str], None] = log_alert,
-                 budget_s: float = 4.5, clock: Callable[[], float] = time.monotonic) -> None:
+                 budget_s: float = 4.5, most_waiting: int = 8, clock: Callable[[], float] = time.monotonic) -> None:
         self._store, self._payments, self._alert = store, payments, alert
-        self._budget_s, self._clock = budget_s, clock
+        self._budget_s, self._clock, self._waiting = budget_s, clock, threading.BoundedSemaphore(most_waiting)
 
-    def call(self, operation: str, fields: Mapping[str, Any], *, request_id: str, key_id: str) -> dict[str, str]:
+    def call(self, operation: str, fields: Any, *, request_id: str, key_id: str) -> dict[str, str]:
         """The answer without its `request_id`. Raises `RequestRefused`, or `PublicLinksUnavailable` for a fault."""
         end = self._clock() + self._budget_s
         if not (_REQUEST_ID(request_id) and _KEY_ID(key_id)):
@@ -147,12 +150,17 @@ class PublicLinks:
             if begun["status"] != "begun" or left <= 0:
                 raise PublicLinksUnavailable("no time left to ask for a checkout")
             tenant_id, invoice_id, key = begun["tenant_id"], begun["invoice_id"], str(begun["idempotency_key"])
+            if not self._waiting.acquire(blocking=False):  # not asked, so this says nothing about the checkout
+                _log.warning("payments service not asked: too many calls wait for it")
+                self._no_payment(request_id, ref, "payments_unavailable")
+            got = None
             try:  # no transaction is open here
                 got = self._payments.checkout(tenant_id=tenant_id, invoice_id=invoice_id, idempotency_key=key,
                                               timeout_s=left)
             except Exception as exc:
-                got = None
                 _log.warning("payments service failed: %s", type(exc).__name__)
+            finally:
+                self._waiting.release()
             # Whom the answer is for comes first: a late one for another company is still one.
             if got is not None and (not isinstance(got, Checkout)
                                     or (got.tenant_id, got.invoice_id) != (tenant_id, invoice_id)):

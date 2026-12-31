@@ -176,11 +176,11 @@
       $('refusals').replaceChildren();
     } else if (r.ok) {
       st.className = 'status ok';
-      var undo = r.reversible ? t('compile.reversible') : r.irreversibleCount ? t('compile.notReversibleSteps', { n: r.irreversibleCount }) : t('compile.notReversibleInitial');
+      var undo = r.reversible ? t('compile.reversible') : r.irreversibleCount ? t('compile.notReversibleSteps', { n: r.irreversibleCount }) : r.incremental ? t('compile.notReversibleUndo') : t('compile.notReversibleInitial');
       fill(st, el('b', { text: t('compile.ok', { n: r.stepCount }) }), el('span', { class: 'mono', text: r.artifactId, dir: 'ltr' }),
         el('span', { class: 'hint', text: t('compile.summary', { pc: r.postConditionCount, impact: r.risk.maxImpact, env: r.environment }) }),
         r.risk.touchesLedgerOrTax ? el('span', { class: 'tag', text: t('compile.ledger') }) : null,
-        el('span', { class: r.irreversibleCount ? 'err' : 'hint', text: undo }));
+        el('span', { class: r.reversible ? 'hint' : 'err', text: undo }));
       $('refusals').replaceChildren();
     } else if (r.refusals) {
       st.className = 'status bad';

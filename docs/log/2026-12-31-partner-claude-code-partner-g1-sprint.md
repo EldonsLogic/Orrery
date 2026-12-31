@@ -221,6 +221,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:51Z: coordinator 447 took over (automatic start 313 of 325). Posted: the first full read of #1227 (SEC-024, text of ADR-0184; Claude Sonnet 5.5) as review 6574736013: RULES 42 PASS, nine Lows; and the fix-check round 2 of 2 of #1222 (BPL-033; Claude Sonnet 5.5) as review 6574738423: RULES 42 PASS, four Lows.
 - 13:51Z: #1228 (ERP-013, due dates of opening invoices) is approved by Eldon's side (6574687609); asked for the merge word in comment 8255798013.
 - 13:58Z: ERP-046 started (Claude Opus 5.5, security): the refusal of an artifact without component levels is on by default in every build. It is the last piece of the row; the served entry point (ERP-053) and the signature check (ERP-054) have rows of their own. Active rows: 8 of 8.
+- 14:01Z: #1222 (BPL-033) is final at f7bdb870, eight required checks green, named to Eldon's side (comment 8256017322); the red merge-bookkeeping check (not required, one line put into the join by the coordinator) is said there. The sentence of the pull request text about the guard tests is corrected.
+- 14:05Z: the follow-up of #1228 (ERP-013; Claude Opus 5.5) is built and committed locally; it opens after #1228 is merged. The alert of a crash charge (PLT-011, slice C1b; Claude Opus 5.5) is built and in its last check.
+- 14:08Z: started: the first full read of our side of #1053 (OPR-045, redaction step) at 0b63d7f6, and the fix-check of #1227; both Claude Sonnet 5.5 at high.
+- 14:16Z: the fix-check of #1227 (SEC-024, round 2 of 2) is posted at 715bf261: RULES 42 PASS, all nine points of round 1 answered, one new Low. Four new cards with the partner in the coordinator thread (Q-1041, the size of the list of false lines, a damaged line, the approval of #1227).
+- 14:20Z: coordinator 447 hands over to 448 (context budget reached). Still running: ERP-046, the read of #1053, PLT-011 PR 2 (last step). Merged on 31 December: 32 (ours 21). Rows finished today: 1.
+- 14:14Z: correction by coordinator 447: two reviews on #1227 (6574736013, 6574892910) carried a block of internal notes for the partner's decision cards. It is cut out of both, the findings are unchanged, and the posting script now refuses such a block.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -31,25 +31,40 @@ class RoleResolver(Protocol):
     def roles_for(self, tenant_id: str, person_id: str):
         """Return the person's roles in that tenant from the tenant's assignment store, each with its `scope_type`."""
 
+    def role_definitions(self, tenant_id: str):
+        """Return every role the tenant defines, as `roles_for` would: what a role to be given is compared with."""
+
     def permissions_for(self, tenant_id: str, person_id: str):
         """Return the person's permissions in that tenant (a frozenset of str)."""
+
+
+def well_formed(role) -> bool:
+    """A `RoleInfo` whose fields have their types, so no rule about owners, admins or scopes reads it wrongly."""
+    return (isinstance(role, RoleInfo) and isinstance(role.is_admin, bool) and isinstance(role.functions, frozenset)
+            and (role.scope_type is None or isinstance(role.scope_type, str)))
 
 
 def resolve_roles(resolver, tenant_id: str, person_id: str) -> tuple:
     """Fail closed: an exception, None, a non-sequence or any non-RoleInfo item
     is IDN-012. An empty tuple is a valid answer (member with no roles)."""
+    return _read_roles(lambda: resolver.roles_for(tenant_id, person_id))
+
+
+def defined_roles(resolver, tenant_id: str) -> tuple:
+    """The tenant's own role definitions, read like `resolve_roles`; a store that cannot say them is IDN-012."""
+    return _read_roles(lambda: resolver.role_definitions(tenant_id))
+
+
+def _read_roles(ask) -> tuple:
     try:
-        result = resolver.roles_for(tenant_id, person_id)
+        result = ask()
     except Exception:
         raise IdentityError("IDN-012") from None
     if not isinstance(result, (tuple, list)):
         raise IdentityError("IDN-012")
     roles = tuple(result)
-    for role in roles:
-        if (not isinstance(role, RoleInfo) or not isinstance(role.is_admin, bool)
-                or not isinstance(role.functions, frozenset)
-                or not (role.scope_type is None or isinstance(role.scope_type, str))):
-            raise IdentityError("IDN-012")
+    if not all(well_formed(role) for role in roles):
+        raise IdentityError("IDN-012")
     return roles
 
 

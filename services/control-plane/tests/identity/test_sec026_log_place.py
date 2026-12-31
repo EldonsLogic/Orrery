@@ -29,6 +29,8 @@ NAMED = {
     "sign out, known reason": lambda w, c: w.idn.revoke_sessions(c, TEXT, "t-b", "admin"),
     "suspend": lambda w, c: w.idn.suspend_membership(c, TEXT, "t-b"),
     "remove": lambda w, c: w.idn.remove_membership(c, TEXT, "t-b"),
+    "give a role": lambda w, c: w.idn.check_role_grant(c, TEXT, "t-b", RoleInfo(TEXT, scope_type=TEXT)),
+    "take a role": lambda w, c: w.idn.check_role_removal(c, TEXT, "t-b", RoleInfo(TEXT, scope_type=TEXT)),
     "second factor for all": lambda w, c: w.idn.set_tenant_mfa_for_all(c, "t-b", True),
     "invite": lambda w, c: w.invites.create(c, "t-b", Channel("email", TEXT)),
 }
@@ -210,14 +212,6 @@ def test_whoever_is_not_the_agent_runtime_writes_nothing_into_a_companys_log(cal
     refused(w, lambda *_: _mint(w, grants, token, tenant="t-b", agent_id=TEXT, run_id=TEXT, thread_id=TEXT), None)
     code(lambda: _mint(w, grants, _service_token(w), tenant="t-b"))  # the runtime itself is named there
     assert [(e.action, e.subject) for e in w.audit.for_tenant("t-b")] == [("agent_run.issue", "svc-runtime")]
-
-
-def test_a_role_check_for_somebody_who_is_no_member_stays_out_of_the_companys_log(m):
-    refused(m, lambda w, _: w.idn.check_role_grant(TEXT, "t-b", RoleInfo("owner")), None)
-    m.idn.check_role_grant("p-acct", "t-b", RoleInfo("sales"))
-    m.repo.bump_membership_session("p-acct", "t-b", status=MembershipStatus.SUSPENDED)
-    code(lambda: m.idn.check_role_grant("p-acct", "t-b", RoleInfo("sales")))
-    assert [(e.decision, e.subject) for e in m.audit.for_tenant("t-b")] == [("allow", "p-acct"), ("deny", "p-acct")]
 
 
 @pytest.mark.parametrize("name", [TEXT, "p-clerk"], ids=["any text", "a member of another company"])

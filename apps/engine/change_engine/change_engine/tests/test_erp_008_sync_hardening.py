@@ -85,9 +85,17 @@ class SyncAtTheAdapter(unittest.TestCase):
         if reason:
             self.assertEqual(out["error"]["details"]["reasonCode"], reason, out)
 
+    def conflict(self, out, *named):
+        """Contract 5.9 (ADP-C-082): `scope_conflict`, not retryable, no reasonCode, exactly these details."""
+        self.refused(out, "scope_conflict")
+        self.assertFalse(out["error"]["retryable"])
+        self.assertEqual(out["error"]["messageKey"], "errors.adapter.scope_conflict")
+        self.assertEqual(out["error"]["details"], {"fields": ["/members/roleIds"],
+                                                   "conflicts": [{"memberRef": r, "entities": e} for r, e in named]})
+
     def test_mixed_scopes_on_a_shared_type_refuse_the_whole_call(self):
         out = self.sync(2, [("m_aaaaaaaa", "active", ["r_a", "r_b"]), ("m_bbbbbbbb", "active", ["r_a"])])
-        self.refused(out, "invalid_request", "scope_conflict")
+        self.conflict(out, ("m_aaaaaaaa", ["customer"]))
         self.assertEqual((self.members(), self.backend.synced), ({}, []), "nothing half written")
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"]), ("m_bbbbbbbb", "active", ["r_b"])])["ok"])
         self.assertTrue(self.sync(3, [("m_aaaaaaaa", "active", ["r_a", "r_c"])])["ok"], "disjoint types pass")
@@ -103,8 +111,7 @@ class SyncAtTheAdapter(unittest.TestCase):
         # review 6567858383 M2: all or nothing per call (contract 5.9); the pause is sent on its own first
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"]), ("m_bbbbbbbb", "active", ["r_b"])])["ok"])
         out = self.sync(3, [("m_aaaaaaaa", "disabled", ["r_a"]), ("m_bbbbbbbb", "active", ["r_a", "r_b"])])
-        self.refused(out, "invalid_request", "scope_conflict")
-        self.assertEqual(out["error"]["details"]["fields"], ["/members/1/roleIds"])
+        self.conflict(out, ("m_bbbbbbbb", ["customer"]))
         self.assertEqual(self.members(), {"m_aaaaaaaa": ("active", ["r_a"]), "m_bbbbbbbb": ("active", ["r_b"])})
         self.assertTrue(self.sync(3, [("m_aaaaaaaa", "disabled", ["r_a"])])["ok"])  # the pause alone, as a delta
         self.assertEqual(self.members()["m_aaaaaaaa"], ("disabled", ["r_a"]))
@@ -115,13 +122,57 @@ class SyncAtTheAdapter(unittest.TestCase):
         self.assertEqual(self.members(), {})
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "disabled", [])])["ok"])
 
-    def test_the_same_member_twice_in_one_call_is_refused_when_either_entry_is_refused(self):
-        # review 6567858383 L5: kept, fails closed; with no refusal the last entry wins, as before
-        out = self.sync(2, [("m_aaaaaaaa", "active", ["r_a", "r_b"]), ("m_aaaaaaaa", "disabled", [])])
-        self.refused(out, "invalid_request", "scope_conflict")
-        self.assertEqual((out["error"]["details"]["fields"], self.members()), (["/members/0/roleIds"], {}))
-        self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"]), ("m_aaaaaaaa", "disabled", [])])["ok"])
+    def test_the_same_member_twice_in_one_call_is_refused_whatever_the_entries_say(self):
+        # contract 5.9 "Each member once" (ADP-C-084): before the version, the key and every other check; nothing written
+        self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"])])["ok"])
+        for twice in ([("m_aaaaaaaa", "disabled", []), ("m_aaaaaaaa", "active", ["r_a"])],
+                      [("m_aaaaaaaa", "active", ["r_a"]), ("m_bbbbbbbb", "active", ["r_b"]), ("m_aaaaaaaa", "active", ["r_a"])],
+                      [("m_aaaaaaaa", "active", ["r_a", "r_b"]), ("m_aaaaaaaa", "active", ["r_gone"])]):
+            for version in (3, 2):  # 2 is stale: the duplicate is answered first
+                out = self.sync(version, twice, idempotencyKey="sync_erp008_twice_001")
+                self.refused(out, "invalid_request")
+                self.assertEqual(out["error"]["details"], {"fields": ["/members/memberRef"]})
+        self.assertEqual((self.members(), self.backend.synced), ({"m_aaaaaaaa": ("active", ["r_a"])}, [["m_aaaaaaaa"]]))
+        # neither the key nor the version was used up
+        out = self.sync(3, [("m_aaaaaaaa", "disabled", [])], idempotencyKey="sync_erp008_twice_001")
+        self.assertEqual((out["ok"], out["replayed"], out["result"]["syncVersion"]), (True, False, 3), out)
         self.assertEqual(self.members(), {"m_aaaaaaaa": ("disabled", [])})
+
+    def test_every_member_with_two_ranges_is_named_sorted_and_the_first_100_entities(self):
+        site = self.store.get_site("t_alpha")
+        many = [f"ent_{n:03d}" for n in range(101, 0, -1)]
+        site.config = {**copy.deepcopy(site.config),
+                       "entities": [*site.config.get("entities", []), *({"id": e, "fields": []} for e in many)],
+                       "roles": [*site.config["roles"],
+                                 {"id": "r_wide", "scope": {"type": "company"}, "permissions": [{"entity": e, "actions": ["read"]} for e in many]},
+                                 {"id": "r_own", "scope": {"type": "own_records"}, "permissions": [{"entity": e, "actions": ["read"]} for e in many]}]}
+        self.store.save_site(site)
+        out = self.sync(2, [("m_cccccccc", "active", ["r_b", "r_a"]), ("m_aaaaaaaa", "active", ["r_a"]),
+                            ("m_bbbbbbbb", "active", ["r_own", "r_wide"]), ("m_dddddddd", "active", ["r_a", "r_b"])])
+        self.conflict(out, ("m_bbbbbbbb", sorted(many)[:100]), ("m_cccccccc", ["customer"]), ("m_dddddddd", ["customer"]))
+        self.assertEqual((self.members(), self.backend.synced), ({}, []))
+        self.assertTrue(self.sync(2, [("m_bbbbbbbb", "active", ["r_wide"]), ("m_cccccccc", "active", ["r_a"])])["ok"])
+
+    def test_two_entities_kept_in_one_engine_record_count_as_one_and_both_are_named(self):
+        # contract 5.9 and review M2: `site_visit` and `site__visit` are both the engine's `Site Visit`
+        site = self.store.get_site("t_alpha")
+        site.config = {**copy.deepcopy(site.config),
+                       "entities": [*site.config.get("entities", []), {"id": "site_visit", "fields": []}, {"id": "site__visit", "fields": []}],
+                       "roles": [*site.config["roles"],
+                                 {"id": "r_one", "scope": {"type": "company"}, "permissions": [{"entity": "site_visit", "actions": ["read"]}]},
+                                 {"id": "r_two", "scope": {"type": "own_records"}, "permissions": [{"entity": "site__visit", "actions": ["read"]}]},
+                                 {"id": "r_three", "scope": {"type": "company"}, "permissions": [{"entity": "site__visit", "actions": ["read"]}]}]}
+        self.store.save_site(site)
+        self.conflict(self.sync(2, [("m_aaaaaaaa", "active", ["r_one", "r_two"])]), ("m_aaaaaaaa", ["site__visit", "site_visit"]))
+        self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_one", "r_three"])])["ok"])  # one range: allowed control
+
+    def test_the_order_is_stale_version_then_unknown_role_then_two_ranges(self):
+        self.assertTrue(self.sync(5, [("m_aaaaaaaa", "active", ["r_a"])])["ok"])
+        mixed, gone = ("m_bbbbbbbb", "active", ["r_a", "r_b"]), ("m_cccccccc", "disabled", ["r_gone"])
+        self.refused(self.sync(5, [mixed, gone]), "stale_sync_version")
+        self.refused(self.sync(6, [mixed, gone]), "unknown_role")
+        self.conflict(self.sync(6, [mixed]), ("m_bbbbbbbb", ["customer"]))
+        self.assertTrue(self.sync(6, [("m_bbbbbbbb", "active", ["r_a"])])["ok"])  # none of the three used the version
 
     def test_an_older_snapshot_never_brings_back_a_removed_right(self):
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"])])["ok"])
@@ -870,3 +921,38 @@ class FailedClearAtTheAdapter(unittest.TestCase):
         self.assertEqual((self.enabled("m_new00001"), self.enabled("m_old00001")), (0, 0))
         self.assertTrue(self.sync("sync_erp008_m1_00002", 2, ["m_new00001", "m_old00001"])["ok"])
         self.assertEqual((self.enabled("m_new00001"), self.acts("m_new00001"), self.acts("m_old00001")), (1, True, True))
+
+    def test_a_new_full_after_a_failed_clear_lets_everybody_act_also_one_counted_unchanged(self):
+        # Eldon's side's question 3 (contract 5.9 is silent): `engine_unavailable`, no stored result, the version unused;
+        # their store then sends a NEW `full` (new key, next version), and every listed active member with a role acts
+        with self.failing_clear():
+            out = self.sync("sync_erp008_m1_00002", 2, ["m_new00001", "m_old00001"])
+        self.assertEqual((out["error"]["code"], out["error"]["retryable"]), ("engine_unavailable", True), out)
+        self.assertEqual(self.adapter.store.get_site("t_alpha").sync_version, 1, "the version was not used up")
+        self.assertEqual((self.acts("m_new00001"), self.acts("m_old00001")), (False, False))  # both locked
+        out = self.sync("sync_erp008_m1_00003", 3, ["m_new00001", "m_old00001"])
+        self.assertEqual((out["ok"], out["replayed"]), (True, False), out)
+        self.assertEqual(out["result"], {"syncVersion": 3, "created": 1, "updated": 0, "disabled": 0, "unchanged": 1})
+        self.assertEqual((self.acts("m_new00001"), self.acts("m_old00001")), (True, True))
+        # no result was stored under the failed call's key: it is free for another input
+        out = self.sync("sync_erp008_m1_00002", 4, ["m_old00001"])
+        self.assertEqual((out["ok"], out["replayed"]), (True, False), out)
+
+
+class InMemoryActionProbe(unittest.TestCase):
+    """ADP-C-066 on the adapter without an engine: an active member with no role cannot act, like a disabled one."""
+
+    def test_an_active_member_without_a_role_cannot_act(self):
+        adapter = ChangeEngineAdapter(test_hooks=True, environment="test", store=SQLiteAdapterStore(":memory:"))
+        self.assertTrue(adapter.call("provision_site", _ctx(), PROVISION)["ok"])
+        site = adapter.store.get_site("t_alpha")
+        role_id = "r_c"
+        site.config = {**copy.deepcopy(site.config), "roles": [{"id": role_id, "scope": {"type": "company"},
+                                                                 "permissions": [{"entity": "supplier", "actions": ["read"]}]}]}
+        adapter.store.save_site(site)
+        out = adapter.call("sync_members", _ctx(who=SYSTEM), {"idempotencyKey": "sync_erp008_probe_01", "mode": "full",
+                           "syncVersion": 2, "members": [{"memberRef": "m_aaaaaaaa", "status": "active", "roleIds": [role_id]},
+                                                         {"memberRef": "m_bbbbbbbb", "status": "active", "roleIds": []}]})
+        self.assertTrue(out["ok"], out)
+        self.assertEqual((adapter.action_probe("t_alpha", "m_aaaaaaaa")["allowed"],
+                          adapter.action_probe("t_alpha", "m_bbbbbbbb")["allowed"]), (True, False))

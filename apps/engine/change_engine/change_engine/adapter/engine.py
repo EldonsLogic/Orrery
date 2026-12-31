@@ -38,7 +38,7 @@ from change_engine.adapter.mapping import (
     is_valid_entity_id,
     plan_statements_for_step,
 )
-from change_engine.adapter.role_scopes import ScopeRefusal, plan_member
+from change_engine.adapter.role_scopes import PLACE_KINDS, ScopeRefusal, plan_member, plan_role
 from change_engine.adapter.storage import SQLiteAdapterStore, SiteRecord, TenantMismatch
 from change_engine.adapter.store_api import AdapterStore, StoreRefused, assert_store_allowed, is_production
 from change_engine.guarded_apply.action_policy_enforcer import ActionPolicyEnforcer, ActionRequest, AuthorizedAction
@@ -737,7 +737,8 @@ class ChangeEngineAdapter:
         if self.frappe_backend is not None:
             return self.frappe_backend.action_probe(tenant_id, member_ref)
         member = self.store.get_member(tenant_id, member_ref)
-        return {"allowed": bool(member and member["status"] == "active")}
+        # ADP-C-066: an active member with no role cannot act, like a disabled one (sync-members.schema.json roleIds)
+        return {"allowed": bool(member and member["status"] == "active" and member["roleIds"])}
 
     def dropped_data(self) -> list[str]:
         return list(self.store.dropped_data)
@@ -2952,6 +2953,12 @@ class ChangeEngineAdapter:
 
     # ------------------------------------------------------------------ members
     def _op_sync_members(self, context, inp, site, audit):
+        # Contract 5.9 "Each member once" (ADP-C-084): a memberRef listed twice refuses the whole call before the site
+        # look-up, the key and the version, so neither the key nor the `syncVersion` is used up and no entry can undo
+        # another (a removal followed by an active entry of the same member).
+        refs = [m.get("memberRef") if isinstance(m, dict) else None for m in inp.get("members") or []]
+        if len(refs) != len(set(map(repr, refs))):
+            raise AdapterError("invalid_request", {"fields": ["/members/memberRef"]})
         site = self._need_site(site)
         tenant = site.tenant_id
         op_id = self._new_id("op")
@@ -2980,8 +2987,11 @@ class ChangeEngineAdapter:
                 # half written and no right widens. A paused member, or one left with no role, is never judged, so a
                 # call that only pauses or removes members is never refused for a conflict. A mixed call is refused
                 # whole, pauses and removals included: the sender sends those first on their own, as a `delta` call
-                # (review 6567858383 M2). `fields` names the first refused member by its index in `members`. The
-                # contract has no `scope_conflict` code yet (Eldon's follow-up), so the planner's code goes in `reasonCode`.
+                # (review 6567858383 M2). Two ranges on one engine type answer `scope_conflict` (contract 5.9, ADP-C-082)
+                # with `fields` `/members/roleIds` and EVERY such member of the call in `conflicts`, sorted by memberRef.
+                # Any other planner refusal stays `invalid_request` with the planner's code in `reasonCode` and names
+                # the first refused member by its index in `members`; it is answered before a `scope_conflict` (5.9
+                # does not rank the two).
                 # Planned from the STORED roles (`site.config`), never from the step the engine was given: that step can
                 # carry the engine-only key `_quarantinedHides`, which the planner refuses (review 6567657782 on #1203).
                 # Place values are held to the id grammar here, as the gateway holds them (the planner checks only that
@@ -2994,6 +3004,8 @@ class ChangeEngineAdapter:
                     if odd & set(m["roleIds"]):
                         raise AdapterError("invalid_request", {"fields": [f"/members/{i}/roleIds"], "reasonCode": "config_unreadable"})
                 judged: dict[tuple[str, ...], str | None] = {}
+                conflicts: dict[str, list[str]] = {}
+                ranged: dict[tuple[str, ...], list[str]] = {}
                 for i, m in active:
                     role_set = tuple(sorted(m["roleIds"]))
                     if role_set and role_set not in judged:
@@ -3002,8 +3014,15 @@ class ChangeEngineAdapter:
                             judged[role_set] = None
                         except ScopeRefusal as exc:
                             judged[role_set] = exc.code
-                    if judged.get(role_set):
+                    if judged.get(role_set) == "scope_conflict":
+                        if role_set not in ranged:
+                            ranged[role_set] = _ranged_entities(site.config, role_set)
+                        conflicts[m["memberRef"]] = ranged[role_set]
+                    elif judged.get(role_set):
                         raise AdapterError("invalid_request", {"fields": [f"/members/{i}/roleIds"], "reasonCode": judged[role_set]})
+                if conflicts:
+                    raise AdapterError("scope_conflict", {"fields": ["/members/roleIds"], "conflicts": [
+                        {"memberRef": ref, "entities": conflicts[ref][:100]} for ref in sorted(conflicts)]})
                 # ERP-008 S2 (review 6567356399): "no place limit" is no right to a type. Every entity a held role grants
                 # passes the engine allowlist (`_grant_doctype`) before anything is written; a refusal changes nobody.
                 held = sorted({r for m in inp["members"] if m["status"] == "active" for r in m["roleIds"]})
@@ -3067,6 +3086,21 @@ class ChangeEngineAdapter:
         except BaseException:
             self._release_on_error(tenant, "sync_members", inp, op_id)
             raise
+
+
+def _ranged_entities(config: dict[str, Any], role_set: tuple[str, ...]) -> list[str]:
+    """The Blueprint entities on which two roles of `role_set` give different ranges (contract 5.9), judged as
+    `plan_member` judges them: by engine type, so entities kept in one engine record count as one and every Blueprint
+    id of that record that one of these roles grants is named (review M2). Sorted by id."""
+    roles = {r["id"]: r for r in config["roles"]}
+    keys: dict[str, set[tuple[str, frozenset[str]]]] = {}
+    entities: dict[str, set[str]] = {}
+    for rid in role_set:
+        values = roles[rid]["scope"].get("values") or ()
+        for v in plan_role(config, rid):
+            keys.setdefault(v.doctype, set()).add((v.scope, frozenset(values) if v.scope in PLACE_KINDS else frozenset()))
+            entities.setdefault(v.doctype, set()).add(v.entity)
+    return sorted({e for doctype, found in keys.items() if len(found) > 1 for e in entities[doctype]})
 
 
 __all__ = [

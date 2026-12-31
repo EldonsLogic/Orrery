@@ -170,7 +170,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
     />
   );
   return (
-    <UpdatesProvider port={updatesPort} enabled={!noWorkspace && !demo}>
+    <UpdatesProvider port={updatesPort} enabled={!noWorkspace && !demo && mayOpen(access.plan, claims.roles, '/chat/')}>
       <div className={styles.root}>
         {skip}
         <header className={styles.topBar}>

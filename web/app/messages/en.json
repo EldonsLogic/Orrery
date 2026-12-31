@@ -695,6 +695,7 @@
       "label": "Main navigation",
       "toggle": "Menu",
       "home": "Home",
+      "onboarding": "Getting started",
       "empty": "No screens are available for your role in this workspace.",
       "sections": {
         "workspace": "Workspace",
@@ -743,7 +744,7 @@
     "home": {
       "intro": "Choose what to open.",
       "emptyTitle": "Nothing to open yet",
-      "emptyBody": "Your role in this workspace has no screens yet. Ask the workspace owner for access."
+      "emptyBody": "Your role does not open any page yet."
     },
     "state": {
       "loading": "Loading your session",
@@ -782,6 +783,11 @@
         "title": "We could not check what you may open",
         "body": "Until we can, only Home is open. Nothing was changed.",
         "retry": "Try again"
+      },
+      "noPlan": {
+        "start": "Your company’s plan is not approved yet. Start with the interview in Chat. The other pages open once the plan is approved and in use.",
+        "later": "This page opens once your company’s plan is approved and in use.",
+        "wait": "Your company’s plan is not approved yet. Until it is in use, only the owner who signed the company up can open the interview and the plan."
       },
       "loading": "Checking what you may open"
     }

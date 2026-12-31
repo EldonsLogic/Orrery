@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../i18n';
 import { accessGivers, mayOpen, menuFor, opensOverview, pageOf, PAGES, waitsForLimit } from './pages';
-import { readPlan, type AccessPlan } from './plan';
+import { readAnswer, readPlan, type AccessPlan, type KnownPlan } from './plan';
 import { samplePlan } from './sample';
 
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('not found'); }, usePathname: () => '/', useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }));
@@ -60,13 +60,15 @@ const EXPECTED: Record<string, Array<[address: string, roles: ReadonlyArray<stri
   'records/[entity]/import': [['/records/customer/import/', SELL], ['/records/sales_order/import/', SELL]],
   'records/[entity]/export': [['/records/customer/export/', BOOKS], ['/records/sales_invoice/export/', FIN]],
 };
+/** Open for the first owner while the company has no applied plan (Eldon's answer of 2026-12-31, ADR-0159). */
+const BEFORE_PLAN = ['/home/', '/chat/', '/blueprint/', '/approval/', '/approval/blocked/', '/approval/try/', '/onboarding/'];
 /** Pages of the online judge demo alone: elsewhere they answer "not found" themselves. */
 const DEMO_ONLY = ['accountant', 'approvals', 'ask', 'connections', 'documents', 'files', 'memory', 'notifications', 'practice', 'records', 'reminders', 'search', 'tools'];
 
 const FILES = import.meta.glob<{ default: () => unknown }>('../app/(*)/**/page.tsx'); // the brackets of (app) would be a pattern
 const files = Object.keys(FILES).filter((f) => f.includes('/(app)/')).map((f) => f.replace(/^.*\/\(app\)\/|\/page\.tsx$/g, '')).sort();
 const plan = readPlan(samplePlan)!;
-const open = (roles: ReadonlyArray<string>, address: string, p: AccessPlan | null = plan) => mayOpen(p, roles, address);
+const open = (roles: ReadonlyArray<string>, address: string, p: KnownPlan = plan) => mayOpen(p, roles, address);
 const everyAddress = Object.values(EXPECTED).flat();
 const change = (part: Partial<AccessPlan>) => readPlan({ ...samplePlan, ...part })!;
 const only = (id: string, part: object) => change({ roles: plan.roles.map((r) => (r.id === id ? { ...r, ...part } : r)) });
@@ -80,6 +82,7 @@ describe('every role on every page', () => {
     expect(open([], address)).toBe(address === '/home/');
     expect(open(['nobody'], address)).toBe(address === '/home/');
     expect(open(['owner'], address, null)).toBe(address === '/home/');
+    for (const held of [[], ['owner'], ['nobody']]) expect(open(held, address, 'first_owner')).toBe(BEFORE_PLAN.includes(address));
   });
   it.each(DEMO_ONLY)('/%s/ is no page outside the online demo and never in the menu', async (id) => {
     const { default: Page } = await FILES[`../app/(app)/${id}/page.tsx`]!();
@@ -92,7 +95,7 @@ describe('every role on every page', () => {
 });
 
 describe('the menu', () => {
-  const menu = (roles: string[], p: AccessPlan | null = plan) => menuFor(p, roles, 'en').flatMap((s) => s.items.map((i) => i.id));
+  const menu = (roles: string[], p: KnownPlan = plan) => menuFor(p, roles, 'en').flatMap((s) => s.items.map((i) => i.id));
   it.each([
     ['owner', ['home', 'chat', 'departments', 'reports', 'crm', 'inbox', 'marketing', 'projects', 'manufacturing', 'payroll', 'blueprint', 'users', 'branding', 'documents', 'customer', 'item', 'sales_order', 'sales_invoice']],
     ['general_manager', ['home', 'chat', 'blueprint']],
@@ -124,6 +127,7 @@ describe('the menu', () => {
     vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://localhost:8787');
     expect(menu(['owner'])).toContain('approval');
     expect(menu(['general_manager'])).not.toContain('approval');
+    expect(menu([], 'first_owner')).toEqual(['home', 'onboarding', 'chat', 'blueprint', 'approval']);
   });
   it('offers the people to everybody signed in on the real port, where the server decides, but not without a plan', () => {
     vi.stubEnv('NEXT_PUBLIC_MEMBERS_LIVE', '1');
@@ -188,6 +192,21 @@ describe('the plan', () => {
   });
 });
 
+describe('the answer about the plan', () => {
+  it('is the plan, or that there is none yet and whether this person is the first owner', () => {
+    expect(readAnswer(samplePlan).status).toBe('ready');
+    expect(readAnswer({ applied: false, firstOwner: true })).toEqual({ status: 'none', plan: 'first_owner' });
+    expect(readAnswer({ applied: false, firstOwner: false })).toEqual({ status: 'none', plan: null });
+  });
+  it.each<[string, unknown]>([
+    ['no word on the first owner', { applied: false }], ['a text for yes', { applied: false, firstOwner: 'true' }], ['a number for no', { applied: 0, firstOwner: true }],
+    ['a plan that is said to be applied but missing', { applied: true, firstOwner: true }], ['a plan and "none yet" at once', { ...samplePlan, applied: false, firstOwner: true }],
+    ['the first owner alone', { firstOwner: true }], ['nothing', undefined], ['the word itself', 'first_owner'],
+  ])('has failed with %s', (_name, raw) => {
+    expect(readAnswer(raw)).toEqual({ status: 'failed', plan: null });
+  });
+});
+
 describe('the server checks that the table names', () => {
   const root = join(__dirname, '../../../..');
   it.each([...new Set(PAGES.map((p) => p.check).filter((c): c is string => c !== null))])('%s exists', (file) => {
@@ -195,7 +214,7 @@ describe('the server checks that the table names', () => {
   });
   it('names a check for these pages and says "none yet" for the others that hold company data', () => {
     expect(PAGES.filter((p) => p.menu && !p.check).map((p) => p.path)).toEqual([
-      '/home/', '/crm/', '/crm/leads/', '/inbox/', '/marketing/', '/marketing/email/', '/projects/', '/manufacturing/', '/manufacturing/boms/', '/payroll/', '/blueprint/', '/settings/branding/',
+      '/home/', '/onboarding/', '/crm/', '/crm/leads/', '/inbox/', '/marketing/', '/marketing/email/', '/projects/', '/manufacturing/', '/manufacturing/boms/', '/payroll/', '/blueprint/', '/settings/branding/',
     ]);
   });
   it('is asked by the layout of the signed-in area, around every page', () => {

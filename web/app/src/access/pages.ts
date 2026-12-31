@@ -11,10 +11,13 @@
 //   (ADR-0039 item 4; SEC-024);
 // - roles with different scopes on one record type give nothing on it (ADR-0153);
 // - a figure covers the whole company, so only a role for the whole company opens it (ADR-0126 item 17).
+//
+// Before a company has an applied plan there are no roles. Then only the first owner, recorded at sign-up, opens the pages
+// marked `beforePlan` (Eldon's answer of 2026-12-31, ADR-0159). The server states that fact; a role called "owner" is not it.
 import { pick } from '../records/labels';
 import { liveServices } from '../lib/live';
 import { membersLive } from '../settings/users/httpPort';
-import type { AccessPlan, PlanRole } from './plan';
+import type { AccessPlan, KnownPlan, PlanRole } from './plan';
 
 /** `held`: the caller's roles that the plan has. `strange`: the caller also holds one that it does not have. */
 type Who = { plan: AccessPlan; held: ReadonlyArray<PlanRole>; strange: boolean };
@@ -73,7 +76,9 @@ export type Page = {
   /** Where the entry may lead when the path itself is no page. */
   addresses?: (plan: AccessPlan) => ReadonlyArray<string>;
   /** The entry shows only while this is true; the address is not affected. */
-  offered?: () => boolean;
+  offered?: (plan: KnownPlan) => boolean;
+  /** Open for the first owner while the company has no applied plan. */
+  beforePlan?: true;
 };
 
 const FIGURES = 'services/operate/readroutes/core.py'; // switched off until OPR-047
@@ -81,8 +86,10 @@ const RECORDS = 'services/operate/toolapi/authorize.py';
 
 /** In the order of the menu. The start page is the least that anybody signed in sees. */
 export const PAGES: ReadonlyArray<Page> = [
-  { path: '/home/', opens: () => true, check: null, menu: 'home' },
-  { path: '/chat/', opens: anyRole, check: 'services/operate/agui/core.py', menu: 'chat' },
+  { path: '/home/', opens: () => true, check: null, menu: 'home', beforePlan: true },
+  { path: '/onboarding/', opens: owner, check: null, menu: 'onboarding', offered: (p) => p === 'first_owner', beforePlan: true }, // a guide without company data
+  // The chat's check is on the person and the company; each tool it calls has its own check.
+  { path: '/chat/', opens: anyRole, check: 'services/operate/agui/core.py', menu: 'chat', beforePlan: true },
   { path: '/departments/', opens: department, check: FIGURES, menu: 'departments', addresses: (p) => p.departments.map((d) => `/departments/${d.id}/`) },
   { path: '/reports/', opens: reports, check: FIGURES, menu: 'reports' },
   { path: '/crm/', opens: inModule('crm', 'opportunity'), check: null, menu: 'crm' },
@@ -94,13 +101,12 @@ export const PAGES: ReadonlyArray<Page> = [
   { path: '/manufacturing/', opens: inModule('manufacturing', 'work_order'), check: null, menu: 'manufacturing' },
   { path: '/manufacturing/boms/', opens: inModule('manufacturing', 'bom'), check: null, menu: 'manufacturing' },
   { path: '/payroll/', opens: inModule('payroll', 'payroll_run'), check: null, menu: 'payroll' },
-  { path: '/blueprint/', opens: anyRole, check: null, menu: 'blueprint' },
+  { path: '/blueprint/', opens: anyRole, check: null, menu: 'blueprint', beforePlan: true },
   // The decision reaches a server only against the local demo host (WEB-062), so only then does the menu offer it.
-  { path: '/approval/', opens: owner, check: 'services/discovery/owner_approval/flow.py', menu: 'approval', offered: () => liveServices() !== null },
+  { path: '/approval/', opens: owner, check: 'services/discovery/owner_approval/flow.py', menu: 'approval', offered: () => liveServices() !== null, beforePlan: true },
   { path: '/settings/users/', opens: people, check: 'services/control-plane/members/routes.py', menu: 'users' }, // no gateway serves it yet
   { path: '/settings/branding/', opens: admin, check: null, menu: 'branding' },
   { path: '/settings/documents/', opens: admin, check: 'services/operate/doctemplates/core.py', menu: 'documents' },
-  { path: '/onboarding/', opens: owner, check: null }, // a guide without company data
   { path: '/records/', opens: record, check: RECORDS },
   // Pages of the online judge demo alone (WEB-062): in every other build they answer "not found" themselves.
   ...['accountant', 'approvals', 'ask', 'connections', 'documents', 'files', 'memory', 'notifications', 'practice', 'reminders', 'search', 'tools']
@@ -119,10 +125,13 @@ const whoIs = (plan: AccessPlan, roleIds: ReadonlyArray<string>): Who => ({
   plan, held: plan.roles.filter((r) => roleIds.includes(r.id)), strange: roleIds.some((id) => !plan.roles.some((r) => r.id === id)),
 });
 
+const planOf = (known: KnownPlan): AccessPlan | null => (known === 'first_owner' ? null : known);
+
 /** May these roles open this address? Without a readable plan only the start page opens, and an address outside the table never does. */
-export function mayOpen(plan: AccessPlan | null, roleIds: ReadonlyArray<string>, address: string): boolean {
+export function mayOpen(plan: KnownPlan, roleIds: ReadonlyArray<string>, address: string): boolean {
   const page = pageOf(address);
   if (!page) return false;
+  if (plan === 'first_owner') return page.beforePlan === true;
   if (!plan) return page.path === '/home/';
   return page.opens(whoIs(plan, roleIds), partsOf(address).slice(partsOf(page.path).length));
 }
@@ -131,29 +140,45 @@ export function mayOpen(plan: AccessPlan | null, roleIds: ReadonlyArray<string>,
 export type MenuItem = { id: string; href: string; under: string; label?: string };
 export type MenuSection = { id: 'workspace' | 'records'; items: ReadonlyArray<MenuItem> };
 
-export function menuFor(plan: AccessPlan | null, roleIds: ReadonlyArray<string>, locale: string): MenuSection[] {
+export function menuFor(plan: KnownPlan, roleIds: ReadonlyArray<string>, locale: string): MenuSection[] {
   const items: MenuItem[] = [];
+  const inUse = planOf(plan);
   for (const page of PAGES) {
-    if (!page.menu || items.some((i) => i.id === page.menu) || page.offered?.() === false) continue;
-    const href = (plan && page.addresses ? page.addresses(plan) : [page.path]).find((a) => mayOpen(plan, roleIds, a));
+    if (!page.menu || items.some((i) => i.id === page.menu) || page.offered?.(plan) === false) continue;
+    const href = (inUse && page.addresses ? page.addresses(inUse) : [page.path]).find((a) => mayOpen(plan, roleIds, a));
     if (href) items.push({ id: page.menu, href, under: PAGES.find((p) => p.menu === page.menu)!.path });
   }
-  const records = (plan?.entities ?? [])
+  const records = (inUse?.entities ?? [])
     .map((e) => ({ id: e.id, href: `/records/${e.id}/`, under: `/records/${e.id}/`, label: pick(e.pluralLabels, locale, e.id) }))
     .filter((i) => mayOpen(plan, roleIds, i.href));
   return [{ id: 'workspace', items }, ...(records.length ? [{ id: 'records' as const, items: records }] : [])];
 }
 
+/**
+ * The kinds of notice these roles get from the sample feed, by the pages they open. With the real feed the server decides
+ * (services/operate/agui/rights.py). Nobody gets one without a role that the plan has.
+ */
+export function sampleNotices(plan: KnownPlan, roleIds: ReadonlyArray<string>): Array<'agents' | 'board' | 'inbox' | 'hr'> {
+  const inUse = planOf(plan);
+  if (!inUse || !mayOpen(inUse, roleIds, '/chat/')) return [];
+  const open: Array<'agents' | 'board' | 'inbox' | 'hr'> = ['agents'];
+  if (mayOpen(plan, roleIds, '/projects/')) open.push('board');
+  if (mayOpen(plan, roleIds, '/inbox/')) open.push('inbox');
+  if (whoIs(inUse, roleIds).held.some(givesAccess)) open.push('hr'); // it has no page yet
+  return open;
+}
+
 const OVERVIEW = ['owner_overview', 'worklist_and_kpis'];
 /** Does the plan give one of these roles the start page with the company's figures? They cover the whole company, so the role has to as well. */
-export const opensOverview = (plan: AccessPlan | null, roleIds: ReadonlyArray<string>): boolean =>
-  plan !== null && whoIs(plan, roleIds).held.some((r) => whole(r) && OVERVIEW.includes(r.homeView?.layout ?? ''));
+export const opensOverview = (plan: KnownPlan, roleIds: ReadonlyArray<string>): boolean =>
+  plan !== null && plan !== 'first_owner' && whoIs(plan, roleIds).held.some((r) => whole(r) && OVERVIEW.includes(r.homeView?.layout ?? ''));
 
 /** The names of the roles whose people can give access. */
-export const accessGivers = (plan: AccessPlan | null, locale: string): string[] => (plan?.roles ?? []).filter(givesAccess).map((r) => pick(r.labels, locale, r.id));
+export const accessGivers = (plan: KnownPlan, locale: string): string[] => (planOf(plan)?.roles ?? []).filter(givesAccess).map((r) => pick(r.labels, locale, r.id));
 
 /** Why asking for access will not help yet: every role this person holds is limited in a way that is not built (SEC-024). */
-export const waitsForLimit = (plan: AccessPlan | null, roleIds: ReadonlyArray<string>): boolean => {
-  const held = plan ? whoIs(plan, roleIds).held : [];
+export const waitsForLimit = (plan: KnownPlan, roleIds: ReadonlyArray<string>): boolean => {
+  const known = planOf(plan);
+  const held = known ? whoIs(known, roleIds).held : [];
   return held.length > 0 && !held.some(applied);
 };

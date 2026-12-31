@@ -151,8 +151,8 @@ export function SideNav({ claims, access, buildState, onNavigate }: { claims: Se
   const sections = demo
     ? demoSections()
     : menuFor(access?.plan ?? null, claims.roles, locale).map((s) => ({ ...s, heading: t(`sections.${s.id}`), items: s.items.map((i): NavItem => ({ ...i, label: i.label ?? t(i.id as 'chat') })) }));
-  // Only the start page is open: say so in the menu, unless the plan is still being read.
-  const nothing = !demo && access?.status !== 'loading' && sections.flatMap((s) => s.items).length <= 1;
+  // Only the start page is open: say so in the menu, once the plan was read.
+  const nothing = !demo && access?.status === 'ready' && sections.flatMap((s) => s.items).length <= 1;
   // The plan status: the current build stage, or "Live" once every stage is done.
   const step = stageProgress(buildState);
   const live = step >= BUILD_STAGES.length;

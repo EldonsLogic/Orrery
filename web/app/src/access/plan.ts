@@ -27,6 +27,14 @@ export type AccessPlan = {
   reports: ReadonlyArray<{ visibleToRoles: ReadonlyArray<string> }>;
 };
 
+/**
+ * What is known about the plan. `first_owner`: the company has no applied plan yet, and the server says that this person is
+ * the one recorded at sign-up (ADR-0087 `bootstrap_owner`, ADR-0159). Null: nothing that opens more than the start page.
+ */
+export type KnownPlan = AccessPlan | 'first_owner' | null;
+/** `none`: the company has no applied plan yet. */
+export type PlanAnswer = { status: 'ready'; plan: AccessPlan } | { status: 'none'; plan: 'first_owner' | null } | { status: 'failed'; plan: null };
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
@@ -58,4 +66,14 @@ export function readPlan(raw: unknown): AccessPlan | null {
     list(raw.departments, (d) => isText(d.id) && isTexts(d.visibleToRoles)) &&
     list(raw.reports, (r) => isTexts(r.visibleToRoles));
   return ok ? (raw as unknown as AccessPlan) : null;
+}
+
+/** The answer to "what is this company's plan?": the plan, or exactly `{ applied: false, firstOwner: true | false }`. Anything else, and a mix of both, has failed. */
+export function readAnswer(raw: unknown): PlanAnswer {
+  if (isObj(raw) && 'applied' in raw) {
+    if (raw.applied !== false || typeof raw.firstOwner !== 'boolean' || Object.keys(raw).length !== 2) return { status: 'failed', plan: null };
+    return { status: 'none', plan: raw.firstOwner ? 'first_owner' : null };
+  }
+  const plan = readPlan(raw);
+  return plan ? { status: 'ready', plan } : { status: 'failed', plan: null };
 }

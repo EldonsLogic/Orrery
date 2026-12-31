@@ -137,7 +137,7 @@ describe('shell chrome (WEB-029)', () => {
     const out = render(<HomeView />);
     expect(out).toMatch(/<button[^>]*aria-haspopup="listbox"[^>]*aria-expanded="false"/);
     expect(out).toMatch(/<ul[^>]*role="listbox"[^>]*hidden=""/);
-    expect(out.match(/role="option"/g)).toHaveLength(3);
+    expect(out.match(/role="option"/g)).toHaveLength(4);
     expect(out).toMatch(/role="option" aria-selected="true"[^>]*>(?:(?!<\/li>).)*Sample Trading Co/);
     expect(out).toMatch(/aria-disabled="true"[^>]*>(?:(?!<\/li>).)*\(موقوفة\)/);
     expect(out).not.toContain('<select');

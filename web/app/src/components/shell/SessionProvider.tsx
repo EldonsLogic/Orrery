@@ -1,8 +1,8 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { readPlan, type AccessPlan } from '../../access/plan';
-import { samplePlan } from '../../access/sample';
+import { readAnswer, type PlanAnswer } from '../../access/plan';
+import { sampleAnswer } from '../../access/sample';
 import {
   fixtureSession,
   placeholderSignOut,
@@ -14,15 +14,11 @@ import {
 } from '../../lib/session';
 
 /** `plan` is null while it is read and after a failed or unreadable answer: then only the start page opens (WEB-011). */
-export type PlanState = { status: 'ready'; plan: AccessPlan } | { status: 'loading' | 'failed'; plan: null };
+export type PlanState = PlanAnswer | { status: 'loading'; plan: null };
 /** Where the company's applied plan comes from. `now`: it is here already (the sample). `read`: ask for it, for the caller's own company. */
 export type PlanPort = { now: (claims: SessionClaims) => unknown } | { read: (claims: SessionClaims, signal: AbortSignal) => Promise<unknown> };
-const samplePort: PlanPort = { now: () => samplePlan };
+const samplePort: PlanPort = { now: sampleAnswer };
 const LOADING: PlanState = { status: 'loading', plan: null };
-const planState = (raw: unknown): PlanState => {
-  const plan = readPlan(raw);
-  return plan ? { status: 'ready', plan } : { status: 'failed', plan: null };
-};
 
 type SessionApi = {
   session: SessionState;
@@ -61,12 +57,12 @@ function usePlan(claims: SessionClaims | null, port: PlanPort): { access: PlanSt
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<{ to: object; access: PlanState }>();
   const question = useMemo(() => ({ claims, port, attempt }), [claims, port, attempt]);
-  const here = useMemo(() => (claims && 'now' in port ? planState(port.now(claims)) : undefined), [claims, port]);
+  const here = useMemo(() => (claims && 'now' in port ? readAnswer(port.now(claims)) : undefined), [claims, port]);
   useEffect(() => {
     if (!question.claims || !('read' in question.port)) return;
     const left = new AbortController();
     const say = (access: PlanState) => !left.signal.aborted && setAnswer({ to: question, access });
-    question.port.read(question.claims, left.signal).then((raw) => say(planState(raw)), () => say({ status: 'failed', plan: null }));
+    question.port.read(question.claims, left.signal).then((raw) => say(readAnswer(raw)), () => say({ status: 'failed', plan: null }));
     return () => left.abort();
   }, [question]);
   const retryPlan = useCallback(() => setAttempt((n) => n + 1), []);

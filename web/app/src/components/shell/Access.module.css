@@ -1,4 +1,6 @@
 /* WEB-011: the page that says a page is closed, and the start page made of links. Foundation roles only. */
+.words { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+.words p { margin: 0; }
 .closed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); max-inline-size: var(--measure); }
 .closed h1, .closed p { margin: 0; overflow-wrap: anywhere; }
 .heading { font-family: var(--font-heading); font-size: var(--text-h1-fluid); line-height: var(--text-h1-line); font-weight: var(--text-h1-weight); }

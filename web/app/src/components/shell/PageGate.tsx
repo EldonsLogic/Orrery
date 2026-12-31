@@ -16,8 +16,10 @@ export function PlanFailed() {
   const { retryPlan } = useSession();
   return (
     <Alert tone="danger" title={t('title')}>
-      <p>{t('body')}</p>
-      <Button onClick={retryPlan}>{t('retry')}</Button>
+      <div className={styles.words}>
+        <p>{t('body')}</p>
+        <Button onClick={retryPlan}>{t('retry')}</Button>
+      </div>
     </Alert>
   );
 }
@@ -51,7 +53,7 @@ export function PageGate({ children }: { children: ReactNode }) {
     <section aria-labelledby="access-title" className={styles.closed}>
       <span hidden data-page-state="error" />
       <h1 id="access-title" className={styles.heading}>{t('title')}</h1>
-      {access.status === 'failed' ? <PlanFailed /> : <><p>{t('body')}</p><WhoGivesAccess /></>}
+      {access.status === 'failed' ? <PlanFailed /> : access.status === 'none' ? <p>{t(access.plan ? 'noPlan.later' : 'noPlan.wait')}</p> : <><p>{t('body')}</p><WhoGivesAccess /></>}
       <p><Link href="/home/" className={styles.link}>{t('home')}</Link></p>
     </section>
   );

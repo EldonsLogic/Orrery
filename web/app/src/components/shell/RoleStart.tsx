@@ -27,16 +27,16 @@ export function RoleStart({ company }: { company: string }) {
       <header className={`${home.hero} ${home.header}`}>
         {company ? <p className={home.eyebrow}><bdi>{company}</bdi></p> : null}
         <h1 id="home-title" className={home.title}>{session.displayName ? greeting('greeting', { name: session.displayName }) : t('group.welcome')}</h1>
-        {sections.length > 0 ? <p className={styles.intro}>{t('home.intro')}</p> : null}
+        {sections.length > 0 ? <p className={styles.intro}>{t(access.plan === 'first_owner' ? 'access.noPlan.start' : 'home.intro')}</p> : null}
       </header>
       {access.status === 'loading' ? (
         <><span hidden data-page-state="loading" /><LoadingMark label={t('access.loading')} /></>
       ) : access.status === 'failed' ? (
         <PlanFailed />
       ) : sections.length === 0 ? (
-        <Alert tone="info" title={t('home.emptyTitle')}><p>{t('home.emptyBody')}</p><WhoGivesAccess /></Alert>
+        <Alert tone="info" title={t('home.emptyTitle')}><div className={styles.words}>{access.status === 'none' ? <p>{t('access.noPlan.wait')}</p> : <><p>{t('home.emptyBody')}</p><WhoGivesAccess /></>}</div></Alert>
       ) : waitsForLimit(access.plan, roles) ? (
-        <Alert tone="info"><WhoGivesAccess /></Alert>
+        <Alert tone="info"><div className={styles.words}><WhoGivesAccess /></div></Alert>
       ) : null}
       {sections.map((s) => (
         // No landmark of its own: the menu beside it has one with the same name.

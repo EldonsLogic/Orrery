@@ -8,6 +8,7 @@ import { manufacturing } from '../components/manufacturing/fixture';
 import { marketing } from '../components/marketing/fixture';
 import { payrollRoles } from '../components/payroll/fixture';
 import { projectsFixture } from '../components/projects/fixture';
+import { NEW_COMPANY, type SessionClaims } from '../lib/session';
 import { fixtureHomes } from '../departments/fixture';
 import { fixtureData } from '../records/fixture/rows';
 import { fixtureDefinitions } from '../reports/fixture';
@@ -33,3 +34,6 @@ export const samplePlan = {
   departments: fixtureHomes,
   reports: fixtureDefinitions,
 };
+
+/** What a server would answer for a sample company: its plan, or that there is none yet and that this person signed the company up. */
+export const sampleAnswer = (claims: SessionClaims): unknown => (claims.tenantId === NEW_COMPANY ? { applied: false, firstOwner: true } : samplePlan);

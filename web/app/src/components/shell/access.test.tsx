@@ -7,7 +7,8 @@ import axe from 'axe-core';
 import { samplePlan } from '../../access/sample';
 import AppLayout from '../../app/(app)/layout';
 import { messages, type Locale } from '../../i18n';
-import { fixtureSession, type SessionState } from '../../lib/session';
+import { fixtureSession, NEW_COMPANY, type SessionState } from '../../lib/session';
+import { LiveUpdates } from '../../updates/LiveUpdates';
 import { Providers } from '../Providers';
 import { AppShell } from './AppShell';
 import { HomeView } from './HomeView';
@@ -71,6 +72,43 @@ describe('a closed address', () => {
   });
 });
 
+describe('a company without an applied plan', () => {
+  const answer = (firstOwner: boolean): PlanPort => ({ now: () => ({ applied: false, firstOwner }) });
+  const EARLY = ['/home/', '/onboarding/', '/chat/', '/blueprint/'];
+  it.each(['en', 'ar'] as const)('opens the interview, the plan and its approval for the first owner, whatever the token says, in %s', async (l) => {
+    const t = messages[l].shell.access.noPlan;
+    for (const roles of [[], ['owner'], ['anything']]) {
+      const host = await at('/home/', as(...roles), answer(true), l, <HomeView />);
+      expect(links(host)).toEqual(EARLY);
+      expect(host.querySelector('main')!.textContent).toContain(t.start);
+      act(() => root!.unmount());
+    }
+    expect((await at('/approval/', as('owner'), answer(true), l)).textContent).toContain('SECRET');
+    act(() => root!.unmount());
+    const closed = await at('/crm/', as('owner'), answer(true), l);
+    expect(closed.textContent).not.toContain('SECRET');
+    expect(closed.querySelector('main')!.textContent).toContain(t.later);
+  });
+  it.each(['/chat/', '/onboarding/', '/blueprint/', '/approval/', '/crm/'])('keeps %s closed for everybody else, also with the role owner', async (address) => {
+    const host = await at(address, as('owner'), answer(false));
+    expect(host.textContent).not.toContain('SECRET');
+    expect(links(host)).toEqual(['/home/']);
+    expect(host.querySelector('main')!.textContent).toContain(messages.en.shell.access.noPlan.wait);
+  });
+  it('tells everybody else on the start page what they wait for', async () => {
+    const host = await at('/home/', as('sales_rep'), answer(false), 'en', <HomeView />);
+    expect(host.querySelector('main')!.textContent).toContain(messages.en.shell.access.noPlan.wait);
+    expect(host.querySelector('a[href^="/chat"]')).toBeNull();
+  });
+  it('is one of the sample companies, and shows no sample notices', async () => {
+    const mine = as('owner') as typeof ready;
+    const host = await at('/home/', { ...mine, claims: { ...mine.claims, tenantId: NEW_COMPANY } }, undefined, 'en', <><HomeView /><LiveUpdates /></>);
+    expect(links(host)).toEqual(EARLY);
+    expect(host.textContent).not.toContain(messages.en.notifications.titles.agents.run_drafts);
+    expect(host.querySelector('header a[href*="#"]')).toBeNull();
+  });
+});
+
 describe('the start page', () => {
   it('lists what the roles open, the same as the menu', async () => {
     const host = await at('/home/', as('sales_rep'), undefined, 'en', <HomeView />);
@@ -93,6 +131,23 @@ describe('the start page', () => {
     expect(host.querySelector('main')?.textContent).toContain('Owner');
     expect(host.textContent).toContain(messages.en.shell.nav.empty);
     expect(host.querySelector('a[href^="/chat"]')).toBeNull(); // the phone's way to the chat goes with it
+  });
+});
+
+describe('the sample notices', () => {
+  const HR = messages.en.notifications.titles.hr.item_updated, INBOX = messages.en.notifications.titles.inbox.approval_needed;
+  it.each([['owner', true], ['sales_rep', false], ['warehouse_keeper', false]] as const)('shows %s those of the inbox: %s', async (role, sees) => {
+    const text = (await at('/home/', as(role), undefined, 'en', <LiveUpdates />)).querySelector('main')!.textContent!;
+    expect(text).toContain(messages.en.notifications.titles.agents.run_drafts);
+    for (const title of [INBOX, HR]) expect(text.includes(title)).toBe(sees);
+  });
+  it('shows none, and no count, without a role that the plan has or without a plan', async () => {
+    for (const [role, port] of [['nobody', undefined], ['owner', { now: () => null }]] as const) {
+      const host = await at('/home/', as(role), port, 'en', <LiveUpdates />);
+      expect(host.querySelector('main')!.textContent).toBe('');
+      expect(host.querySelector('header a[href*="#"]')).toBeNull();
+      act(() => root!.unmount());
+    }
   });
 });
 
@@ -139,8 +194,9 @@ describe('the plan from a server', () => {
 });
 
 describe('accessibility', () => {
-  it.each([['/payroll/', 'sales_rep', 'en'], ['/payroll/', 'sales_rep', 'ar'], ['/home/', 'sales_rep', 'en'], ['/home/', 'warehouse_keeper', 'ar'], ['/home/', 'nobody', 'en']] as const)('axe finds nothing on %s as %s in %s, and the menu marks the page', async (address, role, l) => {
-    const host = await at(address, as(role), undefined, l, <HomeView />);
+  it.each([['/payroll/', 'sales_rep', 'en'], ['/payroll/', 'sales_rep', 'ar'], ['/home/', 'sales_rep', 'en'], ['/home/', 'warehouse_keeper', 'ar'], ['/home/', 'nobody', 'en'], ['/home/', 'first owner', 'ar']] as const)('axe finds nothing on %s as %s in %s, and the menu marks the page', async (address, role, l) => {
+    const port: PlanPort | undefined = role === 'first owner' ? { now: () => ({ applied: false, firstOwner: true }) } : undefined;
+    const host = await at(address, as(role), port, l, <HomeView />);
     const { violations } = await axe.run(host, { rules: { 'color-contrast': { enabled: false } } });
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' ')}`)).toEqual([]);
     expect(host.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(address === '/home/' ? 1 : 0);

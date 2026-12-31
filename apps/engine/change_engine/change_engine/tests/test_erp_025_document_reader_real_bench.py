@@ -567,7 +567,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
         for change in ({}, {"company": "@company"}):
             with self.subTest(change=change), self.assertRaises(DocumentReadRefused) as caught:
                 self._member(ACCOUNTS_USER, TWO_ACCOUNTS_CUSTOMER, **change)
-            self.assertEqual(caught.exception.code, "statement_account_not_receivable")
+            self.assertEqual(caught.exception.code, "statement_entries_on_other_account")
         # A User Permission on Account for ledger entries that names the chosen account hides the second account's
         # entries from the route's count, so the route refuses any Account permission on ledger entries before it
         # counts. (One for every record type also hides the company, whose record links other accounts, so the
@@ -597,6 +597,119 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
                              "from_date": POSTED[:8] + "01", "to_date": POSTED})
             self.assertIn(invoice, page)
             self.assertNotIn(invoices[1 - invoices.index(invoice)], page)
+
+    def test_18_an_advance_account_and_a_foreign_currency_account_refuse_the_route_statement(self) -> None:
+        """Card 25 A on the real engine: a customer's live entries on an advance account (a receivable-type
+        liability carrying the party, as the engine books advances in a separate party account) or on a receivable
+        account in another currency not set on the customer refuse the whole statement before the report."""
+        frappe.set_user("Administrator")
+        company = _e37.KSA["company"]
+        made: list[tuple[str, str]] = []
+
+        def remove() -> None:
+            frappe.set_user("Administrator")
+            frappe.db.rollback()
+            for doctype, name in reversed(made):
+                if not frappe.db.exists(doctype, name):
+                    continue
+                if doctype == "Account":
+                    try:  # the cancelled entries still name it; then it stays, switched off
+                        frappe.delete_doc("Account", name, ignore_permissions=True, force=True)
+                    except Exception:
+                        frappe.db.rollback()
+                        frappe.db.set_value("Account", name, "disabled", 1)
+                    continue
+                if frappe.db.get_value(doctype, name, "docstatus") == 1:
+                    frappe.get_doc(doctype, name).cancel()
+                frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
+            frappe.db.commit()
+
+        self.addCleanup(remove)
+        parent = frappe.db.get_value("Account", self._receivable, "parent_account")
+        liabilities = frappe.get_all("Account", filters={"company": company, "is_group": 1, "root_type": "Liability",
+                                                         "parent_account": ["is", "set"]}, pluck="name", limit=1)[0]
+        cash = _e37._account(company, "Asset", "Cash")
+        cases = (("ERP025 Advance Customer", "ERP025 Advances Received", liabilities, "SAR", 0, 300),
+                 ("ERP025 USD Customer", "ERP025 Debtors USD", parent, "USD", 10, 0))
+        for customer, account_name, account_parent, currency, debit, credit in cases:
+            with self.subTest(customer=customer):
+                frappe.set_user("Administrator")
+                if not frappe.db.exists("Customer", customer):
+                    frappe.get_doc({"doctype": "Customer", "customer_name": customer, "customer_type": "Company",
+                                    "customer_group": _e37._leaf("Customer Group"),
+                                    "territory": _e37._leaf("Territory")}).insert(ignore_permissions=True)
+                account = frappe.db.get_value("Account", {"account_name": account_name, "company": company})
+                if not account:
+                    account = frappe.get_doc({"doctype": "Account", "account_name": account_name, "company": company,
+                                              "parent_account": account_parent, "account_type": "Receivable",
+                                              "account_currency": currency, "is_group": 0,
+                                              }).insert(ignore_permissions=True).name
+                made.append(("Account", account))
+                frappe.db.set_value("Account", account, "disabled", 0)
+                rate = 3.75 if currency == "USD" else 1
+                amount = (debit or credit) * rate
+                entry = frappe.get_doc({
+                    "doctype": "Journal Entry", "company": company, "posting_date": POSTED, "voucher_type":
+                    "Journal Entry", "multi_currency": int(currency != "SAR"), "user_remark": "ERP025 card 25",
+                    "accounts": [
+                        {"account": account, "party_type": "Customer", "party": customer, "exchange_rate": rate,
+                         "debit_in_account_currency": debit, "credit_in_account_currency": credit,
+                         "is_advance": "Yes" if credit else "No"},
+                        {"account": cash, "exchange_rate": 1, "debit_in_account_currency": amount if credit else 0,
+                         "credit_in_account_currency": 0 if credit else amount}]}).insert(ignore_permissions=True)
+                made.append(("Journal Entry", entry.name))
+                entry.submit()
+                frappe.db.commit()
+                self.assertTrue(frappe.db.count("GL Entry", {"account": account, "party": customer,
+                                                             "is_cancelled": 0}))
+                for change in ({}, {"company": "@company"}):
+                    with self.subTest(change=change), self.assertRaises(DocumentReadRefused) as caught, \
+                            mock.patch.object(_reader, "_report_rows", side_effect=AssertionError("the report ran")):
+                        self._member(ACCOUNTS_USER, customer, **change)
+                    self.assertEqual(caught.exception.code, "statement_entries_on_other_account")
+
+    def test_19_a_finance_book_pair_that_nets_to_zero_refuses_the_route_statement(self) -> None:
+        """The report leaves out entries of a finance book other than the company's, and the ledger sum keeps them:
+        a pair that nets to zero would print neither with sums that agree. The route refuses before the report."""
+        frappe.set_user("Administrator")
+        company, customer, book = _e37.KSA["company"], "ERP025 Finance Book Customer", "ERP025 Book"
+        made: list[tuple[str, str]] = []
+
+        def remove() -> None:
+            frappe.set_user("Administrator")
+            frappe.db.rollback()
+            for doctype, name in reversed(made):
+                if frappe.db.exists(doctype, name):
+                    if frappe.db.get_value(doctype, name, "docstatus") == 1:
+                        frappe.get_doc(doctype, name).cancel()
+                    frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
+            frappe.db.commit()
+
+        self.addCleanup(remove)
+        if not frappe.db.exists("Customer", customer):
+            frappe.get_doc({"doctype": "Customer", "customer_name": customer, "customer_type": "Company",
+                            "customer_group": _e37._leaf("Customer Group"),
+                            "territory": _e37._leaf("Territory")}).insert(ignore_permissions=True)
+        if not frappe.db.exists("Finance Book", book):
+            frappe.get_doc({"doctype": "Finance Book", "finance_book_name": book}).insert(ignore_permissions=True)
+        cash = _e37._account(company, "Asset", "Cash")
+        for debit, credit in ((75, 0), (0, 75)):
+            entry = frappe.get_doc({
+                "doctype": "Journal Entry", "company": company, "posting_date": POSTED, "finance_book": book,
+                "voucher_type": "Journal Entry", "user_remark": "ERP025 finance book pair", "accounts": [
+                    {"account": self._receivable, "party_type": "Customer", "party": customer,
+                     "debit_in_account_currency": debit, "credit_in_account_currency": credit},
+                    {"account": cash, "debit_in_account_currency": credit, "credit_in_account_currency": debit}],
+            }).insert(ignore_permissions=True)
+            made.append(("Journal Entry", entry.name))
+            entry.submit()
+        frappe.db.commit()
+        self.assertEqual(frappe.db.count("GL Entry", {"party": customer, "finance_book": book, "is_cancelled": 0}), 2)
+        for change in ({}, {"company": "@company"}):
+            with self.subTest(change=change), self.assertRaises(DocumentReadRefused) as caught, \
+                    mock.patch.object(_reader, "_report_rows", side_effect=AssertionError("the report ran")):
+                self._member(ACCOUNTS_USER, customer, **change)
+            self.assertEqual(caught.exception.code, "statement_finance_book_entry")  # its own code (#1221 Low 2)
 
 
 if __name__ == "__main__":

@@ -4,8 +4,8 @@ The registry holds one row per agent run the runtime started. `issue_run_token` 
 the row first and claims it last, so a token leaves only for a run that was started by
 the calling runtime account with the same agent, grant and version, person, session
 version and thread, and that is still running at the claim. A run of another tenant is
-refused exactly like one that does not exist. No runtime writes to a registry yet; what
-the real one must guarantee is on the port below and in the README."""
+refused exactly like one that does not exist. The durable registry is `agent_store.AgentStore`,
+written through `agent_runs.AgentRunDesk`; what it guarantees is on the port below and in the README."""
 
 import threading
 from dataclasses import dataclass, replace
@@ -39,6 +39,9 @@ class AgentRun:
     started_at: int
     status: RunStatus = RunStatus.RUNNING
     version: int = 1  # raised by every change of the row: a claim, the end
+    # What the start was checked against (Q-936): exactly one is set. A scheduled run has no thread (Q-937).
+    session_id: Optional[str] = None
+    schedule_id: Optional[str] = None
 
     def __post_init__(self):
         if not _well_formed(self):
@@ -52,6 +55,8 @@ def _well_formed(run) -> bool:
             and all(_is_int(v) and v >= 1 for v in (run.grant_version, run.version,
                                                     run.obo_session_version))
             and (run.thread_id is None or _is_str(run.thread_id))
+            and ((_is_str(run.session_id) and run.schedule_id is None)
+                 or (_is_str(run.schedule_id) and run.session_id is None and run.thread_id is None))
             and _is_int(run.started_at) and type(run.status) is RunStatus)
 
 

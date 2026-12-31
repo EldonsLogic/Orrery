@@ -30,7 +30,7 @@ def _run(w, **over):
     row = dict(tenant_id="t-a", run_id="run_1", runtime_id="svc-runtime", agent_id="agt_1",
                grant_id="gr_1", grant_version=1, on_behalf_of="p-owner",
                obo_session_version=w.repo.get_membership("p-owner", "t-a").session_version,
-               thread_id=None, started_at=w.clock())
+               thread_id=None, started_at=w.clock(), session_id="sid-1")
     return AgentRun(**{**row, **over})
 
 
@@ -43,7 +43,7 @@ def _world():
         w.repo.put_staff(StaffIdentity(sid, sid, kind=PrincipalKind.SERVICE, workload_id=wid))
     w.repo.put_staff(StaffIdentity("s-human", "Human", mfa_enrolled=True))
     grants = InMemoryAgentGrants()
-    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1"))
+    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1", "p-owner", 4_102_444_800))
     return w, grants
 
 

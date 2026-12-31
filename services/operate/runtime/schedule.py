@@ -147,6 +147,9 @@ def _ctx_functions(token: str):
     return caller, complete, draft, read
 
 
+RUN_ENDS = {"kill_switch_engaged": "killed", "grant_not_active": "revoked"}         # what identity keeps for the rest: failed
+
+
 def gateway_agent_id(sid: str) -> str:
     """The agent id the gateway sees for a schedule (its principal's `agent_id`); the kill-switch flag is keyed by it."""
     return f"agent_{sid}"
@@ -482,10 +485,12 @@ class Scheduler:
     `operator(session, tenant, owner)` checks that one of our staff is signed in and may reset that owner's window now. It
     writes who and why to our own audit and gives the reference of that record; it raises or gives None for anybody else,
     and without it nobody may. One approval, one reset: no list of used references is kept here, so it gives each once.
-    `on_alert(name, tenant, schedule)` is for our own alerting; it must not block."""
+    `on_alert(name, tenant, schedule)` is for our own alerting; it must not block.
+    `runs` (`run_identity.RunIdentity`) registers each run with identity, for agent run tokens (PLT-056). None, the
+    default, is off: nothing is registered and no token can be had. With it a run that cannot be registered does not start."""
 
     def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, agent_classes, person_class,
-                 kill_switch, store, notifier=None, tool_port=None, own_drafts=frozenset(), operator=None, on_alert=None):
+                 kill_switch, store, notifier=None, tool_port=None, own_drafts=frozenset(), operator=None, on_alert=None, runs=None):
         if not (tool_port is None or callable(tool_port)):
             raise TypeError("tool_port must be callable")
         if not (isinstance(own_drafts, frozenset) and all(isinstance(k, str) for k in own_drafts)):
@@ -499,6 +504,7 @@ class Scheduler:
         if notifier is not None and not callable(getattr(notifier, "notify", None)):
             raise TypeError("notifier needs a notify method")
         self._notifier, self._operator, self._on_alert = notifier, operator, on_alert
+        self._runs, self._sweep_failed = runs, False
         self._post_left, self._post_failed = 0.0, set()           # of this tick: seconds for notices, tenants that failed
         self._defs, self._roles_of, self._factory = tool_defs, roles_of, port_factory
         self._market_for, self._agent_classes, self._person_class = market_for, agent_classes, person_class
@@ -849,6 +855,7 @@ class Scheduler:
         if due is None:                                           # the clock was only followed back
             return []
         self._tell_lost(lost)
+        self._sweep_runs()
         out, begun, times = [], {}, _TickTime(self._clock, now)   # begun: run id -> (schedule, meter, gate)
         cut = None                                                # the stop signal that ended the open run
         for sch in due:
@@ -1013,6 +1020,18 @@ class Scheduler:
             except ScheduleRefused as exc:                        # a later tick tells it
                 log.error("run %s was lost and that was not audited: %s", run.run_id, exc.code)
 
+    def _sweep_runs(self) -> None:
+        """Ends the registered runs whose process is gone. When that fails they get no new token either: they are too old."""
+        if self._runs is None:
+            return
+        try:
+            self._runs.sweep()
+            self._sweep_failed = False
+        except Exception as exc:
+            log.error("registered runs were not swept: %s", type(exc).__name__)
+            if not self._sweep_failed:                            # once, until it works again
+                self._sweep_failed = self._alert("run_sweep_failed", None, None)
+
     def _changed(self, db, sch: Schedule) -> bool:
         """Disabled, suspended or edited since its run was claimed, or damaged."""
         try:
@@ -1133,7 +1152,7 @@ class Scheduler:
             except ScheduleRefused:                               # logged by `_tx`: they are only asked a little earlier
                 return
 
-    def _alert(self, name: str, tenant_id: str, schedule_id: str) -> bool:
+    def _alert(self, name: str, tenant_id: str | None, schedule_id: str | None) -> bool:
         """False when the host's hook failed. Without a hook the log is the alert."""
         log.error("scheduler alert name=%s tenant=%s schedule=%s", name, tenant_id, schedule_id)
         try:
@@ -1348,12 +1367,14 @@ class Scheduler:
             return RunRecord(run_id, sid, slot, "refused", why, extra.get("detail", ""), tenant_id=sch.tenant_id)
         self._mine[(sch.tenant_id, run_id)] = sid
         meter, owed, drafts, cost, desk, rec, stopped = None, None, [], 0, None, None, False
+        registered = False                                        # with identity, or it may be
         kinds = self._own_drafts or frozenset(sch.tools)
         try:
             self._check_tools(sch)
             principal = {"service": "operate", "tenant_id": sch.tenant_id, "actor_kind": "agent",
                          "actor_id": gateway_agent_id(sid), "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
-                         "agent_id": gateway_agent_id(sid), "run_id": run_id, "thread_id": run_id,
+                         "agent_id": gateway_agent_id(sid), "run_id": run_id,
+                         **({"thread_id": run_id} if self._runs is None else {}),    # no chat, no thread (Q-937)
                          "tool_grant": list(sch.tools), "grant_max_data_class": ceiling}
             try:
                 check_market(self._market_for(sch.tenant_id))     # OPR-026: before any model port exists
@@ -1365,6 +1386,12 @@ class Scheduler:
             if start is None:
                 raise ScheduleRefused("clock_fault")
             _refuse_if_stopped(gate, start)                       # switched off since the claim: no port is made
+            if self._runs is not None:
+                registered = True                                 # first: a call that is given up may still be written
+                try:
+                    self._runs.start(sch, gateway_agent_id(sid), run_id, slot)
+                except Exception as exc:
+                    raise ScheduleRefused("platform_unavailable", "run_not_registered") from exc
             try:
                 port = self._factory(copy.deepcopy(principal), {"run": sch.run_cap})
             except Exception as exc:
@@ -1381,7 +1408,8 @@ class Scheduler:
             meter.check_step()                                    # switched off meanwhile: the run never starts
             self._audit("agent.run_started", sch, None, meter, run_id=run_id, slot=slot)
             caller = {k: principal[k] for k in ("tenant_id", "actor_kind", "actor_id", "role_ids", "on_behalf_of",
-                                                "agent_id", "run_id", "thread_id")} | {"correlation_id": run_id}
+                                                "agent_id", "run_id", "thread_id") if k in principal} | {
+                                                    "correlation_id": run_id}
 
             def draft(tool, args):
                 tool, args = _plain([tool, args])                 # first: no name or value of the agent's own making
@@ -1409,6 +1437,11 @@ class Scheduler:
                 raise ScheduleRefused("tool_not_allowed")
             final = tuple({"tool": d["tool"], "args": d.get("args"), "tainted": True} for d in drafts)
             cost = meter.settled()
+            if registered:                                        # saved before the run is reported finished
+                try:
+                    self._runs.end(sch.tenant_id, run_id, "completed")
+                except Exception as exc:
+                    raise ScheduleRefused("platform_unavailable", "run_not_ended") from exc
             for d in final:
                 self._audit("agent.tool_proposed", sch, None, meter, run_id=run_id, slot=slot, tool=d["tool"], tainted=True)
             self._audit("agent.run_completed", sch, None, meter, run_id=run_id, slot=slot, cost=cost, drafts=len(final),
@@ -1430,6 +1463,14 @@ class Scheduler:
             elif meter is not None and meter.blind and code in SELF_CAUSED | {"port_refused", "platform_unavailable"}:
                 code, detail = NO_COST
             cost = meter.settled() if meter is not None else 0
+            if registered:                                        # the same for a failure, a kill and a revoke
+                try:
+                    self._runs.end(sch.tenant_id, run_id, RUN_ENDS.get(code, "failed"))
+                except Exception as failed:                       # it gets no token after RUN_MAX_AGE, and the sweep ends it
+                    log.error("run %s: its end was not registered: %s", run_id, type(failed).__name__)
+                    detail = detail or "run_not_ended"            # so the record does not say more than is true
+                except BaseException as signalled:                # a stop signal: record the end first
+                    cut_off, stopped = signalled, True
             try:
                 self._audit("agent.run_failed", sch, None, meter, _later=True, run_id=run_id, slot=slot, code=code,
                             detail=detail, cost=cost)

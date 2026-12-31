@@ -30,7 +30,7 @@ def _world():
     repo.put_person(Person("p1", "Owner"))
     repo.put_membership(Membership("p1", "t1"))
     grants = InMemoryAgentGrants()
-    grants.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2"))
+    grants.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2", "p1", 4_102_444_800))
     return repo, grants
 
 
@@ -160,7 +160,7 @@ def test_mint_refuses_grant_mismatch(over, code):
 
 def test_mint_refuses_inactive_grant_closed_tenant_and_non_member():
     repo, grants = _world()
-    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, False, "C2"))
+    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, False, "C2", "p1", 4_102_444_800))
     assert _code(lambda: _mint(repo, grants, grant_version=4)) == "IDN-077"
     repo, grants = _world()
     repo.put_tenant(TenantState("t1", TenantStatus.SUSPENDED))
@@ -180,7 +180,7 @@ def test_mint_refuses_inactive_grant_closed_tenant_and_non_member():
 def test_grant_change_after_mint_invalidates_token_at_once():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
-    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, True, "C2"))
+    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, True, "C2", "p1", 4_102_444_800))
     assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
                                           tenant="t1")) == "IDN-077"
 
@@ -195,8 +195,8 @@ def test_other_issuer_refused():
 
 
 @pytest.mark.parametrize("change,code", [
-    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C3")), "IDN-077"),
-    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, False, "C2")), "IDN-077"),
+    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C3", "p1", 4_102_444_800)), "IDN-077"),
+    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, False, "C2", "p1", 4_102_444_800)), "IDN-077"),
     (lambda r, g: r.put_tenant(TenantState("t1", TenantStatus.SUSPENDED)), "IDN-011"),
     (lambda r, g: r.put_person(Person("p1", "Owner", active=False)), "IDN-010"),
     (lambda r, g: r.put_membership(Membership("p1", "t1", MembershipStatus.SUSPENDED)),
@@ -259,8 +259,10 @@ def test_human_access_tokens_still_refuse_agent_kind():
 
 
 def test_grant_record_validates_itself():
-    for bad in [("", "a", "g", 1, True, "C0"), ("t", "a", "g", 0, True, "C0"),
-                ("t", "a", "g", 1, True, "C4"), ("t", "a", "g", 1, "yes", "C0")]:
+    AgentGrant("t", "a", "g", 1, True, "C0", "p", 9)
+    for bad in [("", "a", "g", 1, True, "C0", "p", 9), ("t", "a", "g", 0, True, "C0", "p", 9),
+                ("t", "a", "g", 1, True, "C4", "p", 9), ("t", "a", "g", 1, "yes", "C0", "p", 9),
+                ("t", "a", "g", 1, True, "C0", "", 9), ("t", "a", "g", 1, True, "C0", "p", None)]:
         assert _code(lambda: AgentGrant(*bad)) == "IDN-051"
 
 
@@ -311,7 +313,7 @@ def test_grant_read_needs_exact_active_and_version():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
     for field, value in (("active", 1), ("version", 3.0)):
-        bad = AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2")
+        bad = AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2", "p1", 4_102_444_800)
         object.__setattr__(bad, field, value)
         grants.put(bad)
         assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
@@ -323,7 +325,7 @@ def test_grant_read_needs_exact_active_and_version():
 def _world_svc():
     w = World()
     grants = InMemoryAgentGrants()
-    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1"))
+    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1", "p1", 4_102_444_800))
     return w, grants
 
 

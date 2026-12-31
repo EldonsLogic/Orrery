@@ -12,8 +12,8 @@ on-behalf-of membership every time; any lookup error refuses (fail closed).
 (Q-853): the caller's raw staff service token is verified on every mint and its
 account must be the configured runtime account (none configured: no one mints). It
 mints only for a run that account started and that is still running (`run_registry`).
-Nothing routes to it yet: the durable grant store, the real run registry and the gateway
-consumer are later work (ADR-0120), so no agent write tool is unblocked by this module."""
+Nothing routes to it yet: the durable stores are in `agent_store.py`, the gateway consumer is
+later work (ADR-0120), so no agent write tool is unblocked by this module."""
 
 import secrets
 from dataclasses import dataclass
@@ -43,12 +43,16 @@ class AgentRunConfig:
     # the agent runtime's service account, set by deployment config only; "" means
     # no account may mint (Q-853, fail closed)
     runtime_staff_id: str = ""
+    # control-plane service accounts that may end any run and stop any grant or schedule
+    control_staff_ids: frozenset = frozenset()
 
     def __post_init__(self):
         check_signer(self.signer)
         if (not _is_str(self.issuer) or not _is_str(self.audience) or not _is_int(self.ttl)
                 or not RUN_MIN_TTL <= self.ttl <= RUN_MAX_TTL
-                or not isinstance(self.runtime_staff_id, str)):
+                or not isinstance(self.runtime_staff_id, str)
+                or not isinstance(self.control_staff_ids, frozenset)
+                or not all(_is_str(v) for v in self.control_staff_ids)):
             raise IdentityError("IDN-051")
 
     def audience_for(self, tenant_id: str) -> str:
@@ -64,9 +68,12 @@ class AgentGrant:
     version: int
     active: bool
     max_data_class: str
+    owner_id: str
+    expires_at: int  # Unix seconds; every grant has one (agent-least-privilege section 7)
 
     def __post_init__(self):
-        if (not all(_is_str(v) for v in (self.tenant_id, self.agent_id, self.grant_id))
+        if (not all(_is_str(v) for v in (self.tenant_id, self.agent_id, self.grant_id, self.owner_id))
+                or not _is_int(self.expires_at)
                 or not _is_int(self.version) or self.version < 1
                 or not isinstance(self.active, bool)
                 or self.max_data_class not in DATA_CLASSES):
@@ -114,7 +121,8 @@ class AgentRunClaims:
     token_id: str
 
 
-def _current_grant(grants, tenant, agent_id, grant_id, version) -> AgentGrant:
+def _current_grant(grants, tenant, agent_id, grant_id, version, now: int) -> AgentGrant:
+    """Read now, never kept (Q-854). Refused from the second it expires."""
     try:
         grant = grants.get_grant(tenant, grant_id)
     except Exception:
@@ -122,8 +130,10 @@ def _current_grant(grants, tenant, agent_id, grant_id, version) -> AgentGrant:
     if (type(grant) is not AgentGrant or grant.active is not True
             or grant.tenant_id != tenant or grant.grant_id != grant_id
             or grant.agent_id != agent_id or not _is_int(grant.version)
-            or grant.version != version):
+            or grant.version != version or not _is_int(grant.expires_at)):
         raise IdentityError("IDN-077")
+    if now >= grant.expires_at:
+        raise IdentityError("IDN-077", "grant_expired")
     return grant
 
 
@@ -224,7 +234,7 @@ def _sign_run_token(cfg: AgentRunConfig, grants, repo, *, tenant: str, agent_id:
     if (not all(_is_str(v) for v in (tenant, agent_id, grant_id, run_id, on_behalf_of))
             or not (thread_id is None or _is_str(thread_id))):
         raise IdentityError("IDN-051")
-    grant = _current_grant(grants, tenant, agent_id, grant_id, grant_version)
+    grant = _current_grant(grants, tenant, agent_id, grant_id, grant_version, now)
     _check_principal(repo, tenant, on_behalf_of, obo_session_version)
     exp = now + cfg.ttl
     claims = {"iss": cfg.issuer, "aud": cfg.audience_for(tenant), "tid": tenant,
@@ -282,7 +292,7 @@ def verify_run_token(token, cfg: AgentRunConfig, grants, repo, *, now: int,
         raise IdentityError("IDN-004")
     if c["exp"] - c["iat"] > RUN_MAX_TTL:
         raise IdentityError("IDN-008")
-    grant = _current_grant(grants, tenant, c["agt"], c["gid"], c["gver"])
+    grant = _current_grant(grants, tenant, c["agt"], c["gid"], c["gver"], now)
     if grant.max_data_class != c["dcl"]:
         raise IdentityError("IDN-077")
     _check_principal(repo, tenant, c["obo"], c["osv"])

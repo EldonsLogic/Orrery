@@ -50,7 +50,7 @@ Eldon's answers were given by button on 2026-12-30, the partner's in chat on the
 - 2.5 and 2.6: the margin for a new epoch or version, and a legal hold that arrives after a tombstone. 3.5, check 10: the staff-access line has to be writable.
 - Section 5: what counts as a mismatch, one rule for an entry that does not verify, the copied attempt id, and Eldon's condition on Q-661.
 - Section 6: the fit with ADR-0185 as merged, and the hold while the log is down. Section 7: both founders' answer in place of the question.
-- Sections 8 and 9 and Consequences: the same points as tests and costs. Supersedes: four new rows, for the seven records, the missing named entry, the earlier confirm and the tombstone. The crash table: rows 2 and 6, the note above it and the last paragraph.
+- Sections 8 and 9 and Consequences: the same points as tests and costs. Supersedes: four new rows, for the seven records, the missing named entry, the earlier confirm and the tombstone; the row on the export after the confirm now points to Q-1037. The crash table: rows 2 and 6, the note above it and the last paragraph.
 
 ## Decision
 ### 1. The log and the attempt id
@@ -274,7 +274,7 @@ None in whole. It fills the open step of ADR-0087:185. Accepting this record als
 | An abort's audit record that the store lost is no lost change; it is read from the export (section 4) | a reading, looser than "any difference" | the export keeps a record the store does not have, and does not say what lost it. An abort changes no role (3.7). Without it, that company waits for Q-661 |
 | An entry that does not verify counts as not written, and `set_serving` may pass once its signed record names it (section 5) | a reading, looser than "any difference" | both founders may reopen a company over a log line that the system cannot check, and vouch that it is false. Without it, one false line shuts a company for good |
 | A reopening repeats the store's version (:195 lists `set_serving` apart from the steps that allocate one; no line gives it one) | a reading | none known: its attempt id tells it apart |
-| The audit record is exported after the confirm (1.5) | a new order inside the same step | a change that a failover loses before its confirm leaves only its prepared entry outside the store. ADR-0092 (Proposed) 4.4 wants a role change exported before the act; whichever of the two is accepted second settles that |
+| The audit record is exported after the confirm (1.5) | a new order inside the same step | a change that a failover loses before its confirm leaves only its prepared entry outside the store. ADR-0092 (Proposed) 4.4 wants a role change exported before the act; [Q-1037](../open-questions.md) asks both founders which order holds |
 | The tombstone in the log is the prepared entry of a deletion, and each retry writes it again (2.6) | a reading | a deletion that was cut off shows more than one tombstone |
 
 ## Every crash point, every late message and the way out

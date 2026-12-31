@@ -298,6 +298,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 17:37Z: ERP-008 done, its visible reason moves to SEC-024 on the partner's word (8260981736): plan pull request #1240.
 - 17:38Z: PLT-011: part 3 (housekeeper, migration 0007) open as #1241 (294d8c79); first read posted; fix-check (Claude Sonnet 5.5) runs. Part 4 (migration 0008) is being built (Claude Opus 5.5).
 - 17:38Z: CMP-046: one more check for #1238 is being built (Claude Opus 5.5).
+- 17:41Z: PLT-011: our side's advice on the field `estimate` of the usage record posted on #950 (8261240968); a card on the link field is with the partner.
+- 17:41Z: coordinator 457 hands over to 458 (context limit).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

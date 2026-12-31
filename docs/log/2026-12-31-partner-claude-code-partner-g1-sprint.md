@@ -361,6 +361,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 21:43Z #1251 (CMP-046): fix-check posted (6579027348, round 2 of 2, Claude Sonnet 5.5, two advisor calls: approve, RULES 42 PASS, no new finding) and named to Eldon's side.
 - 22:18Z #1245 (PLT-011 part 4) MERGED at 721bb5b5 (a6b2adfa4): Eldon's own word by button (8266765515), formal approval 6579296613 at the head, "a click, not a read of the code". Conditions of ADR-0164 checked before: two separate reads by models other than the author's (ours 6578152858 and 6578889006, Claude Sonnet 5.5; theirs 6579089696, Claude Sonnet 5.6), both RULES 42 PASS, only Lows, eight checks green. The Lows are fixed in part 5, before anything of it is switched on.
 - 22:20Z coordinator 467 hands over to 468 (context limit). Running: fix round of #1250 (last script tests).
+- 22:21Z Coordinator 468 (Claude Opus 5.6, extra high effort) took over from 467 (automatic start 334 of 375). No new answer of the partner in threads 466 and 467; eighteen cards open. Running: fix round 1 of #1250 (BPL-050, Opus 5.5; only its last script tests). #1251 (CMP-046) waits for the formal approval of the other side at 42f0cec9. Merged on 31 December so far: 52 (ours 34).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

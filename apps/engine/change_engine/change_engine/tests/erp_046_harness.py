@@ -28,5 +28,6 @@ class DurableStandIn(SQLiteAdapterStore):
 
 
 def make_refusing_harness() -> ChangeEngineHarness:
-    """A test build with the ADP-C-075 refusal on; its no-hooks instance uses the production configuration."""
-    return ChangeEngineHarness(ChangeEngineAdapter(test_hooks=True, require_binding=True), production_store=DurableStandIn)
+    """A test build with the ADP-C-075 refusal on by default (no switch passed, so run (2) tests the default); its
+    no-hooks instance uses the production configuration."""
+    return ChangeEngineHarness(ChangeEngineAdapter(test_hooks=True), production_store=DurableStandIn)

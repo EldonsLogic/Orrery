@@ -81,9 +81,9 @@ def test_the_repost_check_reads_the_pairs_of_this_stock_document_only():
 def two_buyers():
     rows = pending()
     rows["AR"] = [(1, {"customer": "C1", "account": "1100", "amount": "25.00", "posting_date": "2026-01-01",
-                       "currency": "SAR"}),
+                       "currency": "SAR", "due_date": "2026-03-31"}),
                   (2, {"customer": "C2", "account": "1100", "amount": "35.00", "posting_date": "2026-01-01",
-                       "currency": "SAR"})]
+                       "currency": "SAR", "due_date": "2026-03-31"})]
     return rows
 
 
@@ -456,8 +456,8 @@ CASH = {"Customer": [{"customer_code": "C1", "customer_name": "Cash Store"}, {"c
                     {"account_number": "3000", "account_type": "Other"}],
         "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "3.00", "credit": "0"},
                          {"account": "3000", "account_type": "Other", "debit": "0", "credit": "3.00"}],
-        "AR": [{"customer": "C1", "account": "1100", "amount": "1.00"},
-               {"customer": "Cash Store", "account": "1100", "amount": "2.00"}]}
+        "AR": [{"customer": "C1", "account": "1100", "amount": "1.00", "due_date": "2026-03-31"},
+               {"customer": "Cash Store", "account": "1100", "amount": "2.00", "due_date": "2026-03-31"}]}
 
 
 def test_name_routes_names_list_row_and_field_of_lines_written_by_a_shared_name():

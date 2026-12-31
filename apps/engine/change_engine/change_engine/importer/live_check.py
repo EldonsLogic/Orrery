@@ -169,10 +169,18 @@ def stock_held_before(f, cutoff, rows):
     Mirrors the pinned engine's own check of an opening stock document (erpnext 15.129.2, `validate_opening_stock`
     and `get_existing_ledger_entries`, stock_reconciliation.py:1097-1144: any uncancelled entry of the pair with
     `posting_datetime` up to the document's date and time), which otherwise refuses inside the submit with no row.
-    One difference, on purpose stricter: the engine leaves out entries of an older opening stock document; those
-    are refused here too (an opening entered by hand is refused earlier, IMP-OPENING-MANUAL, and an older import of
-    the pair would end in IMP-STOCK-HELD at the read-back, check_stock_ledger). Exact pairs, so an item held in
-    another warehouse never holds this row. `rows` holds (row, item, warehouse) engine names. A movement after
+    Two differences, both on purpose stricter (the safe direction). (1) The engine leaves out entries of an older
+    opening stock document; those are refused here too (an opening entered by hand is refused earlier,
+    IMP-OPENING-MANUAL, and an older import of the pair would end in IMP-STOCK-HELD at the read-back,
+    check_stock_ledger). (2) The engine drops a row equal to the pair's current quantity and rate before its own
+    check (`remove_items_with_no_change`, stock_reconciliation.py:537); such a row holds stock already, so it is
+    refused here too (before: with only some rows unchanged the read-back missed the pair and refused with
+    IMP-RECONCILE; with every row unchanged the engine refused the empty document, IMP-WRITE without a row).
+    Exact pairs: the query returns the held pairs of the whole batch and only the last line maps them back to rows,
+    so an item held in another warehouse never holds this row (#1223 read L1: two tests pin it).
+
+    The second layer for this read is the read-back after posting (check_stock_ledger; by reading the pinned source).
+    hand_opening (IMP-OPENING-MANUAL) covers opening documents only. `rows` holds (row, item, warehouse) engine names. A movement after
     the opening's time is IMP-STOCK-LATER's case (check_item_reposts), not this one.
     """
     if not rows:
@@ -204,3 +212,30 @@ def whole_unit_fractions(f, rows):
     with localcontext(WIDE):
         return sorted(index for index, item, qty in rows
                       if item in whole and Decimal(str(qty)) != Decimal(str(qty)).to_integral_value())
+
+
+def check_due_dates(f, company, invoices):
+    """Switch-on point 6: each opening invoice keeps the approved due date, on the invoice and in the payment ledger
+    (which drives ageing and reminders). Read back before the commit; nothing is repaired.
+
+    `invoices` holds (list, 1-based row, voucher type, voucher number, approved due date). For an opening invoice the
+    engine clears payment terms and their schedule (accounts_controller.py:780-788, :2898-2901), so nothing should
+    move the date; the invoice writes it on its ledger rows (sales_invoice.py:1696, purchase_invoice.py:1115) and the
+    payment ledger copies it (accounts/utils.py:2032). A difference, or no live ledger row, refuses with
+    IMP-DUE-DATE-KEPT, the rows and field `due_date`.
+    """
+    if not invoices:
+        return
+    wrong = set()
+    for kind, index, doctype, name, approved in invoices:
+        table = "Sales Invoice" if doctype == "Sales Invoice" else "Purchase Invoice"
+        kept = f.db.sql(f"SELECT CAST(due_date AS CHAR) FROM `tab{table}` WHERE name=%s AND company=%s",
+                        (name, company))
+        ledger = f.db.sql("""SELECT DISTINCT CAST(due_date AS CHAR) FROM `tabPayment Ledger Entry` WHERE company=%s
+            AND voucher_type=%s AND voucher_no=%s AND delinked=0""", (company, doctype, name))
+        if [r[0] for r in kept] != [approved] or [r[0] for r in ledger] != [approved]:
+            wrong.add((kind, index))
+    if wrong:
+        kind = min(wrong)[0]
+        raise ImportFailure("IMP-DUE-DATE-KEPT", where={"list": kind, "rows": sorted(i for k, i in wrong if k == kind),
+                                                       "field": "due_date"})

@@ -88,6 +88,10 @@ before_request = [
     "change_engine.api.act_as_hook.enforce_act_as",
 ]
 
+# ERP-008 DENY-63 (ADR-0039 item 23): the engine runs these inside its own authentication step, after a key or token
+# has set the user and before dispatch. The list route refuses a field name the caller may not read (bare 404).
+auth_hooks = ["change_engine.api.list_field_guard.enforce_list_fields"]
+
 # SEC-021 round 10: a request whose error handling itself raised (no response) rolls back and closes its DB
 # session, so its read transaction does not hold metadata locks until the thread's next request.
 after_request = ["change_engine.rq_job_controller.end_unanswered_request"]

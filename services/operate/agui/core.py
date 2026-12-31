@@ -12,7 +12,8 @@ from . import events as ev
 from .audit import Auditor
 from .calls import CallRefused
 from .errors import AuthFailure, DomainFailure, InputRejected, to_error
-from .ports import AgentRuntime, ApprovalReader, Principal, RuntimeContext, RuntimeUsage, TokenVerifier
+from .ports import (AgentRuntime, ApprovalReader, Principal, RuntimeContext, RuntimeUsage, TokenVerifier, client_ref,
+                    new_audit_id)
 from .request import RunRequest, parse_run_input
 
 log = logging.getLogger("agui")
@@ -109,9 +110,9 @@ def handle_request(deps: Dependencies, *, method: str, headers: dict, host: str,
     return Response(200, SSE_HEADERS, _stream(deps, principal, req, dict(state), locale, headers))
 
 
-def _error_frame(exc, locale, p, run_id, deps) -> bytes:
+def _error_frame(exc, locale, p, run_id, deps, cid) -> bytes:
     e = to_error(exc, locale)
-    deps.auditor.run_event(p, run_id, "failed", e["code"])
+    deps.auditor.run_event(p, run_id, "failed", e["code"], correlation_id=cid)
     return ev.sse_frame(ev.run_error(e["message"], e["code"]))
 
 
@@ -124,8 +125,9 @@ def _recheck(deps, headers, host_tenant_principal: Principal) -> None:
 
 
 def _stream(deps, p: Principal, req: RunRequest, server_state: dict, locale: str, headers: dict):
-    run_id = req.run_id
-    deps.auditor.run_event(p, run_id, "started")
+    run_id, cid = req.run_id, new_audit_id()  # the client's name for the run, and our audit id of it
+    ref = client_ref(run_id)  # how audit events name it
+    deps.auditor.run_event(p, ref, "started", correlation_id=cid)
     yield ev.sse_frame(ev.run_started(req.thread_id, run_id))
     open_msgs, open_calls, count = set(), set(), 0
     try:
@@ -136,7 +138,7 @@ def _stream(deps, p: Principal, req: RunRequest, server_state: dict, locale: str
                 if f:
                     yield ev.sse_frame(f)
         ctx = RuntimeContext(principal=p, thread_id=req.thread_id, run_id=run_id, user_text=req.user_text,
-                             server_state=server_state, locale=locale)
+                             server_state=server_state, locale=locale, correlation_id=cid, audit_run_id=ref)
         source = deps.runtime.run(ctx) if req.user_text else ()
         for item in source:
             count += 1
@@ -144,7 +146,7 @@ def _stream(deps, p: Principal, req: RunRequest, server_state: dict, locale: str
                 raise DomainFailure("limit")  # unmapped -> generic internal error
             _recheck(deps, headers, p)
             if isinstance(item, RuntimeUsage):
-                deps.auditor.usage(p, run_id, item)
+                deps.auditor.usage(p, cid, item)
                 continue
             out = ev.sanitize(item)
             if out is None or not _ordered(out, open_msgs, open_calls):
@@ -157,9 +159,9 @@ def _stream(deps, p: Principal, req: RunRequest, server_state: dict, locale: str
     except GeneratorExit:
         raise
     except Exception as exc:
-        yield _error_frame(exc, locale, p, run_id, deps)
+        yield _error_frame(exc, locale, p, ref, deps, cid)
         return
-    deps.auditor.run_event(p, run_id, "completed")
+    deps.auditor.run_event(p, ref, "completed", correlation_id=cid)
     yield ev.sse_frame(ev.run_finished(req.thread_id, run_id, interrupts))
 
 

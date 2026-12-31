@@ -56,6 +56,8 @@ MESSAGES = {
     "IDN-086": "the second approver must be another person",
     "IDN-087": "tenant suspension outcome not fully recorded",
     "IDN-088": "tenant suspension request already applied",
+    "IDN-089": "tenant suspension reason missing or invalid",
+    "IDN-090": "nobody changes their own roles",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -83,13 +85,15 @@ PUBLIC_TEXT = {
     "IDN-073": "This staff change request is no longer open. Ask a platform admin to "
                "send a new request.",
     "IDN-074": "We could not confirm that this staff change was saved and announced. Wait "
-               "a minute, then approve it again to finish it.",
+               "a minute, then do the same step again to finish it.",
     "IDN-075": "Your account was changed by another request at the same moment. "
                "Try again.",
     "IDN-076": "This staff change is already applied. Nothing more is needed.",
+    "IDN-014": "This role needs a second factor. Ask the person to set up an authenticator app first, then "
+               "give them the role.",
     "IDN-080": "Only an owner or an admin of the whole company can do this for someone else. Ask one of them.",
-    "IDN-081": "This person is an owner. Only an owner of the whole company can sign them out, pause or "
-               "remove them.",
+    "IDN-081": "This is about an owner or the owner role. Only an owner of the whole company can do this. Ask one "
+               "of them.",
     "IDN-082": "This is the last owner of the whole company who can sign in, and a company needs one. It works "
                "once another person is an owner of the whole company and has an authenticator app set up.",
     "IDN-083": "This person is not a member of this company any more. Reload the list of members.",
@@ -99,29 +103,40 @@ PUBLIC_TEXT = {
                "platform admin to send a new request.",
     "IDN-086": "A second person has to approve this. Ask another platform admin; a second account "
                "of the same person does not count.",
-    "IDN-087": "We could not confirm that this was saved and logged. Wait a minute, check the "
-               "status of the company, then approve the same request again to finish it.",
+    "IDN-087": "We could not confirm that this was saved and logged. Wait a minute, then check the status of the "
+               "company and the list of waiting requests. If you approved a request, approve the same one again to "
+               "finish it. If you made a request and it is not in the list, send it again.",
     "IDN-088": "This request was already carried out and logged. Nothing more is needed. The status "
                "of the company shows how it stands now.",
+    "IDN-089": "Write why this company should be suspended: 10 to 500 characters of plain text without line breaks. "
+               "Extra spaces and vowel marks do not count towards the 10. Then send the request again.",
+    "IDN-090": "Nobody can give themselves a role or take one of their own roles away. Ask another owner or admin of "
+               "the whole company to do it. If you are an owner, or if this is about an owner role, ask another owner "
+               "of the whole company. If you are the only owner, this works once another person is an owner of the "
+               "whole company too.",
 }
 # The same in Arabic. The older codes above have no Arabic text yet; `public_text` answers
 # those with the general line.
 PUBLIC_TEXT_AR = {
     "IDN-012": "لم نتمكن من التحقق من الأدوار اللازمة لهذا الإجراء. حاول مرة أخرى بعد دقائق. إذا تكرر ذلك فربما كان أحد الأدوار في هذه الشركة غير مكتمل ويجب تصحيحه: تواصل مع الدعم.",
     "IDN-013": "يتطلب هذا تسجيل الدخول بالعامل الثاني. سجّل الدخول من جديد برمز تطبيق المصادقة. إذا لم تكن قد أعددت التطبيق بعد، فأعدّه أولًا.",
+    "IDN-014": "يتطلب هذا الدور عاملًا ثانيًا للتحقق. اطلب من الشخص إعداد تطبيق المصادقة أولًا، ثم امنحه الدور.",
     "IDN-015": "لا يستطيع تغيير هذا الإعداد إلا مالك للشركة كلها. اطلب ذلك من أحدهم.",
     "IDN-040": "لا يمكنك اتخاذ قرار بشأن زيارة الدعم هذه. اطلب ذلك من مالك أو مشرف للشركة كلها.",
     "IDN-042": "لا يمكن تنفيذ هذا على طلب الدعم الآن. أعد تحميل الصفحة لترى حالة الطلب. يسقط الطلب إذا رُفض أو انتهى، أو لم يوافق عليه أحد خلال 24 ساعة، أو أُوقفت الشركة بعد إرساله: عندئذ على الدعم إرسال طلب جديد، حتى لو ظلت الصفحة تعرضه في انتظار الموافقة. أما أي طلب آخر ينتظر الموافقة، فيجب أن يوافق عليه أولًا مالك أو مشرف للشركة كلها.",
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
+    "IDN-074": "لم نتمكن من تأكيد حفظ هذا التغيير والإعلان عنه. انتظر دقيقة ثم كرّر الخطوة نفسها لإكماله.",
     "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو مشرف على الشركة كلها. اطلب ذلك من أحدهم.",
-    "IDN-081": "هذا الشخص من ملاك الشركة. لا يستطيع إنهاء جلساته أو إيقافه أو إزالته إلا مالك للشركة كلها.",
+    "IDN-081": "يخص هذا الإجراء مالكًا أو دور المالك. لا يستطيع تنفيذه إلا مالك للشركة كلها. اطلب ذلك من أحدهم.",
     "IDN-082": "هذا آخر مالك للشركة كلها يستطيع تسجيل الدخول، ولا بد للشركة من مالك. يصبح هذا ممكنًا عندما يكون للشركة كلها مالك آخر أعدّ تطبيق المصادقة.",
     "IDN-083": "لم يعد هذا الشخص عضوًا في هذه الشركة. أعد تحميل قائمة الأعضاء.",
     "IDN-084": "لا يمكن إيقاف هذه الشركة أو إعادة فتحها الآن. راجع حالتها، فقد تكون موقوفة أو أُعيد فتحها أو أُغلقت.",
     "IDN-085": "لم يعد هذا الطلب مفتوحًا. راجع حالة الشركة ثم اطلب من أحد مشرفي المنصة إرسال طلب جديد.",
     "IDN-086": "يجب أن يوافق شخص ثانٍ. اطلب ذلك من مشرف آخر للمنصة، ولا يُحتسب حساب آخر للشخص نفسه.",
-    "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة وراجع حالة الشركة، ثم وافق على الطلب نفسه مرة أخرى لإكماله.",
+    "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة، ثم راجع حالة الشركة وقائمة الطلبات المنتظرة. إذا كنت قد وافقت على طلب، فوافق عليه نفسه مرة أخرى لإكماله. وإذا كنت قد أرسلت طلبًا ولم تجده في القائمة، فأرسله مرة أخرى.",
     "IDN-088": "نُفّذ هذا الطلب وسُجّل من قبل، ولا يلزم شيء آخر. راجع حالة الشركة لمعرفة وضعها الآن.",
+    "IDN-089": "اكتب سبب إيقاف هذه الشركة في 10 إلى 500 حرف من نص عادي دون فواصل أسطر. لا تُحتسب المسافات الزائدة ولا علامات التشكيل ضمن الحد الأدنى (10 أحرف). ثم أرسل الطلب مرة أخرى.",
+    "IDN-090": "لا يستطيع أحد أن يمنح نفسه دورًا أو أن يزيل أحد أدواره بنفسه. اطلب ذلك من مالك آخر أو مشرف آخر للشركة كلها. إذا كنت مالكًا أو كان الأمر يخص دور المالك، فاطلبه من مالك آخر للشركة كلها. وإذا كنت المالك الوحيد، فيصبح هذا ممكنًا عندما يكون للشركة كلها مالك آخر.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."

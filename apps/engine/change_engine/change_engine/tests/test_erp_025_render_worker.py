@@ -65,6 +65,25 @@ def gone(pid: int) -> bool:
         return True
 
 
+def group_gone(pgid: int) -> bool:
+    """No living member in the process group: no process has it as its group id, or every one that has is a zombie
+    (Z) or being reaped (X). An orphaned grandchild stays a zombie until whoever adopted it reaps it, and in a
+    container without an init that may be never; a signal to its group still succeeds meanwhile (#1213 review, Low).
+    """
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return True
+    for stat in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rsplit(")", 1)[1].split()  # after the name, which may hold spaces and ")"
+        except (FileNotFoundError, ProcessLookupError, IndexError):
+            continue  # ended meanwhile
+        if int(fields[2]) == pgid and fields[0] not in ("Z", "X"):
+            return False
+    return True
+
+
 def make_folder() -> str:
     """A folder of this user with a file `victim` (b"hello", mode 0o640) and an empty folder `folder`."""
     folder = tempfile.mkdtemp(prefix="erp025-render-")
@@ -325,8 +344,23 @@ class ParentTests(unittest.TestCase):
     def assert_group_gone(self):
         proc = self.started[-1]
         self.assertIsNotNone(proc.returncode)  # reaped
-        with self.assertRaises(ProcessLookupError):
-            os.killpg(proc.pid, 0)
+        self.assertTrue(group_gone(proc.pid))
+
+    def test_a_group_is_gone_only_when_no_member_lives(self):
+        proc = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(proc.stdin.close)
+        try:
+            self.assertFalse(group_gone(proc.pid))  # a living member
+        finally:
+            proc.kill()
+        deadline = time.monotonic() + 5
+        while not group_gone(proc.pid) and time.monotonic() < deadline:  # an unreaped zombie counts as gone
+            time.sleep(0.05)
+        self.assertTrue(group_gone(proc.pid))
+        self.assertIsNone(proc.returncode)  # not reaped yet: the signal to its group still succeeds
+        os.killpg(proc.pid, 0)
+        proc.wait()
+        self.assertTrue(group_gone(proc.pid))
 
     def test_a_process_that_ends_while_its_state_is_read_counts_as_gone(self):
         proc = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)

@@ -23,8 +23,11 @@ from change_engine.adapter.storage import SQLiteAdapterStore
 from change_engine.tests.test_bpl_012_engine_adapter import _ctx
 from change_engine.tests.test_erp_026_durable_adapter_state import PROVISION
 from change_engine.tests.test_sec_022_bpl_032_roles import TENANT, _Base, grant, role, step
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 SYSTEM = {"kind": "system", "id": "assignments"}
+LOGGER = "change_engine.adapter.frappe_backend"
+LOST = "lost_shadow_users_switched_off"
 LOCS = [{"id": "wh_a", "kind": "warehouse"}, {"id": "wh_b", "kind": "warehouse"}]
 
 
@@ -252,7 +255,7 @@ class SyncAtTheAdapter(unittest.TestCase):
     def test_deny_02_an_artifact_naming_a_user_or_an_assignment_refuses_at_plan(self):
         from change_engine.tests.test_erp_012_frappe_adapter import _make_initial_build
 
-        adapter = ChangeEngineAdapter(test_hooks=True)
+        adapter = make_old_sample_adapter()
         self.assertTrue(adapter.call("provision_site", _ctx(), PROVISION)["ok"])
         art = _make_initial_build()
         self.assertTrue(adapter.call("plan", _ctx(), {"artifact": art})["ok"])  # allowed control
@@ -336,7 +339,7 @@ class RolesNamedByTheCaller(unittest.TestCase):
 
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(adapter, "t_alpha")
         site_db = sim.sites["t-alpha.localhost"]
         site_db.rows["tabItem"]["ITEM-001"] = {"name": "ITEM-001", "item_code": "ITEM-001", "standard_rate": 25.0,
@@ -561,6 +564,61 @@ class GrantsAndUsersInTheEngine(_Base):
         site.cleared_caches.clear()
         self.sync(member, mode="full")
         self.assertIn(clean, site.cleared_caches)
+
+    # #950 comment 8245445366, point 3: one log line with the tenant, the site and how many, opaque ids only
+    def lost_lines(self, fn):
+        with self.assertLogs(LOGGER, "WARNING") as logs:
+            fn()
+        return [line for line in logs.output if LOST in line]
+
+    def test_a_full_that_switches_off_enabled_lost_users_logs_how_many_and_no_name(self):
+        self.shadow_case()  # lost: a (enabled, role), b (off, role), c (off, none), d (enabled, none)
+        member = {"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}}
+        lines = self.lost_lines(lambda: self.sync(member, mode="full"))
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("WARNING:"), lines)
+        self.assertIn(f"tenant={TENANT} site=ci.localhost count=2;", lines[0], "only the two that could act")
+        for word in ("mem_", "@", "shadow.internal", "m_rep", "Member ", "sales_rep"):
+            self.assertNotIn(word, lines[0])
+        with self.assertNoLogs(LOGGER, "WARNING"):  # allowed control: nothing left to switch off
+            self.sync(member, mode="full")
+
+    def test_no_line_for_a_delta_or_for_lost_users_that_could_not_act(self):
+        self.upsert(role("sales_rep", [grant("customer", "read")]))
+        self.put_users({"mem_" + "b" * 16 + "@shadow.internal.invalid": (0, ["bp-sales_rep"]),
+                        "mem_" + "c" * 16 + "@shadow.internal.invalid": (0, [])})
+        member = {"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}}
+        with self.assertNoLogs(LOGGER, "WARNING"):
+            self.sync(member, mode="full")
+        self.shadow_case()
+        with self.assertNoLogs(LOGGER, "WARNING"):
+            self.sync(member)
+
+    def test_the_line_is_written_although_a_cache_clear_fails_after_the_commit(self):
+        self.shadow_case()
+        real = self.engine.clear_cache
+
+        def failing(user=None, doctype=None):
+            if "@" in str(user):
+                raise RuntimeError("cache down")
+            return real(user, doctype)
+        member = {"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}}
+        with mock.patch.object(self.engine, "clear_cache", failing):
+            lines = self.lost_lines(lambda: self.assertRaises(FrappeBackendError, self.sync, member, "full"))
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("count=2;", lines[0])
+
+    def test_a_failed_user_write_logs_nothing(self):
+        self.shadow_case()
+        real = self.engine.get_doc
+
+        def get_doc(*args, **kwargs):
+            if args and args[0] == "User" and str(args[1]).startswith("mem_aaaa"):
+                raise RuntimeError("engine write failed")
+            return real(*args, **kwargs)
+        with mock.patch.object(self.engine, "get_doc", get_doc), self.assertNoLogs(LOGGER, "WARNING"), \
+                self.assertRaises(FrappeBackendError):
+            self.sync({"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}}, mode="full")
 
     def test_the_allowlist_check_refuses_a_type_this_adapter_did_not_make(self):
         self.backend.check_role_grants(TENANT, {"clerk": ["customer", "supplier"]})  # allowed control
@@ -854,6 +912,20 @@ class FailedCommitOnATransactionalEngine(_Base):
         self.assertIs(err.__cause__ or err.__context__, self.raised[0])
         self.assertEqual(self.enabled(), {self.OLD: 0, self.NEW: 0})
 
+    def test_a_commit_that_raises_after_keeping_logs_the_lost_user_once_after_the_disabling(self):
+        lost = "mem_" + "a" * 16 + "@shadow.internal.invalid"
+        self.engine.current_site_db().rows["tabUser"][lost] = {"doctype": "User", "name": lost, "email": lost,
+                                                                "enabled": 1, "roles": [{"role": "bp-sales_rep"}]}
+        self.engine.db.commit()
+        self.jobs[:] = [1]
+        with self.assertLogs(LOGGER, "WARNING") as logs, self.assertRaises(FrappeBackendError):
+            self.backend.sync_members(TENANT, [{"memberRef": r} for r in self.listed], "full", self.listed)
+        self.assertEqual([line for line in logs.output if LOST in line],
+                         [f"WARNING:{LOGGER}:{LOST}: tenant={TENANT} site=ci.localhost count=1; a full member sync "
+                          "switched off enabled shadow users the member store does not hold"])
+        self.engine.db.rollback()
+        self.assertEqual(int(self.engine.current_site_db().rows["tabUser"][lost]["enabled"]), 0)
+
     def test_a_commit_that_raises_before_keeping_anything_keeps_no_new_user_and_disables_the_others(self):
         self.before = True
         self.failed_sync()
@@ -941,6 +1013,25 @@ class FailedRoleCommitOnATransactionalEngine(_Base):
         self.assertNotIn(("Item", 0), rules, "nothing of the failed write was kept")
         self.assertEqual(rules[("Customer", 0)], set(), "fail safe: the old read is taken away as well")
 
+    def test_a_disable_whose_commit_raises_after_keeping_tries_every_type_after_a_failed_clear(self):
+        # #1207 review Low 1: the clear after the rollback tries each type on its own; the commit's error still raises
+        self.upsert(self.wider)
+        keep = self.engine.db.commit
+
+        def commit():  # keeps the rows, then the cache of Customer goes down and an after-commit job raises
+            keep()
+            self.down.add("Customer")
+            raise RuntimeError("after-commit job")
+        self.engine.db.commit = commit
+        self.engine.log.clear()
+        with self.assertRaises(FrappeBackendError) as err:
+            self.run_step(step("role.disable", "clerk"))
+        self.assertEqual(repr(err.exception.__cause__), "RuntimeError('after-commit job')", "the commit's error")
+        log = self.engine.log
+        after = log[log.index("rollback"):]
+        self.assertIn(("clear", "Item"), after, "the other type is cleared although Customer's clear fails")
+        self.assertIn(("clear", "Customer"), after)
+
     def test_a_refused_read_back_zeroes_nothing(self):
         with mock.patch.object(FrappeRuntimeBackend, "_write_rules", lambda self, f, plan: None):
             with self.assertRaises(FrappeBackendError):
@@ -961,7 +1052,7 @@ class FailedClearAtTheAdapter(unittest.TestCase):
 
         self.sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: self.sim, auto_create_sites=True, offline_ddl_simulator=True)
-        self.adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        self.adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(self.adapter, "t_alpha")
         from change_engine.adapter.mapping import engine_role_name
         self.sim.sites["t-alpha.localhost"].doctype_meta["Item"]["perms"][engine_role_name("sales_rep")] = {"read": 1}

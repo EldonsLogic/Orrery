@@ -16,7 +16,7 @@ from pathlib import Path
 from .redact import verify_redacted
 
 CONTRACT_VERSION = "0.4.0"
-SUPPORTED_VERSIONS = ("0.3.0", "0.4.0")      # 0.4.0 only adds the `redact` transform, so 0.3.0 callers keep working
+SUPPORTED_VERSIONS = ("0.3.0", "0.4.0")      # the schema has 0.7.0 too: refused until both founders accept ADR-0160
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "contracts" / "model-call.schema.json"
 TIERS = ("small", "mid", "frontier")                    # weakest to strongest
 TRUST_ORDER = ("platform", "tenant_config", "user", "untrusted")
@@ -26,6 +26,7 @@ RETRYABLE = frozenset({"model_unavailable"})
 FORBIDDEN_FIELDS = frozenset({"model", "model_id", "provider", "endpoint", "api_key", "authorization"})
 IDENTITY_FIELDS = ("tenant_id", "actor_kind", "actor_id", "session_id", "on_behalf_of", "agent_id", "run_id",
                    "thread_id", "token_id")
+FAKE_AUDIT_ID = "aud_" + "0" * 32            # what the session names when the test gives its principal no `correlation_id`
 PRINCIPAL_FIELDS = ("service", "tenant_id", "actor_kind", "actor_id")
 LAYER_ID = {"tenant": "tenant_id", "session": "session_id", "agent": "agent_id", "run": "run_id"}
 ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
@@ -98,7 +99,8 @@ def _empty_registry():
 @dataclass
 class FakeModelCallPort:
     """`principal` is the verified identity of the service session (service, tenant, actor, roles, session) plus,
-    for agent runs, `agent_id` and `run_id` from the signed run token. The body `caller` is only compared with it.
+    for agent runs, `agent_id` and `run_id` from the signed run token. The body `caller` is only compared with it; the
+    audit id is the principal's `correlation_id`, and the one in the body is neither used nor compared (Q-906).
     `registry`: platform {(prompt_version, content_id): {text, data_class}}, tenant_config {(tenant, revision,
     content_id): {...}}, tools {(prompt_version, name): spec}, applied_revision {tenant: revision}.
     `budgets` maps layer -> cap in micro-USD; a layer in `layers` with no cap is `policy_missing`, with no id in the
@@ -191,6 +193,8 @@ class FakeModelCallPort:
                 raise bad("schema")
             if next(_validator().iter_errors(r), None) is not None:
                 raise bad(_classify(r))
+            if r["contract_version"] not in SUPPORTED_VERSIONS:
+                raise bad("schema")                               # under every region policy, like the gateway
         except (UnicodeError, RecursionError, ValueError):
             raise bad("schema") from None
         ids = [b["content_id"] for b in r["blocks"]]
@@ -358,9 +362,9 @@ class FakeModelCallPort:
             return led["spent"] - sum(n for t, n in led["overrun"].items() if t != me)
         return self.spent[k]
 
-    def _remaining(self):
+    def _remaining(self, layers):
         held = sum(x.amount for x in self.reservations if x.state == "reserved")
-        return min(self.budgets[k] - self._layer_spent(k) for k in self.layers) - held
+        return min(self.budgets[k] - self._layer_spent(k) for k in layers) - held
 
     def _add_spend(self, cost, overrun):
         for k in self.layers:
@@ -378,8 +382,11 @@ class FakeModelCallPort:
     def _reserve(self, call_id, entry, r, est_in):
         mx, mn = r["max_output_tokens"], r.get("min_output_tokens", r["max_output_tokens"])
         ri, ro = self.rates[entry.tier]
-        limit = min(mx, (self._remaining() * 1_000_000 - est_in * ri) // ro)  # largest affordable output
-        if limit < mn:
+        own, limit = [k for k in self.layers if k not in GATEWAY_LAYERS], mx
+        if own:                                             # the largest output that the tenant's own layers afford
+            limit = min(mx, (self._remaining(own) * 1_000_000 - est_in * ri) // ro)
+        # the shared platform layer refuses and never lowers the limit (contract 6.2, Q-904)
+        if limit < mn or self._cost(entry.tier, est_in, limit) > self._remaining(self.layers):
             raise ModelCallRefused(call_id, "budget_refused", "exceeded")
         res = Reservation(f"rsv_{len(self.reservations) + 1}", call_id, entry.name,
                           self._cost(entry.tier, est_in, limit))
@@ -501,18 +508,18 @@ class FakeModelCallPort:
 
     def _meter(self, r, entry, inp, out, cost, cache_hit=False):
         p = self.principal
-        event_id = "01HZZZZZZZZZZZZZZZZZ" + f"{len(self.events) + 1:06d}"
+        event_id, audit_id = "01HZZZZZZZZZZZZZZZZZ" + f"{len(self.events) + 1:06d}", p.get("correlation_id") or FAKE_AUDIT_ID
         self.events.append({
             "event_id": event_id, "type": "meter.ai_usage", "schema_version": 1, "occurred_at": FIXED_TS,
             "recorded_at": FIXED_TS, "tenant_id": p["tenant_id"],
             "actor": {"kind": p["actor_kind"], "id": p["actor_id"], "role_ids": list(p.get("role_ids", [])),
                       "on_behalf_of": p.get("on_behalf_of")},
-            "source": {"service": "gateway"}, "correlation_id": r["caller"]["correlation_id"], "causation_id": None,
+            "source": {"service": "gateway"}, "correlation_id": audit_id, "causation_id": None,
             "subject": None, "data_class": "operational",
             "data": {"model_id": entry.name, "tier": entry.tier, "input_tokens": inp, "output_tokens": out,
                      "cached_tokens": 0, "cost_micro_usd": cost, "purpose": r["purpose"],
                      "agent_id": p.get("agent_id"), **({"cache_hit": True} if cache_hit else {})},
-            "trace": {"model_id": entry.name, "prompt_version": r["prompt_version"]}})
+            "trace": {"model_id": entry.name, "prompt_version": r["prompt_version"], "audit_id": audit_id}})
         return event_id
 
 

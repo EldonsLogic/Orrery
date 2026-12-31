@@ -3,8 +3,9 @@
 A sent hold whose gateway stopped is charged its estimate by `sweep`; the same transaction owes one `estimate_charged`
 alert. Here: a gateway killed after its mark, then a deliverer killed before its acknowledgement (sent again: at least
 once); a failed alert write undoes the charge; two sweeps at once; a release that lands first owes nothing; the prune
-keeps what the alert still needs; the migration and both mixes of versions. The store-neutral cases run on both stores
-from `test_plt_011_owed.py`. Without a server every test is skipped; with REQUIRE_PG_TESTS=1 (CI) that is an error.
+keeps what the alert still needs; the alert writer's fixed search path; the migration and both mixes of versions.
+The store-neutral cases run on both stores from `test_plt_011_owed.py`. Without a server every test is skipped; with
+REQUIRE_PG_TESTS=1 (CI) that is an error.
 """
 from __future__ import annotations
 
@@ -163,6 +164,14 @@ class CrashAlertTests(base.PgCase):
         self.assertEqual(store.ack_owed("t_a", "c_1", (item.key,)), 1)
         store.sweep()
         self.assertEqual(db().admin("SELECT count(*) FROM gateway_budget.unsettled")[0][0], 0)  # now it goes
+
+    def test_the_alert_writer_has_a_fixed_search_path_and_only_the_sweep_runs_it(self) -> None:
+        # Internal: it runs inside `sweep` with the sweep's rights; the gateway's login may not run it.
+        (f,) = db().admin("SELECT p.prosecdef, p.proconfig, has_function_privilege('gateway_budget_runtime', p.oid, "
+                          "'EXECUTE') AS run, has_function_privilege($1, p.oid, 'EXECUTE') AS login FROM pg_proc p "
+                          "WHERE p.oid = 'gateway_budget.owe_estimate_charged(text[])'::regprocedure", db().user)
+        self.assertEqual((f["prosecdef"], f["run"], f["login"]), (False, False, False))
+        self.assertEqual(f["proconfig"], ["search_path=pg_catalog, gateway_budget, pg_temp"])
 
 
 class VersionTests(base.PgCase):

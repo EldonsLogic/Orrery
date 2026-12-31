@@ -88,8 +88,8 @@ entity, row or mapping field is accepted.
 | Warehouse | warehouse_name, parent_warehouse | warehouse_name |
 | Account | account_number, account_name, parent_account, account_type | account_number, else account_name |
 | TrialBalance | account, account_type, debit, credit | batch and row index |
-| AR | customer, amount (optional: account) | batch and row index |
-| AP | supplier, amount (optional: account) | batch and row index |
+| AR | customer, amount, due_date (optional: account) | batch and row index |
+| AP | supplier, amount, due_date (optional: account) | batch and row index |
 | Stock | item_code, warehouse, qty, amount (optional: account) | batch and row index |
 
 Master keys include tenant and company in storage. Keep the same key field on
@@ -283,7 +283,9 @@ human review (ADR-0031/0035); security reviews the session, tenant, hash and
 transaction boundaries; a native speaker reviews Arabic. Synthetic arithmetic
 regressions are not official vectors or certification evidence. Production
 posting and any applicable accountant/phase-exit acceptance remain separate
-review evidence. ERP-013 remains `doing` until the switch list below is closed (Q-303).
+review evidence. ERP-013 closes with the live import switched off: the conditions of the switch list below that
+wait on a person or another row belong to plan row ERP-052. ERP-013 stays `doing` until Eldon's own line-by-line
+review is recorded (Q-303).
 
 ## Engine entry point
 
@@ -294,10 +296,24 @@ overflows to infinity or is longer than 60 characters (`IMP-NUMBER`), a lone
 surrogate escape (`IMP-SCHEMA`), invalid UTF-8, a body over 8,000,000 UTF-8 bytes
 and nesting deep enough to exhaust recursion.
 `entry.call(importer, stage, body, ...)` first asks the backend's own identity for a
-signed-in human with the import capability (`IMP-AUTH` otherwise, before the body
-is read, ADR-0046), then runs one stage on it. No engine endpoint
-calls it yet; production wiring stays refused until the bench evidence is
-recorded and ADR-0039 is Accepted.
+signed-in human with the import capability, a tenant and exactly one company
+(`IMP-AUTH` otherwise, before the body is read, ADR-0046), then runs one stage on it.
+Switch-on point 10: the tenant, the company and the person come from that session
+only. A body that names `tenant_id`, `company`, `confirmed_by` or `user_id`, and a
+`confirmed_by` argument, are refused with `IMP-SESSION` and the field, even when the
+value is the session's own; the entry then fills in the session's tenant and company,
+and the signed-in user as the person who confirms. Each stage takes only its own
+arguments (`confirm`: `owner_confirmed_distinct`, `plan_hash`; `apply` and
+`apply_parts`: `plan_hash`; `confirm_part`: `owner_confirmed_distinct`, `part_hash`;
+the others none); any other argument is `IMP-SCHEMA` without a field, because a name the
+caller sent is never named back. A session with
+several companies gives nothing to fill in and is refused: choosing the company is the
+session's job when the entry is wired. The importer's own tenant, company and right
+checks still run behind it (second layer). On the bench, switch-on test 06e previews and
+applies a raw body through `entry.call` and finds the batch booked for the session's
+tenant, company and user. No engine endpoint calls it yet; production wiring stays
+refused until the bench evidence is recorded and the importer's roles are mapped
+(ADR-0039 is Accepted; the importer's mapping is not built).
 
 ## One opening in several parts (Q-550 (a))
 
@@ -570,7 +586,8 @@ engine). Capabilities come only from the trusted session; engine roles are never
   document (`stock_reconciliation.py:95`, `transaction_base.py:452-517`: the item's stock unit with
   `must_be_whole_number`), which gave `IMP-WRITE` without a row (finding F2 of the bench job run). The item's unit and
   that flag are now read in the books first, and such a row is refused with `IMP-WHOLE-UNIT`, its row and field
-  `qty`, before any opening document (2.00 is whole). The engine's check stays as the second layer.
+  `qty`, before any opening document (2.00 is whole). The engine's own whole-number check stays as the second
+  layer.
   Opening invoices are inserted with the flag the engine's own opening tool sets,
   `dont_auto_add_taxes` (`opening_invoice_creation_tool.py:289-291`, #952 Low 2), so no tax
   rule is added on top of an opening amount (on the bench, switch-on test 04, asserted: with a tax rule naming the
@@ -597,9 +614,16 @@ engine). Capabilities come only from the trusted session; engine roles are never
   the engine's web server does not serve it: on the bench, switch-on test 06 asserts that every path tried, with and
   without tokens, got 404 from the engine's route guard and none returned the line, while an allowed read returned its
   data; with the guard switched off in a copy (a run by hand, not in the repo) none returned the line either, so the
-  guard is a second layer; shown for the dev image's
-  server only: the headless image's entry, `change_engine/wsgi.py`, has the same allowlist by reading, not run, and
-  a proxy in front of the engine is not covered); it rotates at 1 MB and keeps 10 files. It is a file, never
+  guard is a second layer. The headless image's entry, `change_engine.wsgi:application`, started on the bench as
+  `docker-compose.headless.yml` starts it, answers every one of those paths, signed or not, with its own 404 "Not
+  Found" (switch-on test 06b; a login attempt gets 404 there and 401 from the dev server, which shows the entry is
+  the one answering). nginx in front of that entry, as a bare `location /` with `proxy_pass` in two forms (the path
+  passed as written, and the path decoded and resolved by nginx), turns none of the 19 log paths into an allowed one:
+  every answer is the entry's 404, or nginx's own 400 for the one path that climbs above the root,
+  `/assets/../../logs/...` (switch-on test 06c; it also shows that the resolving form does resolve a written `..`,
+  so it can turn other refused paths into allowed ones). This says nothing about a proxy that serves files itself
+  or the base image's own proxy template. Not covered: the built headless image itself (the entry ran
+  in the bench's development image) and our own gateway, which is a different proxy); it rotates at 1 MB and keeps 10 files. It is a file, never
   the database, so the rollback cannot take it back, and never `frappe.log_error`. The line is
   JSON with every non-ASCII sign escaped, so a line break in the engine's text cannot forge a
   log line. The text can hold names from the file (the engine's own message); whole rows,
@@ -630,11 +654,23 @@ engine). Capabilities come only from the trusted session; engine roles are never
   zero. No lock row, no import (`IMP-RECOVERY`, #952 Low 1). A batch id longer than the
   140 characters the store keeps is refused in the preview (`IMP-LIMIT`, field `batch_id`,
   #952 Low 3), and its failure row is kept without the id.
-- **Due dates (M3, open).** Rows may state a date only if it equals the batch date (see
-  above), so every opening invoice gets the batch date as posting and due date: all
-  opening receivables and payables are due from day one, which drives ageing, dunning
-  and credit limits. Per-row due dates need a schema change and the accountant's answer
-  before live use (not in slice B2: it waits for the accountant).
+- **Due dates (switch-on point 6).** Every AR and AP line states its own `due_date`, a
+  Gregorian date written year-month-day exactly; a missing, blank or other spelling (another
+  order, other digits, a time, an impossible day, a space around it, or a Hijri year such as
+  1447-09-15, recognised by the pre-validation's own date check) is refused in the preview
+  with `IMP-DUE-DATE`, list, row and field `due_date`, in one file and in parts. No date is ever filled in (partner, 2026-12-31: "A as
+  recommended for all opened cards", #950 comment 8253059538). The date counts in the plan
+  hash. Each opening invoice gets its line's date; before the commit the invoice and its live
+  payment ledger rows are read back and must hold exactly that date (`IMP-DUE-DATE-KEPT`,
+  list, rows, field `due_date`; nothing is posted). The engine clears payment terms on an opening invoice
+  (`accounts_controller.py:780-788`, `:2898-2901`), so a customer's default terms do not move
+  it (switch-on test 06d). A due date before the opening date is refused with
+  `IMP-DUE-DATE-EARLY`: the engine refuses an invoice due before its posting date
+  (`party.py:758-760`, called from `accounts_controller.py:1163-1185`; test 06d shows it), and
+  every opening invoice posts on the opening date, so a balance that fell due before the
+  opening cannot be brought in with its true date yet. One customer (or supplier) and account
+  holds one line (the twin rule), so one balance cannot be split by due date. Both are
+  questions for the accountant before the switch (ERP-052).
 - **Check before commit.** Before the commit, the ledger of this batch's vouchers is
   read per account (`CAST … AS CHAR`, never floats). It must equal the approved trial
   balance, with the temporary account at zero, and no repost or submission-queue row may
@@ -668,9 +704,16 @@ engine). Capabilities come only from the trusted session; engine roles are never
   date and time, even one back at zero) refused first, with `IMP-WRITE` without a row (switch-on test 02; finding F1
   of the bench job run). The same read is now made before any opening document (`stock_held_before`, exact item and
   warehouse pairs, up to the batch date at 00:00:00): such rows are refused with `IMP-STOCK-HELD`, every held row,
-  field `warehouse`. It is stricter than the engine in one point: entries of an older opening stock document count
-  too (one entered by hand is refused earlier, an older import of the pair would end here at the read-back). A
-  movement later than 00:00:00 is `IMP-STOCK-LATER`'s case. The read-back above stays as the second layer. Any other difference rolls back with `IMP-RECONCILE`,
+  field `warehouse`. It is stricter than the engine in two points, both the safe way: entries of an older opening
+  stock document count too (one entered by hand is refused earlier, an older import of the pair would end here at
+  the read-back), and a row equal to the pair's current quantity and rate is refused too, where the engine would
+  drop it from the document before its own check (`remove_items_with_no_change`, `stock_reconciliation.py:537`;
+  before, when only some rows were unchanged, the read-back then missed the pair and refused with
+  `IMP-RECONCILE`, and when every row was unchanged the engine refused the empty document with `IMP-WRITE` and no
+  row). Exact pairs: the query returns the
+  held pairs of the whole batch, and only the exact pair filter maps them back to rows (two tests, #1223 read L1). A
+  movement later than 00:00:00 is `IMP-STOCK-LATER`'s case. The read-back above is the second layer for this read
+  (by reading the pinned source). The hand-opening check (`IMP-OPENING-MANUAL`) covers opening documents only. Any other difference rolls back with `IMP-RECONCILE`,
   Stock rows and field `qty` or `amount` (`not_named` for a missing, doubled or stray row).
   A refusal that spans AR and AP rows names one list (the first, with its rows); `where`
   carries one list by design and the parts mapping depends on it (#967 L3).
@@ -729,13 +772,15 @@ they showed is in the ERP-013 session logs in `docs/log/` (the live adapter of 2
 
 ## Still open
 
-- **How long stored parts are kept (#952 Low 7, a decision, not built).** `ce_import_claim_parts`
-  keeps each part's source (names and tax numbers) with no end date. Proposal for the founders,
-  to decide before the switch-on: drop the stored source of every part when its claim posts or
-  is withdrawn (keep the digests and who sent and confirmed them), and withdraw an unposted
-  claim after 30 days. Withdrawing already deletes the stored parts. The failure log keeps codes
-  only, but the audit (`ce_import_master_changes`) and our records keep whole rows, with names
-  and tax numbers, as long as the books (#1024 Eldon L4).
+- **How long stored parts are kept (#952 Low 7, decided, not built).** `ce_import_claim_parts`
+  keeps each part's source (names and tax numbers) with no end date. Decided on 2026-12-24 (the
+  partner's "II: A", see the partner's sprint log of 2026-11-26 in `docs/log/`): the stored file
+  content is deleted when its claim posts (the digests and who sent and confirmed them stay); an
+  unposted claim is withdrawn after 30 days, with a notice first; the operator log keeps 30 days;
+  the audit and our records stay as long as the books; a lawyer confirms the period per country.
+  Withdrawing already deletes the stored parts. The code is owed in plan row ERP-052, not here.
+  The failure log keeps codes only, but the audit (`ce_import_master_changes`) and our records
+  keep whole rows, with names and tax numbers, as long as the books (#1024 Eldon L4).
 
 **Before `LIVE_POSTING_ALLOWED` may change** (#1024 Eldon L5; the one list, kept here only). It is
 `False`, a test pins it, and no code outside tests builds the live import.
@@ -743,35 +788,50 @@ they showed is in the ERP-013 session logs in `docs/log/` (the live adapter of 2
 1. Eldon M1 (the same document) is closed: done in #1024 (`creation` kept and compared).
 2. The table layout is fixed: done in #1024 (layout 1 brought to layout 2 in the migrate hook).
 3. ADR-0045 and ADR-0046 are Accepted (both Proposed today; ADR-0041 and ADR-0073 too). ADR-0039 is Accepted.
-4. A GitHub job runs the bench classes and is green at the final head. The job exists
+4. A GitHub job runs the bench classes and is green: done. The job exists
    (`erp-013-opening-import-bench` in `.github/workflows/real-bench.yml`, runner
    `infra/dev/docker/run_erp_013_bench.py`) and its command passed on a clean local bench; its first GitHub run
-   (2026-12-28, head 82938911, run 52391582637) ran 26 tests in 132 s with no skips and passed. This point stays open
-   until the job is green at the final head. The run also shows on the pinned engine what was offline only before
+   (2026-12-28, head 82938911, run 52391582637) ran 26 tests in 132 s with no skips and passed; with tests 06b,
+   06c, 06d and 06e it runs 30. It was green at the heads of #1223 (26 tests) and #1226 (28 tests), and it runs again
+   on every pull request that touches the engine, so it checks each later head itself. The run also shows on the pinned engine what was offline only before
    (`test_erp_013_live_bench_switch_on.py`): draft opening stock and payment entries hold the company (a payment
    keeps "Is Opening" only with advances booked apart); the site's own float precision; no tax on opening invoices
    of a company with a default template and a tax rule; #1024's `creation` check with the name read back after a
    rename in capitals or accents only (N1), and the layout step with `ADD COLUMN IF NOT EXISTS` on MariaDB 11.4.13;
    a restored record keeping its `creation` (N2); the engine's web server not serving the operator log (#1045 L5).
-   Findings F1 (stock held before the opening) and F2 (a fraction on a whole-number unit) are fixed offline and by
-   reading the pinned source (`IMP-STOCK-HELD` and `IMP-WHOLE-UNIT` with their rows, see Opening and Check before
-   commit; switch-on tests 02 and 03 assert the new answers); the bench job must show them at the final head.
-   Still open in this point: the log check ran on the dev image's server only (not the headless image's entry, not
-   a proxy in front of the engine).
+   Findings F1 (stock held before the opening) and F2 (a fraction on a whole-number unit) are fixed
+   (`IMP-STOCK-HELD` and `IMP-WHOLE-UNIT` with their rows, see Opening and Check before commit) and shown on the
+   pinned engine: switch-on tests 02 and 03 passed in the bench job of #1223 and on a local bench.
+   The operator log check now also covers the headless entry and a proxy in front of it (switch-on tests 06b and
+   06c: every path refused, the line never served; on a local bench, 28 tests passed). Engine refusals the importer still does not read before posting, so the owner
+   still gets `IMP-WRITE` without a row (read in the pinned source, not run; they arise only for masters that
+   already exist in the books): a disabled stock unit, an item with serial or batch numbers, a group warehouse, a
+   disabled or end-of-life item, a customer-provided item, and stock reserved at submit (#1223 read L3).
 5. A run with two connections: done on a local bench and in the GitHub run of 2026-12-28
    (`test_erp_013_live_bench_two_connections.py`, in the job of point 4). An opening entered by hand in the same seconds waits for the import's commit and is then saved beside
    it, or, entered first and left open, makes the import wait and refuse (`IMP-OPENING-MANUAL`); with both writing
    sales invoices nothing books half (one order of the two, run once). The hand document was always a draft opening
    sales invoice; the other five kinds of hand opening were not run with two connections. Two imports at once: the second person waits one lock wait before `IMP-BUSY`,
    two when the batch is already booked (#1024 N3), measured as the limit times the waits (see Busy books).
-6. Due dates per invoice, and a path for a company in the UAE.
+6. Due dates per invoice: done (see Due dates; switch-on test 06d). Owed in ERP-052: a path for a company in the
+   UAE, and the accountant's word on overdue opening balances and on one balance with several due dates.
+   Also owed in ERP-052, found in our own read and not fixed yet: a customer or supplier line of 0.00 has no
+   ledger row on the live engine, so the read-back would refuse the whole file. The preview shows no due dates,
+   so the owner confirms dates they cannot see. An old one-file batch that is already booked answers with the
+   missing due date, not with "already applied" (offline store only).
 7. The accountant confirms Q-550, Q-551 and the start in the middle of a year, and answers an open question: may
    opening invoices be booked without tax rows, as the importer books them today? We found no recorded decision on
    it in `docs/decisions`, `docs/compliance`, `docs/research`, `docs/open-questions.md` or the plan row.
-8. The decision on how long customer data is kept (above, the operator log included), and its code.
-9. The operator's step for very large openings (ERP-041), and jobs or caches that survive a rollback.
-10. An entry point that takes tenant, company and rights from the trusted session only (Q-303),
-    and a native reader for the Arabic.
+8. How long customer data is kept: decided 2026-12-24 (Still open, above); its code and the lawyer's confirmation
+   are owed in ERP-052.
+9. The operator's step for very large openings, and jobs or caches that survive a rollback (ERP-052).
+10. The entry point takes tenant, company and the person from the trusted session only (Q-303): done (see Engine
+    entry point; switch-on test 06e). Owed in ERP-052: a native reader for the Arabic, and the caller's rights are
+    settled with the role mapping before the import is switched on (ADR-0039; the reviews for Eldon's side of #1223
+    and #1226). Also owed in ERP-052: a route that calls `entry.call` (none does yet), something that builds the
+    session and maps roles to the import rights, and every later route pinned to `entry.call`, the only place that
+    keeps the session rule. Q-946 (which look-alike codes and names the importer refuses) is answered before the
+    importer is wired. The live import stays off until then.
 11. The switch as its own Tier 3 PR.
 
 Also left (not conditions of the switch): showing our customer code in the customer picker (#967
@@ -780,6 +840,7 @@ item 15; the engine's search-fields setting, site setup outside the importer, se
 answers on item 7 (similar names in different parts are not compared) and item 56 (what
 withdraw may do and who may do it); and the founders' answer on whether an opening may hold stock
 worth 0.00 (refused until then, `IMP-STOCK-ZERO`, #1045 L5).
+ERP-052 carries these once ERP-013 is done.
 
 Run from the repository root:
 

@@ -44,6 +44,7 @@ from change_engine.adapter.mapping import (
     reviewed_grant_doctype,
     rule_flags,
 )
+from change_engine.adapter.builtin_role_allowlist import ALLOWLIST, AUTOMATIC_ROLES, allowed_rights, entry_refusals
 from change_engine.adapter.contracts_support import is_revision_ref
 from change_engine.adapter.engine import ACCEPTED_ADAPTER_IDS, CHILDREN, ELIGIBLE_LEVELS, SITE_STATES, _element_key, _segs
 from change_engine.adapter.store_api import is_production
@@ -154,6 +155,12 @@ def names_reserved_field(kind: Any, subject: Any, params: Any, segs: list[str]) 
 # BPL-032: highest engine permission level (levels 1..9 carry field masks, ADR-0039 item 3).
 MAX_PERMLEVEL = 9
 _ZERO_RULE = {**dict.fromkeys(RULE_FLAGS, 0), "if_owner": 0}
+# ERP-008 S4 (ADR-0191): every right column of the engine's rule tables (pinned engine, read on a bench): the same names
+# as RULE_FLAGS, `select` included. Any other column the engine adds is refused until it is reviewed here.
+AUTOMATIC_FLAGS = RULE_FLAGS
+_RULE_COLUMNS = frozenset({*AUTOMATIC_FLAGS, "name", "creation", "modified", "modified_by", "owner", "docstatus", "idx",
+                           "parent", "parentfield", "parenttype", "role", "if_owner", "permlevel", "match", "_user_tags",
+                           "_comments", "_assign", "_liked_by"})
 # The engine's table field types (frappe.model.table_fields, 15.126.0): a field of one of these embeds a child type.
 _TABLE_FIELDTYPES = frozenset({"Table", "Table MultiSelect"})
 
@@ -551,6 +558,31 @@ def read_field_order(f: Any, doctype: Any, for_update: bool = False) -> str | No
     return str(value)
 
 
+def active_workflows(f: Any, doctype: Any, lock: bool = False) -> list[str]:
+    """BPL-033 (M1 of the first read of #1222): the names of the workflows the engine has on for `doctype`, sorted. A failed
+    read raises; it is never taken as "none". `lock`: a locking read in the caller's transaction."""
+    rows = f.db.get_values("Workflow", {"document_type": str(doctype), "is_active": 1}, ["name"], for_update=lock)
+    return sorted(str(r[0]) for r in rows or [])
+
+
+def workflow_named(f: Any, name: str, lock: bool = False) -> tuple[str, str] | None:
+    """M1 of the second read of #1222: (stored name, engine type) of the engine's workflow found under `name` on any type,
+    on or off, or None when there is none. The engine's database finds it as it compares names (the engine matches names
+    without case); the caller compares the stored name exactly (`flow_row_ours`). A failed read raises; it is never taken
+    as "none". `lock`: a locking read in the caller's transaction."""
+    row = f.db.get_value("Workflow", str(name), ["name", "document_type"], for_update=lock)
+    if not row or not row[0]:
+        return None
+    return str(row[0]), str(row[1] or "")
+
+
+def flow_row_ours(row: tuple[str, str], name: str, own: dict[str, str]) -> bool:
+    """M1 of the second read of #1222: the engine's workflow `row` found under `name` is one the adapter's record holds
+    (live or put aside): the stored name is exactly `name`, and the record holds it on the type the row is on."""
+    stored, doctype = row
+    return stored == name and name in own and own[name] == doctype
+
+
 class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     """BPL-033 fix round 2: the deployment adapter this backend writes through. The final outcome of a field deployment
     (`dep_cf_`) that created its Custom Field (`APPLIED`) also stores that field's exact `creation`, read back on the same
@@ -561,6 +593,9 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
 
     def persist_final_outcome_and_audit(self, deployment_id: str, outcome_record: dict[str, Any]) -> None:
         outcome = outcome_record.get("outcome") if isinstance(outcome_record, dict) else None
+        if not self.in_memory and isinstance(outcome, dict) and outcome.get("status") != "APPLIED" \
+                and self._unswitched is not None:
+            outcome_record = {**outcome_record, "outcome": self._unswitched_outcome(outcome)}
         if (not self.in_memory and isinstance(outcome, dict) and outcome.get("status") == "APPLIED"
                 and str(deployment_id).startswith(FIELD_DEPLOYMENT_PREFIX)):
             target = self._intent_context.get(deployment_id) or {}
@@ -578,6 +613,28 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
                 raise DurableEvidenceError("no place for the field order stamp")
             outcome_record = {**outcome_record, "outcome": {**outcome, FIELD_ORDER_SEQ_KEY: self.field_order_seq}}
         super().persist_final_outcome_and_audit(deployment_id, outcome_record)
+
+    def _unswitched_outcome(self, outcome: dict[str, Any]) -> dict[str, Any]:
+        """L3 of the first read of #1222: the outcome of a replacement that did not finish. The engine's own text says
+        the previous workflow was switched off; here it is only written off in the switch's one commit. The type is read
+        again after the engine rolled back: only when that read shows the previous one as the one active workflow does
+        the reason say it is still on; otherwise it claims neither. A new definition already committed is named
+        (`unswitched_workflow`) for a person; one that never got that far is not. The status stays as the engine set it
+        (held for recovery)."""
+        name, displaced, doctype, saved = self._unswitched or ("", "", "", False)
+        self._unswitched = None
+        try:
+            still_on = active_workflows(self._frappe, doctype) == [displaced]
+        except Exception:  # noqa: BLE001 - an unreadable type is never reported as "still on"
+            still_on = False
+        stored = f" The new definition is stored as {name}." if saved else ""
+        logger.warning("workflow replacement by %s did not finish on %s (stored: %s)", name, doctype, saved)
+        reason = (f"The new workflow did not go on; the previous one is still on.{stored} The deployment is held for "
+                  f"recovery." if still_on else
+                  f"The replacement did not finish cleanly and which workflow is on could not be confirmed.{stored} The "
+                  f"deployment is held for recovery.")
+        out = {**outcome, "reason": reason, "previous_still_on": still_on}
+        return {**out, "unswitched_workflow": name} if saved else out
 
     # BPL-033 slice 5 B: set by `_write_field_order` before it calls the guarded writer. The check runs under the locks
     # after the writer's baseline read (a refusal there writes nothing); the base is what the backend read first, read
@@ -608,6 +665,92 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     # BPL-033 slice 4: set once this step committed a write through this adapter (one adapter per `execute_step`), so a
     # clean refusal of a later write in the same step is never reported as side-effect free (`execute_step`).
     wrote: bool = False
+
+    # BPL-033, card 52 (the partner, 2026-12-31): a workflow that replaces the one active on its type goes on in the same
+    # commit in which the old one goes off. The engine's switch-off of the old one (its step 7) is only noted here, and
+    # `apply_workflow` writes it with the new one. Only inside a workflow deployment whose intent is written: any other
+    # switch-off (the revert engine) is written as before.
+    _displaced: str | None = None
+    _workflow_intent: bool = False
+    # M1 of the first read of #1222: the workflows the adapter's record holds live on the type (set by `execute_step`
+    # for a workflow step; None for any other caller). Every workflow the engine has on is one of them, read again as a
+    # locking read just before the switch; any other one refuses the switch before it is written.
+    held_flows: frozenset[str] | None = None
+    # M1 of the second read of #1222: the workflow ids the record holds live or put aside, each with its engine type (set
+    # by `execute_step` for a workflow step; None for any other caller). The engine's workflow of the name being written,
+    # on any type, on or off, is read again as a locking read before the first write of `apply_workflow`.
+    own_flows: dict[str, str] | None = None
+    # L3 of the same read: a replacement that did not finish (for its outcome): the new workflow, the one it was to
+    # replace, the engine type, and whether the new definition was already committed (saved switched off).
+    _unswitched: tuple[str, str, str, bool] | None = None
+
+    def persist_prepare_and_audit_intent(self, record: dict[str, Any]) -> None:
+        self._workflow_intent = False
+        super().persist_prepare_and_audit_intent(record)
+        self._workflow_intent = isinstance(record, dict) and record.get("deployment_type") == "workflow"
+
+    def set_workflow_active(self, workflow_name: str, is_active: int) -> None:
+        if self.in_memory or is_active not in (0, False) or not self._workflow_intent:
+            return super().set_workflow_active(workflow_name, is_active)
+        self._require_guarded_write()
+        self._displaced = str(workflow_name)  # written by `apply_workflow`, in one commit with the new one
+
+    def apply_workflow(self, doctype: str, workflow_data: dict[str, Any]) -> None:
+        """Card 52: with a workflow to replace (`set_workflow_active` noted it), first the new definition is saved switched
+        off and committed (the engine's own checks, its states and its state field; the old one still guards the type),
+        then, in one transaction, the new one goes on and every other one on the type goes off; it is read back as the one
+        active workflow of the type before that single commit. Anything else raises before that commit: the engine rolls
+        the transaction back and the old one stays on. An update in place or a first workflow keeps the engine's path."""
+        displaced, self._displaced, self._workflow_intent = self._displaced, None, False
+        self._unswitched = None
+        if self.in_memory or displaced is None:
+            if not self.in_memory and self.held_flows is not None and \
+                    set(active_workflows(self._frappe, doctype, lock=True)) - self.held_flows:
+                raise RefusedBeforeWrite("the engine has a workflow on the type that the adapter's record does not hold")
+            if not self.in_memory:
+                self._refuse_unheld_name(str(workflow_data.get("workflow_name") or ""))
+            return super().apply_workflow(doctype, workflow_data)
+        self._require_guarded_write()
+        self.apply_called = True
+        f, name = self._frappe, str(workflow_data.get("workflow_name") or "")
+        self._unswitched = (name, displaced, str(doctype), False)
+        if not name or name == displaced:
+            raise DurableEvidenceError("the workflow to replace is the one being written")
+        self._refuse_unheld_name(name)  # before the first phase writes anything
+        data = {**workflow_data, "is_active": 0}
+        if f.db.exists("Workflow", name):
+            doc = f.get_doc("Workflow", name)
+            doc.update(data)
+            doc.is_active = 0
+            doc.save(ignore_permissions=True)
+        else:
+            f.get_doc(data).insert(ignore_permissions=True)
+        self._require_guarded_write()
+        self._commit_durable()
+
+        self._unswitched = (name, displaced, str(doctype), True)
+        on = active_workflows(f, doctype, lock=True)
+        if self.held_flows is not None and set(on) - self.held_flows:
+            raise DurableEvidenceError("the engine has a workflow on the type that the adapter's record does not hold")
+        for other in on:
+            if other != name:
+                f.db.set_value("Workflow", other, "is_active", 0)
+        f.db.set_value("Workflow", name, "is_active", 1)
+        if active_workflows(f, doctype, lock=True) != [name]:
+            raise DurableEvidenceError("the type does not read back with the new workflow as its one active workflow")
+        self._require_guarded_write()
+        self._commit_durable()
+        self._unswitched = None
+
+    def _refuse_unheld_name(self, name: str) -> None:
+        """M1 of the second read of #1222: in the write's own transaction, before its first write, the engine's workflow
+        of `name` (any type, on or off) is read as a locking read; one the record does not hold there refuses the write.
+        A failed read raises too (the engine rolls back; never taken as "none")."""
+        if self.own_flows is None:
+            return
+        row = workflow_named(self._frappe, name, lock=True)
+        if row is not None and not flow_row_ours(row, name, self.own_flows):
+            raise RefusedBeforeWrite("the engine holds a workflow of this name that the adapter's record does not hold")
 
     def get_report(self, report_name: str) -> dict[str, Any] | None:
         try:
@@ -1707,8 +1850,10 @@ class FrappeRuntimeBackend:
             self._ensure_audit_table(f)
             if rows:
                 apply_sales_discount_rule(f, _site_name)
+                stripped = self._strip_automatic_roles(f)
                 if hasattr(f.db, "commit"):
                     f.db.commit()
+                self._clear_doctype_caches(f, stripped)
                 return
 
             # Apply ADR-0033, Q-23, and E0-7 #4 safe defaults when ERPNext settings DocTypes exist
@@ -1748,9 +1893,12 @@ class FrappeRuntimeBackend:
 
             # ERP-030: discounts before VAT only. Not swallowed like the block above: a failure stops provisioning.
             apply_sales_discount_rule(f, _site_name)
+            # ERP-008 S4 (ADR-0191): before the site is ready, built-in and automatic roles hold nothing off the list.
+            stripped = self._strip_automatic_roles(f)
 
             if hasattr(f.db, "commit"):
                 f.db.commit()
+            self._clear_doctype_caches(f, stripped)
 
             self.persist_site_state(tenant_id, site_state, insert_only=True)
 
@@ -2722,9 +2870,16 @@ class FrappeRuntimeBackend:
                 return ("blocked", str(exc.details.get("reasonCode") or exc.code))
         return None
 
-    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None) -> None:
+    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None,
+                     workflow_fallback: dict[str, Any] | None = None, held_flows: Any = None,
+                     own_flows: Any = None) -> None:
         """`legacy_report`: for a `report.upsert` that fixes a legacy report in place, the record's no-entity definition
-        the engine row must still match at the write (slice 3, M1)."""
+        the engine row must still match at the write (slice 3, M1). `workflow_fallback`: for a `workflow.disable`, the one
+        other workflow the record holds live on the same type (card 52): when the engine has the disabled one on, that one
+        is written back first and goes on in the same commit in which the disabled one goes off. `held_flows`: for a
+        workflow step, the ids of the workflows the record holds live on its type (M1 of the first read of #1222): a step
+        on a type where the engine has any other workflow on is refused before any write (`protected_subject`), and read
+        again as a locking read just before the switch (`_FieldDeploymentAdapter.apply_workflow`)."""
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
             raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
@@ -2819,12 +2974,38 @@ class FrappeRuntimeBackend:
 
                 elif kind == "workflow.upsert":
                     defn = params.get("definition") or {}
+                    held = None if held_flows is None else frozenset(str(x) for x in held_flows)
+                    if held is not None:
+                        self._refuse_unheld_flows(f, entity_to_doctype(str(defn.get("entity") or "sales_order")), held)
+                        if isinstance(dep, _FieldDeploymentAdapter):
+                            dep.held_flows = held
+                    own = self._own_flows_arg(own_flows)
+                    if own is not None:  # second read: the engine's workflow of this name, before any write
+                        self._refuse_unheld_flow_name(f, str(defn.get("id") or "workflow"), own)
+                        if isinstance(dep, _FieldDeploymentAdapter):
+                            dep.own_flows = own
                     self._deploy_workflow(f, dep, tenant_id, defn)
 
                 elif kind == "workflow.disable":
                     wf_id = str(subject.get("id") or segs[-1])
                     if hasattr(f.db, "exists") and f.db.exists("Workflow", wf_id):
                         wf_dt = f.db.get_value("Workflow", wf_id, "document_type") if hasattr(f.db, "get_value") else None
+                        if held_flows is not None:  # in the transaction that writes the switch-off, before any write
+                            held = frozenset(str(x) for x in held_flows)
+                            self._refuse_unheld_flows(f, wf_dt, held, lock=True)
+                            if isinstance(dep, _FieldDeploymentAdapter):
+                                dep.held_flows = held
+                        if own_flows is not None:  # second read: the one switched off is ours, on its type
+                            self._refuse_unheld_flow_name(f, wf_id, self._own_flows_arg(own_flows) or {}, lock=True)
+                        if isinstance(workflow_fallback, dict) and wf_dt and str(wf_dt) == entity_to_doctype(str(
+                                workflow_fallback.get("entity") or "sales_order")) and str(
+                                f.db.get_value("Workflow", wf_id, "is_active")) in ("1", "True"):
+                            own = self._own_flows_arg(own_flows)
+                            if own is not None:  # second read: the one written back is ours, before any write
+                                self._refuse_unheld_flow_name(f, str(workflow_fallback.get("id") or "workflow"), own)
+                                if isinstance(dep, _FieldDeploymentAdapter):
+                                    dep.own_flows = own
+                            self._deploy_workflow(f, dep, tenant_id, workflow_fallback)  # the other on, this one off
                         f.db.set_value("Workflow", wf_id, "is_active", 0)
                         if hasattr(f.db, "commit"):
                             f.db.commit()
@@ -4255,6 +4436,51 @@ class FrappeRuntimeBackend:
         if hasattr(f.db, "commit"):
             f.db.commit()
 
+    def _refuse_unheld_flows(self, f: Any, doctype: Any, held: frozenset[str], lock: bool = False) -> None:
+        """M1 of the first read of #1222: refuse, before any write, a workflow step on a type where the engine has a
+        workflow on that the adapter's record does not hold live (made by hand or by another module): a switch would
+        take it off and nothing could put it back. A failed read raises (fail closed)."""
+        if not doctype:
+            return
+        try:
+            on = active_workflows(f, doctype, lock=lock)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if set(on) - held:
+            logger.warning("workflow step refused: the engine has a workflow on %s the record does not hold", doctype)
+            raise self._refuse("protected_subject")
+
+    @staticmethod
+    def _own_flows_arg(own_flows: Any) -> dict[str, str] | None:
+        """`own_flows` as the engine passes it (id -> engine type), or None when the caller passed none."""
+        if own_flows is None:
+            return None
+        return {str(k): str(v) for k, v in dict(own_flows).items()}
+
+    def _refuse_unheld_flow_name(self, f: Any, name: str, own: dict[str, str], lock: bool = False) -> None:
+        """M1 of the second read of #1222: refuse, before any write, a workflow write when the engine holds a workflow of
+        that name, on any type, on or off, that the adapter's record does not hold there (`flow_row_ours`). A failed
+        read raises (fail closed)."""
+        try:
+            row = workflow_named(f, name, lock=lock)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if row is not None and not flow_row_ours(row, name, own):
+            logger.warning("workflow step refused: the engine holds a workflow of this name the record does not hold")
+            raise self._refuse("protected_subject")
+
+    def workflow_named(self, tenant_id: str, name: str) -> tuple[str, str] | None:
+        """M1 of the second read of #1222: for the plan, the engine's workflow found under `name` (`workflow_named`), read
+        in the adapter's own engine session. A failed read raises."""
+        with self._site_session(tenant_id) as (f, _site_name):
+            return workflow_named(f, name)
+
+    def active_workflows(self, tenant_id: str, doctype: str) -> list[str]:
+        """M1 of the first read of #1222: for the plan, the workflows the engine has on for `doctype`, read in the
+        caller's session (`active_workflows`). A failed read raises."""
+        with self._site_session(tenant_id) as (f, _site_name):
+            return active_workflows(f, doctype)
+
     # ------------------------------------------------------------------ roles and permission rules (SEC-022, BPL-032)
     @staticmethod
     def _refuse(reason: str) -> FrappeBackendError:
@@ -4288,6 +4514,15 @@ class FrappeRuntimeBackend:
         name, disabled = self._managed_role(f, role_id)
         grants = self._role_grants(f, defn)
         plans = [self._plan_rules(f, dt, name, grants.get(dt)) for dt in sorted(set(grants) | self._rule_doctypes(f, name))]
+        # ERP-008 S4 fix round 1 (M1 of the RULES 42 read): a write that only takes rights away commits first, with a type
+        # the role loses only cleared, and the layout of those types and the clean-up follow in their own transaction
+        # (`_clean_after_revoke`), so a failing clean-up cannot hold a revoke back. Any other write keeps one transaction
+        # with the clean-up inside it: nothing it gives takes effect before the automatic roles are clean.
+        lost = [p["doctype"] for p in plans if not grants.get(p["doctype"])]
+        narrowing = disabled == 0 and self._only_takes_away(f, plans, grants)
+        if narrowing:
+            plans = [self._clear_only_plan(f, p["doctype"], name) if p["doctype"] in lost else p for p in plans]
+        stripped: set[str] = set()
         checked = False
         try:
             if disabled is None:
@@ -4296,16 +4531,21 @@ class FrappeRuntimeBackend:
                 f.db.set_value("Role", name, "disabled", 0)
             for plan in plans:
                 self._write_rules(f, plan)
+            if not narrowing:
+                self._strip_automatic_roles(f, stripped)  # ERP-008 S4: the whole site, after any copy of standard rules
             self._verify_rules(f, name, plans)
             checked = True
             if hasattr(f.db, "commit"):
                 f.db.commit()
             self._clear_rule_caches(f, plans)
+            self._clear_doctype_caches(f, stripped)
         except Exception:
-            self._roll_back_rules(f, plans)
+            self._roll_back_rules(f, plans, stripped)
             if checked:  # the commit or the clear after it raised: the engine may hold a wider rule than the store shows
                 self._zero_role_rules(f, name, plans)
             raise
+        if narrowing:  # outside the block above: a failing clean-up never reaches `_zero_role_rules`
+            self._clean_after_revoke(f, name, lost, revoking=False)
 
     def _zero_role_rules(self, f: Any, name: str, plans: list[dict[str, Any]]) -> None:
         """ERP-008 S2 fix round 2: the commit of a role write, or the cache clear after it, raised. The engine runs
@@ -4338,7 +4578,10 @@ class FrappeRuntimeBackend:
         name, disabled = self._managed_role(f, role_id)
         if disabled is None:
             return
-        plans = [self._plan_rules(f, dt, name, None, revoking=True) for dt in sorted(self._rule_doctypes(f, name))]
+        # ERP-008 S4 fix round 1 (M1): first only take away (every rule row of the role to zero, the role disabled) and
+        # commit; the field layout, which can move a field back to level 0, and the clean-up follow on their own.
+        doctypes = sorted(self._rule_doctypes(f, name))
+        plans = [self._clear_only_plan(f, dt, name) for dt in doctypes]
         try:
             for plan in plans:
                 self._write_rules(f, plan)
@@ -4349,7 +4592,100 @@ class FrappeRuntimeBackend:
         except Exception:
             self._roll_back_rules(f, plans)
             raise
-        self._clear_rule_caches(f, plans)
+        self._clear_doctype_caches(f, set(doctypes))  # every type tried, the first failure raised
+        self._clean_after_revoke(f, name, doctypes, revoking=True)
+
+    @staticmethod
+    def _only_takes_away(f: Any, plans: list[dict[str, Any]], grants: dict[str, Any]) -> bool:
+        """ERP-008 S4 fix round 1 (M1): True only when the planned write gives no managed role anything it does not hold
+        now. A type the role loses is written clear-only first (its layout follows with the clean-up). On every other
+        type: it already has custom rules; no field moves to level 0 (where a role the adapter does not own, an automatic
+        one too, may read it); a planned level-0 rule asks for no right outside what that role holds on level 0 now; and
+        a planned rule on a higher level asks, for every field that will sit there (moved or staying), for no right
+        outside what that role holds now on the level the field sits on today (managed rules on higher levels that the
+        plan does not name are cleared, and a level a rule of another role holds is never used, so nothing else changes
+        there). An owner-only rule never becomes one on every record. Anything else counts as widening (fail closed)."""
+
+        def held(rows: list[dict[str, Any]], owner_only: bool) -> set[str]:
+            return {k for r in rows if owner_only or not int(r.get("if_owner") or 0) for k in RULE_FLAGS if int(r.get(k) or 0)}
+
+        for plan in plans:
+            if not grants.get(plan["doctype"]):
+                continue
+            moves = dict(plan["setters"])
+            if not plan["custom"] or any(level == 0 for level in moves.values()):
+                return False
+            old = {d.fieldname: int(getattr(d, "permlevel", 0) or 0)
+                   for d in f.get_meta(plan["doctype"]).fields if getattr(d, "fieldname", None)}
+            new = {fn: moves.get(fn, lvl) for fn, lvl in old.items()}
+            for (role, level), values in plan["target"].items():
+                want = {k for k in RULE_FLAGS if int(values.get(k) or 0)}
+                owner_only = bool(int(values.get("if_owner") or 0))
+                if not want:
+                    continue
+                levels = {old[fn] for fn, lvl in new.items() if lvl == level} if level else {0}
+                if not levels or any(not want <= held(plan["rows"].get((role, lvl), []), owner_only) for lvl in levels):
+                    return False
+        return True
+
+    def _clear_only_plan(self, f: Any, doctype: str, role_name: str) -> dict[str, Any]:
+        """A plan that sets every rule row of `role_name` on `doctype` to zero and changes nothing else (no field moves, no
+        other role's row); the shape `_plan_rules` gives a revoke that finds no free level."""
+        rows = self._rule_rows(f, doctype)
+        managed = [r for r in rows if r["role"].startswith(ENGINE_NAME_PREFIX)]
+        by_key: dict[tuple[str, int], list[dict[str, Any]]] = {}
+        for r in managed:
+            by_key.setdefault((r["role"], r["permlevel"]), []).append(r)
+        return {"doctype": doctype, "custom": bool(rows), "target": {}, "rows": by_key,
+                "clear": [r for r in managed if r["role"] == role_name], "setters": []}
+
+    def _clean_after_revoke(self, f: Any, name: str, doctypes: list[str], *, revoking: bool) -> None:
+        """ERP-008 S4 fix round 1 (M1 of the RULES 42 read; ADR-0191 decision 4): the second transaction after a revoke
+        that committed. It lays the fields of `doctypes` out again without the role (as the one-transaction write did),
+        cleans the automatic roles, reads both back and commits. A failure rolls it back, clears the cached rules of
+        every type it touched or began to touch, and is logged with a fixed marker; the revoke stands and the step goes
+        on (the apply answers `applied`: the step's own change is complete, the clean-up is not a step of the artifact).
+        Until a later role write or provisioning run cleans the automatic roles, they keep only what they held
+        before; the fields of the lost types stay on their levels (hidden from more roles than needed, never from fewer)
+        until a later write of a role that reads that type lays it out again. A rollback that itself fails raises: the
+        clean-up's writes are never left open in a shared session behind a success."""
+        plans: list[dict[str, Any]] = []
+        stripped: set[str] = set()
+        try:
+            plans = [self._plan_rules(f, dt, name, None, revoking=revoking) for dt in doctypes]
+            for plan in plans:
+                self._write_rules(f, plan)
+            self._strip_automatic_roles(f, stripped)
+            self._verify_rules(f, name, plans)
+            if hasattr(f.db, "commit"):
+                f.db.commit()
+        except Exception as exc:
+            if hasattr(f.db, "rollback"):
+                f.db.rollback()
+            for dt in sorted({*doctypes, *stripped}):  # each type on its own, best effort
+                try:
+                    self._clear_doctype_caches(f, {dt})
+                except Exception:
+                    pass
+            reason = exc.details.get("reasonCode") if isinstance(exc, FrappeBackendError) else None
+            _LOGGER.error("automatic_role_cleanup_failed: tenant=%s site=%s role=%s reason=%s; the revoke stands, the "
+                          "clean-up after it was rolled back and runs again at the next role write or provisioning run",
+                          *self._log_site(f), name, reason or type(exc).__name__)
+            return
+        try:
+            self._clear_doctype_caches(f, {*doctypes, *stripped})
+        except Exception as exc:  # committed: a cached rule left is one the role or the automatic roles held before
+            _LOGGER.error("automatic_role_cleanup_failed: tenant=%s site=%s role=%s reason=%s; the clean-up after the "
+                          "revoke committed, a cache clear failed, and a later run finds nothing to clean and does not "
+                          "clear it again", *self._log_site(f), name, type(exc).__name__)
+
+    def _log_site(self, f: Any) -> tuple[Any, Any]:
+        """(tenant id, site name) of the bound engine session, for an error line; None where it cannot be read."""
+        site = self._safe_attr(f, "local", "site")
+        try:
+            return self.site_resolver.tenant_of(site), site
+        except Exception:
+            return None, site
 
     @staticmethod
     def _verify_rules(f: Any, name: str, plans: list[dict[str, Any]]) -> None:
@@ -4390,9 +4726,10 @@ class FrappeRuntimeBackend:
                 if any(held.get(fn) != {str(level)} for fn, level in plan["setters"]):
                     raise bad
 
-    def _roll_back_rules(self, f: Any, plans: list[dict[str, Any]]) -> None:
+    def _roll_back_rules(self, f: Any, plans: list[dict[str, Any]], stripped: set[str] | None = None) -> None:
         """ERP-008 S2 (L2 of review 6567858383): a failed role write rolls back, then clears the cached rules of every
-        type it touched, so a rule read during the write is not kept. Best effort: the write's own error is raised."""
+        type it touched, so a rule read during the write is not kept. Best effort: the write's own error is raised.
+        ERP-008 S4: the types the automatic-role clean-up wrote (or began to write) are cleared too, on their own."""
         if hasattr(f.db, "rollback"):
             try:
                 f.db.rollback()
@@ -4402,14 +4739,85 @@ class FrappeRuntimeBackend:
             self._clear_rule_caches(f, plans)
         except Exception:
             pass
+        try:
+            self._clear_doctype_caches(f, stripped or set())
+        except Exception:
+            pass
 
     @staticmethod
     def _clear_rule_caches(f: Any, plans: list[dict[str, Any]]) -> None:
         """RM-010, DENY-26: after the commit the engine's cached rules of every touched type are cleared again, so a
-        call that cached them during the write does not keep a wider rule."""
-        if hasattr(f, "clear_cache"):
-            for plan in plans:
-                f.clear_cache(doctype=plan["doctype"])
+        call that cached them during the write does not keep a wider rule. Each type on its own (#1207 review Low 1):
+        one failed clear skips none of the others, and the first failure is raised at the end."""
+        FrappeRuntimeBackend._clear_doctype_caches(f, {plan["doctype"] for plan in plans})
+
+    @staticmethod
+    def _clear_doctype_caches(f: Any, doctypes: set[str]) -> None:
+        """Each type on its own: one failed clear skips none of the others; the first failure is raised at the end."""
+        if not hasattr(f, "clear_cache"):
+            return
+        failed: Exception | None = None
+        for doctype in sorted(doctypes):
+            try:
+                f.clear_cache(doctype=doctype)
+            except Exception as exc:  # noqa: BLE001 - raised below
+                failed = failed or exc
+        if failed is not None:
+            raise failed
+
+    @staticmethod
+    def _automatic_excess(f: Any) -> list[dict[str, Any]]:
+        """ERP-008 S4 (ADR-0039 items 1 and 15): every rule a built-in or automatic role holds in force on the site with
+        a right the reviewed list does not give it. In force: the custom rules of a type that has any, else its
+        standard ones (the engine reads standard rules only while a type has no custom rule)."""
+        out = []
+        for role in AUTOMATIC_ROLES:
+            for table in ("Custom DocPerm", "DocPerm"):
+                for r in f.get_all(table, filters={"role": role}, fields=["name", "parent", "permlevel", *AUTOMATIC_FLAGS]):
+                    parent, level = str(r.get("parent")), int(r.get("permlevel") or 0)
+                    if table == "DocPerm" and f.db.exists("Custom DocPerm", {"parent": parent}):
+                        continue
+                    held = {k for k in AUTOMATIC_FLAGS if int(r.get(k) or 0)}
+                    excess = held - allowed_rights(ALLOWLIST, parent, role, level)
+                    if excess:
+                        out.append({"table": table, "name": r.get("name"), "parent": parent, "excess": sorted(excess)})
+        return out
+
+    def _strip_automatic_roles(self, f: Any, written: set[str] | None = None) -> set[str]:
+        """ERP-008 S4 (ADR-0191, amending ADR-0051 item 3): take away every right a built-in or automatic role holds
+        outside the reviewed list, on every type of the site, then read the whole site back. It only takes away: a
+        type with standard rules only gets them copied first (the engine's own `setup_custom_perms`, which keeps every
+        other role's rules), then the extra flags of the automatic roles' custom rows go to 0 (rows are kept, so no type
+        falls back to its standard rules and no level is freed). A list that does not pass its own checks, an unknown
+        rule column, or a read-back that still finds a right off the list raises before the caller commits; any failure
+        rolls back first (fix round 1, L5). A second run finds nothing and writes nothing. Returns the types it wrote;
+        a caller's `written` set gets each type before its write starts, so a failure part way still names it."""
+        written = set() if written is None else written
+        try:
+            if entry_refusals(ALLOWLIST, frozenset(AUTOMATIC_FLAGS)):
+                raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_allowlist"}, stage="execute")
+            columns = getattr(f.db, "get_table_columns", None)
+            if callable(columns) and any(set(columns(t)) - _RULE_COLUMNS for t in ("DocPerm", "Custom DocPerm")):
+                raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_readback"}, stage="execute")
+            for parent in sorted({r["parent"] for r in self._automatic_excess(f) if r["table"] == "DocPerm"}):
+                written.add(parent)
+                self._copy_standard_rules(f, parent)
+            for r in self._automatic_excess(f):
+                if r["table"] != "Custom DocPerm":
+                    break  # the copy did not happen: the read-back below refuses
+                written.add(r["parent"])
+                doc = f.get_doc("Custom DocPerm", r["name"])
+                doc.update(dict.fromkeys(r["excess"], 0))
+                doc.save(ignore_permissions=True)
+            if self._automatic_excess(f):
+                raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_readback"}, stage="execute")
+        except Exception:
+            # Any failure rolls back here (fix round 1, L5), also on provisioning, which has no rollback of its own: a
+            # half-made copy is never left in an open transaction that a shared session may commit later.
+            if hasattr(f.db, "rollback"):
+                f.db.rollback()
+            raise
+        return written
 
     def role_gives_first_read(self, tenant_id: str, role_id: Any, defn: Any, fields: set[tuple[str, str]]) -> bool:
         """Fix round 1 (M1 of the RULES 42 review on #1118), read only, at plan: True when writing the role `defn` would
@@ -4760,26 +5168,30 @@ class FrappeRuntimeBackend:
             doc.update(values)
             doc.save(ignore_permissions=True)
 
+    @staticmethod
+    def _copy_standard_rules(f: Any, doctype: str) -> None:
+        """The engine ignores standard rules once a custom rule exists, so copy them first, through its own API."""
+        perms_api = getattr(f, "permissions", None)
+        if perms_api is None and getattr(f, "__name__", None) == "frappe":
+            import importlib
+
+            perms_api = importlib.import_module("frappe.permissions")
+        if perms_api is not None:
+            perms_api.setup_custom_perms(doctype)
+        else:  # a runtime without that API (the offline simulator): the same copy, row by row
+            for r in f.get_all("DocPerm", filters={"parent": doctype}, fields=["name"]):
+                d = f.get_doc("DocPerm", r.get("name"))
+                f.get_doc({"doctype": "Custom DocPerm", "parent": doctype, "parenttype": "DocType", "parentfield": "permissions",
+                           "role": getattr(d, "role", None), "permlevel": int(getattr(d, "permlevel", 0) or 0),
+                           **{k: int(getattr(d, k, 0) or 0) for k in (*RULE_FLAGS, "if_owner")}}).insert(ignore_permissions=True)
+
     def _write_rules(self, f: Any, plan: dict[str, Any]) -> None:
         """Apply a _plan_rules result: narrow first, then move fields, then write the target rules."""
         doctype = plan["doctype"]
         if not (plan["target"] or plan["clear"] or plan["setters"]):
             return
         if not plan["custom"]:
-            # The engine ignores standard rules once a custom rule exists, so copy them first, through its own API.
-            perms_api = getattr(f, "permissions", None)
-            if perms_api is None and getattr(f, "__name__", None) == "frappe":
-                import importlib
-
-                perms_api = importlib.import_module("frappe.permissions")
-            if perms_api is not None:
-                perms_api.setup_custom_perms(doctype)
-            else:  # a runtime without that API (the offline simulator): the same copy, row by row
-                for r in f.get_all("DocPerm", filters={"parent": doctype}, fields=["name"]):
-                    d = f.get_doc("DocPerm", r.get("name"))
-                    f.get_doc({"doctype": "Custom DocPerm", "parent": doctype, "parenttype": "DocType", "parentfield": "permissions",
-                               "role": getattr(d, "role", None), "permlevel": int(getattr(d, "permlevel", 0) or 0),
-                               **{k: int(getattr(d, k, 0) or 0) for k in (*RULE_FLAGS, "if_owner")}}).insert(ignore_permissions=True)
+            self._copy_standard_rules(f, doctype)
         for row in plan["clear"]:
             self._set_rule(f, row, _ZERO_RULE)
         for fieldname, level in plan["setters"]:
@@ -4820,7 +5232,7 @@ class FrappeRuntimeBackend:
         listed_members: dict[str, dict[str, Any]],
     ) -> None:
         """Sync non-PII shadow Users in Frappe without passwords, API keys, or welcome emails."""
-        with self._site_session(tenant_id) as (f, _):
+        with self._site_session(tenant_id) as (f, site_name):
             # Sync shadow Users for every listed member (and disabled ones in full mode)
             target_refs = set(m["memberRef"] for m in members_input)
             if mode == "full":
@@ -4860,10 +5272,12 @@ class FrappeRuntimeBackend:
                 # the cache after the commit (so a retry after a failed clear clears it again), and is in `written`, so
                 # the failure paths below treat it as any user this call wrote. A `delta` call touches none of them.
                 left_out: list[tuple[str, bool]] = []
+                able = 0  # left-out users that were enabled, so could act: counted in one log line once switched off
                 if mode == "full":
                     known = {shadow_user_email(ref) for ref in target_refs if ref in listed_members}
-                    left_out = [(name, bool(enabled or roles)) for name, enabled, roles in shadow_users_on_site(f.db)
-                                if name not in known]
+                    found = [row for row in shadow_users_on_site(f.db) if row[0] not in known]
+                    left_out = [(name, bool(enabled or roles)) for name, enabled, roles in found]
+                    able = sum(1 for _name, enabled, _roles in found if enabled)
                 for ref in sorted(target_refs):
                     rec = listed_members.get(ref)
                     if rec is None:
@@ -4924,6 +5338,7 @@ class FrappeRuntimeBackend:
             # rows a commit that failed early did not keep, and the engine's rollback also drops the jobs still queued,
             # so the disabling commit does not meet them again.
             failed: Exception | None = None
+            logged = False
             try:
                 if hasattr(f.db, "commit"):
                     f.db.commit()
@@ -4934,6 +5349,8 @@ class FrappeRuntimeBackend:
                         f.db.rollback()
                     except Exception:
                         pass
+            else:  # logged before the cache clears: a failed clear must not lose the line (a retry finds them off)
+                logged = self._log_lost_switched_off(tenant_id, site_name, able)
             # RM-010, DENY-26: after the commit each written user's cached roles and rights are cleared (the engine's
             # `clear_cache(user)`, positional). Every user is tried; one failure skips none of the others.
             for email in written:
@@ -4958,6 +5375,8 @@ class FrappeRuntimeBackend:
                         f.db.sql("UPDATE `tabUser` SET `enabled` = 0 WHERE `name` = %s", (email,))
                     if hasattr(f.db, "commit"):
                         f.db.commit()
+                    if not logged:  # the first commit raised: the switch-off is kept only now
+                        self._log_lost_switched_off(tenant_id, site_name, able)
                 except Exception:
                     if hasattr(f.db, "rollback"):
                         try:
@@ -4965,6 +5384,19 @@ class FrappeRuntimeBackend:
                         except Exception:
                             pass
                 raise failed
+
+    @staticmethod
+    def _log_lost_switched_off(tenant_id: str, site_name: str, count: int) -> bool:
+        """ERP-008 (#950 comment 8245445366, point 3): a `full` sync switched off `count` enabled shadow users the store
+        does not hold (an engine write whose store write was lost). They are not counted under `disabled` in the answer,
+        which counts only members the store knows; this line lets a person see afterwards that such accounts could act
+        until now. Opaque ids only: the tenant id, the site and the number, never a user, member or e-mail. No line when
+        there were none. Returns True once logged."""
+        if count <= 0:
+            return False
+        _LOGGER.warning("lost_shadow_users_switched_off: tenant=%s site=%s count=%s; a full member sync switched off "
+                        "enabled shadow users the member store does not hold", tenant_id, site_name, count)
+        return True
 
     # ------------------------------------------------------------------ probes & T36 caller impersonation
     def data_probe(self, tenant_id: str, pointer: str, value: Any = None) -> Any:

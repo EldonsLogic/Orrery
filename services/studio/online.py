@@ -55,6 +55,7 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES, parse_run_input  # noqa: E402
 from privacy.mask import mask  # noqa: E402
 from interview.catalog import MAX_TEXT, without_personal  # noqa: E402
+from interview.free_text import hide_private  # noqa: E402
 from interview.session import Session, SessionInvalid  # noqa: E402
 
 from services.gateway.pricing import compute_call_cost  # noqa: E402
@@ -204,6 +205,8 @@ def _mask_words(kept: dict) -> None:
     hidden = [mask(x) for x in (before, quote, after)]
     if quote:
         kept["quote"] = hidden[1]
+    if "typed" in kept:  # the amounts of a question that is open
+        kept["typed"] = [mask(x) for x in kept["typed"]]
     if "around" in kept:
         kept["around"] = [hidden[0], hidden[2]]
         if mask(before + quote + after) != "".join(hidden):
@@ -340,7 +343,7 @@ class Space(DiscoveryRuntime):
     def _keep(self, *turns, older: bool = False) -> None:
         """Adds messages to the conversation, phones and the like hidden, and drops the oldest over the limits. One that
         names the engine, as the reply would spell it (escaped), is left out: the page could not be answered with it."""
-        said = ((who, mask(text)) for who, text in turns)
+        said = ((who, mask(hide_private(text) if who == "owner" else text)) for who, text in turns)
         kept = [*self.talked["turns"], *([who, text] for who, text in said if not ENGINE_NAME.search(json.dumps(text)))]
         first, size = len(kept), 0
         while first and len(kept) - first < MAX_TURNS and (size + len(kept[first - 1][1]) <= MAX_TURNS_TEXT or not size):
@@ -361,7 +364,9 @@ class Space(DiscoveryRuntime):
             if session is None:
                 return []
             if self.talk.open(session):
-                return ["confirm"]
+                return [] if self.talk.doubted(session) else ["confirm"]  # which amount holds? A yes does not say it
+            if session.offers:
+                return ["confirm"] if len(next(iter(session.offers.values()))["values"]) == 1 else []
             choices = self._choices(session)
             if self.talk.can_finish(session):
                 asks_number = session.current == VAT_NUMBER and self.interviewer.number_needed(session)
@@ -410,8 +415,9 @@ class Space(DiscoveryRuntime):
         if session is not None and not self.closed:
             self._hide(session)
             data = json.loads(json.dumps(session.to_dict()))  # a copy; the owner's words are stored with phones and the like masked
-            for words in (*data["answers"].values(), *data["said"].values()):
+            for words in (*data["answers"].values(), *data["said"].values(), *data["offers"].values()):
                 _mask_words(words)
+            data["doubts"] = {q: [mask(x) for x in typed] for q, typed in data["doubts"].items()}  # an amount as it was typed may be a phone number after all
             for f in data["flags"]:
                 f["detail"] = mask(f["detail"])
             self._write(self.store.save, {"session": data, "thread": thread, **self.talked,

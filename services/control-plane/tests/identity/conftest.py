@@ -41,12 +41,17 @@ class DictResolver:
     def __init__(self):
         self.roles = {}
         self.permissions = {}
+        self.defined = tuple(replace(role, scope_type=scope) for role in (OWNER, SALES, FINANCE, ADMIN) for scope in (
+            "company", "branch", "warehouse", "own_records", "", None))
 
     def roles_for(self, tenant_id, person_id):
         value = self.roles.get((tenant_id, person_id), ())
         if isinstance(value, Exception):
             raise value
         return value
+
+    def role_definitions(self, tenant_id):
+        return self.defined
 
     def permissions_for(self, tenant_id, person_id):
         value = self.permissions.get((tenant_id, person_id), frozenset())

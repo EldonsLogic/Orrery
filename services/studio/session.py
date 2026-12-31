@@ -334,11 +334,38 @@ class Session:
         if site_class != "sandbox":
             raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
 
+    def _why_rejected(self, art: dict) -> dict:
+        """The one refused plan Studio can explain: an approval rule (a workflow) replaced by one of another id for the
+        same record type, while the plan refuses a workflow step as a conflict (BPL-033, #1171). The engine's code is
+        shared by other refusals, so both must hold; anything else keeps the general words."""
+        base = self._base_bp()
+        now = {w["entity"]: w["id"] for w in self.blueprint.get("workflows") or []}
+        old = [w["id"] for w in (base or {}).get("workflows") or [] if now.get(w["entity"], w["id"]) != w["id"]]
+        if not old:
+            return {}
+        try:
+            plan = self._call("plan", {"artifact": art}, "/artifact")
+        except StudioError:
+            return {}
+        flows = {s["seq"] for s in art["steps"] if s["kind"].startswith("workflow.")}
+        if not any(s["seq"] in flows and s.get("reasonCode") == "definition_conflict" for s in plan["steps"]):
+            return {}
+        return {"reasonCode": "workflow_replaced", "left": ["/workflows/" + i for i in old], "leftCount": len(old)}
+
+    @staticmethod
+    def _left(details: dict) -> dict:
+        """What a refused undo says it would leave (contract 5.7): at most 32 site pointers, and how many there are."""
+        fields, count = details.get("fields"), details.get("actual")
+        left = [f for f in fields if isinstance(f, str)][:32] if isinstance(fields, list) else []
+        whole = isinstance(count, int) and not isinstance(count, bool)
+        return {"left": left, "leftCount": max(count, len(left)) if whole else len(left)}
+
     @staticmethod
     def _outcome(res: dict) -> dict:
         steps = res.get("steps", [])
         pcs = res.get("postConditions", [])
         err = res.get("error") or {}
+        left = Session._left(err.get("details") or {}) if (err.get("details") or {}).get("reasonCode") == "undo_incomplete" else {}
         return {"status": res.get("status"), "artifactId": res.get("artifactId"),
                 "stages": [{"stage": s["stage"], "status": s["status"]} for s in res.get("stages", [])],
                 "stepCount": len(steps), "stepStatus": dict(sorted(Counter(s["status"] for s in steps).items())),
@@ -349,7 +376,7 @@ class Session:
                           "path": "/steps/%d" % (err.get("details") or {})["stepSeq"]
                           if isinstance((err.get("details") or {}).get("stepSeq"), int) else "/",
                           "reasonCode": (err.get("details") or {}).get("reasonCode"),
-                          "stepSeq": (err.get("details") or {}).get("stepSeq")} if err else None,
+                          "stepSeq": (err.get("details") or {}).get("stepSeq"), **left} if err else None,
                 "exportHash": res.get("exportHash")}
 
     def apply(self, body: dict) -> dict:
@@ -382,7 +409,7 @@ class Session:
                 art, dropped, engine_bp, skip = self._engine_artifact(extra_unsupported=("attachment",))
                 preview = self._call("preview", {"artifact": art}, "/artifact")
             if preview["verdict"] == "rejected":
-                raise StudioError(409, "STUDIO-PREVIEW-REJECTED", "/artifact", verdict="rejected")
+                raise StudioError(409, "STUDIO-PREVIEW-REJECTED", "/artifact", verdict="rejected", **self._why_rejected(art))
             plan = self._call("plan", {"artifact": art}, "/artifact")
             approvals = tk.approvals_for(plan, art)
             if fail_at is not None:

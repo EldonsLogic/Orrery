@@ -140,9 +140,18 @@ class _PerTenantHarness(ChangeEngineHarness):
         return [r for a in self._adapters.values() for r in a.audit_log()]
 
 
+def make_old_sample_adapter(**kwargs: Any) -> ChangeEngineAdapter:
+    """A test build with the pre-binding refusal (ADP-C-075) switched off, by name. For tests only: the refusal is on in
+    every build by default (ERP-046); this is for a test that applies a pre-binding sample (schema 0.1.0 or 0.2.0) to a
+    production site and is not about the refusal. Test hooks are on, so it is refused in a production environment."""
+    return ChangeEngineAdapter(test_hooks=True, require_binding=False, **kwargs)
+
+
 def make_harness() -> ChangeEngineHarness:
-    """Factory referenced by ADAPTER_HARNESS=change_engine.adapter.harness:make_harness."""
-    return ChangeEngineHarness()
+    """Factory referenced by ADAPTER_HARNESS=change_engine.adapter.harness:make_harness. ADP-C-075 run (1): the whole
+    shared suite, whose setup applies 0.1.0 samples to production sites, against a test build with the refusal off, so
+    requires_binding() is False. Its without_test_hooks() instance refuses."""
+    return ChangeEngineHarness(make_old_sample_adapter())
 
 
 def make_frappe_adapter(
@@ -155,6 +164,7 @@ def make_frappe_adapter(
     sites_path: str | None = None,
     test_hooks: bool = False,
     offline_ddl_simulator: bool | None = None,
+    require_binding: bool = True,
 ) -> ChangeEngineAdapter:
     """Create a ChangeEngineAdapter wired to FrappeRuntimeBackend (fails closed unless simulated=True or frappe_factory is set)."""
     if frappe_factory is None and simulated:
@@ -169,12 +179,15 @@ def make_frappe_adapter(
         # Only the simulated runtime is offline; a caller-supplied factory must opt in explicitly.
         offline_ddl_simulator=simulated if offline_ddl_simulator is None else offline_ddl_simulator,
     )
-    return ChangeEngineAdapter(test_hooks=test_hooks, db_path=db_path, frappe_backend=backend)
+    # require_binding=False is refused by the adapter unless test_hooks is True (ADP-C-069, ADP-C-075)
+    return ChangeEngineAdapter(test_hooks=test_hooks, db_path=db_path, frappe_backend=backend, require_binding=require_binding)
 
 
 def make_frappe_harness(*, simulated: bool = True, db_path: str = ":memory:") -> ChangeEngineHarness:
-    """Factory referenced by ADAPTER_HARNESS=change_engine.adapter.harness:make_frappe_harness."""
-    return ChangeEngineHarness(adapter=make_frappe_adapter(simulated=simulated, db_path=db_path, test_hooks=True), db_path=db_path)
+    """Factory referenced by ADAPTER_HARNESS=change_engine.adapter.harness:make_frappe_harness. ADP-C-075 run (1), like
+    make_harness: a test build with the refusal off by name, so requires_binding() is False."""
+    adapter = make_frappe_adapter(simulated=simulated, db_path=db_path, test_hooks=True, require_binding=False)
+    return ChangeEngineHarness(adapter=adapter, db_path=db_path)
 
 
 __all__ = [
@@ -183,4 +196,5 @@ __all__ = [
     "make_frappe_adapter",
     "make_frappe_harness",
     "make_harness",
+    "make_old_sample_adapter",
 ]

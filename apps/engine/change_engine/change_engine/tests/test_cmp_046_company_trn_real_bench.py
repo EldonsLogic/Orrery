@@ -13,6 +13,9 @@ what the offline suites can only assume (#1182 review Low 2):
 - the site has the dirham's smallest fraction (0.01) from our install, so AED 105.35 stays 105.35 and posts; with
   the fraction blank the engine rounds it to 105.00, the draft is warned and posting is refused in our words; once
   the fraction is set again a save gives the exact total and it posts (ADR-0188).
+- on a save that suggests nothing (here a debit note), a new customer and an amendment's first save ask every answer
+  again, and an Implementing State answer given there stays tied to the delivery address (ADR-0142 addendum of
+  2026-12-31, Proposed).
 
 The company, its addresses, the customer, the items and the invoices are made here and removed at the end, except
 the company, which stays as other bench classes' companies do; its default tax templates are default again at the end,
@@ -40,7 +43,7 @@ from change_engine.tests import test_ce_sec_005_real_bench as _sec005_bench
 from change_engine.tests import test_erp_037_branded_real_bench as _e37
 
 CO = {"company": "CMP046 Bench Trading UAE", "abbr": "C46B", "country": "United Arab Emirates", "currency": "AED"}
-CUSTOMER = "CMP046 Bench Buyer"
+CUSTOMER, OTHER_CUSTOMER = "CMP046 Bench Buyer", "CMP046 Bench Buyer Two"
 ITEM, WEIGHED_ITEM = "C046-SVC", "C046-KG"
 DAY = "2026-12-20"
 TRN, NEW_TRN, SENT_TRN = "100000000000003", "100000000000011", "100000000000099"
@@ -48,6 +51,8 @@ STALE = DOCUMENT_LABELS[parties.TRN_NOT_CURRENT][1]
 HALF_FILS = DOCUMENT_LABELS["uae_plain_invoice_line_amount_disagrees"][1]
 ROUNDED = DOCUMENT_LABELS[facts.ROUNDED_TOTAL_NOT_POSTABLE][1]
 FRACTION = "smallest_currency_fraction_value"
+IMPLEMENTING = facts.FLAG_FIELDS["implementing_state_supply"]
+ASKED = DOCUMENT_LABELS[facts.LABEL_KEYS[IMPLEMENTING]][1]
 
 
 def _set_trn(value: str) -> None:
@@ -76,7 +81,7 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
     _created: list = []
     _defaults: list = []
     _fraction = None
-    _seller = _buyer = ""
+    _seller = _buyer = _buyer_abu_dhabi = _buyer_paris = _other_buyer = ""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -106,16 +111,25 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
                                 "item_group": _e37._leaf("Item Group"), "stock_uom": uom,
                                 "is_stock_item": 0}).insert(ignore_permissions=True)
                 cls._created.append(("Item", code))
-        if not frappe.db.exists("Customer", CUSTOMER):
-            frappe.get_doc({"doctype": "Customer", "customer_name": CUSTOMER, "customer_type": "Company",
-                            "customer_group": _e37._leaf("Customer Group"),
-                            "territory": _e37._leaf("Territory")}).insert(ignore_permissions=True)
-            cls._created.append(("Customer", CUSTOMER))
+        for customer in (CUSTOMER, OTHER_CUSTOMER):
+            if not frappe.db.exists("Customer", customer):
+                frappe.get_doc({"doctype": "Customer", "customer_name": customer, "customer_type": "Company",
+                                "customer_group": _e37._leaf("Customer Group"),
+                                "territory": _e37._leaf("Territory")}).insert(ignore_permissions=True)
+                cls._created.append(("Customer", customer))
         dubai = {"address_line1": "Sheikh Zayed Road", "city": "Dubai", "pincode": "00000",
                  "country": "United Arab Emirates"}
         cls._seller = _e37._address("CMP046 Seller", "Company", CO["company"], is_your_company_address=1, **dubai)
         cls._buyer = _e37._address("CMP046 Buyer", "Customer", CUSTOMER, **dubai)
-        cls._created += [("Address", cls._seller), ("Address", cls._buyer)]
+        cls._buyer_abu_dhabi = _e37._address("CMP046 Buyer Abu Dhabi", "Customer", CUSTOMER, address_type="Shipping",
+                                             address_line1="Corniche Road", city="Abu Dhabi", pincode="00000",
+                                             country="United Arab Emirates")
+        cls._buyer_paris = _e37._address("CMP046 Buyer Paris", "Customer", CUSTOMER, address_type="Shipping",
+                                         address_line1="Rue de Rivoli", city="Paris", pincode="75001",
+                                         country="France")
+        cls._other_buyer = _e37._address("CMP046 Buyer Two", "Customer", OTHER_CUSTOMER, **dubai)
+        cls._created += [("Address", cls._seller), ("Address", cls._buyer), ("Address", cls._buyer_abu_dhabi),
+                         ("Address", cls._buyer_paris), ("Address", cls._other_buyer)]
         frappe.db.commit()
 
     @classmethod
@@ -261,3 +275,57 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
         again.submit()
         frappe.db.commit()
         self.assertEqual(self._reloaded(doc).docstatus, 1)
+
+    def _answers(self, doc) -> tuple:
+        doc = self._reloaded(doc)
+        return tuple(doc.get(field) or "" for field in facts.ANSWER_FIELDS), doc.get(facts.SOURCE_FIELD)
+
+    def test_05_a_save_that_suggests_nothing_asks_again_after_a_new_customer_and_ties_answers_to_their_facts(self):
+        _set_trn(TRN)
+        with self.subTest("a new customer on a debit note's draft: every answer is asked again"):
+            doc = self._draft()
+            self.assertTrue(all(self._answers(doc)[0]), "the draft has every answer")
+            doc = self._reloaded(doc)
+            doc.is_debit_note = 1
+            doc.customer, doc.customer_address, doc.shipping_address_name = (OTHER_CUSTOMER, self._other_buyer,
+                                                                            self._other_buyer)
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self.assertEqual(self._answers(doc), (("",) * len(facts.ANSWER_FIELDS), "-" * len(facts.ANSWER_FIELDS)))
+            self.assertEqual(str(self._reloaded(doc).get(facts.SUPPLY_DATE_FIELD)), DAY, "the date of supply stays")
+            back = self._reloaded(doc)
+            back.is_debit_note = 0
+            self._refused(back)  # nothing was suggested for the new customer: posting asks
+
+        with self.subTest("an amendment saved first as a debit note: every answer is asked again"):
+            first = self._draft()
+            self._reloaded(first).submit()
+            frappe.db.commit()
+            self._reloaded(first).cancel()
+            frappe.db.commit()
+            amended = frappe.copy_doc(self._reloaded(first))  # as the Amend button: the answers are copied
+            amended.amended_from, amended.docstatus, amended.is_debit_note = first.name, 0, 1
+            amended.insert(ignore_permissions=True)
+            self._created.append(("Sales Invoice", amended.name))
+            frappe.db.commit()
+            self.assertEqual(self._answers(amended),
+                             (("",) * len(facts.ANSWER_FIELDS), "-" * len(facts.ANSWER_FIELDS)))
+            back = self._reloaded(amended)
+            back.is_debit_note = 0
+            self._refused(back)
+
+        with self.subTest("Implementing State given on a debit note stays tied to the delivery address"):
+            doc = self._draft()
+            doc = self._reloaded(doc)
+            doc.is_debit_note, doc.shipping_address_name = 1, self._buyer_abu_dhabi
+            doc.set(IMPLEMENTING, "Yes")  # a fact changes in the same save: cleared, asked at posting
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self.assertEqual(self._reloaded(doc).get(IMPLEMENTING) or "", "")
+            doc = self._reloaded(doc)
+            doc.set(IMPLEMENTING, "No")  # given again on the note
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            back = self._reloaded(doc)
+            back.is_debit_note, back.shipping_address_name = 0, self._buyer_paris  # the delivery moves abroad
+            self.assertIn(ASKED, self._refused(back))

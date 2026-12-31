@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
-from evstream import Context, build_event
+from evstream import Context, EventError, build_event
 from metrics import MetricError, Principal
 from metrics.rights import opens, with_rights
 from reports import ReportError
@@ -148,9 +148,15 @@ class _Audit:
         ctx = Context(tenant_id=self.s.tenant_id, actor_kind="user", actor_id=self.s.user_id,
                       service="operate.readroutes", role_ids=tuple(sorted(self.s.role_ids)), correlation_id=cid)
         try:
-            self.deps.audit.append(build_event(ctx, EVENT_TYPE, data))
-        except Exception:
-            log.exception("read routes: audit write failed")
+            try:
+                self.deps.audit.append(build_event(ctx, EVENT_TYPE, data))
+            except EventError:  # the call still has its line, without the id that came with it
+                self.deps.audit.append(build_event(ctx, EVENT_TYPE, {
+                    **data, "target_id": None, "outcome": "refused", "code": code or "other", "row_count": 0}))
+                if served:
+                    return refuse(500, "other")
+        except Exception as exc:  # event and code only: the error quotes the value
+            log.error("read routes: audit write failed code=%s", getattr(exc, "code", exc.__class__.__name__))
             if served:
                 return refuse(500, "other")
             self.deps.counter.incr(self.template, "audit_failed")

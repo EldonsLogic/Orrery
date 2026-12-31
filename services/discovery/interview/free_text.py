@@ -9,6 +9,7 @@ is given the message without the numbers that `hide_registration` finds."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -17,10 +18,11 @@ from typing import Any, Iterator, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .catalog import Question, ValueRejected, instantiate_module, validate_values, without_personal
-from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated
+from .catalog import Question, ValueRejected, instantiate_module, strip_marks, validate_values, without_personal
+from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, long_number, over, parse_deterministic, stated, unclear_number
+from .limits import LIMITS, is_private, left_over, limits_in, said
 from .number_words import number_values, read
-from .session import MAX_QUOTE, Session
+from .session import MAX_OFFERED, MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
 MAX_PLACES = 20  # different spellings of one quote that are tried, however often the owner repeats the words
@@ -35,31 +37,46 @@ _DIGITS_AND_MARKS = re.compile(r"[\d\s./_\-\u2010-\u2015]+")  # "3000 1234 5600 
 _JOIN = r"(?:[^\S\r\n]|[./_\-\u2010-\u2015]){0,3}"
 _RUN = re.compile(rf"(?<![^\W_])(?<!\+)(?<!\+ )(?:(?-i:SA){_JOIN})?(?P<digits>\d(?:{_JOIN}\d)*)(?![^\W_])")
 _S_T = r"س(?: ?[./\-] ?| )ت"  # "س.ت", short for the commercial registration
+_JOINED = r"(?<![^\W\d_])[وف]?(?:لل|[بلك]?(?:ال)?)"  # what Arabic writes joined in front of a word: and, so, by, for, like, the
+# The commercial registration in Arabic: «السجل», «سجل», «سجلنا», «التسجيل التجاري», «الرقم التجاري», «س.ت». «تجاري» alone is an ordinary word
+# («النشاط التجاري»), and «السجل الضريبي» is the one for VAT.
+_REGISTER = (rf"{_JOINED}(?:سجل(?:ات)?(?:نا|ي|ه|ها|هم|ك|كم)?(?:(?:ال)?تجار[يى])?(?! (?:ال)?ضريب)"
+             rf"|(?:تسجيل|قيد|رقم)(?:نا|ي|ه|ها|هم|ك|كم)?[\W_]{{0,3}}(?:ال)?تجار[يى]|{_S_T})(?![^\W\d_])")
+# «سجل», «سجلي», «سجله» and «سجلها» also ask us to record the number. They are read so only where the words around them leave no doubt: the
+# message opens with them, or a polite word, a yes, the VAT number or the number itself stands just before; and the number follows at once, or
+# words such as «عندك» do. «سجل» and «سجلي» need such a word or a "please", for alone they are "register" and "my register" too.
+_RECORD_IT, _RECORD = ("سجله", "سجلها"), ("سجل", "سجلي")
+_PLEASE = r"(?:ال)?رجاء[اً]?|[اأ]رجو|من فضلك|لو سمحت"
+_ASKS_TO_RECORD = re.compile(rf"(?<![^\W\d_])(?:(?P<please>{_PLEASE})|نعم|طيب|تمام|الرقم|(?:ال)?ضريب[يى]|vat|trn)$", re.I)
+_RECORD_HERE = re.compile(rf"(?:(?:عند|لدي)(?:ك|كم)|الرقم|{_PLEASE})(?![^\W\d_])")
+_MARKS_AROUND = " \t\r\n.,:;!،؛-\u2013\u2014\"'«»()"
 # Which number it is: the words of the VAT number, and those of the other numbers that may have as many digits (phone, bank account, card, ID,
 # device, order, invoice, licence).
 _NAMES = re.compile(
     r"(?P<other>\btax invoices?\b|فاتور[ةه] ضريبي[ةه])"
     r"|(?P<vat>\b(?:vat|v\.a\.t|tax|trn)\b(?: registration)?(?: (?:id|card|account|certificate|licen[cs]e)\b)?|ضريب)"
     r"|\b(?:(?:tele)?phones?|mobiles?|cell|tel|whats ?app|fax|call|iban|account|bank|swift|cards?|visa|master ?card|amex|id|identity|iqama|passport"
-    r"|imei|serial|orders?|invoices?|licen[cs]e|commercial|c\.?r)\b"
+    r"|imei|serial|orders?|invoices?|licen[cs]e|commercial|c\.? ?r(?:\.? ?n)?)\b"
     r"|هاتف|هواتف|تليفون|تلفون|جوال|موبايل|محمول|واتس|[اأ]تصل|اتصال|فاكس|[اآأ]يبان|حساب|بنك|مصرف|بطاق[ةهت]|فيزا|ماستر|هوي[ةهت]|[إا]قام[ةهت]|جواز"
-    rf"|(?<![^\W\d_]){_S_T}(?![^\W\d_])"
-    r"|تجار[يى](?![^\W\d_])|السجل|سجلنا|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
+    rf"|{_REGISTER}"
+    r"|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
 _END = " .،,;؛:!?؟"  # "1010123456." is still the number on its own
 _CLAUSE = re.compile(r"[,;!?،؛؟\n]|\.(?!\w)")
 _LONG_VAT_NUMBER = 15  # only one of this length is read out of a sentence: nine digits there can be a phone number, alone they are read
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
 # With only its own name in front a number is still on its own: "TRN 123456789", "C.R.: 1010-123-456", «الرقم الضريبي: 123456789». Behind a
 # name the parts of one number are those that people write (threes; for the commercial registration four and six): "TRN 2026 12345" is a year
-# and another number, and "CR 0501234567" is a phone number.
+# and another number, and "CR 0501234567" is a phone number. A word for "number" may stand between the two: "CR No. 1010123456".
 _SPLIT = r"[ ./_\-\u2010-\u2015]"
-_ITS_NAME = {"q_cr_number": rf"c\.?r\.?(?:n\.?)?|(?:(?:ال)?رقم )?(?:(?:ال)?سجل (?:ال)?تجار[يى]|{_S_T}\.?)",
-             "q_vat_number": r"v\.?a\.?t\.?|tax|t\.?[ir]\.?n\.?|(?:ال)?رقم (?:(?:ال)?تسجيل )?(?:ال)?ضريب[يى]"}
+_NUMBER_WORD = r"(?: ?(?:number|no\.?|#|رقم))?"
+_ITS_NAME = {"q_cr_number": rf"(?:c\.?r\.?(?:n\.?)?|commercial registration|(?:(?:ال)?رقم )?(?:(?:ال)?سجل (?:ال)?تجار[يى]|{_S_T}\.?)){_NUMBER_WORD}",
+             "q_vat_number": r"(?:(?:v\.?a\.?t\.?|tax)(?: registration)?(?: id)?|t\.?[ir]\.?n\.?|(?:ال)?رقم (?:ال)?ضريب[يى]"
+                             rf"|(?:(?:ال)?رقم )?(?:ال)?تسجيل (?:ال)?ضريب[يى]){_NUMBER_WORD}"}
 _ITS_DIGITS = {"q_cr_number": rf"(?!0)\d+|(?!0|19|20[0-4])\d{{4}}{_SPLIT}\d{{3}}{_SPLIT}?\d{{3}}", "q_vat_number": rf"\d+|\d{{3}}(?:{_SPLIT}\d{{3}})+"}
 _ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
 _REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
                                 r"|سجل|تسجيل|تجاري|ضريب|ضرا[ئي]ب|رخص|ترخيص|تراخيص"
-                                rf"|(?<![^\W\d_])[وبل]?{_S_T}(?![^\W\d_])")
+                                rf"|{_JOINED}{_S_T}(?![^\W\d_])")
 _HIDDEN = re.compile(r"\[pd:\w+\]")              # what stands where something was taken out
 _HIDDEN_NUMBER = re.compile(r"\[pd:(?!email)\w+\]")
 _GROUPED = r"(?<![^\W_])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d{1,2})?(?![^\W_])"  # 75,000 is an amount
@@ -83,6 +100,11 @@ _CODE_OR_AMOUNT = re.compile(
     rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?{_GAP}?{_AFTER}(?![^\W_]|[\s:\-]{{0,3}}(?:\d|\[pd:(?:number|phone))))"
     rf"|(?<![^\W_]){_PIECE}", re.I)
 
+# A change that names no number: "double it", "a bit higher", "it's too low", «ضاعفها», «ارفعها شوي», «قليل جدا».
+_NUDGE = re.compile(r"\b(?:double|triple|halve|twice|half) (?:it|that|this|of (?:it|that|this))\b|\b(?:raise(?! a flag)|increase|lower|reduce|decrease|bump|higher|bigger|smaller)\b|\btoo (?:low|high|small|big|little|much)\b|\btimes (?:that|this|it|as)\b"
+                    r"|(?<![^\W_])(?:ضاعف|دبل|(?:ال)?ضعف|(?:ال)?نصف?(?:ها|ه)?|(?:زود|زيد|ارفع|نزل|خفض|قلل|كبر|صغر)(?:ها|ه|وها)|اعلي|اقل)"
+                    r"|(?:^|[,\u060c;.!?\u061f\n])\W*(?:هذا |هاد |ده |مبلغ )?(?:قليل|كثير|كتير|عالي|واطي)[هة]?(?: (?:جدا|شوي[هة]?|اوي|قوي|علينا|مر[هة]))*\s*(?=[,\u060c;.!?\u061f\n]|$)")
+
 
 @dataclass
 class TellResult:
@@ -94,6 +116,11 @@ class TellResult:
     hidden: bool = False                                # a long number was kept from the model and not read here
     suspicious: bool = False                            # the message holds instruction-like text
     failed: bool = False                                # no usable reply: ask one question at a time
+    limits: list = field(default_factory=list)          # the owner's words for approval limits that code read, and the AI did not
+    asked: list = field(default_factory=list)           # approval limits with an amount to ask about, now in `Session.offers`
+    misfit: bool = False                                # the message corrects the country, and its VAT number has the length of the one before
+    moved: list = field(default_factory=list)           # registration numbers that waited, and were for the country before this one
+    unplaced: dict = field(default_factory=dict)        # the same for a limit in the list that waits for a yes: {question: the owner's words}
 
 
 def _within(part: str, whole: str) -> bool:
@@ -235,6 +262,15 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     return read is None or read == values
 
 
+def hide_private(text: str) -> str:
+    """`text` without the phone, card and id numbers that only their groups ("4111 - 1111 - ...") or the words beside them ("call 5550000") give away."""
+    copy, phrases = read(text)
+    for p in reversed(phrases):
+        if is_private(copy, p):
+            text = f"{text[:p.start]}[pd:number]{text[p.end:]}"
+    return text
+
+
 def hide_registration(text: str, asked: Optional[str] = None) -> str:
     """`text` without the numbers that may identify a company or a person.
 
@@ -247,7 +283,7 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
     is split in a message with none of those words, and one that is split in another way, such as by letters (`tell` takes
     that one out when it is the whole message)."""
-    text = without_personal(text, "[pd:number]")
+    text = hide_private(without_personal(text, "[pd:number]"))
     strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
     out, at = [], 0
     for m in (_SPLIT_CODE if strict else _CODE_OR_AMOUNT).finditer(text):
@@ -304,37 +340,66 @@ def unfit_number(q: Question, text: str, country: Optional[str], named: bool = F
     return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x, country) for x in codes)
 
 
-def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None) -> tuple:
+def _plain(text: str) -> str:
+    """`text` as the names of the numbers are looked up in it: without vowel marks, stretched letters and invisible characters, one space for several."""
+    kept = "".join(c for c in text if c != "\u0640" and unicodedata.category(c) not in ("Mn", "Cf"))
+    return re.sub(r"[^\S\r\n]+", " ", kept)
+
+
+def _apart(text: str) -> str:
+    """`text` with a space for each sign that nobody sees and that `clean_untrusted` takes out, so that it joins no two words."""
+    return re.sub(" +", " ", "".join(strip_marks(c) or " " for c in text))
+
+
+def _asks_to_record(text: str, w: re.Match, start: int, end: int) -> bool:
+    """`w` is "record it" beside the number at `start` to `end`, and not the name of the commercial registration."""
+    if w[0] not in _RECORD_IT + _RECORD or re.search("تجار[يى]", text[w.end():]):
+        return False
+    before = text[:w.start()].rstrip(_MARKS_AROUND)
+    between = (text[w.end():start] if w.end() <= start else text[w.end():]).strip(_MARKS_AROUND)
+    front, here = _ASKS_TO_RECORD.search(before[-20:]), _RECORD_HERE.match(between)
+    return bool((not before or front or w.start() >= end >= len(before)) and (here or not between)
+                and (w[0] in _RECORD_IT or here or front and front["please"]))
+
+
+def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None, corrected: bool = False) -> tuple:
     """(the VAT number as typed, its digits) when the message holds one single run with exactly the digits of one, else two empty texts. The
     word beside it decides: the last one before it in its part of the sentence, else the first one after it, else the nearest. One that names
     another number refuses it. Without any such word it counts only when we have just `asked` for it, or miss it in the plan.
-    In a `country` whose numbers have another length (Egypt) a sentence gives none: there the number is read when it stands alone."""
-    if instantiate_module().vat_number_digits(country) not in (None, _LONG_VAT_NUMBER):
-        return "", ""
+    In a `country` whose numbers have another length (Egypt) a sentence gives none: there the number is read when it stands alone, or beside its
+    name in the message that `corrected` the country."""
+    length = instantiate_module().vat_number_digits(country) or _LONG_VAT_NUMBER
+    if length != _LONG_VAT_NUMBER:
+        if not corrected:
+            return "", ""
+        asked = False  # nine digits can be a phone number: only its name says what it is
     runs = {}
     for m in _RUN.finditer(text):
         digits = re.sub(r"\D", "", m["digits"]).translate(_ASCII_DIGITS)
-        if len(digits) == _LONG_VAT_NUMBER and not digits.startswith("00") and without_personal(digits) == digits:
+        if len(digits) == length and not digits.startswith("00") and without_personal(digits) == digits:
             runs.setdefault(digits, m)
     if len(runs) != 1:
         return "", ""
     (digits, m), = runs.items()
-    words = [w for w in _NAMES.finditer(text) if w.end() <= m.start() or w.start() >= m.end()]
-    first = max((c.end() for c in _CLAUSE.finditer(text, 0, m.start())), default=0)
-    last = min((c.start() for c in _CLAUSE.finditer(text, m.end())), default=len(text))
-    near = ([w for w in words if first <= w.start() < m.start()][-1:] or [w for w in words if m.end() <= w.start() < last][:1]
-            or sorted(words, key=lambda w: max(m.start() - w.end(), w.start() - m.end()))[:1])
+    before = _plain(text[:m.start()])
+    start, end = len(before), len(before) + len(m[0])
+    text = before + m[0] + _plain(text[m.end():])
+    words = [w for w in _NAMES.finditer(text) if (w.end() <= start or w.start() >= end) and not _asks_to_record(text, w, start, end)]
+    first = max((c.end() for c in _CLAUSE.finditer(text, 0, start)), default=0)
+    last = min((c.start() for c in _CLAUSE.finditer(text, end)), default=len(text))
+    near = ([w for w in words if first <= w.start() < start][-1:] or [w for w in words if end <= w.start() < last][:1]
+            or sorted(words, key=lambda w: max(start - w.end(), w.start() - end))[:1])
     return (m[0], digits) if (near[0]["vat"] is not None if near else asked) else ("", "")
 
 
-def _registration_facts(asked: Optional[str], catalog, text: str, country: Optional[str]) -> list:
+def _registration_facts(asked: Optional[str], catalog, text: str, country: Optional[str], corrected: bool = False) -> list:
     """Company registration and VAT numbers are read here, and the model is not asked for them: the VAT number in a sentence
     (`vat_number_in`), or a number of 5 to 15 digits sent on its own while its question is on the screen (`asked`). One written
     with only digits, spaces, dots, dashes, slashes and underscores is stored as digits, and so is one behind its own name; one with other
     letters stays as typed. Once the country is known, a number with letters beside it must fit it."""
     q = catalog.get(asked) if asked else None
     code, plain = _code_alone(text)
-    typed, number = vat_number_in(text, asked == REGISTRATION[1], country)
+    typed, number = vat_number_in(text, asked == REGISTRATION[1], country, corrected)
     if number and (not code or asked != REGISTRATION[0]):  # alone at the question for the commercial registration, it is an answer to that one
         return [{"qid": "q_vat_number", "values": {"vat_number": number}, "quote": typed}]
     if q and q.id in REGISTRATION:
@@ -364,9 +429,59 @@ def _checked(catalog, item: Any, heard: str, text: str) -> tuple:
     raise ValueRejected("the owner did not write the quoted words, or they do not support the value")
 
 
-def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult:
+def _more(old, new) -> list:
+    """The amounts of a question that is open, and new ones. The first one stays, however many follow."""
+    seen = {}
+    for x in (*(old or ()), *new):
+        seen.setdefault(said(x) if isinstance(x, str) else x, x)  # "90,000" and "90k" are one
+    rows = list(seen.values())
+    return rows[:1] + rows[1:][-(MAX_OFFERED - 1):]
+
+
+def _doubt(s: Session, qid: str, words) -> list:
+    s.doubts[qid] = _more(s.doubts.get(qid), [w[:MAX_QUOTE] for w in words])
+    return s.doubts[qid]
+
+
+def nudge(text: str) -> str:
+    """The words of `text` that want a listed limit changed and name no amount for it, whatever other number stands beside them."""
+    return found[0].strip(" ,.!?\u060c\u061f\n") if (found := _NUDGE.search(read(text)[0])) else ""
+
+
+def hold(s: Session, text: str, placed: set = frozenset(), before: Optional[dict] = None) -> dict:
+    """The rule that stands behind every reader (WEB-062): an amount written beside a list of limits, which is not in it and which nothing `placed`, holds the
+    next yes until the owner says which number counts (`Talk._settle`). It needs no AI, no name of a limit and no word that corrects. So does "double it".
+    `before`: the listed limits before this message; one that it changed took its number, and the old one is off the list."""
+    now = {q: (s.pending.get(q) or s.answers[q]["values"])[q] for q in LIMITS if q in s.pending or s.answers.get(q, {}).get("status") == "proposed"}
+    before = now if before is None else before
+    moved = {v for q in {*now, *before} if now.get(q) != before.get(q) for v in (now.get(q), before.get(q))}
+    about = {q: v for q, v in now.items() if q in s.doubts} or now
+    found = left_over(text, {*placed, *moved}, about, now)
+    if not (found or moved) and (words := nudge(text)):
+        found = {q: [words] for q in now}
+    return {q: _doubt(s, q, words) for q, words in found.items()}
+
+
+def _offer(q: Question, seen: dict, text: str, mask, open_: Optional[dict] = None) -> dict:
+    """What the chat keeps to ask whether an amount of `text` is the limit `q` (`limits_in`): the amounts, and the owner's words around the first one. With
+    the question that is `open_` already, its amounts stay in it."""
+    values, words = [], next(iter(seen))
+    for value in dict.fromkeys(v for v in seen.values() if v is not None):
+        try:
+            values.append(validate_values(q, {q.id: value})[q.id])
+        except (ValueRejected, OverflowError):
+            pass  # not an amount that a plan can hold: the owner is asked which one it is
+    quote = next(_owner_words(words, text), "")
+    around = tuple(_HIDDEN.sub("…", hide_registration(mask(x), q.id)) for x in _around(words, quote, text)) if quote else ()
+    old = open_ or {}
+    # an amount that cannot be read ("90.000") or kept is named, and then no other one is offered for a yes; "60%" beside an amount of money is neither
+    lost = any(p.value is None for w in seen for p in read(w)[1]) or any(v is not None for v in seen.values()) and not values
+    return {"typed": _more(old.get("typed"), seen), "values": _more(old.get("values"), values) if quote and not lost else [], **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
+
+
+def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: bool = False) -> TellResult:
     """Read one free-form owner message with `port`. Never raises for a bad reply: `failed` says so instead. Without `rest` only code reads:
-    beside a number that it knows, the message says nothing."""
+    beside a number that it knows, the message says nothing. With `limits_too`, as in the chat, code also reads the approval limits."""
     text, hits = clean_untrusted(owner_text, MAX_OWNER_TEXT)
     out = TellResult(suspicious=bool(hits))
     iv.begin_turn(s)
@@ -375,9 +490,34 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult
     if not text.strip():
         return out
     s.language = detect_language(text, s.language)
-    waiting = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values())
-    asked = None if waiting else s.current  # while a list waits for a yes, the next question is not on the screen
-    own = _registration_facts(asked, iv.catalog, text, iv.country(s))
+    waiting, open_ = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values()), next(iter(s.offers), None)
+    asked = None if waiting or s.offers else s.current  # while a list or an amount waits for a yes, the next question is not on the screen
+    country = iv.country(s)
+
+    def registration(corrected: bool = False) -> list:
+        found = _registration_facts(asked, iv.catalog, text, country, corrected)
+        at = (True, country, True) if corrected else (True,)
+        joined = found and vat_number_in(text, *at)[0] and not vat_number_in(_apart(owner_text), *at)[0]
+        return [] if joined else found  # "phone<hidden sign>number 3000..." became "phonenumber"
+
+    def left(placed: set = frozenset()) -> None:
+        """The amounts that nothing placed (`hold`). Below a question about an amount they go into that question."""
+        if not limits_too:
+            return
+        out.unplaced.update(hold(s, text, placed, {q: v for q, v in given.items() if q in listed}))
+        if not waiting and open_ in s.offers:
+            more = left_over(text, {*placed, *s.offers[open_]["values"]}, {open_: None}).get(open_, ())
+            if seen := {w: next((p.value for p in read(w)[1]), None) for w in more if read(w)[1]}:
+                s.offers[open_] = _offer(iv.catalog.get(open_), seen, text, getattr(port, "mask", str), s.offers[open_])
+                out.asked.append(open_)
+
+    own = registration()
+    # Code reads the approval limits too, and keeps those that the AI passes over, or that were not sent to it ("above 90000" beside "VAT").
+    given = {q: next(iter((s.pending.get(q) or s.answers[q]["values"]).values())) for q in LIMITS
+             if q in s.pending or s.answers.get(q, {}).get("status", "default") != "default"}
+    listed = tuple(dict.fromkeys([*(q for q, a in s.answers.items() if a["status"] == "proposed"), *s.pending]))
+    doubted = [q for q in s.doubts if q in listed]
+    limits, unsure = limits_in(text, given, asked or open_, listed, tuple(doubted)) if rest and limits_too else ({}, {})
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
@@ -399,7 +539,8 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult
         if (not isinstance(reply, dict) or set(reply) != {"facts", "other_requests"}
                 or any(not isinstance(v, list) for v in reply.values())):
             out.failed = True
-            if not facts:
+            if not (facts or limits or unsure):
+                left()
                 return out
             reply = {"facts": [], "other_requests": []}  # the number that code read is kept
         for item in reply["facts"][:MAX_FACTS]:
@@ -413,20 +554,62 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult
             if words and len(words) <= MAX_QUOTE:
                 s.flag("outside_request", None, words)
                 out.other_requests.append(words)
-    kept: dict = {}
-    for item, source in facts:
+    kept, lost = {}, []
+
+    def check(item: Any, source: str, by_code: bool = False) -> None:
         try:
             q, values, quote = _checked(iv.catalog, item, source, text)
             if hits and not read_by_code(q, values, quote):
                 raise ValueRejected("the message is flagged, and code cannot read this answer in it")
             around = _around(item["quote"], quote, source)
-            if q.id in REGISTRATION:  # `source` is the owner's own text here, and may hold other numbers
+            if by_code or q.id in REGISTRATION:  # `source` is the owner's own text here, and may hold other numbers
                 around = tuple(_HIDDEN.sub("…", hide_registration(getattr(port, "mask", str)(x), q.id)) for x in around)
         except (ValueRejected, OverflowError) as e:
             out.dropped += 1
             s.flag("ungrounded", None, f"fact dropped: {e}")
-            continue
+            lost.extend(x for x in LIMITS if isinstance(item, dict) and item.get("qid") == x)
+            return
         kept.setdefault(q.id, []).append((q, values, quote, around))
+
+    for item, source in facts:
+        check(item, source)
+    if limits_too:  # the AI's reading of a limit is one more reason to ask, unless code reads the same or it is the limit we have
+        for qid in [x for x in LIMITS if x in kept and (x in unsure or x in doubted and x not in limits or any(v[x] != (limits[x][0] if x in limits else given.get(x)) for _, v, *_ in kept[x]))]:
+            for _, values, quote, _ in kept.pop(qid):
+                value = values[qid]
+                if not any(p.value == value for w in unsure.get(qid, ()) for p in read(w)[1]):  # code has asked about that number already
+                    unsure.setdefault(qid, {})[next((quote[p.start:p.end] for p in read(quote)[1] if p.value == value), quote)] = value
+                for other in [x for x, (v, _) in limits.items() if x == qid or v == value]:
+                    amount, words = limits.pop(other)
+                    unsure.setdefault(other, {})[words] = amount
+    for qid, (value, quote) in list(limits.items()):
+        if qid not in kept:
+            check({"qid": qid, "values": {qid: value}, "quote": quote}, text, by_code=True)
+            if qid in kept:
+                out.limits.append(quote)
+            elif (value := limits.pop(qid)[0]) and qid != asked:  # refused ("AED90,000": no words of their own): it is on no list, so it is asked about
+                unsure.setdefault(qid, {})[quote] = value  # at its own question that one comes back, and says how to write it
+                out.dropped -= 1
+    named, before = {v["country"] for _, v, *_ in kept.get("q_country", ())}, s.pending.get("q_country") or s.answers.get("q_country", {}).get("values")
+    new = named.pop() if len(named) == 1 else None
+    if new and before and before["country"] != new:  # the owner corrects the country: the VAT number beside it is one of the new country
+        country = new
+        typed, fits = kept.pop(REGISTRATION[1], None), registration(corrected=True)
+        for f in fits:
+            if f["qid"] == REGISTRATION[1]:
+                check(f, text)
+        digits = instantiate_module().vat_number_digits(new)
+        if typed and digits and any(len(v["vat_number"]) != digits for _, v, *_ in typed):
+            out.misfit, s.misfit = REGISTRATION[1] not in kept, s.misfit or "told"
+    if limits_too:  # only the chat asks about them
+        iv.amount_typed(s, *unsure, *lost)
+    for qid, seen in unsure.items():
+        if qid in listed:
+            out.unplaced[qid] = _doubt(s, qid, seen)
+        elif any(seen.values()) or not (unclear_number(text) or long_number(text)):  # "90.000" and a number too long to keep are asked about by themselves
+            s.offers[qid] = _offer(iv.catalog.get(qid), seen, text, getattr(port, "mask", str), s.offers.get(qid))
+            out.asked.append(qid)
+    numbers = [x for x in REGISTRATION if x in listed]
     for q in iv.catalog.questions:
         found = kept.get(q.id, [])
         if len({repr(sorted(v.items())) for _, v, *_ in found}) > 1:  # two values: ask rather than choose
@@ -441,5 +624,16 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult
                 out.changed.append(q.id)
             elif waited:
                 out.kept.append(q.id)
+    out.moved = [x for x in numbers if new and x not in out.understood + out.changed and x not in s.pending and s.answers.get(x, {}).get("status") != "proposed"]
+    if limits_too:
+        facts_now = [v for q in (*out.understood, *out.changed) if q not in LIMITS for v in (s.pending.get(q) or s.answers[q]["values"]).values()]
+        words = [w for q in (*out.asked, *out.unplaced) for w in unsure[q]]
+        placed = {*words, *(p.value for w in words for p in read(w)[1]), *(value for value, _ in limits.values()),
+                  *(x for v in facts_now for x in (number_values(v) if isinstance(v, str) else v if isinstance(v, (list, tuple)) else (v,)))}
+        left(placed)
+    shown = (*out.limits, *(q for _, _, q, _ in kept.get(REGISTRATION[1], ())), *(w for rows in (*unsure.values(), *out.unplaced.values()) for w in rows))
+    for quote in shown if out.hidden else ():  # an amount that we show was not left out
+        heard = heard.replace(quote, " ")
+        out.hidden = len(_HIDDEN_NUMBER.findall(hide_registration(getattr(port, "mask", str)(heard), about))) > len(_HIDDEN_NUMBER.findall(heard))
     iv.advance(s)
     return out

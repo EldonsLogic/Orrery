@@ -547,12 +547,13 @@ class TestRound2EitherMomentGivesItBack(_Site):
         self.assertTrue(can_read(self.eng, "bp-mgr", "Customer", "custom_secret"), "a read before the rollback was lost")
 
     def test_no_saved_read_keeps_it_hidden_and_says_so(self) -> None:
-        """An apply from before this change saved no read: the rollback finishes, `secret` stays hidden from `clerk`, and
-        a warning names the role, entity and field only, in neutral words."""
+        """An apply that saved no read (its record of the site kept): the rollback finishes, `secret` stays hidden from
+        `clerk`, and a warning names the role, entity and field only, in neutral words."""
         self.assertEqual(self.run_artifact(self.fwd, "idemp_c356_none_fwd")["status"], "applied")
-        for op, payload in self.intents():  # the intent as an older release wrote it
+        for op, payload in self.intents():  # the intent with no saved read (the record of the site before is kept: an
+            # apply with no record at all and a role in its undo is refused before any write, see test_bpl_033_undo_says_so)
             self.adapter.store.save_prepare_intent(op, bpl027.TENANT, self.fwd["artifactId"],
-                                                   {k: payload[k] for k in ("lockKey", "operation", "stepCount")})
+                                                   {k: v for k, v in payload.items() if k != "closedReads"})
         with self.assertLogs("change_engine.adapter.engine", "WARNING") as logs:
             self.back("idemp_c356_none_back", read=False)
         said = [m for m in logs.output if "kept a closed field hidden" in m]
@@ -596,7 +597,10 @@ class TestRound2EitherMomentGivesItBack(_Site):
         self.adapter.store.conn.execute("DELETE FROM adapter_prepare_intents WHERE artifact_id = ?", (fwd["artifactId"],))
         self.adapter.store.save_prepare_intent("op_other_tenant", "t_other_tenant", fwd["artifactId"], {
             "operation": "apply", "finalized": True, "closedReads": [["mgr", "customer", "secret"]]})
-        out = self.rollback(fwd, "idemp_c356_tenant_back")
+        # with no row of this tenant the apply has no record either, and its role undo is refused before any write
+        # (test_bpl_033_undo_says_so); that check is set aside here, as this test is about whose saved read is used
+        with mock.patch.object(ChangeEngineAdapter, "_undo_leaves", lambda *_a: []):
+            out = self.rollback(fwd, "idemp_c356_tenant_back")
         self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
         self.assertFalse(can_read(self.eng, "bp-mgr", "Customer", "custom_secret"), "another tenant's read was used")
 
@@ -695,8 +699,8 @@ class TestRound2AFieldHeldAsAChild(_Site):
         self.assertEqual(order_reads(), held, "a read through the holder before the plan was not given back")
 
     def test_a_holder_grant_left_out_with_no_saved_read_is_named(self) -> None:
-        """The same reader, but the apply saved no read (older code): the grant on `order` is left out, the rollback
-        finishes, and the warning names `clerk`, `lines` and `secret`."""
+        """The same reader, but the apply saved no read (its record of the site kept): the grant on `order` is left out,
+        the rollback finishes, and the warning names `clerk`, `lines` and `secret`."""
         self.held(role_up(1, role("clerk", "order", scope="company")))
         fwd = artifact([role_up(1, role("clerk", "customer", scope="company"))], base=revision(self.revision),
                        target=self.revision + 1,
@@ -706,7 +710,7 @@ class TestRound2AFieldHeldAsAChild(_Site):
         for op, raw in self.adapter.store.prepare_intents(bpl027.TENANT, fwd["artifactId"]):
             payload = json.loads(raw)
             self.adapter.store.save_prepare_intent(op, bpl027.TENANT, fwd["artifactId"],
-                                                   {k: payload[k] for k in ("lockKey", "operation", "stepCount")})
+                                                   {k: v for k, v in payload.items() if k != "closedReads"})
         with self.assertLogs("change_engine.adapter.engine", "WARNING") as logs:
             out = self.rollback(fwd, "idemp_c356_holder_none_back")
         self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)

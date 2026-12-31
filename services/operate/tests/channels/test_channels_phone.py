@@ -702,8 +702,10 @@ def world():
 
     def by_two_staff(suspend):
         """Suspend t1, or lift that: one admin asks, another one approves."""
-        c, ask = staff("s1"), idn.request_tenant_suspension if suspend else idn.request_tenant_lift
-        cid = ask(c, "t1", ticket(c, bindings.TENANT_REQUEST, "t1", bindings.tenant_request_digest("t1", suspend)))
+        c, why = staff("s1"), ("Unpaid for 90 days",) if suspend else ()
+        ask = idn.request_tenant_suspension if suspend else idn.request_tenant_lift
+        cid = ask(c, "t1", *why, ticket(c, bindings.TENANT_REQUEST, "t1", bindings.tenant_request_digest(
+            "t1", suspend, *why)))
         c = staff("s2")
         idn.approve_tenant_change(c, cid, ticket(c, bindings.TENANT_APPROVE, cid, bindings.tenant_change_digest(
             repo.get_tenant_change(cid))))
@@ -742,7 +744,7 @@ ENDS = {
     "suspend_tenant": lambda r: r.by_two_staff(True),
     "suspend_tenant and lift": lambda r: (r.by_two_staff(True), r.by_two_staff(False)),
     "end_own_sessions": lambda r: r.idn.end_own_sessions(r.sign_in()),
-    "disable": lambda r: r.repo.put_person(dataclasses.replace(r.repo.get_person("u1"), active=False)),
+    "disable": lambda r: r.repo._store_person(dataclasses.replace(r.repo.get_person("u1"), active=False)),
 }
 
 
@@ -758,7 +760,8 @@ def test_whatever_ends_every_session_of_a_person_ends_their_link(world, end):
 def test_a_removal_that_identity_refuses_leaves_the_link(world):
     r = world
     link(r, r.sign_in())
-    for caller, code in ((r.sign_in(), "IDN-080"), (r.sign_in(who="boss"), "IDN-065")):  # no right; no ticket
+    # no right; leaving and removing without a ticket
+    for caller, code in ((r.staff(), "IDN-006"), (r.sign_in(), "IDN-065"), (r.sign_in(who="boss"), "IDN-065")):
         with pytest.raises(Exception) as e:
             r.idn.remove_membership(caller, "u1", "t1")
         assert e.value.code == code

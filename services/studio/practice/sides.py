@@ -402,9 +402,11 @@ HINTS = (
                     r"\b(?:made|make|makes|earn\w*|income|takings|performance|performing)\b|\b(?:دخلنا|دخل|الدخل|حققنا|عملنا|سوينا|كسبنا|البيع|بعنا|الشغل|شغلنا|أداء|أداؤنا|السوق)\b|"
                     r"\b(?:كيف|شلون|إزاي|ازاي|أخبار|إيه أخبار)\b.*\b(?:العمل|الشركة|شركتنا|المبيعات|المحل|الأمور|الوضع|الدنيا)\b", r"\b(?:purchase|order|make sure|worst)\b"),
 )
-# Words of questions that have nothing to do with a company. They count only when no word of the question is about one.
-OUTSIDE = (r"\b(?:weather|rain(?:ing|y)?|snow(?:ing)?|sunny|jokes?|riddles?|poems?|poetry|songs?|lyrics|movies?|films?|football|soccer|cricket|tennis|match|matches|recipes?|horoscope|zodiac|president|prime minister|capital of|translate|homework|fairy tale|bedtime story|"
-           r"what time is it|what is the time|the news|الطقس|طقس|الجو|مطر|أمطار|درجة الحرارة|نكتة|نكت|نكته|قصيدة|أغنية|أغاني|فيلم|أفلام|مسلسل|مباراة|المباراة|الماتش|ماتش|كرة القدم|الدوري|وصفة|طبخة|الأبراج|عاصمة|ترجم|كم الساعة|الساعة كم|الأخبار|حكاية)\b")
+# Words of questions that have nothing to do with a company. They count only when no word of the question is about one, and none of them may be a word of a name in the records ("Stretch film roll")
+# or have a second meaning in a business (figures that match, a serial number, the periodic report).
+OUTSIDE = (r"\b(?:weather|rain(?:ing|y)?|snow(?:ing)?|sunny|jokes?|riddles?|poems?|poetry|songs?|lyrics|movies?|football|soccer|cricket|tennis|won the (?:match|game)|recipes?|horoscope|zodiac|prime minister|"
+           r"capital of (?!(?:the |our |my |this )?(?:business|company|firm|shop|store)\b)|translate|homework|fairy tale|bedtime story|what time is it|what is the time|"
+           r"الطقس|طقس|الجو|المطر|أمطار|تمطر|درجة الحرارة|نكتة|نكت|نكته|قصيدة|أغنية|أغاني|مباراة|المباراة|الماتش|ماتش|كرة القدم|وصفة|طبخة|برجي|عاصمة|ترجم|كم الساعة|الساعة كم|احكي? لي (?:حكاية|قصة))\b")
 
 
 def pattern(lines: str, fold: dict) -> re.Pattern:

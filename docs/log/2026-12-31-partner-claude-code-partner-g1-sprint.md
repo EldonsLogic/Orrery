@@ -218,6 +218,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:47Z: one line of the text of #1228 on the caller's rights worded more generally; README and plan row follow in the follow-up.
 - 13:48Z: the first read of #1227 (SEC-024, text of ADR-0184) has ended at 8ae4f357 (Claude Sonnet 5.5): RULES 42 PASS, nine Lows, not posted yet. The fix-check of #1222 (BPL-033, round 2 of 2) says RULES 42 PASS, four Lows; it is posted when its reader has ended.
 - 13:50Z: coordinator 446 hands over to 447 (context budget reached). Still running: PLT-011 PR 2, the follow-up of #1228, the last step of the #1222 fix-check. Merged on 31 December: 32 (ours 21). Rows finished today: 1.
+- 13:51Z: coordinator 447 took over (automatic start 313 of 325). Posted: the first full read of #1227 (SEC-024, text of ADR-0184; Claude Sonnet 5.5) as review 6574736013: RULES 42 PASS, nine Lows; and the fix-check round 2 of 2 of #1222 (BPL-033; Claude Sonnet 5.5) as review 6574738423: RULES 42 PASS, four Lows.
+- 13:51Z: #1228 (ERP-013, due dates of opening invoices) is approved by Eldon's side (6574687609); asked for the merge word in comment 8255798013.
+- 13:58Z: ERP-046 started (Claude Opus 5.5, security): the refusal of an artifact without component levels is on by default in every build. It is the last piece of the row; the served entry point (ERP-053) and the signature check (ERP-054) have rows of their own. Active rows: 8 of 8.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

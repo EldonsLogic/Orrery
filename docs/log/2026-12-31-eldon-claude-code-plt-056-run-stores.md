@@ -18,8 +18,10 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - services/control-plane/tests/identity/: one contract test on fake and PostgreSQL, a PostgreSQL test, their harness; the run token tests got the new fields
 - .github/workflows/tests.yml: one step with a real server; .github/dependabot.yml: watches the new requirements.txt
 - services/control-plane/README.md, docs/decisions/ADR-0120-agent-run-tokens.md (stays Proposed), docs/PLAN.md, NOTICE.md, docs/legal/licence-register.md
+- contracts/model-call.md, words only: section 6 item 3 (a hold whose release is written down is not charged, Q-1040, checked against migration 0005 on main) and section 1 rule 2 (the tool grant comes from the grant store); docs/open-questions.md: Eldon's answer to Q-1040, the row stays open for the partner
 
 ## Decisions
+- No version bump in model-call.md: PR #1053 holds 0.6.1 and 0.7.0 and edits the same two paragraphs.
 - ADR-0120 item 7 (Proposed): PostgreSQL, three logins held by identity, a witness for each company, confirmation of the whole schedule. Chosen by the coordinator on Eldon's general word; not read by him.
 - Two pull requests. The check of who asks, the owner's confirmation and the scheduler's side are the second.
 - PLT-056 stays `doing`.

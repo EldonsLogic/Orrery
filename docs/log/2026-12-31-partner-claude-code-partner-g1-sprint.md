@@ -318,6 +318,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 18:23Z: #1242 (the founders' answers of 31 December, text only): the second model's read of the ADR-0121 part (Claude Haiku 5.5) is posted at 3af8d7ac (comment 8262153179: RULES 42 PASS, approve). Three checks missing in the compiler, older than the change, went to Eldon in a private report. BPL-056 gets two sentences with #1243.
 - 18:23Z: #1237 (SEC-026, an owner is one of the two people when admin rights are given or taken): our first full read with RULES 42 has started (Claude Sonnet 5.5, head 1cff4c98).
 - 18:36Z: #1237 (SEC-026): our first full read with RULES 42 is posted at 1cff4c98 (review 6577507884, Claude Sonnet 5.5): approve, RULES 42 PASS, five Lows. #1238 (CMP-046): the fix-check, round 2 of 2, is posted at d4486ea0 (review 6577509369): approve, RULES 42 PASS; named to Eldon's side for the line-by-line read.
+- 18:40Z: coordinator 460 hands over to 461 (context limit).
+- 18:42Z: coordinator 461 (Claude Opus 5.6, extra high effort) starts. No new founder answer in threads 456, 457, 458 or 460. Two builders still run: ERP-046 fix round 1 (#1239) and PLT-011 part 4 (migration 0008).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

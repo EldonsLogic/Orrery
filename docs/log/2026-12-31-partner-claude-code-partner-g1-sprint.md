@@ -23,6 +23,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 01:15Z: coordinator 424 reaches its limit and hands over to 425; running: the last bench run of the #1207 fix builder (Claude Opus 5.5) and the third test run of #1203.
 - 01:17Z: coordinator 425 takes over (automatic start 291 of 325).
 - 01:16Z: PLT-038 (Eldon's row): first full read of #1210 at `5d7fead9` started (Claude Sonnet 5.5, effort high; author Claude Opus 5.6), with a stress run on Linux. #1207 (ERP-008 S2) is held until his side names the head of #1206. Two new points of Q-1033 (8240270010) noted for the partner.
+- 01:16Z: ERP-008 S1 (#1203, the planner that reads stored roles) merged at `e30df1e9` as `0b507a3ad` (approval 6567657782; merge yes 8237527664 on Eldon's general word of 2026-12-30; eight required checks and the real bench green, third run of python-tests). #1207 now stands on main.
+- 01:28Z: ERP-008 S2 (#1207): fix round 1 finished by its builder (Claude Opus 5.5): both reviews' findings answered, the full real-bench job green on its own bench by its report. Not pushed yet: Eldon's side asked to wait for the named head of #1206. ERP-008 S4 goes on top of it now.
+- 01:31Z: ERP-008 S2 fix saved locally as `809d4d346` (not pushed); ERP-008 S4 (built-in roles hold nothing off the list, ADR-0191) joined onto it, builder Claude Opus 5.5 resolves three conflicts, adds its real-bench entry and runs both suites.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

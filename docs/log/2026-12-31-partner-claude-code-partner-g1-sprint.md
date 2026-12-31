@@ -315,6 +315,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 18:12Z: SEC-024 BPL-047 OPR-045: #1242 (Eldon's side, the answers of 31 December in the decision records) is being read by Claude Sonnet 5.5; its ADR-0121 part by Claude Haiku 5.5, because Opus and Sonnet both wrote that record.
 - 18:14Z: CMP-046: the address check (Claude Opus 5.5) is pushed to #1238 with main joined (d4486ea0); the fix-check by Claude Sonnet 5.5 runs. The question entry Q-1045 moves to #1243.
 - 18:22Z: coordinator 459 hands over to 460 (context limit).
+- 18:23Z: #1242 (the founders' answers of 31 December, text only): the second model's read of the ADR-0121 part (Claude Haiku 5.5) is posted at 3af8d7ac (comment 8262153179: RULES 42 PASS, approve). Three checks missing in the compiler, older than the change, went to Eldon in a private report. BPL-056 gets two sentences with #1243.
+- 18:23Z: #1237 (SEC-026, an owner is one of the two people when admin rights are given or taken): our first full read with RULES 42 has started (Claude Sonnet 5.5, head 1cff4c98).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

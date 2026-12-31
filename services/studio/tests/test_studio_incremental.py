@@ -61,12 +61,33 @@ def test_history_moves_back_after_a_rollback(client, s):
     assert site["appliedArtifactId"] == initial and site["canRollback"] is False  # the initial build has no inverse
 
 
-def test_a_narrowing_inverse_gets_gate_approved(client, s):
+def test_an_inverse_that_changes_storage_gets_gate_approved(client, s):
     client.post("/api/apply", {})
-    _set_max_length(s, "customer", "customer_name", 200)  # widening forward; the inverse narrows back to 140
+    field = _field(s, "customer", "customer_name")
+    assert field["required"] is True
+    field["required"] = False  # optional forward; the inverse makes it required again
+    s._touch()
+    assert client.post("/api/compile")[1]["reversible"] is True
     assert client.post("/api/apply", {})[1]["ok"]
+    assert client.get("/api/state")[1]["site"]["canRollback"] is True
     back = client.post("/api/rollback")[1]
     assert back["ok"] and back["approvalsGranted"] == ["gateApproved", "rollbackApproved"]
+
+
+def test_a_longer_field_is_applied_and_never_offered_for_a_rollback(client, s):
+    """Every step is reversible and one of its undo is not (engine-adapter.md 5.7): Studio says so before and after the apply."""
+    client.post("/api/apply", {})
+    _set_max_length(s, "customer", "customer_name", 200)
+    comp = client.post("/api/compile")[1]
+    assert comp["irreversibleCount"] == 0 and comp["reversible"] is False
+    assert client.post("/api/apply", {})[1]["ok"]
+    assert client.get("/api/state")[1]["site"]["canRollback"] is False
+    hash_before = client.get("/api/export")[1]["exportHash"]
+    status, back, _ = client.post("/api/rollback")
+    assert status == 409 and back["status"] == "rejected" and back["approvalsGranted"] == ["rollbackApproved"]
+    assert back["error"]["code"] == "rollback_not_possible" and back["error"]["reasonCode"] == "irreversible_step"
+    assert back["siteChanged"] is False and client.get("/api/export")[1]["exportHash"] == hash_before
+    assert len(s.history) == 2
 
 
 def test_an_irreversible_change_is_flagged_and_its_rollback_is_refused_with_the_reason(client, s):

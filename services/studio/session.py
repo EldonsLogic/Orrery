@@ -44,6 +44,12 @@ def require_sandbox(environment: str, path: str) -> None:
         raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", path)
 
 
+def _can_be_undone(artifact: dict) -> bool:
+    """engine-adapter.md 5.7: it has an undo, and no step of either part is marked as not reversible."""
+    inverse = artifact.get("inverse")
+    return inverse is not None and not any(part["risk"].get("irreversibleSteps") for part in (artifact, inverse))
+
+
 class StudioError(Exception):
     """A refusal with an HTTP status, a stable code and a JSON pointer. Extra keys go into the error object."""
 
@@ -259,7 +265,7 @@ class Session:
                 "irreversibleCount": sum(1 for s in steps if s["irreversibleReason"]),
                 # One artifact-level answer (contract 5.7): only an incremental artifact carries an inverse, and one
                 # irreversible step blocks the rollback of the whole artifact.
-                "reversible": a.get("inverse") is not None and not a["risk"].get("irreversibleSteps")}
+                "reversible": _can_be_undone(a)}
 
     # ------------------------------------------------------------------ engine
     def _call(self, operation: str, payload: dict, where: str) -> dict:
@@ -311,8 +317,7 @@ class Session:
         applied = s.get("applied") or {}
         return {"provisioned": True, "state": s.get("state"), "appliedArtifactId": applied.get("artifactId"),
                 "revision": (applied.get("revision") or {}).get("revision"), "historyDepth": len(self.history),
-                "canRollback": self.last_applied is not None and self.last_applied.get("inverse") is not None
-                               and not self.last_applied["risk"].get("irreversibleSteps")}
+                "canRollback": self.last_applied is not None and _can_be_undone(self.last_applied)}
 
     def _require_sandbox_site(self) -> None:
         """Ask the adapter what the bound site is, not what this module assumes: self-made approvals (Q-79) are granted
@@ -412,8 +417,8 @@ class Session:
             before = self._export()["exportHash"]
             approvals = {"rollbackApproved": tk.ulid()}
             inverse, plan = self.last_applied.get("inverse"), {}
-            if inverse is not None and not self.last_applied["risk"]["irreversibleSteps"]:
-                # The inverse of a widening is a narrowing, which the storage gate must approve (contract 5.7).
+            if _can_be_undone(self.last_applied):
+                # An inverse can change storage, a field made required again for example, which the gate must approve (contract 5.7).
                 plan = self._call("plan", {"artifact": inverse}, "/inverse")
                 if plan["verdict"] == "needs_gate_approval":
                     approvals["gateApproved"] = tk.ulid()

@@ -33,6 +33,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 02:23Z: ERP-008 S4 (ADR-0191) joined onto S2 by Claude Opus 5.5 (87 tests of S1, S2 and S4, real bench green on its own bench), saved locally as `1752cdd02`, not pushed; first full read by Claude Sonnet 5.5, effort high, started before the push. S2's last fix round still runs.
 - 02:24Z: SEC-040 (Eldon's row), #1208: fix-check round 2 of 2 at `4b3496d8` (review 6569271636, Claude Sonnet 5.5, effort high, advisor Opus 5.6): RULES 42 PASS, every point of 6568633484 closed, seven Lows. The two new points, Q-1033 (8) to (10), Q-1037 and Q-1035 go to the partner as cards.
 - 02:24Z: coordinator 425 hands over to 426 at its size limit. Running: S2 fix round 2 (Claude Opus 5.5) and the first read of S4 (Claude Sonnet 5.5).
+- 02:24Z: coordinator 426 takes over (automatic start 292 of 325).
+- 02:29Z: BPL-061: Eldon's side named two heads (#950 8241658144): #1206 at 0c575107 (first full read and RULES 42 by Claude Sonnet 5.5, effort high, started) and #1210 at cb2ae4a2 (PLT-038, fix-check of the last push by the same Sonnet 5.5 reader, started). Answer posted: #950 8241854064.
+- 02:30Z: ERP-008: #1207 will stand on #1206 (joins without a conflict) and follow section 5.9 of the adapter contract; brief written, starts when fix round 2 has ended. S4 (ADR-0191) is being read before its push.
+- 02:30Z: two new questions for the partner: the record of documents that stay after an undo (ADP-C-083) and Q-1036 (how a taken right reaches the site when something else in the list is refused).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

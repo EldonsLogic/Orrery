@@ -34,3 +34,9 @@ Unknown.
 
 ## Next step
 SEC-024: Eldon's own read of ADR-0185; a card to the partner on the three points not clearly stricter; the secrets rows carry Keys 1, 3 and 5; #1208 merges, then ADR-0185 cites the merged ADR-0184 instead of head d9b2bf2d8e5b; both founders answer the lost-log-entry rule.
+
+## 2026-12-31, after #1208 merged (text push, Claude Opus 5.5)
+- ADR-0184 is on `main` (Proposed). ADR-0185 now cites the merged file; no citation names head d9b2bf2d8e5b or calls #1208 open.
+- The partner typed "A as recommended for all opened cards" on 2026-12-31 at about 11:45Z (#950 comment 8253059538). Recorded in ADR-0185: the three points not clearly stricter, A (accepted); a log that lost an entry keeps a live company closed and a finished deletion raises no finding, A. Eldon's side said A to the second on his general word, not Eldon's own (8252564230). Updated: Answers on record, 1.5 row 3, 1.9, 1.11, 1.12, Consequences and four Supersedes rows.
+- Lows of the round-2 fix-check: the asks of Eldon's side (the reopening's log entry carries the named places and hashes; a named entry closes nothing at later runs; the deletion exception; the steps on a company closed for a false entry) are now listed under "Needs, outside this record"; 1.5 now says "the steps ADR-0087 needs on a closed company"; the Supersedes row on the false-entry reopening says what both founders accepted at `89af1552` and what has no yes of its own.
+- Still open: Eldon's own read of the whole record; the partner's answer on the record as a whole; F2 and Keys 4 (Eldon's own word); the false-entry wording and naming rule on their own.

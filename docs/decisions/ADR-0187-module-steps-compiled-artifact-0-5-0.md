@@ -173,8 +173,10 @@ cannot come up, because an adapter blocks `manufacturing` and `projects` that bi
    5.6.6). The undo of a run that failed after it had switched the module on is another case, because a stopped undo leaves
    the site in `recovery_required`. Eldon's side, on the same general word, for correctness: the undo of a failed run runs to
    its end all the same, so the site returns to a known state; documents that people opened in between are kept, never
-   deleted, and the outcome lists them for a person. The partner's answer is owed here as well. The outcome has no field for that list yet; it has to
-   be added before `manufacturing`, or `projects` that bills hours, can be applied (BPL-058, BPL-057).
+   deleted. The outcome counts them for each module in `keptDocuments`, and the adapter keeps in its own record which
+   documents they are (engine-adapter.md 5.6.6; taken on the same general word,
+   [comment 8239884025](https://github.com/EldonsLogic/Orrery/pull/1206#issuecomment-8239884025)). The partner's answer is
+   owed here as well.
 5. **Settings an adapter does not write (both).** Q-961 option 1 lets an adapter answer `applied` for settings on its own
    list, shown in the plan. The plan has no place for that list yet. The text here keeps module settings, such as consent
    and tracking, off that list. (a) Keep it so. Recommended, for security. (b) Allow it for named settings once the plan

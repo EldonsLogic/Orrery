@@ -1,6 +1,7 @@
 """OPR-027, ADR-0097 item 9: every call to another service has a time limit. One that hangs shows nothing, gives the
 stream's slot back and does not stop other tenants."""
 import asyncio
+import gc
 import json
 import threading
 import time
@@ -298,6 +299,19 @@ def test_after_a_burst_only_a_few_threads_are_kept_for_the_next_calls():
                     ) == [None] * 12
     assert until(lambda: sum(t.is_alive() for t in threads) == 3 == len(calls._idle)) and len(threads) == 12
     assert calls.run(("t", "a"), 5, threading.current_thread) in threads
+
+
+def test_a_pool_that_nobody_holds_any_more_ends_its_threads():
+    """Each thread reserves a whole stack: a process that keeps those of dropped pools can at last not fork any more."""
+    calls, over, threads = BoundedCalls(), threading.Event(), []
+    with pytest.raises(CallRefused):
+        calls.run("k", 0.02, lambda: (threads.append(threading.current_thread()), over.wait(20)))
+    threads.append(calls.run("k", 5, threading.current_thread))
+    del calls
+    gc.collect()
+    assert [t.is_alive() for t in threads] == [True, True]  # a stuck call holds its pool until it returns
+    over.set()
+    assert until(lambda: not any(t.is_alive() for t in threads))
 
 
 def test_the_late_answer_of_a_stuck_call_is_never_handed_to_a_later_one():

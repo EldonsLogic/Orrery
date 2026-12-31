@@ -1,7 +1,7 @@
 """ADR-0153 items 6, 11 and 14 a second time, slowly: read from the Blueprint, field by field, again and again until nothing
 changes. It shares no code with `toolapi/made_of.py` and looks at no generated tool. Also: random plans to compare them on."""
 import copy
-from functools import cache, wraps
+from functools import wraps
 
 NUMBERS = ("money", "decimal", "percent", "integer")
 ITEM_NUMBERS = ("vat_rate", "reorder_level", "total_stock")
@@ -10,9 +10,15 @@ PRICE_WORDS = {"cost", "buy", "buying", "purchase", "valuation", "landed", "marg
 
 
 def once(ask):
-    """Asked again, the plan gives the same answer: keep it, by object."""
-    kept = cache(lambda self, *of: ask(self, *of))
-    return wraps(ask)(lambda self, *of: kept(self, *of))
+    """Asked again, the plan gives the same answer: the object keeps it, and takes it along when it goes."""
+    @wraps(ask)
+    def kept(self, *of):
+        answers = self.__dict__.setdefault("_answers", {})
+        key = (ask.__name__, *of)
+        if key not in answers:
+            answers[key] = ask(self, *of)
+        return answers[key]
+    return kept
 
 
 class Slow:

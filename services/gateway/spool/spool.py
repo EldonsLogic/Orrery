@@ -31,7 +31,8 @@ import uuid
 from .constants import (
     CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, DESTROY_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, FILE_TIME_ROUNDING_NS,
     IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
-    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, MAIN_FILE_SYMLINK, OPEN_ROW_RESERVED_UNITS,
+    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, MAIN_FILE_REPLACED, MAIN_FILE_SYMLINK,
+    OPEN_ROW_RESERVED_UNITS,
     OPEN_ROW_UNITS, OUTCOME_RETRY_MIN_SECONDS,
     OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
@@ -203,6 +204,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._aggregates_lock = threading.Lock()  # taken before the writer lock, never inside it
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
         self._last_counts = False  # #1114 N1: set by the stop drain; before it no TX4 starts once `_stopping` is set
+        self._close_flush = False  # Q-915: set by the stop drain once its first counts are tried; TX9 then keeps 16 MiB
         self._marker_tried_at = 0.0
         self.stream_guard = threading.Lock()  # 6.1; taken before the writer lock, never inside it
         self._read_lock = threading.Lock()  # the read connection; after `stream_guard`, before the writer lock
@@ -216,6 +218,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         # with `_seen`); the next write compares it under its lock. None: the next one records, uncompared. Writer lock.
         self._version: int | None = None
         self._set_back_paged_at: int | None = None  # README 20 (a): moves inside the allowance page once a minute
+        self._set_back_found: str | None = None  # Eldon's D: the files whose time went back, paged by `_stop_for`
         self._main_file_paged = False  # under `_read_lock`
         self._main_file_unseen = False  # review L3, Eldon's D14: the last look could not `stat`; writer lock
         self._unseen_paged_at: int | None = None  # D14: `main_file_unseen` pages at most once a minute; writer lock
@@ -634,8 +637,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         at the path that failed ends the start without a marker (Eldon's item 16 of #934; steps 5 and 7 come here)."""
         _raise_if_unseen(exc)
         self._interrupt_if_passing(step, exc)  # only at start: a read of a serving file never comes here with one
-        if is_corrupt(exc):
-            self._stop_writer(STATE_CORRUPT, f"{step}:{_classify(exc)}")
+        if is_corrupt(exc):  # card 6: with `.corrupt` on a running file (a read, a deferred step 7), none at start
+            self._stop_damaged(f"{step}:{_classify(exc)}")
         else:
             self._fail_closed(f"{step}:{_classify(exc)}")
 
@@ -942,7 +945,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._fail_closed(fail_reason)
                 raise SpoolFailedClosed(fail_reason)
             if corrupt_reason is not None:
-                self._stop_writer(STATE_CORRUPT, corrupt_reason)
+                self._stop_damaged(corrupt_reason)
                 raise SpoolCorrupt(corrupt_reason)
             commit_error: BaseException | None = None
             self._in_commit = name  # a stop from here on may follow a COMMIT that took (its pages say so)
@@ -997,7 +1000,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._in_commit = None  # rolled back: it did not take
             else:  # #1114 F3: no transaction left (it may have committed), or the ROLLBACK failed: not known
                 failed.commit_unknown = True
-            self._stop_writer(STATE_CORRUPT, f"{name}_commit:{getattr(exc, 'sqlite_errorname', '')}")
+            self._stop_damaged(f"{name}_commit:{getattr(exc, 'sqlite_errorname', '')}")
             raise failed from exc
         if conn.in_transaction:  # the rollback did not take, so whether COMMIT took is unknown: fail closed
             self._fail_closed(f"{name}_commit_unresolved")
@@ -1113,20 +1116,29 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     def _fail_closed(self, reason: str) -> None:
         self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
 
+    def _stop_damaged(self, reason: str) -> None:
+        """Card 6 (Q-926 (6), built; partner's yes 2026-12-30): a running file that SQLite finds damaged stops
+        as `corrupt` with `.corrupt`, so the next start does not serve it even if its own checks miss the damage.
+        Written only while the lock file at the path is this writer's (`_write_marker`), and only for a file that has
+        started: a start that fails refuses again at the next start by the same check (and a fresh file is removed)."""
+        running = self.state in (STATE_SERVING, STATE_KEY_MISSING)
+        self._stop_writer(STATE_CORRUPT, reason, marker=running, suffix=CORRUPT_MARKER_SUFFIX)
+
     def close(self) -> None:
-        """Flush what is buffered and retry the kept outcomes for 30 s from now, and at least 25 s after the flusher's
-        last operation (plus one attempt; #1114 F1, N1), then the last counts (one TX4 per tenant) and TX10
+        """Write the refusal counts (one TX4 per tenant; Q-915), flush what is buffered and retry the kept outcomes for
+        30 s from now, and at least 25 s after the flusher's last operation and those counts (plus one attempt; #1114
+        F1, N1), then the counts left (one TX4 per tenant) and TX10
         (4.1, 4.2): in a stopped file for everything held, in a serving file only if records are left in the buffer
         (then with the kept outcomes too, since the next start fails closed on the late file and never runs TX6). Then
         close. Only what is left after that is paged: records counted as dropped, outcomes as lost (their open rows
         stay for TX6 or the 7.4 drain).
 
-        While this writer still holds the file lock, each marker that could not be written is tried once more, except in
-        a fenced file, which may be another writer's now (6.5). A serving file is checkpointed only if the check of
-        every write passes (`_main_file_now`): else the checkpoint would empty the `-wal` into a file that has no name
-        any more, and the next start would find nothing; the writer then stops as a write would. A marker still
-        unwritten (not in a fenced file), and a `-wal` so left alone, are paged after the locks are released, as the
-        lost records are."""
+        While this writer still holds the file lock, each marker that could not be written is tried once more; in a
+        fenced file, which may be another writer's now (6.5), only that of a replaced main file (card 2). A serving file
+        is checkpointed only if the check of every write passes (`_main_file_now`): else the checkpoint would empty the
+        `-wal` into a file that has no name any more, and the next start would find nothing; the writer then stops as a
+        write would. A marker still unwritten (the same ones), and a `-wal` so left alone, are paged after the locks
+        are released, as the lost records are."""
         self._stop_flusher_and_drain()
         if not self.write_late(at_close=True) and self._late_failing and self._late_refused is None:
             # #1114 L1: once `close()` began, the flusher makes no TX10 try of its own, so a transient failure gets
@@ -1134,8 +1146,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self.write_late(at_close=True)  # never raises; what it cannot write is paged below
         unwritten, main_file = {}, None
         with self._writer_lock:
-            if self._lock_fd is not None and self.state != STATE_FENCED:
-                for suffix, reason in list(self._ledger.unwritten_markers.items()):
+            if self._lock_fd is not None:
+                for suffix, reason in self._retriable_markers().items():
                     self._write_marker(suffix, reason)
             if self._conn is not None:
                 try:
@@ -1179,8 +1191,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 left = len(self._kept) if self._lock_fd is not None else 0  # 7.2: their rows stay open for TX6
                 lost_main = min(lost, self._buffer_unknown)  # slice 2b-9: these may be in the tenant file
                 left_main = len(self._kept_unknown) if left else 0
-                if self._lock_fd is not None and self.state != STATE_FENCED:  # its marker is abandoned, not lost
-                    unwritten = dict(self._ledger.unwritten_markers)
+            if self._lock_fd is not None:  # in a fenced file the others are abandoned, not lost (card 2)
+                unwritten = self._retriable_markers()
             self._lock_fd = None
         if lost:
             self._page("buffered_records_lost", f"{self.stream}: {lost} records were "
@@ -1241,13 +1253,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         a TX also compares `PRAGMA data_version` under its lock with the one read under the last own write's lock
         (`_version`, from TX0 on), and a checkpoint compares with that one (`_checkpointed`). Not found: another
         connection's commit between a rollback, a failed `COMMIT` or a failed checkpoint of this writer and the
-        version read right after it (`_resee`), or before TX0 holds its lock. (P) A file whose time went back at the
-        same size (a backup tool that puts times back, at its own precision) is recorded and paged `file_time_set_back`,
-        not stopped: a false alarm would stop a healthy instance. So is one whose time is at most
-        `FILE_TIME_ROUNDING_NS` later at the same size (review finding 1 of #1180: such a tool rounds through a float
-        or to a microsecond, later about half the time);
-        an outside write of the same size that lands inside that microsecond is paged, not stopped (spec 3). The reason
-        names the first file that fails (main file, then `-wal`)."""
+        version read right after it (`_resee`), or before TX0 holds its lock. Eldon's answer D (comment 8235330844,
+        "All four strict"): a time that went back by more than `FILE_TIME_ROUNDING_NS` at the same size (an older copy
+        put back with its times kept) stops the writer as a file written over in place does; so does a tool that only
+        set the time back, the cost Eldon was told. Which files went back, and by how much, is kept for `_stop_for`,
+        which pages it as `file_time_set_back` after the stop. (P) A move of at most `FILE_TIME_ROUNDING_NS` either way
+        at the same size (review finding 1 of #1180: a tool that puts times back rounds through a float or to a
+        microsecond) is paged at most once a minute and not stopped: an older copy seldom carries a time within a
+        microsecond of this writer's last own write (two writes inside one tick of a coarse file clock can; spec 3
+        names that limit), a tool that rounds can. So an outside write of the same size that
+        lands inside that microsecond is paged, not stopped (spec 3). The reason names the first file that fails (main
+        file, then `-wal`)."""
         try:
             found = os.stat(self.path, follow_symlinks=False)  # #1034 item 3: a link in its place is `replaced`
         except FileNotFoundError:
@@ -1270,7 +1286,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         now, seen = (found.st_size, found.st_mtime_ns, wal.st_size, wal.st_mtime_ns), self._seen
         if seen is not None and now != seen:
             for how, i in (("rewritten", 0), ("wal rewritten", 2)):
-                if now[i] != seen[i] or now[i + 1] > seen[i + 1] + FILE_TIME_ROUNDING_NS:
+                if now[i] != seen[i] or abs(now[i + 1] - seen[i + 1]) > FILE_TIME_ROUNDING_NS:
+                    back = [f"{what} {(seen[j + 1] - now[j + 1]) / 1e9:g} s" for what, j in (("main file", 0),
+                            ("-wal", 2)) if now[j] == seen[j] and seen[j + 1] - now[j + 1] > FILE_TIME_ROUNDING_NS]
+                    self._set_back_found = ", ".join(back) or None  # Eldon's D: paged by `_stop_for`
                     return how
             self._page_set_back(now, seen)
         self._seen = now
@@ -1338,23 +1357,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         return None if now is None or now == version else "wal rewritten"
 
     def _page_set_back(self, now: tuple[int, int, int, int], seen: tuple[int, int, int, int]) -> None:
-        """Naming which file and by how much its time went back, or went later inside the rounding allowance. A time
-        that went back by more than the allowance (an older copy put back with its times kept) pages every time; only
-        moves inside the allowance (a tool that rounds, which may do so at every write) page at most once a minute.
-        Round 2 of #1180, Low 1: before, one page silenced every other for a minute, so an older copy put back within
-        that minute paged nothing."""
-        moves = [(what, now[i] - seen[i]) for what, i in (("main file", 1), ("-wal", 3)) if now[i] != seen[i]]
+        """(P) README 20 (a): a time that moved at most `FILE_TIME_ROUNDING_NS` either way at the same size (a tool that
+        rounds, which may do so at every write) pages at most once a minute, naming which file and by how much; the file
+        serves on. A time that went back by more stops the writer (Eldon's D, `_main_file_now`)."""
         clock = time.monotonic_ns()
-        if all(by >= -FILE_TIME_ROUNDING_NS for _, by in moves):
-            if self._set_back_paged_at is not None and clock - self._set_back_paged_at < UNRECORDED_PAGE_NS:
-                return
-            self._set_back_paged_at = clock
-        if all(by < 0 for _, by in moves):
-            which = ", ".join(f"{what} {-by / 1e9:g} s" for what, by in moves)
-            self._page("file_time_set_back", f"{self.stream}: same size, time went back: {which}")
+        if self._set_back_paged_at is not None and clock - self._set_back_paged_at < UNRECORDED_PAGE_NS:
             return
+        self._set_back_paged_at = clock
+        moves = [(what, now[i] - seen[i]) for what, i in (("main file", 1), ("-wal", 3)) if now[i] != seen[i]]
         which = ", ".join(f"{what} {abs(by) / 1e9:g} s {'later' if by > 0 else 'back'}" for what, by in moves)
-        self._page("file_time_set_back", f"{self.stream}: same size, time put back or rounded: {which}")
+        self._page("file_time_set_back", f"{self.stream}: same size, time moved inside the allowance, not stopped: "
+                   f"{which}")
 
     def _wal_left(self) -> str:
         """Eldon's item 20 of #934: "the -wal is left as it is" only if there is something left in it: not when the
@@ -1444,16 +1457,29 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def _stop_for(self, how: str) -> None:
         """A gone or cut file leaves `<name>.corrupt`, so the next start does not serve what is at the path then.
-        Coordinator's choice under the partner's overnight delegation (2026-12-24), to confirm; Eldon's answer asked.
+        Coordinator's choice under the partner's overnight delegation (2026-12-24), the partner's to confirm; Eldon's
+        side's yes of 2026-12-24, on Eldon's general word, not his own reading (Q-927 (5)).
         Written only while the lock file at the path is the one this writer holds (round-1 review, trap (i)): else the
-        file at the path may be a live writer's, and the marker would stop it (`_write_marker`). A replaced one stops as
-        `fenced` without a marker, as before: whether it gets one is open (Eldon's item 54)."""
+        file at the path may be a live writer's, and the marker would stop it (`_write_marker`). Card 2 (Q-927 (5),
+        Eldon's item 54, built; the partner's yes 2026-12-30): a replaced main file stays `fenced` and leaves the
+        same marker, reason `main_file_replaced`, behind the same check; not during the start (TX0 included), whose
+        own swap check keeps none either: nothing of this run is in the file yet, and the next start checks whatever
+        is at the path. A higher epoch (a take over) leaves none. Eldon's D: when the look found a time that went back
+        (`_main_file_now`), `file_time_set_back` pages after the stop which files and by how much, so the on-call person
+        can tell an older copy put back, or a tool that only changed the time, from a file written over."""
+        back, self._set_back_found = self._set_back_found, None
         moved = self._epoch_moved() if how in ("rewritten", "wal rewritten") else None
-        if how == "replaced" or moved is not None:  # README 20 (a): a take over is `fenced`, as GLB-T08 has it
-            self._stop_writer(STATE_FENCED, moved or "main_file_replaced")
+        if how == "replaced":
+            self._stop_writer(STATE_FENCED, MAIN_FILE_REPLACED, marker=self.state != STATE_STARTING,
+                              suffix=CORRUPT_MARKER_SUFFIX)
+        elif moved is not None:  # README 20 (a): a take over is `fenced`, as GLB-T08 has it
+            self._stop_writer(STATE_FENCED, moved)
         else:
             reason = how.replace(" ", "_") if how.startswith("wal") else f"main_file_{how}"
             self._stop_writer(STATE_CORRUPT, reason, marker=True, suffix=CORRUPT_MARKER_SUFFIX)
+        if back is not None:
+            self._page("file_time_set_back",
+                       f"{self.stream}: same size, time went back: {back}; stopped ({self.reason})")
 
 
 def _raise_if_unseen(exc: BaseException) -> None:

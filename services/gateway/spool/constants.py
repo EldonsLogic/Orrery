@@ -25,13 +25,16 @@ DESTROY_MARKER_SUFFIX = ".destroying"  # slice 7 (7.4 step 3): a destroy began; 
 INTEGRITY_CHECK = "PRAGMA integrity_check"
 OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 # Q-927 (5): what the check of every write found at the path and marks with `.corrupt`, only while the lock file at the
-# path is the one this writer holds (round-1 review of #934, trap (i)). A replaced file has no marker (open, item 54).
-# README 20 (a): `main_file_rewritten` and `wal_rewritten`, a file written over in place (same inode).
-FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", "main_file_rewritten", "wal_gone", "wal_replaced",
-                        "wal_rewritten")
+# path is the one this writer holds (round-1 review of #934, trap (i)). README 20 (a): `main_file_rewritten` and
+# `wal_rewritten`, a file written over in place (same inode). Card 2 (Q-927 (5), item 54): a replaced main file stays
+# `fenced` and is marked too, behind the same check.
+MAIN_FILE_REPLACED = "main_file_replaced"
+FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", MAIN_FILE_REPLACED, "main_file_rewritten", "wal_gone",
+                        "wal_replaced", "wal_rewritten")
 # README 20 (a), review finding 1 of #1180: a time at most this much later at the same size is a restore that rounded
 # (measured on a file: up to 119 ns later through a float, 625 ns to the nearest microsecond, 738 ns through a float
-# to microseconds, 862 ns by calculation); paged `file_time_set_back` as a time put back, not stopped.
+# to microseconds, 862 ns by calculation); a move of at most this much either way is paged `file_time_set_back`, not
+# stopped (P). A time that went back by more stops the writer (Eldon's answer D, comment 8235330844).
 FILE_TIME_ROUNDING_NS = 1_000
 MAIN_FILE_SYMLINK = "main_file_symlink"  # review L1: refused at start, without a marker
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
@@ -119,11 +122,29 @@ TOO_LARGE_PAGE_SECONDS = 60.0
 AGGREGATE_SOURCES_MAX = 16
 AGGREGATE_INTERVAL_SECONDS = 60.0  # 5.2 step 5
 # Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
-# Q-915 (b), on recommendation, on both founders' general words of 2026-12-29 and 12-30: TX9, the buffer flush, has
-# its own key and goes on down to `M_lo`; path R keeps `M_hi`, so nothing new is buffered below 64 MiB.
+# Q-915: TX9, the buffer flush, has its own key. The partner's "A" (2026-12-30, PR #950 comment 8231591221) is only to
+# "ordinary entries stop earlier"; the floor, its sum, its margin and the close rule are ours, (P). What the code does:
+# path R keeps `M_hi`, so new records, failed sign-ins included, stop being accepted at 64 MiB as before and are only
+# counted. TX9's floor holds back only the write of records already accepted: below it they wait in memory, where a
+# crash loses them (spec D4). S, X, G and K go on down to `M_lo` and are refused below it.
+# (P) The sum: what still has to be written once ordinary work stops must fit above `M_lo`: both files' whole buffers
+# flushed on one reading (1,024 records of the largest body each, 9.5 MiB measured per file, spec 5.3), the whole
+# security reserve and both bands by the unit model (1,024 + 512 + 655 + 256 = 2,447 units of 8 KiB, 19.1 MiB), and
+# 5 MiB of margin: about 59.1 MiB, under `M_hi`. At 40 MiB, after a worst-case flush only about 5 MiB of that reserve
+# was left. The cost: accepted records can wait in memory from about 59 MiB down, so a graceful stop is more likely to
+# find full buffers, which is how README 15's worst case is reached. (P) At `close()`, once the drain has tried the
+# first counts, both files flush down to `M_lo` (`CLOSE_FLUSH_FLOOR_KEY`), and the counts that came up meanwhile are
+# tried once more (README 15).
 FLUSH_FLOOR_KEY = "TX9"
-VOLUME_FLOOR_BYTES = {path: 64 * 1024**2 for path in "WTR"} | dict.fromkeys(("G", "K", "S", "X", FLUSH_FLOOR_KEY),
-                                                                         16 * 1024**2)
+CLOSE_FLUSH_FLOOR_KEY = "TX9_close"
+LOW_FLOOR_BYTES = 16 * 1024**2  # `M_lo`
+WHOLE_BUFFER_FLUSH_BYTES = 19 * 1024**2 // 2  # (P) 9.5 MiB: one file's whole buffer, measured (spec 5.3)
+FLUSH_FLOOR_MARGIN_BYTES = 5 * 1024**2
+LAST_RESERVE_UNITS = sum(SECURITY_RESERVE_UNITS.values()) + sum(BAND_UNITS.values())  # 2,447
+VOLUME_FLOOR_BYTES = ({path: 64 * 1024**2 for path in "WTR"}
+                      | {FLUSH_FLOOR_KEY: LOW_FLOOR_BYTES + 2 * WHOLE_BUFFER_FLUSH_BYTES
+                                          + LAST_RESERVE_UNITS * UNIT_BYTES + FLUSH_FLOOR_MARGIN_BYTES}
+                      | dict.fromkeys(("G", "K", "S", "X", CLOSE_FLUSH_FLOOR_KEY), LOW_FLOOR_BYTES))
 GUARD_REFRESH_SECONDS = 1.0
 # Sections 4.1 and 5.4 (P): TX9 batches and the graceful shutdown. The retry delay doubles (the spec gives only its ends).
 FLUSH_INTERVAL_SECONDS = 0.2

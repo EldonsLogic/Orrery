@@ -10,6 +10,7 @@ Real files on disk; threads are ordered with hooks, never with sleeps.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -29,6 +30,15 @@ class Case(fix1.Case):
     def no_marker(self) -> None:
         self.assertEqual([p.name for p in Path(self.dir).iterdir()
                           if p.name.endswith((".failed", ".corrupt")) or ".wt_stopped." in p.name], [])
+
+    def replaced_marker(self) -> None:
+        """Card 2 (the last slice of PLT-028): a running writer whose main file was replaced leaves `.corrupt` with
+        `main_file_replaced`, and nothing else."""
+        self.assertEqual([p.name for p in Path(self.dir).iterdir()
+                          if p.name.endswith((".failed", ".corrupt")) or ".wt_stopped." in p.name],
+                         [os.path.basename(self.db) + ".corrupt"])
+        self.assertEqual(json.loads(Path(self.db + ".corrupt").read_text(encoding="utf-8"))["reason"],
+                         "main_file_replaced")
 
     def other_lock(self) -> None:
         """Another writer's lock file at the path: the file there may be that writer's."""

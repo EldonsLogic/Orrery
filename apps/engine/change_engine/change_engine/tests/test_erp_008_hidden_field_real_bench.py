@@ -216,25 +216,30 @@ class TestDeny63HiddenFieldOnBench(_sec005_bench.RealBenchTestCase):
             self.mine({"order_by": f"{LIMIT.upper()} desc"}),  # the engine sorts by the hidden value here
             self.mine({"order_by": f"{LIMIT.upper()} asc"}),
             self.mine({"order_by": f"`tabCustomer`.`{LIMIT}` desc"}),
-            self.mine({"group_by": LIMIT, "fields": ["count(name) as n"]}),
-            self.mine({"group_by": LIMIT.upper(), "fields": ["count(name) as n"]}),  # and groups by it here
-            self.mine({"fields": [f"sum({LIMIT}) as s"]}),
-            self.mine({"fields": [f"max({LIMIT}) as m"]}),
-            {"filters": [[LIMIT, ">", 100]], "fields": ["count(name) as n"]},
+            self.mine({"group_by": LIMIT, "fields": ["count(name)"]}),
+            self.mine({"group_by": LIMIT.upper(), "fields": ["count(name)"]}),  # and groups by it here
+            self.mine({"fields": [f"sum({LIMIT})"]}),
+            self.mine({"fields": [f"max({LIMIT})"]}),
+            {"filters": [[LIMIT, ">", 100]], "fields": ["count(name)"]},
             self.mine({"fields": ["name", LIMIT]}),
         ):
             with self.subTest(params=params):
                 self.assert_refused(CUST, params, LIMIT)
-        # An alias spelled like a column is refused for everyone: the database groups by the column first.
-        alias = self.mine({"fields": ["count(name) as n", f"customer_name as {LIMIT.upper()}"], "group_by": LIMIT.upper()})
-        self.assertEqual(self.get("hidden", CUST, alias), REFUSED)
-        self.assertEqual(self.get("full", CUST, alias), REFUSED)
+        # Every alias is refused for everyone (#1213 read, L1): one spelled like a column (the database groups by the
+        # column first) and one that matches no column (else the two answers would tell which names exist).
+        like_a_column = {"fields": ["count(name)", f"customer_name as {LIMIT.upper()}"], "group_by": LIMIT.upper()}
+        for alias in (self.mine(like_a_column), self.mine({"fields": [f"name as {LIMIT}"]}),
+                      self.mine({"fields": [f"name as {UNKNOWN}"]})):
+            with self.subTest(alias=alias):
+                self.assertEqual(self.get("hidden", CUST, alias), REFUSED)
+                self.assertEqual(self.get("full", CUST, alias), REFUSED)
         # Allowed control: the full user's answers depend on the value, in the right order.
         self.assertEqual(self.names(self.data("full", CUST, {"filters": [name_like, [LIMIT, ">", 100]]})), ["High"])
         self.assertEqual(self.names(self.data("full", CUST, self.mine({"order_by": f"{LIMIT} desc"}))), ["High", "Low"])
         self.assertEqual(self.names(self.data("full", CUST, self.mine({"order_by": f"{LIMIT} asc"}))), ["Low", "High"])
-        self.assertEqual(self.data("full", CUST, self.mine({"fields": [f"sum({LIMIT}) as s"]})), [{"s": 9010.0}])
-        self.assertEqual(len(self.data("full", CUST, self.mine({"group_by": LIMIT, "fields": ["count(name) as n"]}))), 2)
+        self.assertEqual([list(r.values()) for r in self.data("full", CUST, self.mine({"fields": [f"sum({LIMIT})"]}))],
+                         [[9010.0]])
+        self.assertEqual(len(self.data("full", CUST, self.mine({"group_by": LIMIT, "fields": ["count(name)"]}))), 2)
         # A list with no hidden name still works for the hidden user, without the value.
         rows = self.data("hidden", CUST, self.mine({"fields": ["*"], "order_by": "name asc"}))
         self.assertEqual(self.names(rows), ["High", "Low"])
@@ -249,7 +254,7 @@ class TestDeny63HiddenFieldOnBench(_sec005_bench.RealBenchTestCase):
             self.mine({"fields": ["name", f"{table}.company"], "order_by": f"{table}.`CREDIT_LIMIT` asc"}),
             self.mine({"fields": ["name", f"{table}.credit_limit"]}),
             self.mine({"fields": ["name", "credit_limits.credit_limit"]}),
-            self.mine({"fields": [f"sum({table}.credit_limit) as s"]}),
+            self.mine({"fields": [f"sum({table}.credit_limit)"]}),
         ):
             with self.subTest(params=params):
                 self.assert_refused(CUST, params, "credit_limit")
@@ -279,13 +284,14 @@ class TestDeny63HiddenFieldOnBench(_sec005_bench.RealBenchTestCase):
             {"filters": [[f"ifnull({COST}, '.name.')", ">", 100]]},
             self.mine({"order_by": f"{COST.upper()} desc"}),
             self.mine({"order_by": f"{COST.upper()} asc"}),
-            self.mine({"group_by": COST.upper(), "fields": ["count(name) as n"]}),
-            self.mine({"fields": [f"sum({COST}) as s"]}),
+            self.mine({"group_by": COST.upper(), "fields": ["count(name)"]}),
+            self.mine({"fields": [f"sum({COST})"]}),
         ):
             with self.subTest(params=params):
                 self.assert_refused(ITEM, params, COST)
         self.assertEqual(self.names(self.data("full", ITEM, self.mine({"order_by": f"{COST} desc"}))), ["High", "Low"])
-        self.assertEqual(self.data("full", ITEM, self.mine({"fields": [f"sum({COST}) as s"]})), [{"s": 9010.0}])
+        self.assertEqual([list(r.values()) for r in self.data("full", ITEM, self.mine({"fields": [f"sum({COST})"]}))],
+                         [[9010.0]])
 
     def test_06_sales_order_sorted_by_the_joined_customers_hidden_field(self) -> None:
         for params in (
@@ -345,6 +351,6 @@ class TestDeny63HiddenFieldOnBench(_sec005_bench.RealBenchTestCase):
         rows = self.data("hidden", CUST, self.mine({"fields": ["name", "_user_tags"], "order_by": "_assign asc",
                                                      "group_by": "name"}))
         self.assertEqual(sorted(self.names(rows)), ["High", "Low"])
-        alias = self.mine({"fields": ["count(name) as n", "name as _COMMENTS"], "group_by": "_COMMENTS"})
+        alias = self.mine({"fields": ["count(name)", "name as _COMMENTS"], "group_by": "_COMMENTS"})
         self.assertEqual(self.get("hidden", CUST, alias), REFUSED)  # the database groups by the real column first
         self.assertEqual(self.get("full", CUST, alias), REFUSED)

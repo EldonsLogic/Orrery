@@ -11,9 +11,11 @@ every table field of the type that holds that child table must be readable too),
 or table field of the type that the user may read. The meta columns `_user_tags`, `_assign`, `_liked_by` and `_seen`
 of the type stay usable; `_comments` never is. Filter values must be plain values (or a flat list of them), and a tree
 operator's value one record name. Anything else is refused: an unknown name, a hidden one, a name in
-another spelling, an expression, a quote, a comment, an alias that matches a column, a shape this module does not
-expect, or any error while deciding. Hidden and unknown names reach the same refusal: the route guard's bare 404,
-with no field name and no engine text. A caller who may read every name sent gets the engine's own answer unchanged.
+another spelling, an expression, a quote, a comment, any alias (`as`), a shape this module does not expect, or any
+error while deciding. Hidden and unknown names reach the same refusal: the route guard's bare 404, with no field name
+and no engine text. A request that passes gets the engine's own answer unchanged, but not every request the engine
+answered before still passes: an unknown name, another spelling, an expression (in a sort too), a quote, a comment,
+`_comments`, any alias and an odd shape are refused for every caller, whatever it may read.
 
 Why the engine's own checks are not enough (frappe 15.131.0 at 60bcacf2, `model/db_query.py`):
 - `validate_fieldlevel_permissions_for_sort` gates a sort or group-by name only when `meta.get_field` finds it with a
@@ -26,7 +28,8 @@ Why the engine's own checks are not enough (frappe 15.131.0 at 60bcacf2, `model/
 - `prepare_filter_condition` looks a tree operator's value up on the link's tree type with no permission check, so
   `["territory", "descendants of", {"hidden": [">", 100]}]` filters by a hidden field of that type.
 - An alias is resolved after a real column in a group-by, so `name as _COMMENTS` grouped by `_COMMENTS` groups by the
-  comment cache column; aliases are therefore checked against the table's own columns, not only the metadata's.
+  comment cache column, and an alias refused only when it matches a column would tell which column names exist (a
+  hidden or left-over one too). No caller of ours sends an alias on this route, so none is accepted.
 - A hidden name is refused with a 403 that names it, an unknown one with a 417 or 500, and `sum(hidden)` answers 200.
 """
 from __future__ import annotations
@@ -58,10 +61,9 @@ def _ref(n: str = "") -> str:
             rf"(?:`(?P<qf{n}>{_NAME})`|(?P<uf{n}>{_NAME}))")
 
 
-_ALIAS = rf"(?:\s+(?i:as)\s+(?:`(?P<qa>{_NAME})`|(?P<ua>{_NAME})))?"
-_FIELD_ITEM = re.compile(
+_FIELD_ITEM = re.compile(  # no alias: `x as y` does not match and is refused
     rf"\s*(?:(?P<agg>(?i:count|sum|avg|min|max))\(\s*(?P<distinct>(?i:distinct)\s+)?(?:(?P<inner_star>\*)|{_ref()})\s*\)"
-    rf"|(?P<star>\*)|{_ref('2')}){_ALIAS}\s*")
+    rf"|(?P<star>\*)|{_ref('2')})\s*")
 _SORT_ITEM = re.compile(rf"\s*{_ref()}(?:\s+(?P<dir>(?i:asc|desc)))?\s*")
 _GROUP_ITEM = re.compile(rf"\s*{_ref()}\s*")
 _NEVER = frozenset({"_comments"})  # the engine's comment cache column: never a name a caller may send
@@ -85,7 +87,6 @@ class Schema(Protocol):
     def table_fields(self, doctype: str) -> list[tuple[str, str, int]]: ...  # (fieldname, child type, level)
     def link_fields(self, doctype: str) -> dict[str, str]: ...  # Link fieldname -> target type
     def readable_levels(self, doctype: str) -> set[int]: ...
-    def columns(self, doctype: str) -> set[str]: ...
 
 
 def _refusal() -> NotFound:
@@ -146,17 +147,8 @@ class _Request:
             return self.column(prefix[3:], fieldname)
         raise Refused("name")
 
-    def scope_columns(self) -> set[str]:
-        names = set(self.s.columns(self.doctype))
-        for child in self.children:
-            names |= self.s.columns(child)
-        for target in self.s.link_fields(self.doctype).values():
-            names |= self.s.columns(target)
-        return {n.casefold() for n in names}
-
-    def fields(self, raw: Any) -> set[str]:
-        """Check `fields`; return the aliases it defines (a sort or group-by may name them)."""
-        aliases: set[str] = set()
+    def fields(self, raw: Any) -> None:
+        """Check `fields`: plain names, `*`, or one aggregate of a name (or `count(*)`), never with an alias."""
         for item in _load(raw, (list,)):
             if not isinstance(item, str) or not item.isascii():
                 raise Refused("shape")
@@ -169,17 +161,8 @@ class _Request:
                         raise Refused("shape")
                 else:
                     self.ref(m)
-            elif m.group("star"):
-                if m.group("qa") or m.group("ua"):
-                    raise Refused("shape")
-            else:
+            elif not m.group("star"):
                 self.ref(m, "2", via=True)
-            alias = m.group("qa") or m.group("ua")
-            if alias is not None:
-                if alias.casefold() in self.scope_columns():  # MariaDB groups by a column before an alias
-                    raise Refused("alias")
-                aliases.add(alias)
-        return aliases
 
     def filters(self, raw: Any) -> None:
         conditions = _load(raw, (list, dict))
@@ -211,32 +194,28 @@ class _Request:
                 raise Refused("shape")
             self.column(doctype, fieldname)
 
-    def ordering(self, raw: Any, pattern: re.Pattern, aliases: set[str]) -> None:
+    def ordering(self, raw: Any, pattern: re.Pattern) -> None:
         if not isinstance(raw, str) or not raw.isascii():
             raise Refused("shape")
         for item in raw.split(","):
             m = pattern.fullmatch(item)
             if not m:
                 raise Refused("shape")
-            name = m.group("qf") or m.group("uf")
-            if m.group("qt") is None and m.group("up") is None and name in aliases:
-                continue
             self.ref(m)
 
 
 def check(doctype: str, params: dict, schema: Schema) -> None:
     """Raise Refused unless every name in the list parameters `params` is one the caller may read."""
     req = _Request(doctype, schema)
-    aliases: set[str] = set()
     if params.get("fields") not in (None, ""):
-        aliases = req.fields(params["fields"])
+        req.fields(params["fields"])
     for key in ("filters", "or_filters"):
         if params.get(key) not in (None, ""):
             req.filters(params[key])
     if params.get("order_by") not in (None, ""):
-        req.ordering(params["order_by"], _SORT_ITEM, aliases)
+        req.ordering(params["order_by"], _SORT_ITEM)
     if params.get("group_by") not in (None, ""):
-        req.ordering(params["group_by"], _GROUP_ITEM, aliases)
+        req.ordering(params["group_by"], _GROUP_ITEM)
 
 
 class FrappeSchema:
@@ -257,16 +236,6 @@ class FrappeSchema:
 
     def readable_levels(self, doctype: str) -> set[int]:
         return {int(level) for level in frappe.get_meta(doctype).get_permlevel_access("read", user=self.user)}
-
-    def columns(self, doctype: str) -> set[str]:
-        """Every column name in play: the metadata's and the table's own (meta columns and the columns a removed
-        custom field leaves behind are only in the table). A type with no table (virtual) has only the first."""
-        names = set(frappe.get_meta(doctype).get_valid_columns())
-        try:
-            names |= set(frappe.db.get_table_columns(doctype))
-        except frappe.db.TableMissingError:
-            pass
-        return names
 
 
 def _list_doctype(request: Any) -> str | None:

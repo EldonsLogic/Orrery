@@ -4533,10 +4533,9 @@ class FrappeRuntimeBackend:
     @staticmethod
     def _clear_rule_caches(f: Any, plans: list[dict[str, Any]]) -> None:
         """RM-010, DENY-26: after the commit the engine's cached rules of every touched type are cleared again, so a
-        call that cached them during the write does not keep a wider rule."""
-        if hasattr(f, "clear_cache"):
-            for plan in plans:
-                f.clear_cache(doctype=plan["doctype"])
+        call that cached them during the write does not keep a wider rule. Each type on its own (#1207 review Low 1):
+        one failed clear skips none of the others, and the first failure is raised at the end."""
+        FrappeRuntimeBackend._clear_doctype_caches(f, {plan["doctype"] for plan in plans})
 
     @staticmethod
     def _clear_doctype_caches(f: Any, doctypes: set[str]) -> None:
@@ -5019,7 +5018,7 @@ class FrappeRuntimeBackend:
         listed_members: dict[str, dict[str, Any]],
     ) -> None:
         """Sync non-PII shadow Users in Frappe without passwords, API keys, or welcome emails."""
-        with self._site_session(tenant_id) as (f, _):
+        with self._site_session(tenant_id) as (f, site_name):
             # Sync shadow Users for every listed member (and disabled ones in full mode)
             target_refs = set(m["memberRef"] for m in members_input)
             if mode == "full":
@@ -5059,10 +5058,12 @@ class FrappeRuntimeBackend:
                 # the cache after the commit (so a retry after a failed clear clears it again), and is in `written`, so
                 # the failure paths below treat it as any user this call wrote. A `delta` call touches none of them.
                 left_out: list[tuple[str, bool]] = []
+                able = 0  # left-out users that were enabled, so could act: counted in one log line once switched off
                 if mode == "full":
                     known = {shadow_user_email(ref) for ref in target_refs if ref in listed_members}
-                    left_out = [(name, bool(enabled or roles)) for name, enabled, roles in shadow_users_on_site(f.db)
-                                if name not in known]
+                    found = [row for row in shadow_users_on_site(f.db) if row[0] not in known]
+                    left_out = [(name, bool(enabled or roles)) for name, enabled, roles in found]
+                    able = sum(1 for _name, enabled, _roles in found if enabled)
                 for ref in sorted(target_refs):
                     rec = listed_members.get(ref)
                     if rec is None:
@@ -5123,6 +5124,7 @@ class FrappeRuntimeBackend:
             # rows a commit that failed early did not keep, and the engine's rollback also drops the jobs still queued,
             # so the disabling commit does not meet them again.
             failed: Exception | None = None
+            logged = False
             try:
                 if hasattr(f.db, "commit"):
                     f.db.commit()
@@ -5133,6 +5135,8 @@ class FrappeRuntimeBackend:
                         f.db.rollback()
                     except Exception:
                         pass
+            else:  # logged before the cache clears: a failed clear must not lose the line (a retry finds them off)
+                logged = self._log_lost_switched_off(tenant_id, site_name, able)
             # RM-010, DENY-26: after the commit each written user's cached roles and rights are cleared (the engine's
             # `clear_cache(user)`, positional). Every user is tried; one failure skips none of the others.
             for email in written:
@@ -5157,6 +5161,8 @@ class FrappeRuntimeBackend:
                         f.db.sql("UPDATE `tabUser` SET `enabled` = 0 WHERE `name` = %s", (email,))
                     if hasattr(f.db, "commit"):
                         f.db.commit()
+                    if not logged:  # the first commit raised: the switch-off is kept only now
+                        self._log_lost_switched_off(tenant_id, site_name, able)
                 except Exception:
                     if hasattr(f.db, "rollback"):
                         try:
@@ -5164,6 +5170,19 @@ class FrappeRuntimeBackend:
                         except Exception:
                             pass
                 raise failed
+
+    @staticmethod
+    def _log_lost_switched_off(tenant_id: str, site_name: str, count: int) -> bool:
+        """ERP-008 (#950 comment 8245445366, point 3): a `full` sync switched off `count` enabled shadow users the store
+        does not hold (an engine write whose store write was lost). They are not counted under `disabled` in the answer,
+        which counts only members the store knows; this line lets a person see afterwards that such accounts could act
+        until now. Opaque ids only: the tenant id, the site and the number, never a user, member or e-mail. No line when
+        there were none. Returns True once logged."""
+        if count <= 0:
+            return False
+        _LOGGER.warning("lost_shadow_users_switched_off: tenant=%s site=%s count=%s; a full member sync switched off "
+                        "enabled shadow users the member store does not hold", tenant_id, site_name, count)
+        return True
 
     # ------------------------------------------------------------------ probes & T36 caller impersonation
     def data_probe(self, tenant_id: str, pointer: str, value: Any = None) -> Any:

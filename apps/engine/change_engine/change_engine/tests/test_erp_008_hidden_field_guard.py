@@ -17,6 +17,7 @@ from unittest import mock
 from werkzeug.exceptions import NotFound
 
 from change_engine.api import list_field_guard as g
+from change_engine.api import route_guard
 from change_engine.api.route_guard import READ_ROUTE_DOCTYPES
 
 STANDARD = {"name", "owner", "creation", "modified", "modified_by", "docstatus", "idx"}
@@ -55,10 +56,6 @@ class FakeSchema:
     def readable_levels(self, doctype: str) -> set[int]:
         return set(self.levels)
 
-    def columns(self, doctype: str) -> set[str]:  # the table's columns: meta columns and a removed field's column too
-        child = CHILD_COLUMNS if doctype == "Customer Credit Limit" else set()
-        return STANDARD | OPTIONAL | {"_seen", "custom_old_secret"} | set(SITE[doctype]["levels"]) | child
-
 
 def allowed(params: dict, levels: set[int] = FULL, table_level: int = 0) -> bool:
     try:
@@ -76,16 +73,16 @@ HIDDEN_CASES = (  # each is refused for the hidden user and allowed for the full
     {"order_by": "custom_credit_limit desc"},
     {"order_by": "`tabCustomer`.`custom_credit_limit` asc"},
     {"order_by": "name asc, custom_credit_limit desc"},
-    {"group_by": "custom_credit_limit", "fields": ["count(name) as n"]},
-    {"fields": ["sum(custom_credit_limit) as s"]},
+    {"group_by": "custom_credit_limit", "fields": ["count(name)"]},
+    {"fields": ["sum(custom_credit_limit)"]},
     {"fields": ["max(`tabCustomer`.custom_credit_limit)"]},
-    {"fields": ["count(distinct custom_credit_limit) as n"]},
+    {"fields": ["count(distinct custom_credit_limit)"]},
     {"fields": ["name", "custom_credit_limit"]},
-    {"fields": ["count(name) as n"], "filters": [["custom_credit_limit", ">", 100]]},
+    {"fields": ["count(name)"], "filters": [["custom_credit_limit", ">", 100]]},
     {"filters": [["Customer Credit Limit", "credit_limit", ">", 100]]},
     {"fields": ["name", "`tabCustomer Credit Limit`.credit_limit"]},
     {"fields": ["name", "credit_limits.credit_limit"]},
-    {"fields": ["sum(`tabCustomer Credit Limit`.`credit_limit`) as s"]},
+    {"fields": ["sum(`tabCustomer Credit Limit`.`credit_limit`)"]},
     {"fields": ["name", "`tabCustomer Credit Limit`.company"], "order_by": "`tabCustomer Credit Limit`.credit_limit desc"},
     {"fields": ["name", "territory.territory_secret"]},
     {"fields": ["name", "account_manager.full_name"]},  # the link field itself is hidden: its value would show
@@ -123,6 +120,8 @@ REFUSED_FOR_EVERYONE = (  # an unknown name, another spelling, an expression or 
     {"group_by": "custom_credit_limit desc"},
     {"group_by": "_comments"},
     {"fields": ["custom_credit_limit > 100 as big"]},
+    {"fields": ["custom_credit_limit > 100"]},  # the expression alone, now that every alias is refused anyway
+    {"fields": ["customer_name + 0"]},
     {"fields": ["sum(name * 0 + custom_credit_limit)"]},
     {"fields": ["sum(*)"]},
     {"fields": ["count(distinct *)"]},
@@ -139,6 +138,15 @@ REFUSED_FOR_EVERYONE = (  # an unknown name, another spelling, an expression or 
     {"fields": ["name", "`customer`.territory_name"]},
     {"fields": ["count(name) as n", "name as _COMMENTS"], "group_by": "_COMMENTS"},  # a meta column of the table
     {"fields": ["name as Custom_Old_Secret"], "order_by": "Custom_Old_Secret"},  # a removed field's column
+    # #1213 read, L1: every alias, also one that matches no column (else the answer tells which names exist)
+    {"fields": ["name as custom_nosuch"]},
+    {"fields": ["count(*) as n", "territory"], "group_by": "territory", "order_by": "n desc"},
+    {"fields": ["`tabCustomer`.`customer_name` as label"], "order_by": "label asc"},
+    {"fields": ["customer_name AS `label`"]},
+    {"fields": ["sum(idx) as total"]},
+    # L6: `fields` is ASCII only (the pattern's spaces would match a no-break or em space)
+    {"fields": ["customer_name\u00a0"]},
+    {"fields": ["count(\u2003name)"]},
     {"filters": [["territory", "descendants of", {"territory_secret": [">", 100]}]]},  # read with no level check
     {"filters": [["territory", "descendants of (inclusive)", ["x"]]]},
     {"filters": {"territory": ["ancestors of", {"name": "x"}]}},
@@ -153,8 +161,8 @@ ALLOWED_FOR_EVERYONE = (
     {},
     {"fields": ["*"]},
     {"fields": json.dumps(["name", "customer_name"]), "order_by": "name desc", "filters": [["name", "like", "C%"]]},
-    {"fields": ["count(*) as n", "territory"], "group_by": "territory", "order_by": "n desc"},
-    {"fields": ["`tabCustomer`.`customer_name` as label"], "order_by": "label asc"},
+    {"fields": ["count(*)", "territory"], "group_by": "territory", "order_by": "territory desc"},
+    {"fields": ["`tabCustomer`.`customer_name`", "sum(idx)", "count(distinct territory)"], "order_by": "customer_name asc"},
     {"filters": {"customer_name": "x"}, "or_filters": [["Customer", "name", "=", "y"]]},
     {"fields": ["name", "`tabCustomer Credit Limit`.company"], "order_by": "`tabCustomer Credit Limit`.`company` asc"},
     {"fields": ["name", "credit_limits.company", "territory.territory_name"]},
@@ -197,6 +205,24 @@ class CheckTests(unittest.TestCase):
                 self.assertTrue(allowed(params, HIDDEN, table_level=0))
                 self.assertFalse(allowed(params, HIDDEN, table_level=1))
                 self.assertTrue(allowed(params, FULL, table_level=1))
+
+
+class TwoTableFields(FakeSchema):
+    """One child type under two table fields of the listed type, the second on level 1 (#1213 read, L6)."""
+
+    def table_fields(self, doctype: str) -> list[tuple[str, str, int]]:
+        extra = [("old_credit_limits", "Customer Credit Limit", 1)] if doctype == "Customer" else []
+        return super().table_fields(doctype) + extra
+
+
+class ChildUnderTwoTableFieldsTests(unittest.TestCase):
+    def test_a_child_type_is_read_only_when_every_table_field_holding_it_is_readable(self) -> None:
+        for params in ({"filters": [["Customer Credit Limit", "company", "=", "x"]]},
+                       {"fields": ["name", "`tabCustomer Credit Limit`.company"]},
+                       {"order_by": "`tabCustomer Credit Limit`.company asc"}):
+            with self.subTest(params=params):
+                self.assertRaises(g.Refused, g.check, "Customer", params, TwoTableFields(HIDDEN))
+                g.check("Customer", params, TwoTableFields(FULL))  # allowed control
 
 
 class CommentsListed(FakeSchema):
@@ -278,6 +304,31 @@ class HookTests(unittest.TestCase):
 
         answer, _logged = run_hook(self.LIST, {"order_by": "name desc"}, schema=Broken(FULL))
         self.assertEqual(answer, (404, "text/plain", "Not Found"))
+
+    def test_every_path_the_route_guard_lets_through_as_a_list_is_judged_and_no_other(self) -> None:
+        # #1213 read, L3: the field guard's path rule and `route_guard._RESOURCE` must agree. A path is a list here when
+        # the route guard lets a GET through and it names no record (nothing after `/api/resource/<type>`). Widening
+        # either pattern alone (a trailing slash, `//`, a version prefix, a second segment) turns this red.
+        token = "t" * 40
+        doctypes = (*READ_ROUTE_DOCTYPES, "ToDo", "customer", "Sales%20Order", "Customer%2F")
+        prefixes = ("/api/resource/", "/api/v1/resource/", "/api/v2/resource/", "/api/resource//", "/API/resource/",
+                    "/api/Resource/", "//api/resource/", "/api/resource")
+        suffixes = ("", "/", "//", "/CUST-1", "/CUST-1/", "/a/b", "%2F", "/%2F", ";x", "/ ", " ", "/.", "\n")
+        lists = judged = 0
+        for doctype in doctypes:
+            for prefix in prefixes:
+                for suffix in suffixes:
+                    path = f"{prefix}{doctype}{suffix}"
+                    lets_through = route_guard.decide("GET", path, token, token).allowed
+                    names_a_record = path.startswith("/api/resource/") and path.count("/") >= 4 and \
+                        path.split("/", 4)[4] != ""
+                    is_list = lets_through and not names_a_record
+                    found = g._list_doctype(types.SimpleNamespace(method="GET", path=path))
+                    with self.subTest(path=path):
+                        self.assertEqual(found is not None, is_list)
+                    lists += is_list
+                    judged += found is not None
+        self.assertEqual((lists, judged), (len(READ_ROUTE_DOCTYPES), len(READ_ROUTE_DOCTYPES)))
 
     def test_the_engine_runs_it_as_an_auth_hook(self) -> None:
         tree = ast.parse((Path(g.__file__).parents[1] / "hooks.py").read_text())

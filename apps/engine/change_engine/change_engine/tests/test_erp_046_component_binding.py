@@ -830,7 +830,9 @@ _NO_WRITE_PHASE = {"component.enable": 2, "component.configure": 2, "component.d
 def _no_write_step(kind, seq=1):
     section = kind.split(".")[0]
     pointer = _NO_WRITE_POINTER[section]
-    if kind.endswith((".configure", ".set_property")):
+    if kind == "component.configure":
+        params = {"property": "/parameters/limit", "before": None, "after": 2}
+    elif kind.endswith((".configure", ".set_property")):
         params = {"property": "/labels", "before": None, "after": {"en": "W", "ar": "W"}}
     else:
         params = {"definition": {"id": pointer.rsplit("/", 1)[1], "labels": {"en": "W", "ar": "W"}}}
@@ -1134,7 +1136,7 @@ def test_a_step_naming_a_listed_component_still_plans(kind, where):
 
 @pytest.mark.parametrize("kind", sorted(_NAMING))
 def test_a_component_missing_from_the_list_is_refused_even_when_others_are_listed(kind):
-    """A list that names other components does not cover one it leaves out (the forward of a stale artifact)."""
+    """A list that names other components does not cover one it leaves out."""
     a = ChangeEngineAdapter(test_hooks=True)
     provision(a)
     art = _with_steps(forward=[_NAMING[kind](_NEW)])
@@ -1219,9 +1221,11 @@ _M = "/modules/crm"
                                                                         "timesheets": "x"}}}, None),
     ({"kind": "module.disable", "pointer": _M, "params": {"definition": {"component": "crm.core"}}}, []),
     ({"kind": "settings.set", "pointer": "/company", "params": {"property": "/legalName", "after": {"en": "X"}}}, []),
-    ({"kind": "settings.set", "pointer": "/compliance/eInvoicing", "params": {"property": "/componentId",
-                                                                            "after": "compliance.zatca_sa"}},
+    ({"kind": "settings.set", "pointer": "/compliance", "params": {"property": "/eInvoicing/componentId",
+                                                                 "after": "compliance.zatca_sa"}},
      ["compliance.zatca_sa"]),
+    ({"kind": "settings.set", "pointer": "/compliance/eInvoicing", "params": {"property": "/componentId",
+                                                                            "after": "compliance.zatca_sa"}}, None),
     ({"kind": "settings.set", "pointer": "/compliance", "params": {"property": "/eInvoicing"}}, []),
     ({"kind": "component.configure", "pointer": "/components/core.item", "subject": _comp("core.customer"),
       "params": {"property": "/parameters/limit", "after": 2}}, ["core.customer", "core.item"]),
@@ -1230,7 +1234,11 @@ _M = "/modules/crm"
     ({"kind": "component.configure", "pointer": "/entities/customer", "subject": _comp("core.customer"),
       "params": {"property": "/parameters/limit", "after": 2}}, None),
     ({"kind": "component.enable", "pointer": "/components/core.customer", "subject": _comp("core.customer"),
-      "params": {"definition": {"id": "core.item"}}}, ["core.customer", "core.customer", "core.item"]),
+      "params": {"definition": {"id": "core.item"}}}, None),
+    ({"kind": "component.enable", "pointer": "/components/core.customer", "subject": _comp("core.customer"),
+      "params": {"definition": {"id": "core.customer"}}}, ["core.customer", "core.customer", "core.customer"]),
+    ({"kind": "component.configure", "pointer": "/components/core.item", "subject": _comp("core.item"),
+      "params": {"property": "/id", "after": "core.item"}}, None),
     ({"kind": "binding.set_property", "pointer": "/entities/customer/components/core.item",
       "subject": _bind("core.customer"), "params": {"property": "/component", "after": "core.sales_order"}},
      ["core.customer", "core.item", "core.sales_order"]),
@@ -1239,18 +1247,28 @@ _M = "/modules/crm"
     ({"kind": "binding.set_property", "pointer": "/entities/customer/fields/core.item", "subject": _bind("core.item"),
       "params": {"property": "/mode", "after": "extends"}}, None),
     ({"kind": "entity.set_property", "pointer": "/entities/customer/components", "subject": None,
-      "params": {"property": "", "after": [{"component": "core.item"}]}}, ["core.item"]),
+      "params": {"property": "", "after": [{"component": "core.item"}]}}, None),
+    ({"kind": "entity.set_property", "pointer": "/entities/customer", "subject": None,
+      "params": {"property": "/components", "after": [{"component": "core.item"}]}}, ["core.item"]),
     ({"kind": "entity.add", "pointer": "/entities/customer/components/core.item", "params": {"definition": {}}}, None),
     ({"kind": "field.add", "pointer": "/entities/customer/components/core.item", "params": {"definition": {}}}, None),
     ({"kind": "location.upsert", "pointer": "/components/core.item", "params": {"definition": {}}}, None),
     ({"kind": "settings.set", "pointer": "/components", "params": {"property": "/x", "after": 1}}, None),
     ({"kind": "field.add", "pointer": "/entities/customer/fields/x", "params": {"definition": {}}}, []),
+    ({"kind": "location.upsert", "pointer": "/entities", "params": {"definition": [
+        {"id": "w", "components": [{"component": "core.item"}]}]}}, None),
+    ({"kind": "option.add", "pointer": "/entities/customer", "params": {"definition": {"id": "customer"}}}, None),
+    ({"kind": "entity.add", "pointer": "/entities/customer", "params": {"definition": {"id": "vendor"}}}, None),
+    ({"kind": "binding.add", "pointer": "/entities/customer/components/core.item", "subject": _bind("core.item"),
+      "params": {"definition": {"component": "core.customer", "mode": "extends"}}}, None),
+    ({"kind": "module.enable", "pointer": "/components/core.item",
+      "params": {"definition": {"component": "core.item"}}}, None),
     ({"kind": "field.add", "params": {"definition": {}}}, None),
     ({"kind": "a.kind_nobody_knows", "pointer": "/entities/customer", "params": {}}, None),
 ])
 def test_what_each_step_names(step, named):
-    """Each id is read from the pointer (what the adapter acts on), the subject and the params; module steps (0.5.0,
-    not taken by this adapter yet) and the settings forms the same way; a wrong shape is refused (None)."""
+    """Each id is read where the step runner writes it, plus the pointer and the subject; module steps (0.5.0, not taken
+    by this adapter yet) from the node they put in place; a shape the check does not take is refused (None)."""
     got = engine_mod._named_components(step)
     assert (sorted(got) if got is not None else None) == named
 
@@ -1367,9 +1385,14 @@ def _change(forward=None, inverse=None, comps=tuple(_LISTED), inv_comps=tuple(_L
     return _seal(art)
 
 
-def _first_build(comps=("core.customer",)):
-    """The bound first build (no base, no inverse) listing exactly `comps` (its one step binds `core.customer`)."""
+def _first_build(comps=("core.customer",), binds=True):
+    """The bound first build (no base, no inverse) listing exactly `comps`; its one step adds an entity that binds
+    `core.customer`, or (binds=False) one with no binding and an empty list."""
     art = copy.deepcopy(bound_initial())
+    if not binds:
+        for step in art["steps"]:
+            step["params"]["definition"].pop("components", None)
+        comps = ()
     _list(art, comps)
     return _seal(art)
 
@@ -1450,8 +1473,8 @@ def _on_top(prev, art, mark):
 
 
 def test_a_retry_with_the_same_key_after_the_record_moved_on_gets_its_stored_outcome():
-    """A retry is answered from the idempotency record (ADR-0041); on a record that stands neither at the artifact's base
-    nor at the artifact, every operation with a new key is refused by its own check, without effect."""
+    """A retry is answered from the idempotency record (ADR-0041); once a later change applied, the same artifact with a
+    new key is refused without effect for every operation."""
     adds = _change(forward=[_on(_NEW)], inverse=[_off(_NEW)], comps=_LISTED + [_NEW])
     a = ChangeEngineAdapter(test_hooks=True)
     _running(a)
@@ -1506,12 +1529,12 @@ def test_a_disable_that_does_not_point_at_a_component_takes_nothing_out(pointer)
 
 def test_a_site_that_holds_no_component_still_plans():
     a = ChangeEngineAdapter(test_hooks=True)
-    provision(a)  # never built
+    provision(a)
     for op in ("plan", "preview"):
         out = call(a, op, _first_build())
         assert out["ok"], out
     b = ChangeEngineAdapter(test_hooks=True)
-    at_rev1(b)  # built, with no component enabled
+    at_rev1(b, initial=_first_build(binds=False))  # built, with no component enabled or bound
     assert _held(b) == []
     out = apply(b, _change(comps=[], inv_comps=[]))
     assert out["ok"] and out["result"]["status"] == "applied", out
@@ -1548,7 +1571,7 @@ def _damage(a, case, tenant="t_alpha"):
 @pytest.mark.parametrize("op", OPS)
 @pytest.mark.parametrize("case", sorted(_DAMAGED) + ["record not an object"])
 def test_a_production_site_whose_record_of_components_cannot_be_read_is_refused(case, op):
-    """Fail closed: an unreadable record is never read as holding nothing on a site that had a build."""
+    """Fail closed: a record of components that cannot be read is refused."""
     a = ChangeEngineAdapter(test_hooks=True)
     _running(a)
     _damage(a, case)
@@ -1556,7 +1579,7 @@ def test_a_production_site_whose_record_of_components_cannot_be_read_is_refused(
 
 
 @pytest.mark.parametrize("case", sorted(_DAMAGED) + ["record not an object"])
-def test_a_site_that_never_had_a_build_still_plans(case):
+def test_a_provisioned_site_plans_its_initial_build(case):
     a = ChangeEngineAdapter(test_hooks=True)
     provision(a)
     _damage(a, case)
@@ -1564,8 +1587,7 @@ def test_a_site_that_never_had_a_build_still_plans(case):
 
 
 @pytest.mark.parametrize("mark", ["applied", "history", "applied ids"])
-def test_any_mark_of_a_build_makes_an_unreadable_record_refused(mark):
-    """A site had a build when its record names an applied artifact, keeps a history or knows an applied artifact id."""
+def test_a_record_of_components_that_cannot_be_read_is_refused_whatever_the_site_holds(mark):
     a = ChangeEngineAdapter(test_hooks=True)
     provision(a)
     site = a.store.get_site("t_alpha")
@@ -1624,11 +1646,14 @@ def _settle(a, art, side, tenant="t_alpha"):
     a.store.save_site(site)
 
 
-@pytest.mark.parametrize("change", ["initial build", "add", "remove", "field change"])
-def test_what_our_compiler_makes_for_production_passes_on_a_production_site(change):
-    """Our compiler lists the target's components forward and the base's in the inverse: never refused by the rule."""
+def _compiled_chain():
+    """Our compiler's production artifacts from the trading fixture without its attachment field (a value type this
+    adapter does not write yet): the initial build, a field label change, the removal of one component with its
+    bindings and its return."""
     h, compile_blueprint = _our_compiler()
     bp, reg, mp = h.production_inputs()
+    for ent in bp["entities"]:
+        ent["fields"] = [f for f in ent["fields"] if f.get("type") != "attachment"]
 
     def made(to, base=None):
         r = compile_blueprint(to, reg, mp, environment="production", base=base, artifact_schemas=["0.3.0"])
@@ -1647,17 +1672,302 @@ def test_what_our_compiler_makes_for_production_passes_on_a_production_site(chan
     relabelled["meta"]["revision"] += 1
     fld = next(f for f in relabelled["entities"][0]["fields"] if "labels" in f)
     fld["labels"] = {k: v + " 2" for k, v in fld["labels"].items()}
-    art = {"initial build": lambda: made(bp), "add": lambda: made(again, without), "remove": lambda: made(without, bp),
-           "field change": lambda: made(relabelled, bp)}[change]()
-    assert art["components"] and (change == "initial build" or art["inverse"]["components"])
+    return bp, {"initial build": made(bp), "field change": made(relabelled, bp), "remove": made(without, bp),
+                "add": made(again, without)}
+
+
+def _provisioned_for(art, bp):
     a = ChangeEngineAdapter(test_hooks=True)
     r = a.call("provision_site", ctx(), {"idempotencyKey": key(), "countryPack": "sa", "siteClass": "production",
                                          "engineTarget": art["engineTarget"], "blueprintId": bp["meta"]["id"]})
     assert r["ok"], r
-    _settle(a, art, "base")
-    for op in ("plan", "preview"):
-        out = call(a, op, art)
-        assert out["ok"], out
+    return a
+
+
+@pytest.mark.parametrize("change", ["initial build", "add", "remove", "field change"])
+def test_what_our_compiler_makes_for_production_passes_the_component_check(change):
+    """Our compiler lists the target's components forward and the base's in the inverse, so the check answers none of
+    them. Initial build and field change plan; add and remove carry binding steps, which this adapter does not run
+    yet: their plan says so (`unsupported_step_kind`), not the component check."""
+    bp, arts = _compiled_chain()
+    art = arts[change]
+    assert art["components"] and (change == "initial build" or art["inverse"]["components"])
+    a = _provisioned_for(art, bp)
+    if change in ("field change", "remove"):  # on the record the applied initial build left
+        assert apply(a, arts["initial build"])["result"]["status"] == "applied"
+    else:
+        _settle(a, art, "base")
+    assert call(a, "preview", art)["ok"]
+    out = call(a, "plan", art)
+    assert out["ok"], out
+    if change in ("add", "remove"):
+        assert out["result"]["verdict"] == "rejected", out["result"]
+        assert {s.get("reasonCode") for s in out["result"]["steps"] if s.get("disposition") == "unsupported"} == {
+            "unsupported_step_kind"}, out["result"]["steps"]
+    else:
+        assert out["result"]["verdict"] in ("auto_approved", "needs_gate_approval"), out["result"]
     if art.get("inverse"):
         _settle(a, art, "target")
         _reaches_a_handler(call(a, "rollback", art))
+
+
+def test_our_compilers_initial_build_and_field_change_apply_and_roll_back_on_a_production_site():
+    bp, arts = _compiled_chain()
+    first, change = arts["initial build"], arts["field change"]
+    a = _provisioned_for(first, bp)
+    out = apply(a, first)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _held(a) == sorted(c["id"] for c in first["components"])
+    for step in ("apply", "rollback", "apply"):
+        out = apply(a, change) if step == "apply" else call(a, "rollback", change)
+        assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _held(a) == sorted(c["id"] for c in change["components"])
+
+
+# ------------------------------------------------------------------ 4.4: each step is read as the step runner writes it
+_MARK = "zz.unlisted"
+_WRITES = {
+    "configure step": lambda: _step("component.configure", 2, _comp("core.customer"), "/components/core.customer",
+                                    {"property": "/id", "before": "core.customer", "after": _MARK}),
+    "settings step": lambda: _step("settings.set", 1, _COMPLIANCE, "/compliance/x",
+                                   {"property": "/eInvoicing/componentId", "before": None, "after": _MARK}),
+}
+_BUILDS = {
+    "test build": lambda: ChangeEngineAdapter(test_hooks=True),
+    "production build": lambda: _PRODUCTION_BUILDS["production"](_engine_backend()),
+}
+
+
+@pytest.mark.parametrize("op", OPS)
+@pytest.mark.parametrize("where", ["forward", "inverse"])
+@pytest.mark.parametrize("case", sorted(_WRITES))
+@pytest.mark.parametrize("build", sorted(_BUILDS))
+def test_a_step_is_read_where_the_step_runner_writes_it(build, case, where, op, engine_env):
+    """ERP-046 (4.4): the component a step writes into the site's record is read at the place the step runner writes
+    it; one not listed in its part is refused at the step, before any handler, on both builds."""
+    a = _BUILDS[build]()
+    at_rev1(a, initial=bound_initial())
+    step = _WRITES[case]()
+    art = _with_steps(forward=[step] if where == "forward" else None, inverse=[step] if where == "inverse" else None)
+    refused_without_effect(a, op, art, pointer="/inverse/steps/0" if where == "inverse" else "/steps/0")
+
+
+_PLACES_IN = [
+    "/components/core.customer", "/components/core.customer/x", "/compliance", "/compliance/x", "/entities/customer",
+    "/entities/customer/components", "/entities/customer/components/core.customer", "/locations/main", "/x"]
+_PROPERTIES_IN = ["/id", "/component", "/components", "/eInvoicing", "/eInvoicing/componentId", "x/component", "x/id",
+                  "/parameters/a", "/componentId", "/components/0/component"]
+_VALUES_IN = [_MARK, {"id": _MARK}, {"component": _MARK}, {"componentId": _MARK}, [{"component": _MARK}],
+              {"components": [{"component": _MARK, "mode": "extends"}]}, {"eInvoicing": {"componentId": _MARK}},
+              {"id": "widget", "components": [{"component": _MARK, "mode": "extends"}]}]
+
+
+def _seeded_record():
+    from change_engine.adapter.storage import SiteRecord
+    site = SiteRecord("t_alpha", {"siteClass": "production", "engineTarget": {"adapter": "change_engine",
+                                  "versionSet": "set-example"}, "blueprintId": "b", "countryPack": "sa"})
+    site.config["components"] = [{"id": "core.customer", "versionRange": "^1.0.0"}]
+    site.config["entities"] = [{"id": "customer", "fields": [], "components": [{"component": "core.customer",
+                                                                                 "mode": "extends"}]}]
+    site.config["settings"] = {"compliance": {"eInvoicing": {"componentId": "core.customer"}}}
+    site.config["locations"] = [{"id": "main"}]
+    return site
+
+
+def test_wherever_the_step_runner_puts_a_component_the_check_names_it_or_refuses():
+    """Each naming and component-free kind, at each pointer, property and value shape: when the step runner leaves a
+    component id in the record (or a component place it cannot read), the check named that id or refused the step."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    kinds = sorted(engine_mod.COMPONENT_NAMING_KINDS | engine_mod.COMPONENT_FREE_KINDS)
+    checked = 0
+    for kind in kinds:
+        form = engine_mod._write_form(kind)
+        for pointer in _PLACES_IN:
+            for prop in (_PROPERTIES_IN if form in ("settings", "property") else [None]):
+                for value in _VALUES_IN:
+                    params = {"property": prop, "before": None, "after": value} if prop else {"definition": value}
+                    step = _step(kind, 1, {"kind": kind.split(".")[0], "id": "core.customer", "parents": []},
+                                 pointer, params)
+                    named = engine_mod._named_components(step)
+                    site = _seeded_record()
+                    try:
+                        a._exec(site, copy.deepcopy(step), persist_storage=False)
+                    except Exception:  # the step runner refuses this shape itself
+                        continue
+                    refs = engine_mod._held_components(site)
+                    checked += 1
+                    if refs is None or _MARK in refs.values():
+                        assert named is None or _MARK in named, (kind, pointer, prop, value, named)
+    assert checked > 500
+
+
+_POINTERS_ALL = ["", "/components", "/components/core.customer", "/components/core.customer/x", "/entities",
+                 "/entities/customer", "/entities/customer/fields", "/entities/customer/components",
+                 "/entities/customer/components/core.customer", "/entities/customer/components/core.bound",
+                 "/entities/#1", "/entities/1", "/compliance", "/compliance/eInvoicing", "/settings",
+                 "/settings/compliance", "/locations/main", "/modules/x", "/x"]
+
+
+def _record_with_three_places():
+    """The seeded record with a different id in each component place, so a place taken out shows; one more entity
+    without an id binds its own component."""
+    site = _seeded_record()
+    site.config["entities"][0]["components"][0]["component"] = "core.bound"
+    site.config["entities"].append({"fields": [], "components": [{"component": "core.keyless", "mode": "extends"}]})
+    site.config["settings"]["compliance"]["eInvoicing"]["componentId"] = "core.einv"
+    return site
+
+
+def test_what_the_check_takes_as_run_after_a_step_covers_what_the_step_runner_leaves():
+    """Every kind, removal and reorder kinds too, at each pointer: when the check takes a step and the step runner runs
+    it, each component the record then holds is one the check counted as run after that step."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    kinds = sorted(engine_mod.COMPONENT_NAMING_KINDS | engine_mod.COMPONENT_FREE_KINDS
+                   | engine_mod.COMPONENT_REMOVAL_KINDS)
+    checked = 0
+    for kind in kinds:
+        form = engine_mod._write_form(kind)
+        for pointer in _POINTERS_ALL:
+            for prop in (["/id", "/component", "/eInvoicing", "/parameters/a"] if form in ("settings", "property")
+                         else [None]):
+                last = pointer.rsplit("/", 1)[-1]
+                for value in [_MARK, None, {"id": last}, {"component": last}, {"id": "core.customer"},
+                              {"component": "core.customer"}, {"id": last, "component": last}]:
+                    params = ({"property": prop, "before": None, "after": value} if prop else
+                              {"definition": value, "order": ["core.customer"]})
+                    step = _step(kind, 1, {"kind": kind.split(".")[0], "id": "core.customer", "parents": []},
+                                 pointer, params)
+                    if engine_mod._named_components(step) is None:
+                        continue  # refused at the step
+                    site = _record_with_three_places()
+                    try:
+                        counted = engine_mod._components_after(engine_mod._held_components(site), [step])
+                    except Exception:  # the check turns this into a refusal
+                        continue
+                    try:
+                        a._exec(site, copy.deepcopy(step), persist_storage=False)
+                    except Exception:  # the step runner refuses this shape itself
+                        continue
+                    left = engine_mod._held_components(site)
+                    checked += 1
+                    assert left is not None and set(left.values()) <= set(counted.values()), (
+                        kind, pointer, prop, value, left, counted)
+    assert checked > 400
+
+
+def _runs_bound(a, cid=_NEW, where="binding"):
+    """Through the store: the site's record binds `cid` (an entity binding, or the e-invoicing component) without it
+    standing in the record's component list."""
+    site = a.store.get_site("t_alpha")
+    if where == "binding":
+        site.config["entities"].append({"id": "widget", "fields": [], "components": [{"component": cid,
+                                                                                      "mode": "extends"}]})
+    else:
+        site.config["settings"].setdefault("compliance", {})["eInvoicing"] = {"componentId": cid}
+    a.store.save_site(site)
+
+
+@pytest.mark.parametrize("where", ["binding", "e-invoicing"])
+def test_a_component_the_record_binds_is_one_the_site_runs(where):
+    a = ChangeEngineAdapter(test_hooks=True)
+    _running(a)
+    _runs_bound(a, where=where)
+    refused_without_effect(a, "plan", _change(), pointer="/components")
+    _reaches_a_handler(call(a, "plan", _change(comps=_LISTED + [_NEW], inv_comps=_LISTED + [_NEW])))
+
+
+@pytest.mark.parametrize("damage", ["binding id not text", "e-invoicing id not text", "entities not a list",
+                                    "entity not an object", "binding with a key"])
+def test_a_record_whose_bindings_cannot_be_read_is_refused(damage):
+    a = ChangeEngineAdapter(test_hooks=True)
+    _running(a)
+    site = a.store.get_site("t_alpha")
+    if damage == "binding id not text":
+        site.config["entities"].append({"id": "widget", "fields": [], "components": [{"component": 7}]})
+    elif damage == "e-invoicing id not text":
+        site.config["settings"]["compliance"] = {"eInvoicing": {"componentId": ["core.item"]}}
+    elif damage == "entities not a list":
+        site.config["entities"] = {"customer": {}}
+    elif damage == "binding with a key":
+        site.config["entities"].append({"id": "widget", "fields": [], "components": [
+            {"component": "core.item", "id": "core.item", "mode": "extends"}]})
+    else:
+        site.config["entities"].append(None)
+    a.store.save_site(site)
+    refused_without_effect(a, "plan", _change(), pointer="/components")
+
+
+def test_a_change_that_drops_a_bound_component_with_its_bindings_still_plans():
+    """Removing the entity that binds a component, or moving e-invoicing to another one, takes that reference out."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    _running(a, ids=(*_RUNS, _NEW))
+    _runs_bound(a)
+    gone = _step("entity.quarantine", 16, {"kind": "entity", "id": "widget", "parents": []}, "/entities/widget",
+                 {"definition": {"id": "widget"}})
+    back = _step("entity.add", 4, {"kind": "entity", "id": "widget", "parents": []}, "/entities/widget",
+                 {"definition": {"id": "widget", "fields": [], "components": [{"component": _NEW, "mode": "extends"}]}},
+                 ddl="additive")
+    with_new = _LISTED + [_NEW]
+    _reaches_a_handler(call(a, "plan", _change(forward=[gone, _off(_NEW)], inverse=[_on(_NEW), back],
+                                               inv_comps=with_new)))
+    b = ChangeEngineAdapter(test_hooks=True)
+    _running(b, ids=(*_RUNS, _NEW))
+    _runs_bound(b, where="e-invoicing")
+    move = _step("settings.set", 1, _COMPLIANCE, "/compliance", {"property": "/eInvoicing/componentId",
+                                                                 "before": _NEW, "after": "core.customer"})
+    undo = _step("settings.set", 1, _COMPLIANCE, "/compliance", {"property": "/eInvoicing/componentId",
+                                                                 "before": "core.customer", "after": _NEW})
+    _reaches_a_handler(call(b, "plan", _change(forward=[move, _off(_NEW)], inverse=[undo, _on(_NEW)],
+                                               inv_comps=with_new)))
+
+
+def test_a_same_key_retry_gets_its_stored_outcome_first():
+    """ADR-0041: a finished apply sent again with the same key and input is answered from its stored outcome, whatever
+    the record holds now; another input, a run still in progress or a new key are checked as usual."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    _running(a)
+    art = _change()
+    short = _on_top(art, _change(comps=_REST, inv_comps=_REST), "5")
+    early = {"idempotencyKey": key(), "artifact": short, "planToken": "pln_" + "a" * 40,
+             "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}}
+    first = a.call("apply", ctx(version="0.3.0"), copy.deepcopy(early))
+    assert first["ok"] and first["result"]["status"] == "rejected", first
+    _, done = _keyed(a, art)
+    assert done["ok"] and done["result"]["status"] == "applied", done
+    again = a.call("apply", ctx(version="0.3.0"), copy.deepcopy(early))  # the record now stands at its base
+    assert again["ok"] and again.get("replayed") and again["result"] == first["result"], again
+
+    b = ChangeEngineAdapter(test_hooks=True)
+    _running(b)
+    inp, done = _keyed(b, art)
+    assert done["ok"] and done["result"]["status"] == "applied", done
+    _damage(b, "no list")
+    again = b.call("apply", ctx(version="0.3.0"), copy.deepcopy(inp))
+    assert again["ok"] and again.get("replayed") and again["result"] == done["result"], again
+    other = {**copy.deepcopy(inp), "artifact": _change(forward=[_off("core.item")], inverse=[_on("core.item")],
+                                                       comps=_REST)}
+    refused(b.call("apply", ctx(version="0.3.0"), other), pointer="/components")
+    refused(call(b, "apply", art), pointer="/components")
+
+
+def test_a_run_still_in_progress_is_checked_as_usual():
+    a = ChangeEngineAdapter(test_hooks=True)
+    _running(a)
+    art = _change()
+    inp = {"idempotencyKey": key(), "artifact": art, "planToken": "pln_" + "a" * 40,
+           "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}}
+    status, _ = a.store.acquire_operation("t_alpha", "apply", inp["idempotencyKey"], engine_mod.sha(inp), "op_erp046",
+                                          {}, {}, lock=False, lease_seconds=600)
+    assert status == "acquired"
+    _damage(a, "no list")
+    refused(a.call("apply", ctx(version="0.3.0"), copy.deepcopy(inp)), pointer="/components")
+
+
+@pytest.mark.parametrize("op", ["plan", "preview", "apply", "rollback"])
+def test_only_a_finished_apply_or_rollback_counts_as_answered(op):
+    """The stored outcome is looked up for apply and rollback only; a plan or a preview is always checked."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    _running(a)
+    inp = {"idempotencyKey": key(), "artifact": _change()}
+    a.store.idem_put("t_alpha", op, inp["idempotencyKey"], engine_mod.sha(inp), {"ok": True})
+    assert a._answered_before("t_alpha", op, inp) is (op in ("apply", "rollback"))

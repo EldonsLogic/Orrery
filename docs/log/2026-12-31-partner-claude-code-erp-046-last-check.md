@@ -17,6 +17,13 @@ side. On a production site each part also lists the components the site already 
 site's record holds plus what its steps add, less what they disable; the inverse part what the site holds after the
 undo. Missing: `component_not_eligible` with that part's list as pointer (`/components` or `/inverse/components`),
 before any handler, for plan, preview, apply and rollback. A record of components that cannot be read is refused.
+Fix round 1 (review of #1239): the check reads each step where the step runner writes it, through one function both
+use, and refuses a step it cannot read that way; a definition put at a component, entity or binding carries the key
+its pointer names, a module step writes below `/modules` only, and a step kind that names no component does not write a
+whole component, entity or binding; the components the site runs include those an entity binds and the e-invoicing
+component, and a binding is keyed by its component alone; a finished apply or rollback sent again with the same key
+and input gets its stored outcome before the check on what the site runs; the run book case is split into a record
+that cannot be read and a part that does not cover what the site runs.
 
 ## Files touched
 - docs/runbooks/adapter-recovery-required.md: preconditions (hand checks on the engine); step 2 (what the journal and the
@@ -36,11 +43,26 @@ before any handler, for plan, preview, apply and rollback. A record of component
   parts. The components the site already runs: refused when a part leaves one out (forward, inverse, both; empty or
   short list; every operation), on a rollback of the applied artifact too, and with a record that cannot be read; a
   change that keeps a component that lost its level; a retry with the same key gets its stored outcome; what our
-  compiler makes for production is not refused.
-- docs/runbooks/adapter-recovery-required.md: one case, the way out for a person when a component a production site
-  runs has lost its level.
+  compiler makes for production: the initial build and a field change plan, apply and roll back, and a change that
+  adds or removes a component is refused at plan for its component steps (`unsupported_step_kind`) only.
+- Same test file, fix round 1: the check on plan, preview, apply and rollback, forward and inverse, on the test build
+  and on the production build; two tests that run the step runner over several hundred step shapes, one requiring the
+  check to name each component the runner writes or refuse, one requiring each component the record holds after the
+  step to be one the check counted as run; the bound and the e-invoicing component count as run, and a record whose
+  bindings cannot be read is refused; a change that drops a bound component with its bindings still plans; a same-key
+  retry gets its stored outcome first, other input or a new key is refused; a run still in progress is checked as
+  usual; only apply and rollback look up a stored outcome.
+- docs/runbooks/adapter-recovery-required.md: one case for `component_not_eligible` on a production site: what each
+  pointer means; a record of components that cannot be read (what to stop, export both rows first, a read-only check,
+  who decides); a part that does not cover what the site runs (a lost level goes back through the registry). The
+  check query ran on the adapter's test store only.
 
 ## Checks
+- Fix round 1: binding file and rule replacement file 733 passed; both shared suites 438 passed, 1 xfailed each; the
+  whole engine test folder 6125 passed, 96 skipped, with the same real-bench collection errors and render worker test
+  as below (that test passes alone); the real-bench case file 10 passed and the studio engine test 6 passed. Each
+  guard of this round taken out once in a copy: tests red. The run book query ran on the test store against a good
+  record and three damaged ones and agreed with the adapter each time.
 - Binding file and rule replacement file: 675 passed. Shared conformance suite on `make_harness` and on
   `make_frappe_harness`: 438 passed, 1 xfailed each. The whole engine test folder: 6067 passed, 96 skipped; the
   real-bench modules fail to collect in a whole-folder run and one render worker test fails there (its fresh process
@@ -50,8 +72,6 @@ before any handler, for plan, preview, apply and rollback. A record of component
   with #1233: binding, rule replacement and its own adapter test files 872 passed, 9 skipped; both shared suites 438
   passed, 1 xfailed. On the join with #1215: binding and rule replacement 675 passed; both shared suites 1030 passed,
   13 xfailed; compiler tests 872 passed.
-- Compiled production artifacts (the trading fixture, initial build at 0.3.0 and 0.4.0, and sixteen changes that add
-  or remove a component and its bindings) pass the new check.
 - The run book statements were checked against the code: `tabChange Engine Audit` (`name` is the deployment id of the
   main row, `doctype`, `status`), `tabWorkflow` (`document_type`, `is_active`), the held-row refusal on a record type
   (`PREPARED` or `RECOVERY_REQUIRED`), the journal written after a step took effect, the record saved at finalize. The

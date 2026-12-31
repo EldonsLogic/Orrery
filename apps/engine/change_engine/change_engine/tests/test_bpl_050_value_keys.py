@@ -2,8 +2,10 @@
 elements by `value`, never by an `id` or an `order` they do not have, in `_walk`, the reorder, the quarantine and the
 add or restore (which keeps the former index), the `order_equals` post-condition and the active-key check; the engine
 backend refuses a kind it does not run in its final `else`. Offline: the in-memory adapter and the simulated runtime.
-Slice 2a (below, "the engine writes the option kinds"): the engine backend writes `option.*` in dev and test, on the
-fake engine; `field.reorder` stays refused. The 0.2 contract and the real bench are slice 2b.
+Slice 2a (below, "the engine writes the option kinds"): the engine backend writes `option.*` on the fake engine; it
+ran in dev and test only then. Since the rest of the row (test_bpl_050_options_production, proven on the real bench in
+test_bpl_050_options_real_bench) the option kinds run in every environment, and `field.reorder` has had its write since
+BPL-033 slice 5 B.
 """
 from __future__ import annotations
 
@@ -377,7 +379,7 @@ def _t_art(steps, inverse=None):
     ((_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])),
      (_t_reorder(["gold", "silver", "bronze", "platinum"], ["platinum"]), _t_quarantine("platinum")),
      ["platinum", "gold", "silver", "bronze"]),
-    ((_t_reorder(["bronze", "silver", "gold"]),), None, ["bronze", "silver", "gold"]),
+    ((_t_reorder(["bronze", "silver", "gold"]),), (_t_reorder(["gold", "silver", "bronze"]),), ["bronze", "silver", "gold"]),
     ((_t_quarantine("silver"),), None, ["gold", "bronze"]),
 ], ids=["add_and_derived_reorder", "reorder", "quarantine"])
 def test_on_the_engine_each_option_kind_writes_the_field_options_by_value(steps, inverse, expected, engine_env):
@@ -570,7 +572,7 @@ def test_when_the_engine_backend_is_production_each_option_kind_plans_and_applie
             ((_t_add("platinum"), _t_reorder(["platinum", "gold", "silver", "bronze"], ["platinum"])),
              (_t_reorder(["gold", "silver", "bronze", "platinum"], ["platinum"]), _t_quarantine("platinum")),
              ["platinum", "gold", "silver", "bronze"]),
-            ((_t_reorder(["bronze", "silver", "gold"]),), None, ["bronze", "silver", "gold"]),
+            ((_t_reorder(["bronze", "silver", "gold"]),), (_t_reorder(["gold", "silver", "bronze"]),), ["bronze", "silver", "gold"]),
             ((_t_quarantine("silver"),), None, ["gold", "bronze"])):
         a = _engine_site()
         monkeypatch.setattr(a.frappe_backend, "_production", True)

@@ -749,33 +749,6 @@ undo its own way and can still go back clean; that is left for the next part of 
   it in that moment read the column before the plan already. The engine's hidden mark stops no record read: shown on the
   real bench (`TestBpl033HiddenMarkOnLevel0` in `test_bpl_068_real_bench.py`, green in CI).
 
-## Option steps on the engine (BPL-050)
-
-`option.add`, `option.quarantine` and `option.reorder` write a select field's options on the engine in every environment,
-proven on the pinned bench (`test_bpl_050_options_real_bench`, run by `run_real_bench_ci.py` with the backend in
-production): a reorder of the options and of the fields, a removal of two options as the compiler emits it, a removal
-with its reorder, a re-add after quarantine (back in its former place), the rollback of each, and a compensation after
-a fault, each read on the engine itself. Before any write:
-
-- the plan reads every option step on the engine as the earlier steps leave its list, and the stored inverse on the
-  lists the forward leaves (`option_refusals`), so it never approves a step that apply, a rollback or a compensation
-  refuses: a native or hand-made field (`protected_subject`), a missing field (`subject_missing`), a list this adapter
-  did not write, a reorder that does not name exactly the values held, and an `option.add` with no later reorder of its
-  list (`definition_conflict`); a type the engine does not hold is `subject_missing`;
-- an add of a value the engine already holds, or a quarantine of one it does not hold, changes nothing there: a person
-  changed the list, so it is refused (`definition_conflict`) at plan and at the write, never reported as done;
-- derived reorders come in pairs: a forward derived reorder needs an inverse reorder at its pointer (any adapter), and
-  on the engine an inverse derived option reorder needs a forward reorder at its pointer; else the step is blocked;
-- an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.
-
-Known limits:
-
-- a single option removal cannot be applied: the compiler gives a forward quarantine and an inverse add with no reorder,
-  and the engine cannot put the restored option back in its former place, so the plan refuses it (`definition_conflict`).
-  It lifts when the compiler derives the option reorder in both directions for every change of an option list;
-- a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
-  is refused until a person picks one of the offered values (seen on the bench).
-
 **A report's `filters` are refused** (Q-961 option 1, both founders 2026-12-24; card 52 round of BPL-033). Nothing applies
 them (the engine gets them written empty), so a `report.upsert` whose definition carries a filter is refused at plan,
 preview and the apply's own plan check, `unsupported_value_type` (`_refuse_unenforced`), as a forward step only. Not
@@ -792,3 +765,34 @@ off, and only in a build with test hooks, which an environment set to production
 sample to a production site says so by name: `harness.make_old_sample_adapter`, or `make_harness` and
 `make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). The level is the sender's
 claim until artifacts are signed (ERP-054).
+
+## Option steps on the engine (BPL-050)
+
+`option.add`, `option.quarantine` and `option.reorder` write a select field's options on the engine in every environment,
+proven on the pinned bench (`test_bpl_050_options_real_bench`, run by `run_real_bench_ci.py` with the backend in
+production): a reorder of the options and of the fields, a removal of two options as the compiler emits it, a removal
+with its reorder, a re-add after quarantine (back in its former place), the rollback of each, and a compensation after
+a fault, each read on the engine itself. Before any write:
+
+- the plan reads every option step on the engine as the earlier steps leave its list, and the stored inverse on the
+  lists the forward leaves (`option_refusals`), so it refuses up front what the option checks of apply and of the undo
+  would refuse: a native or hand-made field (`protected_subject`), a missing field (`subject_missing`), a list this
+  adapter did not write, a reorder that does not name exactly the values held, and an `option.add` with no later
+  reorder of its list (`definition_conflict`); a type the engine does not hold is `subject_missing`;
+- an add of a value the engine already holds, or a quarantine of one it does not hold, changes nothing there: a person
+  changed the list, so it is refused (`definition_conflict`) at plan and at the write, never reported as done;
+- reorders come in pairs (the compiler emits a reorder in both directions or in neither): on the engine every forward
+  reorder needs an inverse reorder of the same kind at its pointer, and every inverse option reorder a forward reorder
+  at its pointer, derived or not; else the step is blocked (`definition_conflict`). The in-memory adapter asks this of
+  derived forward reorders;
+- a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
+  a Blueprint field the engine no longer holds stays `subject_missing`;
+- an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.
+
+Known limits:
+
+- a single option removal cannot be applied: the compiler gives a forward quarantine and an inverse add with no reorder,
+  and the engine cannot put the restored option back in its former place, so the plan refuses it (`definition_conflict`).
+  It lifts when the compiler derives the option reorder in both directions for every change of an option list;
+- a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
+  is refused until a person picks one of the offered values (seen on the bench).

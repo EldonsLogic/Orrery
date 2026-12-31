@@ -654,12 +654,12 @@ def test_an_option_reorder_must_list_exactly_the_active_values(order, build):
 
 
 def _paired(art):
-    """BPL-050: a forward derived reorder needs an inverse reorder at its pointer (the compiler derives it both ways);
-    each one gets it here, its order the forward's with the added keys last (they leave in a later phase)."""
+    """BPL-050: a forward reorder needs an inverse reorder at its pointer (the compiler emits one both ways, derived
+    or not); each one gets it here, its order the forward's with the added keys last (they leave in a later phase)."""
     art = copy.deepcopy(art)
     added = {s["pointer"].rsplit("/", 1)[1] for s in art["steps"] if s["kind"] in ("field.add", "option.add")}
     for s in art["steps"]:
-        if s.get("derivedFrom"):
+        if s["kind"] in ("field.reorder", "option.reorder"):
             order = s["params"]["order"]
             back = [k for k in order if k not in added] + [k for k in order if k in added]
             art["inverse"]["steps"].append({**copy.deepcopy(s), "seq": len(art["inverse"]["steps"]) + 1,

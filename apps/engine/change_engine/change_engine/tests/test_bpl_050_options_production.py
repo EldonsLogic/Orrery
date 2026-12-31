@@ -6,8 +6,10 @@
   execute), never reported as a change.
 - L3: the plan reads every option step on the engine (and the stored inverse on the lists the forward leaves), so it
   never approves a step that apply refuses.
-- Derived reorders come in pairs (compiled-artifact x-validator-rules): a forward derived reorder needs an inverse
-  reorder at its pointer; on the engine an inverse derived option reorder needs a forward reorder at its pointer.
+- Reorders come in pairs (compiled-artifact x-validator-rules): a forward derived reorder needs an inverse reorder at
+  its pointer; on the engine so does every forward reorder, and an inverse option reorder, derived or not, needs a
+  forward reorder at its pointer.
+- Contract 9.4 item 6: a field reorder that names a key the Blueprint does not hold is `definition_conflict`.
 - An embedded inverse has its forward's `artifactSchema`, with and without the schema validator.
 """
 from __future__ import annotations
@@ -207,11 +209,68 @@ def test_a_forward_derived_reorder_with_no_inverse_reorder_at_its_pointer_is_blo
         assert call(a, "plan", paired)["result"]["verdict"] != "rejected"
 
 
-def test_on_the_engine_an_inverse_derived_option_reorder_with_no_forward_reorder_is_blocked(engine_env, monkeypatch):
+@pytest.mark.parametrize("kind", ["option.reorder", "field.reorder"])
+def test_on_the_engine_a_forward_reorder_without_derived_from_also_needs_an_inverse_reorder_at_its_pointer(kind,
+                                                                                                         engine_env):
+    """The compiler turns a reorder op into a reorder step in both directions, so a forward reorder, derived or not,
+    has a partner at its pointer in the inverse; on the engine one without it is blocked, with it it plans."""
+    a = _engine_site()
+    if kind == "option.reorder":
+        fwd, back, other = _t_reorder(["bronze", "silver", "gold"]), _t_reorder(GSB), _t_quarantine("bronze")
+    else:
+        fields = {"pointer": "/entities/customer/fields", "kind": kind,
+                  "subject": {"kind": "entity", "id": "customer", "parents": []}, "impact": "data_shape"}
+        fwd = dict(_t_reorder(["tier"]), **fields)
+        back, other = dict(fwd), _t_quarantine("bronze")
+    lone, paired = _t_art([fwd], inverse=[other]), _t_art([fwd], inverse=[back])
+    assert a._unpaired_reorders(lone) == {0}
+    assert a._unpaired_reorders(paired) == set()
+    if kind == "option.reorder":
+        plan = call(a, "plan", lone)["result"]
+        assert plan["verdict"] == "rejected" and _reasons(plan) == [("blocked", "definition_conflict")], plan
+        assert call(a, "plan", paired)["result"]["verdict"] != "rejected"
+
+
+def test_on_the_engine_a_field_reorder_after_its_type_is_added_also_needs_an_inverse_reorder(engine_env):
+    """No exception for a type the same forward adds: the undo pairs by pointer, so the reorder needs its partner."""
+    a = _engine_site()
+    add = {"seq": 1, "phase": 4, "kind": "entity.add", "pointer": "/entities/widget", "params": {"definition": {}}}
+    reorder = dict(_t_reorder(["b", "a"]), seq=2, kind="field.reorder", pointer="/entities/widget/fields")
+    art = {"steps": [add, reorder], "inverse": {"steps": [dict(add, kind="entity.quarantine", phase=16)]}}
+    assert a._unpaired_reorders(art) == {1}
+    art["inverse"]["steps"].insert(0, dict(reorder, params={"order": ["a", "b"], "previousOrder": ["b", "a"]}))
+    assert a._unpaired_reorders(art) == set()
+
+
+@pytest.mark.parametrize("schema", ["with_validator", "without_validator"])
+def test_on_the_engine_a_forward_reorder_with_a_base_needs_a_stored_inverse_to_pair_with(schema, engine_env, monkeypatch):
+    """A change from a base carries its inverse (compiled-artifact allOf); without one a reorder has no partner either.
+    With the schema validator the artifact is `invalid_request`; without it the pairing check blocks the reorder. An
+    initial build (no base) is not judged here."""
+    from change_engine.tests.test_bpl_033_order_undo import _move
+    from change_engine.tests.test_bpl_033_slice5b_field_order import V1, _site
+    if schema == "without_validator":
+        monkeypatch.setattr(cs, "_validator_for", lambda _ref: None)
+    a = _site()
+    art = copy.deepcopy(_move(V1, ["customer_name", "phone", "vat_number", "credit_limit"], 1))
+    art["inverse"] = None
+    r = call(a, "plan", _seal(art))
+    if schema == "with_validator":
+        assert not r["ok"] and r["error"]["code"] == "invalid_request", r
+    else:
+        assert _reasons(r["result"]) == [("blocked", "definition_conflict")], r
+    assert a._unpaired_reorders(art) == {0}
+    art["blueprint"]["base"] = None
+    assert a._unpaired_reorders(art) == set()
+
+
+@pytest.mark.parametrize("derived", [True, False], ids=["derived", "not_derived"])
+def test_on_the_engine_an_inverse_option_reorder_with_no_forward_reorder_is_blocked(derived, engine_env, monkeypatch):
     """The compensation runs only the inverse steps paired with a forward step, so it never runs this reorder: the
     restored option stays last on the engine while the record puts it back in place and answers `compensated`
-    (shown here with the check forced open). The check refuses that forward at plan."""
-    converse = ([_t_quarantine("silver")], [_t_add("silver"), _t_reorder(GSB, ["silver"])])
+    (shown here with the check forced open). The check refuses that forward at plan, whether or not the inverse
+    reorder carries `derivedFrom`."""
+    converse = ([_t_quarantine("silver")], [_t_add("silver"), _t_reorder(GSB, ["silver"] if derived else ())])
     a = _engine_site()
     plan = call(a, "plan", _t_art(*converse))["result"]
     assert _reasons(plan) == [("blocked", "definition_conflict")], plan
@@ -246,6 +305,16 @@ def test_an_inverse_derived_field_reorder_alone_is_not_refused_by_the_pairing_ch
                  inverse=[_t_reorder(GSB), dict(_t_reorder(["a"]), kind="field.reorder", pointer="/entities/customer/fields",
                                                 derivedFrom=["/entities/customer/fields/x"])])
     assert a._unpaired_reorders(art) == set()
+
+
+def test_a_field_reorder_that_names_a_key_the_blueprint_does_not_hold_is_a_definition_conflict(engine_env):
+    """Contract 9.4 item 6: `order` must list exactly the active keys, else `definition_conflict` (the engine's own
+    `subject_missing` for a field it does not hold stays the answer for a Blueprint field, BPL-033 #985 item 15)."""
+    from change_engine.tests.test_bpl_033_order_undo import _move
+    from change_engine.tests.test_bpl_033_slice5b_field_order import V1, _site
+    a = _site()
+    plan = call(a, "plan", _move(V1, ["customer_name", "phone", "vat_number", "ghost"], 1))["result"]
+    assert _reasons(plan) == [("blocked", "definition_conflict")], plan
 
 
 # ------------------------------------------------------------------ an embedded inverse has its forward's schema

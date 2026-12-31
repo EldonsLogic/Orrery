@@ -1403,9 +1403,10 @@ class ChangeEngineAdapter:
             if index in unpaired and disp in ("ok", "gated"):
                 disp, reason = "blocked", "definition_conflict"
             if index in bad_orders and disp in ("ok", "gated"):
-                # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict
+                # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict;
+                # BPL-050 fix round 1: an `order` that does not list the active keys is a conflict first (contract 9.4 item 6)
                 disp, reason = "blocked", (bad_orders[index] if bad_orders[index] in ("subject_missing", "protected_subject")
-                                           else "definition_conflict")
+                                           and self._order_is_active(trial, step) else "definition_conflict")
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
             # Eldon F4 on ERP-046, BPL-050: `_exec` keys options by `value`, so the in-memory adapter runs an option step
@@ -1476,29 +1477,37 @@ class ChangeEngineAdapter:
         }
 
     def _unpaired_reorders(self, artifact: dict[str, Any]) -> set[int]:
-        """BPL-050 (#348 re-review): the forward steps to block because a derived reorder has no partner. A compensation
-        undoes each executed forward step with the inverse step at the same pointer (`_undo_for`), and the compiler
-        derives a reorder for a collection in both directions or in neither (compiled-artifact x-validator-rules):
-        - a forward derived reorder with no inverse reorder of the same kind at its pointer is blocked itself (its undo
-          has no step to pair with);
-        - on the engine, an inverse derived option reorder with no forward reorder at its pointer (a compensation pairs
-          undo steps by pointer, so the engine's order would not come back): the first forward step on that list is
-          blocked, else step 0.
+        """BPL-050 (#348 re-review, fix round 1): the forward steps to block because a reorder has no partner. A
+        compensation undoes each executed forward step with the inverse step at the same pointer (`_undo_for`); the
+        compiler derives a reorder for a collection in both directions or in neither (compiled-artifact
+        x-validator-rules), and turns a reorder op into a reorder step in both directions:
+        - a forward derived reorder, and on the engine any forward reorder, with no inverse reorder of the same kind at
+          its pointer is blocked itself (its undo has no step to pair with). The in-memory adapter (no engine, no real
+          site) keeps the derived rule only;
+        - on the engine, an inverse option reorder (derived or not) with no forward reorder at its pointer (a
+          compensation pairs undo steps by pointer, so the engine's order would not come back): the first forward step on
+          that list is blocked, else step 0.
+        On the engine, a change from a base with no inverse at all (`null`; the schema validator, when present, refuses
+        it first) leaves every forward reorder without a partner, so each is blocked; an initial build is not judged here.
         An inverse whose steps cannot be read is judged by the other inverse checks, not here."""
         inverse = artifact.get("inverse")
         fwd, inv = artifact.get("steps"), inverse.get("steps") if isinstance(inverse, dict) else None
+        engine = self.frappe_backend is not None
+        blueprint = artifact.get("blueprint")
+        if (engine and inverse is None and isinstance(fwd, list) and isinstance(blueprint, dict)
+                and blueprint.get("base") is not None):
+            return {i for i, s in enumerate(fwd) if isinstance(s, dict) and s.get("kind") in ("field.reorder", "option.reorder")}
         if not isinstance(fwd, list) or not isinstance(inv, list) or not all(isinstance(s, dict) for s in [*fwd, *inv]):
             return set()
 
-        def reorders(steps: list[dict[str, Any]], derived: bool) -> set[tuple[Any, Any]]:
-            return {(s.get("kind"), s.get("pointer")) for s in steps
-                    if s.get("kind") in ("field.reorder", "option.reorder") and (not derived or s.get("derivedFrom"))}
+        def reorders(steps: list[dict[str, Any]]) -> set[tuple[Any, Any]]:
+            return {(s.get("kind"), s.get("pointer")) for s in steps if s.get("kind") in ("field.reorder", "option.reorder")}
 
-        held_back, held_fwd = reorders(inv, False), reorders(fwd, False)
+        held_back, held_fwd = reorders(inv), reorders(fwd)
         blocked = {i for i, s in enumerate(fwd) if s.get("kind") in ("field.reorder", "option.reorder")
-                   and s.get("derivedFrom") and (s.get("kind"), s.get("pointer")) not in held_back}
-        if self.frappe_backend is not None:
-            for kind, pointer in sorted(reorders(inv, True) - held_fwd, key=str):
+                   and (s.get("derivedFrom") or engine) and (s.get("kind"), s.get("pointer")) not in held_back}
+        if engine:
+            for kind, pointer in sorted(held_back - held_fwd, key=str):
                 if kind != "option.reorder":
                     continue  # the option case is the one shown to misplace a restore (BPL-050 test)
                 under = str(pointer) + "/"

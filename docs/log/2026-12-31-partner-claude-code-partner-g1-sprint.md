@@ -56,6 +56,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 05:05Z: ERP-008 DENY-63 (a hidden field is never a filter, sort or group-by on the list route; author Claude Opus 5.5) committed locally at b6a32499 on #1212; first full read with RULES 42 and one clean real-engine run started (Claude Sonnet 5.5, effort high as configured). real-bench-tests green on #1207 and #1212; told to Eldon's side, whose delta read of #1207 can start. Two contract questions of Eldon's side answered as a technical view (8244712112), not as a founder's word.
 - 05:05Z: coordinator 428 hands over to 429 (context limit). Merged today: 3 (ours 2). Rows finished today: 0; active 6 of 8.
 - 05:05Z: coordinator 429 takes over (automatic start 295 of 325).
+- 05:36Z: Eldon's side approved #1207 (6570735567, RULES 42 PASS, Lows only) and read #1212 (PASS, three Lows; approval follows when python-tests is green). Merge yes for both after #1198 and #1206, on Eldon's general word (8245445366).
+- 05:37Z: python-tests of #1212 red from a race in the PDF worker's test helper; job run again, fix opened as #1213 (049fb2de, Opus 5.6), first read by Sonnet 5.5 runs (c429-1213-read).
+- 05:38Z: Builder c429-erp008-followup (Opus 5.5) builds the answers and Lows of both reviews on top of DENY-63; c429-contract-view (Sonnet 5.5) checks three points of the contract text for our adapter.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

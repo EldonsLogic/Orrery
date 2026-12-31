@@ -155,12 +155,13 @@ class MemberDirectory:
         return [{"ref": refs[pid], **shown} for _, pid, shown in rows], refs
 
     def _open_invites(self, tenant, refs) -> list:
-        """Invites that still let someone in: not used and not ended, by the rule of `InviteService.accept`."""
+        """Invites that still let someone in, by the rule of `InviteService.accept`: not used, withdrawn or ended, and
+        the one who sent it is still in the company."""
         now, out = self.idn.now(), []
         # counted before the ended ones go: a full answer of the store may be cut, so it is refused
         for i in self._all(self.invites, tenant, MAX_INVITES):
             _check(isinstance(i, Invite) and i.channel.kind in CHANNEL_KINDS)
-            if i.used_at is None and i.expires_at > now:
+            if i.expires_at > now and self.idn.repo.invite_refused(i) is None:
                 # a hidden sign or a space makes it another address, so it is shown as U+FFFD and not left out
                 out.append({"kind": i.channel.kind, "address": _text(i.channel.address, MAX_ADDRESS, "\ufffd"),
                             "expiresAt": i.expires_at, "invitedBy": refs.get(i.created_by)})

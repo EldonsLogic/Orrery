@@ -21,7 +21,7 @@ def code(fn):
 
 
 def readmit(w, pid="p-clerk", addr="clerk@example.test"):
-    w.resolver.permissions[("t-a", "p-owner")] = frozenset({INVITE_PERMISSION})
+    w.resolver.permissions[("t-a", "p-owner")] = frozenset({(INVITE_PERMISSION, "company")})
     secret = w.invites.create(w.claims("p-owner"), "t-a", Channel("email", addr))
     return w.invites.accept(secret, pid)
 
@@ -30,6 +30,7 @@ def readmit(w, pid="p-clerk", addr="clerk@example.test"):
 def test_readded_member_old_tokens_stay_dead(w):
     old = w.login("p-clerk", mfa=False)
     w.as_owner("remove_membership", "p-clerk")
+    w.clock.advance(1)
     m = readmit(w)
     assert m.session_version > 1
     assert code(lambda: w.idn.verify_customer_token(old.access_token, "t-a")) == "IDN-009"
@@ -43,6 +44,7 @@ def test_readd_continues_after_bumps(w):
     for _ in range(3):
         w.as_owner("revoke_sessions", "p-clerk", reason="logout")
     w.as_owner("remove_membership", "p-clerk")
+    w.clock.advance(1)
     assert readmit(w).session_version == 5
     assert code(lambda: w.idn.verify_customer_token(old.access_token, "t-a")) == "IDN-009"
 
@@ -89,7 +91,7 @@ def test_invite_permission_from_resolver(w):
     owner = w.claims("p-owner")
     del w.resolver.permissions[("t-a", "p-owner")]  # owner role alone is not the permission
     assert code(lambda: w.invites.create(owner, "t-a", NEW)) == "IDN-030"
-    w.resolver.permissions[("t-a", "p-owner")] = frozenset({INVITE_PERMISSION})
+    w.resolver.permissions[("t-a", "p-owner")] = frozenset({(INVITE_PERMISSION, "company")})
     w.invites.create(owner, "t-a", NEW)
     clerk = w.claims("p-clerk", mfa=False)
     assert code(lambda: w.invites.create(clerk, "t-a", NEW)) == "IDN-030"

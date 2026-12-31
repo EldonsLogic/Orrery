@@ -126,7 +126,7 @@ def test_accept_never_reuses_a_session_version_used_meanwhile(w):
     def created_and_removed():
         InMemoryRepository.put_membership(
             w.repo, Membership("p-new", "t-a", session_version=1))
-        assert w.repo.remove_membership_recording_version("p-new", "t-a")
+        assert w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
     hook_after_burn(w, created_and_removed)
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-034"
     assert w.repo.get_membership("p-new", "t-a") is None

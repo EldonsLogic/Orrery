@@ -9,7 +9,7 @@ OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}), scope_t
 ADMIN = RoleInfo("it_admin", is_admin=True, scope_type="company")
 SALES = RoleInfo("sales_rep", functions=frozenset({"sales"}), scope_type="branch")
 ACCOUNTANT = RoleInfo("accountant", functions=frozenset({"accounting"}), scope_type="company")
-INVITE = frozenset({"member.invite"})
+INVITE = frozenset({("member.invite", "company")})
 
 
 def _role(rid, en, ar, function, scope, admin=False):

@@ -360,7 +360,7 @@ def test_suspend_then_restore_does_not_revive_token():
 def test_remove_then_readd_does_not_revive_token():
     w, grants = _world_svc()
     token, _ = _mint_svc(w, grants)
-    w.repo.remove_membership_recording_version("p-owner", "t-a")
+    w.repo.remove_membership_recording_version("p-owner", "t-a", at=w.clock())
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
     w.repo.put_membership(Membership("p-owner", "t-a",
                                      session_version=w.idn.next_session_version("p-owner", "t-a")))

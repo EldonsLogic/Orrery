@@ -152,7 +152,8 @@ class Revocation:
                 self.repo.revoke_family(family_id)
             # delete only the row whose version was recorded, so a bump that lands
             # in between is counted in the high-water mark (#651 review)
-            if not self.repo.remove_membership_recording_version(person_id, tenant_id, caller, owners):
+            if not self.repo.remove_membership_recording_version(person_id, tenant_id, caller, owners,
+                                                                 at=self.now()):
                 raise IdentityError("IDN-083")
 
     def _ending(self, action, caller, person_id):

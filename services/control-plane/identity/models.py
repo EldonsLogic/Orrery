@@ -168,6 +168,7 @@ class Invite:
     created_at: int
     expires_at: int
     used_at: Optional[int] = None
+    withdrawn_at: Optional[int] = None
 
 
 @dataclass(frozen=True)

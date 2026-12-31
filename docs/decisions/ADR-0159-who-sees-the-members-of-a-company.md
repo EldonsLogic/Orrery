@@ -17,7 +17,7 @@ The settings screen "Users and roles" (WEB-010, #927) runs on sample people. The
 3. **Which company.** The one the verified token names. The route takes no company, role or person from the request.
 4. **What is shown is true, or nothing is shown.**
    - A person is `active`, `suspended`, or `closed` when their account is switched off or gone. Someone who has left has no membership row and is off the list at once.
-   - An invite is shown while it still lets someone in: not used and not ended, by the rule of `InviteService.accept`. That includes invites whose sender has left, and the screen says so. Owners and admins see the whole address, so that they notice an invite sent to a wrong one. Each hidden sign and each space in an address makes it another address, so it is shown as � (U+FFFD).
+   - An invite is shown while it still lets someone in: not used, not withdrawn and not ended, and sent by somebody who is still in the company, by the rule of `InviteService.accept` ("When an invite ends"). Owners and admins see the whole address, so that they notice an invite sent to a wrong one. Each hidden sign and each space in an address makes it another address, so it is shown as � (U+FFFD).
    - The roles come from the Blueprint that is applied now, with department and scope. A role that a person holds and the Blueprint does not have is shown as unknown.
    - If one part cannot be read, or a list is longer than the limit, the answer is `MBR-002`. A list is never cut.
    - Names and labels lose signs that hide or reorder text. A name, label or address over its limit ends in an ellipsis.
@@ -33,8 +33,20 @@ The settings screen "Users and roles" (WEB-010, #927) runs on sample people. The
 ## What the gateway must do (partner's lane)
 Register the two routes of the contract. For each request: match the host to the company, verify the session's token with `IdentityService.verify_customer_token(token, company)`, pass the claims to `MemberRoutes`, and return its status and body unchanged with the contract's `responseHeaders` (`Cache-Control: no-store`), which a test checks when the routes are registered. Browser header checks as for the other read routes (ADR-0126 item 4). Rate limits by the same limiter (ADR-0126 item 7) and lower, because one read asks the role store once per member. Proposed for each of the two routes: 10 calls per person and 60 per company in a minute. No plan row in the partner's lane carries this work yet.
 
+## When an invite ends
+Built in SEC-026, in identity; no route calls it yet.
+- **Used, or its time is over,** as before.
+- **Withdrawn.** Whoever may invite, and every owner or admin of the whole company, can withdraw any open invite of the company. It takes a sign-in and no ticket: it only takes away. Eldon's side and the partner's side said that an open invite can be withdrawn (question 4 below).
+- **The one who sent it is out:** left, removed, paused, or without an active account. The invites do not come back if that person joins again.
+- **For somebody who left or was removed after it was sent,** it is no way back, whichever of their addresses it went to. They need a new invite. For anybody else it still works.
+- Each of these is asked again in the write that uses the invite, and the write that stores or withdraws one asks whether the person who acts is still signed in.
+
+**Taken by the writer, for both founders to change.** No founder was asked about: who may withdraw, and that it takes no ticket; that the open invites of somebody who is out end with them; that an older invite is no way back. The last two are the strict choice, for security: a stolen or angry account could otherwise leave a door open for up to seven days. The price: after somebody leaves, the invites they sent have to be sent again.
+
+**What is left.** An invite is not ended when its sender only loses the right to invite. A removal that is refused in its last step (the other owner or the caller went at that moment) has already ended the open invites of that person, like their refresh tokens. The list names no invite in a way that a browser could send back, so a button to withdraw needs a reference and a route of its own, with the gateway in the partner's lane.
+
 ## What the stores must do
-- The identity store answers the open invites of one company (`invites`): not used, not ended, and at most 1001 of them, so that an old company's ended invites are not loaded on each read. An answer of 1001 is refused, also when one of them has ended a moment ago: the store may hold more, and a list is never cut. The directory applies the rule of item 4 again. `Repository` has no such method yet; it belongs there once the open changes to that file (#1002, #1020, #1046) are merged.
+- The identity store answers the open invites of one company (`invites`): not used, not withdrawn, not ended, and at most 1001 of them, so that an old company's ended invites are not loaded on each read. An answer of 1001 is refused, also when one of them has ended a moment ago: the store may hold more, and a list is never cut. The directory applies the rule of item 4 again. `Repository` has no such method yet; it belongs there once the open changes to that file (#1002, #1020, #1046) are merged.
 - The applied Blueprint of one company (`blueprint`), the same reader the other read routes need (ADR-0126 item 2).
 - A real role store (SEC-024). It has to state the scope of each role (item 2), or nobody sees the list. It should answer the roles of all members in one read.
 
@@ -67,7 +79,7 @@ Both would change rules that are settled today: a sole owner never approves thei
 
 ## Consequences
 - A company whose owner and admin roles are all limited to a branch or a department has nobody who sees the list. No Blueprint rule asks for one such role for the whole company today.
-- An open invite cannot be withdrawn: identity has no method for it. The screen makes this visible. Recommended: one in SEC-026 before invites are sent for real (open question 4).
+- An open invite can be withdrawn in identity (`InviteService.withdraw`). The screen has no button for it yet ("When an invite ends").
 - What each role may see and do is not on the real screen yet. It needs the applied Blueprint and its tools in the browser.
 - Two reads a moment apart can differ: the parts are read one after the other, not in one snapshot.
 

@@ -39,7 +39,8 @@ class RoleResolver(Protocol):
         """Return every role the tenant defines, as `roles_for` would: what a role to be given is compared with."""
 
     def permissions_for(self, tenant_id: str, person_id: str):
-        """Return the person's permissions in that tenant (a frozenset of str)."""
+        """Return what the person may do in that tenant: a frozenset of (permission, `scope_type` of the role that gives
+        it), so that a permission from a role for one branch is not read as one for the whole company."""
 
 
 def well_formed(role) -> bool:
@@ -141,16 +142,19 @@ def check_role_change_people(resolver, tenant_id, starter_id, approver_id, perso
 
 
 def resolve_permissions(resolver, tenant_id: str, person_id: str) -> frozenset:
-    """Fail closed like resolve_roles: anything but a frozenset of non-empty str is IDN-012."""
+    """Fail closed like resolve_roles: anything but a frozenset of (non-empty str, str or None) is IDN-012."""
     try:
         result = resolver.permissions_for(tenant_id, person_id)
     except Exception:
         raise IdentityError("IDN-012") from None
-    if not isinstance(result, frozenset) or not all(isinstance(p, str) and p for p in result):
+    if not isinstance(result, frozenset) or not all(
+            isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str) and p[0]
+            and (p[1] is None or isinstance(p[1], str)) for p in result):
         raise IdentityError("IDN-012")
     return result
 
 
 def has_invite_permission(permissions) -> bool:
-    """`permissions` come from resolve_permissions for the caller, never request input."""
-    return isinstance(permissions, frozenset) and INVITE_PERMISSION in permissions
+    """Through a role for the whole company (Eldon, 2026-12-29, ADR-0118). `permissions` come from resolve_permissions
+    for the caller, never request input."""
+    return isinstance(permissions, frozenset) and (INVITE_PERMISSION, COMPANY_SCOPE) in permissions

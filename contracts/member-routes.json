@@ -43,10 +43,10 @@
     "members[].name": "null when no name is on record",
     "members[].roleIds": "role ids as the company's role store holds them; one that is missing in roles is shown as unknown",
     "members[].status": "active, suspended, or closed (the person's account is switched off or gone, so they cannot sign in)",
-    "invites": "only invites that still let someone in: not used, not ended",
+    "invites": "only invites that still let someone in: not used, not withdrawn, not ended, and sent by somebody who is still in the company and not paused",
     "invites[].address": "each hidden sign and each space in it is shown as U+FFFD, because it makes it another address; one that is too long ends in an ellipsis; null when none is stored",
     "invites[].expiresAt": "seconds since 1970, UTC",
-    "invites[].invitedBy": "a ref, or null when that person is no longer in the company",
+    "invites[].invitedBy": "a ref, or null when that person is not among the members of this answer, because the parts are read one after the other",
     "roles": "the roles of the applied Blueprint, in its order",
     "canChangeRoles": "always false in this version"
   },
@@ -84,7 +84,7 @@
         "kind": "email",
         "address": "new@example.test",
         "expiresAt": 1900259200,
-        "invitedBy": null
+        "invitedBy": "m1"
       },
       {
         "kind": "phone",

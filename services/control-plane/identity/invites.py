@@ -1,14 +1,16 @@
 """Invites (ADR-0007 item 12): single-use, expiring, bound to an email or phone
 that the accepting person has verified, creatable only by a caller holding the
 invite permission. The permission is resolved here for the verified caller from
-the injected RoleResolver (the tenant's assignment store), never taken as input. Only the secret's hash is
-stored, and audit records the channel kind, never the address."""
+the injected RoleResolver (the tenant's assignment store), never taken as input, and counts only through a role for
+the whole company. An open invite can be withdrawn. It lets nobody in either once its sender has left, was removed or
+paused, or has no account any more (`Repository.invite_refused`), and it never brings back somebody who left after it was
+sent. Only the secret's hash is stored, and audit records the channel kind, never the address."""
 
 import secrets
 
 from .errors import IdentityError
 from .models import OPEN_TENANT, Channel, Invite, Membership, Realm
-from .policy import has_invite_permission, resolve_permissions
+from .policy import has_invite_permission, is_company_owner_or_admin, resolve_permissions
 from .service import IdentityService, secret_hash
 from .tokens import AccessClaims, own_tenant
 
@@ -39,8 +41,25 @@ class InviteService:
             now = self.idn.now()
             secret = secrets.token_urlsafe(32)
             self.idn.repo.put_invite(Invite(secret_hash(secret), tenant_id, channel.normalised(),
-                                            caller.subject, now, now + ttl))
+                                            caller.subject, now, now + ttl), caller)
             return secret
+
+    def withdraw(self, caller: AccessClaims, tenant_id: str, invite_hash: str) -> None:
+        """Whoever may invite, and every owner or admin of the whole company, who are the ones who see the open invites
+        (ADR-0159). It only takes away, so it costs no ticket. One that is used, withdrawn, unknown or of another
+        company is IDN-031, all the same."""
+        with self.idn.decision("invite.withdraw", Realm.CUSTOMER, getattr(caller, "subject", None),
+                               own_tenant(caller)) as ctx:
+            roles = self.idn.caller_roles(caller, tenant_id)
+            if not (has_invite_permission(resolve_permissions(self.idn.roles, tenant_id, caller.subject))
+                    or is_company_owner_or_admin(roles)):
+                raise IdentityError("IDN-030")
+            invite = self.idn.repo.get_invite(invite_hash) if isinstance(invite_hash, str) else None
+            if invite is None or invite.tenant_id != tenant_id:
+                raise IdentityError("IDN-031")
+            ctx["detail"] = f"from={invite.created_by}"
+            if not self.idn.repo.withdraw_invite(invite_hash, tenant_id, self.idn.now(), caller):
+                raise IdentityError("IDN-031")
 
     def accept(self, secret, person_id: str) -> Membership:
         """`person_id` is the signed-in person accepting; their verified channels
@@ -50,8 +69,9 @@ class InviteService:
                 raise IdentityError("IDN-031")
             h = secret_hash(secret)
             invite = self.idn.repo.get_invite(h)
-            if invite is None or invite.used_at is not None:
-                raise IdentityError("IDN-031")
+            refused = "unknown" if invite is None else self.idn.repo.invite_refused(invite)
+            if refused:
+                raise IdentityError("IDN-031", refused)
             now = self.idn.now()
             if invite.expires_at <= now:
                 raise IdentityError("IDN-032")
@@ -65,14 +85,18 @@ class InviteService:
                 raise IdentityError("IDN-011")
             if self.idn.repo.get_membership(person_id, invite.tenant_id) is not None:
                 raise IdentityError("IDN-034")
+            left = self.idn.repo.left_at(person_id, invite.tenant_id)
+            if left is not None and left >= invite.created_at:
+                raise IdentityError("IDN-031", "person_left_since")
             version = self.idn.next_session_version(person_id, invite.tenant_id)
             if not self.idn.repo.mark_invite_used(h, now):  # atomic single use
                 raise IdentityError("IDN-031")
             membership = Membership(person_id, invite.tenant_id, invited_by=invite.created_by,
                                     created_at=now, session_version=version)
             # insert-if-absent above the high-water mark (SEC-026): a membership
-            # created meanwhile is never overwritten and a used version never reused
-            if not self.idn.repo.insert_membership(membership):
+            # created meanwhile is never overwritten, a used version never reused, and
+            # somebody who joined and left meanwhile does not come back
+            if not self.idn.repo.insert_membership(membership, invite.created_at):
                 raise IdentityError("IDN-034")
             self.idn.audit.record(at=now, action="membership.create", decision="allow",
                                   code="OK", realm=Realm.CUSTOMER.value, subject=person_id,

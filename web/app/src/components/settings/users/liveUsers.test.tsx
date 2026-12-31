@@ -65,7 +65,8 @@ describe.each(['ar', 'en'] as const)('users and roles on the real port (%s)', (l
   const t = messages[locale].settingsUsers;
 
   it('shows the people, open invites and roles of the answer, and nothing made up', async () => {
-    const text = await mount(locale, answers(good));
+    const unnamed = { ...good, invites: [{ ...invites[0], invitedBy: null }, invites[1]] } as unknown as MembersAnswer;
+    const text = await mount(locale, answers(unnamed));
     const people = [...document.querySelectorAll('section[aria-labelledby="users-people"] li')].map((li) => li.textContent!);
     expect(people).toHaveLength(3);
     expect(people[0]).toContain('Huda Sample');

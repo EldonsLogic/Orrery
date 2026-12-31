@@ -72,6 +72,9 @@ PUBLIC_TEXT = {
     "IDN-013": "This needs a sign-in with your second factor. Sign in again with the code from your "
                "authenticator app. If you have not set one up yet, do that first.",
     "IDN-015": "Only an owner of the whole company can change this setting. Ask one of them.",
+    "IDN-030": "You cannot invite people or withdraw an invite here. Ask an owner or an admin of the whole company.",
+    "IDN-031": "This invite is not open any more. It was used or withdrawn, or the person who sent it has left. If you "
+               "were invited, ask the company for a new invite.",
     "IDN-040": "You cannot decide on this support visit. Ask an owner or an admin of the whole company.",
     "IDN-042": "This cannot be done with this support request now. Reload the page to see how it stands. It is "
                "over if it was turned down or has ended, if nobody said yes within 24 hours, or if the company was "
@@ -128,6 +131,8 @@ PUBLIC_TEXT_AR = {
     "IDN-013": "يتطلب هذا تسجيل الدخول بالعامل الثاني. سجّل الدخول من جديد برمز تطبيق المصادقة. إذا لم تكن قد أعددت التطبيق بعد، فأعدّه أولًا.",
     "IDN-014": "يتطلب هذا الدور عاملًا ثانيًا للتحقق. اطلب من الشخص إعداد تطبيق المصادقة أولًا، ثم امنحه الدور.",
     "IDN-015": "لا يستطيع تغيير هذا الإعداد إلا مالك للشركة كلها. اطلب ذلك من أحدهم.",
+    "IDN-030": "لا يمكنك دعوة أشخاص أو سحب دعوة هنا. اطلب ذلك من مالك أو مشرف للشركة كلها.",
+    "IDN-031": "لم تعد هذه الدعوة مفتوحة. ربما استُخدمت أو سُحبت أو غادر من أرسلها. إذا كنت مدعوًا، فاطلب من الشركة دعوة جديدة.",
     "IDN-040": "لا يمكنك اتخاذ قرار بشأن زيارة الدعم هذه. اطلب ذلك من مالك أو مشرف للشركة كلها.",
     "IDN-042": "لا يمكن تنفيذ هذا على طلب الدعم الآن. أعد تحميل الصفحة لترى حالة الطلب. يسقط الطلب إذا رُفض أو انتهى، أو لم يوافق عليه أحد خلال 24 ساعة، أو أُوقفت الشركة بعد إرساله: عندئذ على الدعم إرسال طلب جديد، حتى لو ظلت الصفحة تعرضه في انتظار الموافقة. أما أي طلب آخر ينتظر الموافقة، فيجب أن يوافق عليه أولًا مالك أو مشرف للشركة كلها.",
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",

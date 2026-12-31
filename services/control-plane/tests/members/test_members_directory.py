@@ -6,7 +6,8 @@ import logging
 import pytest
 from members_support import A, ACCOUNTANT, ADMIN, B, BLUEPRINT, INVITE, OWNER, SALES, T0
 
-from identity import Channel, Membership, RoleInfo
+from identity import Channel, IdentityError, Membership, RoleInfo
+from identity.service import secret_hash
 from members import MembersError, directory
 
 
@@ -91,7 +92,7 @@ def test_each_person_is_shown_with_the_roles_and_the_state_the_control_plane_hol
 
 
 def test_someone_who_left_is_off_the_list_at_once(w):
-    w.repo.remove_membership_recording_version("p-sales", A)
+    w.repo.remove_membership_recording_version("p-sales", A, at=w.t)
     assert names(w.read()) == ["Adam Sample", "Huda Sample"]
 
 
@@ -152,14 +153,20 @@ def test_open_invites_are_shown_and_used_or_ended_ones_are_not(w):
                                     "invitedBy": refs["Huda Sample"]}]
 
 
-def test_an_open_invite_of_someone_who_left_is_still_shown_as_open(w):
+def test_an_invite_that_is_withdrawn_or_whose_sender_left_is_off_the_list(w):
     w.may[(A, "p-admin")] = INVITE
-    secret = w.invite(by="p-admin")
-    w.repo.remove_membership_recording_version("p-admin", A)
-    assert [i["invitedBy"] for i in w.read()["invites"]] == [None]
+    theirs, ours, stays = w.invite("a@example.test", by="p-admin"), w.invite("b@example.test"), w.invite("c@example.test")
+    assert [i["address"][0] for i in w.read()["invites"]] == ["a", "b", "c"]
+    w.invites.withdraw(w.claims("p-owner"), A, secret_hash(ours))
+    w.repo.remove_membership_recording_version("p-admin", A, at=w.t)
+    assert [i["address"][0] for i in w.read()["invites"]] == ["c"]
     other = w.repo.get_person("p-other")
-    w.repo.put_person(dataclasses.replace(other, verified_channels=frozenset({Channel("email", "new@example.test")})))
-    assert w.invites.accept(secret, "p-other").tenant_id == A  # it does still work
+    w.repo.put_person(dataclasses.replace(other, verified_channels=frozenset(
+        Channel("email", f"{x}@example.test") for x in "abc")))
+    for secret in (theirs, ours):  # what the list leaves out lets nobody in
+        with pytest.raises(IdentityError, match="IDN-031"):
+            w.invites.accept(secret, "p-other")
+    assert w.invites.accept(stays, "p-other").tenant_id == A
 
 
 # --- roles of the applied plan ----------------------------------------------------------------------------------

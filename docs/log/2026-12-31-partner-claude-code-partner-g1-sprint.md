@@ -191,6 +191,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:09Z BPL-033: the time limit of the long real-engine test group goes from 300 to 480 seconds with #1222 (measured 171 to 250 seconds on GitHub).
 - 13:10Z SEC-026: Eldon's side named #1046 as final at 7e4a081c. Fix-check handed to Claude Sonnet 5.5 (effort high, RULES 42).
 - 13:16Z Coordinator 443 ends at its context limit; coordinator 444 continues this log. Running: fix round of #1222 (Claude Opus 5.5), fix-checks of #1224 and #1046 and the first read of #1215 (Claude Sonnet 5.5), the due-date pull request of ERP-013 (Claude Opus 5.5). Three more cards are open with the partner.
+- 13:12Z Coordinator 444 has taken over (Claude Opus 5.6). SEC-024: #1218 (ADR-0185, status stays Proposed) merged at 336a3f79 as 3383ced6: our fix-check and the approval of Eldon's side 6574389938 (two separate reads, RULES 42 PASS twice), eight checks green, merge yes in 8254850424. It is not Eldon's yes to the record: their own read, F2 and Keys 4 stay open, and nothing is built on them.
+- 13:12Z WEB-062: fix-check (round 2 of 2) of #1201 at 27c5bbff started (Claude Sonnet 5.5, effort high; round-1 model). ERP-008: Eldon's side proposes to fold the branch and warehouse limits into SEC-024 instead of a new row (8254876676); the partner is asked, because their earlier yes named a new row.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

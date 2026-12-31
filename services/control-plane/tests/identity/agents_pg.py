@@ -135,7 +135,7 @@ class PgAgents:
                 self.admin(f"GRANT CONNECT ON DATABASE {self.name} TO {self.name}_{who}")
 
     def empty(self):
-        self.admin("TRUNCATE agents.company_head, agents.agent_grant, agents.confirmed_schedule, agents.agent_run")
+        self.admin("TRUNCATE agents.company_head, agents.agent_hold, agents.agent_grant, agents.confirmed_schedule, agents.agent_run")
         self.admin("TRUNCATE agents_witness.seen", database=self.side)
 
     def close_stores(self):

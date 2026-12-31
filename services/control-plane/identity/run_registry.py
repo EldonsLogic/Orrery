@@ -131,8 +131,9 @@ def read_running(runs, clock, now: int, tenant: str, run_id: str, **started_with
 
 
 def check_open(runs, tenant: str, run_id: str, **started_with) -> None:
-    """For verify: the run is still going, and is the one the token names. Its age is not asked, because a token may
-    outlive RUN_MAX_AGE by its own lifetime (Q-934)."""
+    """For verify: the run is still going, and is the one the token names. Its age is not asked, so a token
+    minted near RUN_MAX_AGE can outlive it (Q-934), but only until the store's sweep ends the run: from then on it is
+    refused (PLT-056)."""
     try:
         run = runs.get_run(tenant, run_id)
     except Exception:

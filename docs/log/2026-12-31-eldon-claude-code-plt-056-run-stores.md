@@ -18,10 +18,11 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - services/control-plane/tests/identity/: one contract test on fake and PostgreSQL, a PostgreSQL test, their harness; the run token tests got the new fields
 - .github/workflows/tests.yml: one step with a real server; .github/dependabot.yml: watches the new requirements.txt
 - services/control-plane/README.md, docs/decisions/ADR-0120-agent-run-tokens.md (stays Proposed), docs/PLAN.md, NOTICE.md, docs/legal/licence-register.md
-- contracts/model-call.md, words only: section 6 item 3 (a hold whose release is written down is not charged, Q-1040, checked against migration 0005 on main) and section 1 rule 2 (the tool grant comes from the grant store); docs/open-questions.md: Eldon's answer to Q-1040, the row stays open for the partner
+- contracts/model-call.md, words only: section 6 item 3 (a hold whose release is written down is not charged, Q-1040, checked against migration 0005 on main) and section 1 rule 2, section 3 and one description in model-call.schema.json (the tool grant comes from the grant store); docs/architecture/model-gateway.md, one row with the same fact; docs/open-questions.md: Eldon's answer to Q-1040, the row stays open for the partner
 
 ## Decisions
-- No version bump in model-call.md: PR #1053 holds 0.6.1 and 0.7.0 and edits the same two paragraphs.
+- No version bump in model-call.md: PR #1053 holds 0.6.1 and 0.7.0 and edits the same two paragraphs. The note in the file says which number the words get in either order of merging (0.7.0 or 0.7.1).
+- A kill belongs to the agent: it outlives the grant, and any new grant of that agent needs a release. A schedule that somebody else than its owner stopped needs a release too. Both are asked for again after a restore. In ADR-0120 item 7 (Proposed), not read by Eldon.
 - ADR-0120 item 7 (Proposed): PostgreSQL, three logins held by identity, a witness for each company, confirmation of the whole schedule. Chosen by the coordinator on Eldon's general word; not read by him.
 - Two pull requests. The check of who asks, the owner's confirmation and the scheduler's side are the second.
 - PLT-056 stays `doing`.
@@ -39,6 +40,11 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - Found on the way and fixed: a pause after a kill would have opened a way around the release, and a restore turned a kill into a suspension.
 - `test_each_rule_refuses_and_nothing_else_would` makes a database without each rule in CI and shows that the probe then fails.
 
+- Second reads, both of bf9b772f0 and both without a Blocker, High or Medium: ours (Claude Sonnet 5.6, three Lows) and the partner side's (Claude Sonnet 5.5, eight Lows). Done here:
+  - in code, tests first: a kill stays with the agent; a schedule stopped by others needs a release; a start compares the owner of the grant with the owner of the schedule; `behind()` reports old copies also when the witness takes no news
+  - tests for guards that nothing held: a second person confirming an existing schedule, a confirmation on a stopped grant, the unique index of moments, search paths and rights read from the catalog
+  - in words: the real price of the session version, a clock that ran ahead, a start or a kill during a witness outage, what the confirmation does not cover, how long a token lives after the sweep, the number of the contract text
+
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.
 
@@ -46,4 +52,4 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 Unknown.
 
 ## Next step
-PLT-056: re-review of the fixes by another model, then the second pull request.
+PLT-056: re-review of this head by another model, then the second pull request, which has to pass `release` and `by_owner` and check who may.

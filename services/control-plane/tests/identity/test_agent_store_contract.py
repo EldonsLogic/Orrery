@@ -7,6 +7,7 @@ import pytest
 
 from agents_pg import PgAgents, skip_or_fail
 from identity import IdentityError
+from identity.agent_pg import PostgresAgentStore
 from identity.agent_store import ENDS, STOPPED, ConfirmedSchedule, InMemoryAgentStore
 from identity.agent_tokens import AgentGrant, issue_run_token, verify_run_token
 from identity.run_registry import RunStatus
@@ -98,18 +99,54 @@ def test_off_then_on_never_uses_a_version_again(store):
     refused(lambda: store.put_grant(grant(version=5)), "IDN-077", "grant_raced")
 
 
-@pytest.mark.parametrize("state", ["suspended", "killed"])
-def test_a_killed_or_suspended_grant_comes_back_only_as_a_release(store, state):
+@pytest.mark.parametrize("state,why", [("suspended", "grant_stopped"), ("killed", "agent_killed")])
+def test_a_killed_or_suspended_grant_comes_back_only_as_a_release(store, state, why):
     store.put_grant(grant())
     store.stop_grant("t-a", "gr_1", state)
-    refused(lambda: store.put_grant(grant(version=3)), "IDN-077", "grant_stopped")
+    refused(lambda: store.put_grant(grant(version=3)), "IDN-077", why)
     for weaker in ("paused", "expired"):  # no way around it
         store.stop_grant("t-a", "gr_1", weaker)
         next_one = store.get_grant("t-a", "gr_1").version + 1
-        refused(lambda: store.put_grant(grant(version=next_one)), "IDN-077", "grant_stopped")
+        refused(lambda: store.put_grant(grant(version=next_one)), "IDN-077", why)
     assert next_one == 3 and store.get_grant("t-a", "gr_1").active is False
     store.put_grant(grant(version=3), release=True)
     assert store.get_grant("t-a", "gr_1").active
+
+
+def test_a_kill_stays_with_the_agent_when_its_grant_is_revoked(store):
+    store.put_grant(grant())
+    store.put_grant(grant(tenant_id="t-b"))
+    for state in ("killed", "revoked"):
+        store.stop_grant("t-a", "gr_1", state)
+    refused(lambda: store.put_grant(grant(grant_id="gr_2")), "IDN-077", "agent_killed")
+    assert store.grant_of_agent("t-a", "agt_1") is None
+    store.put_grant(grant(grant_id="gr_3", agent_id="agt_2"))  # another agent
+    store.put_grant(grant(tenant_id="t-b", version=2))  # the same agent id in another company
+    store.put_grant(grant(grant_id="gr_2"), release=True)
+    assert store.grant_of_agent("t-a", "agt_1").active
+    store.stop_grant("t-a", "gr_2", "revoked")
+    store.put_grant(grant(grant_id="gr_4"))  # the release ended the kill, so a plain revoke asks for no other
+
+
+def test_a_refused_release_does_not_end_the_kill(store):
+    store.put_grant(grant())
+    store.stop_grant("t-a", "gr_1", "killed")
+    refused(lambda: store.put_grant(grant(grant_id="gr_2"), release=True), "IDN-077", "grant_raced")  # gr_1 is not revoked
+    store.stop_grant("t-a", "gr_1", "revoked")
+    refused(lambda: store.put_grant(grant(grant_id="gr_2")), "IDN-077", "agent_killed")
+
+
+def test_a_kill_stops_the_agent_whichever_of_its_grants_is_named(store):
+    store.put_grant(grant())
+    store.stop_grant("t-a", "gr_1", "revoked")
+    store.put_grant(grant(grant_id="gr_2"))
+    store.confirm_schedule(schedule(grant_id="gr_2"))
+    run = store.start_scheduled("t-a", "s1", 1, 0, 1)
+    store.stop_grant("t-a", "gr_1", "killed")
+    assert not store.get_grant("t-a", "gr_2").active, "the agent goes on"
+    assert store.get_run("t-a", run.run_id).status is RunStatus.CANCELLED
+    store.stop_grant("t-a", "gr_2", "revoked")
+    refused(lambda: store.put_grant(grant(grant_id="gr_3")), "IDN-077", "agent_killed")
 
 
 def test_a_kill_is_not_weakened_to_a_suspension(store):
@@ -202,6 +239,35 @@ def test_an_old_confirmation_starts_nothing_on_a_changed_grant(store):
     refused(start, "IDN-077", "grant_other")
 
 
+def test_a_schedule_is_not_confirmed_on_a_stopped_grant(store):
+    store.put_grant(grant())
+    store.stop_grant("t-a", "gr_1", "paused")
+    refused(lambda: store.confirm_schedule(schedule(grant_version=2)), "IDN-077", "grant_other")
+
+
+def test_a_second_person_cannot_take_over_a_schedule(store):
+    ready(store)
+    kept = store.get_schedule("t-a", "s1")
+    store.put_grant(grant(grant_id="gr_2", agent_id="agt_2", owner_id="p-2"))
+    refused(lambda: store.confirm_schedule(schedule(version=2, owner_id="p-2", agent_id="agt_2", grant_id="gr_2")),
+            "IDN-079", "schedule_raced")
+    assert store.get_schedule("t-a", "s1") == kept
+
+
+def test_a_schedule_that_others_stopped_needs_a_release(store):
+    ready(store)
+    store.stop_schedule("t-a", "s1")
+    store.stop_schedule("t-a", "s1", by_owner=True)  # does not weaken the first stop
+    assert store.get_schedule("t-a", "s1").held
+    refused(lambda: again(store), "IDN-079", "schedule_stopped")
+    kept = store.get_schedule("t-a", "s1")
+    store.confirm_schedule(replace(kept, version=2), release=True)
+    kept = store.get_schedule("t-a", "s1")
+    assert (kept.active, kept.held) == (True, False)
+    store.stop_schedule("t-a", "s1", by_owner=True)
+    again(store)  # their own stop: their next yes is enough
+
+
 def test_a_changed_grant_needs_a_new_confirmation(store):
     start = ready(store)
     run = start()
@@ -217,7 +283,7 @@ def test_a_changed_grant_needs_a_new_confirmation(store):
 def test_a_schedule_that_is_off_or_changed_ends_its_run(store):
     start = ready(store)
     run = start()
-    store.stop_schedule("t-a", "s1")
+    store.stop_schedule("t-a", "s1", by_owner=True)
     assert store.get_run("t-a", run.run_id).status is RunStatus.CANCELLED
     assert store.get_schedule("t-a", "s1").active is False
     refused(start, "IDN-079", "schedule_off")
@@ -345,3 +411,27 @@ def test_mint_and_verify_work_on_the_store_and_stop_with_it(store, stop):
 def test_a_registry_ahead_of_identity_gets_its_new_runs_refused(store):
     run = ready(store)()
     refused(lambda: mint(live_world(store, offset=-30), store, run), "IDN-079", "run_time")
+
+
+# -- the client, without a server ---------------------------------------------------------------------------------------------
+def test_the_regular_check_reports_what_is_behind_even_if_the_witness_takes_no_news():
+    class Witness:
+        def companies(self):
+            return {"t-old": 5, "t-new": 1}
+
+        def raise_to(self, tenant_id, n):
+            raise IdentityError("IDN-078", "store")
+
+    class Identity:
+        def call(self, function):
+            return [("t-old", 4), ("t-new", 2)]
+    store = PostgresAgentStore(region="r1", witness=Witness(), tenant_region=lambda t: "r1", runtime=None, control=None,
+                               identity=Identity())
+    assert store.behind() == ("t-old",)
+
+
+def test_a_start_compares_the_owner_of_the_grant_in_the_fake_too():
+    store = InMemoryAgentStore()
+    start = ready(store)
+    store._grants[("t-a", "gr_1")] = replace(store._grants[("t-a", "gr_1")], owner_id="p-2")
+    refused(start, "IDN-077", "grant_other")

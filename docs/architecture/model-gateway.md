@@ -173,7 +173,7 @@ The interface is [contracts/model-call.md](../../contracts/model-call.md) 0.4.0 
 | Taint | `thread_tainted` input; the gateway's own sticky record per (tenant, thread), (tenant, session) and (tenant, run); it only raises taint (contract §2, SEC-003 2.4 rule 4, PI-009) |
 | Model id | Not in the reply; trace and meter event only (contract §4) |
 | `run_id` vs `session_id` | Separate fields, both from the principal or run token (contract §1 rule 2, §2) |
-| Agent and grant ids | `agent_id`, `run_id`, `thread_id` and the tool grant come from the signed run token; the grant id and version go to the trace (section 7). Not in the body |
+| Agent and grant ids | `agent_id`, `run_id` and `thread_id` come from the signed run token, the tool grant from the grant store by the grant id and version in that token (contract §1 rule 2); the grant id and version go to the trace (section 7). Not in the body |
 | `market` | From the tenant registry, never the body (section 6) |
 | `allowed_data_classes` | Not a request field: the region policy (section 6) and the run grant's ceiling `grant_max_data_class` from the signed run token set them; a block above the ceiling is `invalid_request` (`data_class_above_grant`, contract §1 rule 2, §3; Q-671(b)) |
 | `actor_kind` | `user`, `agent`, `system`, `support` from the verified claims, never hard-coded (contract §1 rule 2, §2; Q-672(a)). `gateway_port.py` hard-codes `user` (section 8) |

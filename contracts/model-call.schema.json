@@ -8,7 +8,7 @@
     "the serialized request, in canonical unescaped UTF-8 form (sorted keys, no \\u escapes for non-ASCII), is at most 1048576 bytes (invalid_request schema)",
     "block content_ids are unique and tool names are unique within a request (invalid_request schema); a string with a lone surrogate or nesting too deep to serialize is invalid_request schema, never an error",
     "a block with trust user needs a principal that is a user (actor_kind user) or acts on_behalf_of one (caller_mismatch)",
-    "prompt_version must be a release active for the calling service identity, and each tool must be in the run-token tool grant (ref_mismatch)",
+    "prompt_version must be a release active for the calling service identity, and each tool must be in the tool grant in the grant store (ref_mismatch)",
     "blocks are ordered: all platform, then all tenant_config, then conversation blocks with non-decreasing turn (block_order)",
     "platform blocks and tools resolve in the release manifest of prompt_version; tenant_config blocks resolve in the tenant's applied revision revision_id; an unknown reference is unknown_ref; a content_hash or data_class that differs from the resolved entry is ref_mismatch",
     "caller is compared with the verified principal and the signed run token; any difference is caller_mismatch; the gateway never reads identity from the body",

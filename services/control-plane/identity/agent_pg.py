@@ -32,7 +32,8 @@ _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _REFUSED = {"AG001": "IDN-078", "AG077": "IDN-077", "AG079": "IDN-079"}
 _WORDS = frozenset({"store_rolled_back", "grant_expired", "grant_raced", "grant_unknown", "grant_other", "schedule_raced",
                     "schedule_unknown", "schedule_off", "schedule_other", "slot_not_due", "slot_used",
-                    "slot_before_restore", "confirmation_ended", "grant_stopped", "run_open", "run_unknown"})
+                    "slot_before_restore", "confirmation_ended", "grant_stopped", "agent_killed", "agent_restored",
+                    "schedule_stopped", "run_open", "run_unknown"})
 # $1 its role, $2 the schema. A login that can do more than run the functions of its role is a mistake of the deployment.
 _TOO_MUCH = """SELECT NOT pg_has_role($1::name, 'MEMBER')
     OR EXISTS (SELECT FROM pg_roles r WHERE r.rolname IN (current_user, $1::name)
@@ -177,7 +178,10 @@ class PostgresAgentStore:
         here = dict(self._identity.call("heads"))
         for tenant_id, n in here.items():
             if n > seen.get(tenant_id, 0):
-                self._witness.raise_to(tenant_id, n)
+                try:
+                    self._witness.raise_to(tenant_id, n)
+                except IdentityError as exc:  # the next check tries again; what is behind is still reported
+                    log.error("the witness did not hear of the writes of company %s: %s", tenant_id, exc.reason)
         return tuple(sorted(t for t, n in seen.items() if here.get(t, 0) < n))
 
     def get_grant(self, tenant_id, grant_id):
@@ -199,13 +203,14 @@ class PostgresAgentStore:
     def get_schedule(self, tenant_id, schedule_id):
         return _first(self._ask(self._identity, "schedule_of", tenant_id, schedule_id), ConfirmedSchedule)
 
-    def confirm_schedule(self, schedule):
+    def confirm_schedule(self, schedule, *, release=False):
         s = schedule
         self._write(self._identity, "confirm_schedule", s.tenant_id, s.schedule_id, s.version, s.owner_id, s.agent_id,
-                    s.grant_id, s.grant_version, s.start_at, s.cadence_s, s.window_s, s.session_version)
+                    s.grant_id, s.grant_version, s.start_at, s.cadence_s, s.window_s, s.session_version,
+                    release)
 
-    def stop_schedule(self, tenant_id, schedule_id):
-        self._write(self._control, "stop_schedule", tenant_id, schedule_id)
+    def stop_schedule(self, tenant_id, schedule_id, *, by_owner=False):
+        self._write(self._control, "stop_schedule", tenant_id, schedule_id, by_owner)
 
     def start_scheduled(self, tenant_id, schedule_id, version, slot, session_version):
         return _run(self._write(self._runtime, "start_scheduled", tenant_id, schedule_id, version, slot, session_version,

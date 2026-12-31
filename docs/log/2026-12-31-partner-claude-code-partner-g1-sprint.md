@@ -169,6 +169,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:34Z QA-018: fix-check of #1200 at e2c31881 done (Claude Sonnet 5.5): Lows 1 to 4 fixed, RULES 42 PASS; the approval goes out when all checks at that head are green.
 - 12:33Z Four new decision cards given to the partner (undo without a saved record, ADR-0193 item 5; a person's UAE tax answer whose facts change; a forged line both founders named; ADR-0185 as a whole). Waiting for the answers.
 - 12:38Z Coordinator 441 ends at its context limit; coordinator 442 continues this log.
+- 12:39Z Coordinator 442 (Claude Opus 5.6) started and took over. All 8 required checks are green on #1207, #1218, #1219, #1221 and #1226; #1212, #1214, #1222 and #1200 still run. Two builders at work: PLT-011 (fix round 1 of #1224), ERP-013 (third part: due dates).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

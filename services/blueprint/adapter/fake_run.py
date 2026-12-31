@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 
 from .contract import sha
+from .fake_backward import give_back, is_link, set_aside
 from .fake_model import PLAN_TOKEN_TTL, AdapterError, _Early, _key, _MISSING, _prune_empty, _segs, _set_path, _Site, _walk
 
 
@@ -30,6 +31,7 @@ class Running:
         elif kind.endswith((".quarantine", ".disable")):
             coll = _walk(cfg, segs[:-1])
             idx = next(i for i, e in enumerate(coll) if _key(e) == segs[-1])
+            give_back(site, pointer, coll[idx])
             site.retained[pointer] = {"state": "quarantined" if kind.endswith(".quarantine") else "disabled",
                                       "definition": coll.pop(idx), "index": idx}
         else:  # add, upsert, enable
@@ -38,6 +40,8 @@ class Running:
             defn = copy.deepcopy(params["definition"])
             idx = next((i for i, e in enumerate(coll) if _key(e) == segs[-1]), None)
             if held is not None:
+                if kind == "entity.add":
+                    set_aside(site, pointer, held["definition"], defn)
                 coll.insert(min(held["index"], len(coll)), held["definition"])
             elif idx is not None:
                 coll[idx] = defn
@@ -224,6 +228,7 @@ class Running:
         if failure:
             self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep)
             return
+        site.waiting.clear()  # every step ran, so whatever a restored entity waited for is active again
         if self._take_fault("finalize"):
             site.state = "recovery_required"
             stages.append({"stage": "finalize", "status": "failed"})
@@ -288,12 +293,17 @@ class Running:
                 status = next(s for s in steps if s["seq"] == entry["seq"])
                 if entry["executed"]:
                     self._exec_log.append({"artifactId": entry["artifactId"], "seq": entry["seq"], "phase": "compensate"})
-                    if entry["step"]["kind"] in ("field.add", "field.reorder") and entry["step"]["pointer"].startswith(tuple(made)):
-                        # 5.6.3 (ADR-0075): a split step on an entity this run added is undone with that entity, whose
-                        # entity.quarantine (run later, newest first) retains it with every field, in order.
+                    if (entry["step"]["kind"] in ("field.add", "field.reorder", "relation.add") and entry["step"]["pointer"].startswith(
+                            tuple(made))) or (is_link(entry["step"]) and entry["step"]["pointer"] + "/" in made):
+                        # 5.6.3 (ADR-0075) and 5.6.4 (ADR-0115): a split or detached step on an entity this run added is
+                        # undone with that entity, whose entity.quarantine (run later, newest first) retains it with every
+                        # field, in order, every relation and its link.
                         status["status"] = "compensated"
                         continue
-                    self._exec(site, self._undo_for(entry, counterpart, used))
+                    undo = self._undo_for(entry, counterpart, used)
+                    self._exec(site, undo)
+                    if undo["kind"] == "entity.add":  # no step of this undo brings back the relations and the link: it does
+                        give_back(site, undo["pointer"], _walk(site.config, _segs(undo["pointer"])))
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"  # the failing step never took effect in the fake

@@ -5,13 +5,18 @@ The test adapter lists no 0.5.0 yet, so `WithModules` lends it module steps (on 
 record and the count, is the test adapter's own code. Always runs on the test adapter, whatever ADAPTER_HARNESS names."""
 import copy
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
 from adapter import testkit as t
-from adapter.fake import FakeAdapter, HooksDisabled
+from adapter.fake import SECTION_OF, FakeAdapter, HooksDisabled
 from adapter.harness import FakeHarness
 from conftest import CheckedHarness
+
+sys.path += [str(Path(__file__).resolve().parents[1] / "compiler"), str(Path(__file__).resolve().parents[2] / "diff")]
+import module_samples as M  # noqa: E402
 
 ENABLE, NEW, DISABLE = ("v0-5-module-" + n for n in ("enable", "enable-new-entities", "disable"))
 HUDA = "Order of Huda"  # an id of the engine can hold a person's name
@@ -117,7 +122,8 @@ def test_adp_c_083_a_replay_repeats_the_numbers_and_writes_no_second_record():
 
 def test_adp_c_083_documents_on_an_entity_that_the_undo_quarantines_are_named_too():
     art = sample(NEW)
-    h = harness(art)
+    h, base = harness(art), M.revisions(NEW.removeprefix("v0-5-module-"))[0]
+    h.adapter.sites["t_alpha"].config.update({s: base.get(s, []) for s in SECTION_OF.values()})  # its steps name what is there
     opens(h, ("projects", "TS-1"))
     h.fault("reconcile")
     resp = t.apply_artifact(h, art)

@@ -177,6 +177,7 @@ class _Site:
         self.lock: str | None = None
         self.config = {"settings": {}, **{s: [] for s in SECTION_OF.values()}}
         self.retained: dict[str, dict] = {}
+        self.waiting: dict[str, dict] = {}  # restored entity -> its relations and link whose own steps have not run yet (5.6.4)
         self.data: dict[str, Any] = {}
         self.members: dict[str, dict] = {}
         self.documents: dict[tuple[str, str], bool] = {}  # (module, id) of a document opened on the site -> finished

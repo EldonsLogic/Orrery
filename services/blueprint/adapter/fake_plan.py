@@ -5,6 +5,7 @@ import copy
 import hashlib
 
 from .contract import sha
+from .fake_backward import INLINE_SCHEMAS, detached, names_what_is_missing, restorable
 from .fake_model import (PLAN_TOKEN_TTL, PROTECTED_ENTITIES, SEMANTIC_PROPS, SETTINGS, STEP_KINDS, AdapterError, _cfg_segs, _key,
                          _MISSING, _segs, _Site, _walk)
 
@@ -43,6 +44,9 @@ class Planning:
             if trial is not None and step["kind"].endswith(".reorder") and disp in ("ok", "gated") \
                     and not self._order_matches(trial, step):
                 disp, reason = "blocked", "definition_conflict"  # order must list exactly the active keys (ADR-0072)
+            if trial is not None and disp in ("ok", "gated") and artifact["artifactSchema"] not in INLINE_SCHEMAS \
+                    and names_what_is_missing(trial, step):
+                disp, reason = "blocked", "subject_missing"  # what a step names is there when it runs (9.4 item 7)
             if trial is not None:
                 try:
                     self._exec(trial, step)
@@ -67,11 +71,12 @@ class Planning:
         verdict = "rejected" if kinds & {"blocked", "unsupported"} else "needs_gate_approval" if "gated" in kinds else "auto_approved"
         return {"steps": steps, "verdict": verdict, "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic}}
 
-    def _judge(self, site: _Site, step: dict, split: tuple[dict, set] = ({}, set())) -> tuple[str, str | None, str]:
+    def _judge(self, site: _Site, step: dict, split: tuple[dict, set, dict] = ({}, set(), {})) -> tuple[str, str | None, str]:
         """One step against `site`. `split` (_split_view): an entity.add restores a retained entity when the retained
         definition is one the split can leave behind (the full intended one, or the entity.add definition plus a
         leading part of its split field.add definitions, after a fault inside the split), and a split field.add whose
-        field that restore brought back with the same definition is a no-op (5.6.3, ADR-0075)."""
+        field that restore brought back with the same definition is a no-op (5.6.3, ADR-0075). Since 0.4.0 the relations
+        and the workflow link that follow in steps of their own count as well (5.6.4)."""
         kind, pointer, params = step["kind"], step["pointer"], step["params"]
         ddl = step["ddlImpact"]
         support = STEP_KINDS.get(kind, "unsupported")
@@ -92,7 +97,7 @@ class Planning:
                 return "blocked", "subject_missing", ddl
             held = site.retained.get(pointer)
             if held is not None:
-                if held["definition"] not in split[0].get(pointer, [defn]):
+                if not restorable(held["definition"], split[0].get(pointer, [defn]), split[2].get(pointer)):
                     return "blocked", "definition_conflict", ddl
             elif elem is not _MISSING and kind.endswith(".add") and not (pointer in split[1] and elem == defn):
                 return "blocked", "subject_exists", ddl
@@ -186,8 +191,8 @@ class Planning:
         return sorted(rows, key=lambda r: (r["pointer"], r.get("property", "")))
 
 
-def _split_view(artifact: dict) -> tuple[dict, set]:
-    """(accepted, deferred) of a split Link cycle (ADR-0075): deferred holds the pointers of the field.add steps on an
+def _split_view(artifact: dict) -> tuple[dict, set, dict]:
+    """(accepted, deferred, `detached`) of a split Link cycle (ADR-0075): deferred holds the pointers of the field.add steps on an
     entity the same artifact adds; accepted maps that entity.add's pointer to every definition a retained copy may
     hold and still be restored (5.6.3): the full intended one (its own fields, the deferred ones in step order, then
     in the order of the artifact's field.reorder of that entity, if any), and the entity.add definition plus each
@@ -212,4 +217,4 @@ def _split_view(artifact: dict) -> tuple[dict, set]:
         elif s["pointer"] == owner + "/fields":
             order = s["params"]["order"]
             defn["fields"].sort(key=lambda f: order.index(f.get("id")) if f.get("id") in order else len(order))
-    return {p: [d] + [x for x in partial[p] if x != d] for p, d in intended.items()}, deferred
+    return {p: [d] + [x for x in partial[p] if x != d] for p, d in intended.items()}, deferred, detached(artifact)

@@ -64,6 +64,8 @@ SUPPORTED_TYPES = {"string", "text", "integer", "decimal", "money", "percent", "
 
 
 class FakeAdapter(Planning, Running):
+    contract_versions, artifact_schemas = CONTRACT_VERSIONS, ARTIFACT_SCHEMA_VERSIONS  # a test build may list more
+
     def __init__(self, test_hooks: bool = True, require_binding: bool = False):
         self.test_hooks = test_hooks
         # ADP-C-075: refuse a pre-binding artifact (no levels) on a production site. Off by default so the suite's
@@ -238,8 +240,8 @@ class FakeAdapter(Planning, Running):
 
     def _check_contract_version(self, version: str):
         mm = ".".join(version.split(".")[:2])
-        if mm not in {".".join(v.split(".")[:2]) for v in CONTRACT_VERSIONS}:
-            raise AdapterError("unsupported_contract_version", {"supported": list(CONTRACT_VERSIONS)})
+        if mm not in {".".join(v.split(".")[:2]) for v in self.contract_versions}:
+            raise AdapterError("unsupported_contract_version", {"supported": list(self.contract_versions)})
 
     def _prechecks(self, op, inp, contract_version):
         """Limits and artifact schema version are checked before the schema, which would otherwise mask them.
@@ -248,8 +250,8 @@ class FakeAdapter(Planning, Running):
         art = inp.get("artifact") if op in ("plan", "preview", "apply") else inp.get("forwardArtifact") if op == "rollback" else None
         if isinstance(art, dict):
             schema = art.get("artifactSchema")
-            if schema not in ARTIFACT_SCHEMA_VERSIONS or schema.split(".")[1] != contract_version.split(".")[1]:
-                raise AdapterError("unsupported_contract_version", {"supported": list(ARTIFACT_SCHEMA_VERSIONS)})
+            if schema not in self.artifact_schemas or schema.split(".")[1] != contract_version.split(".")[1]:
+                raise AdapterError("unsupported_contract_version", {"supported": list(self.artifact_schemas)})
             steps = art.get("steps")
             if isinstance(steps, list) and len(steps) > MAX_STEPS:
                 raise AdapterError("limit_exceeded", {"limit": "steps_per_artifact", "allowed": MAX_STEPS, "actual": len(steps)})
@@ -320,13 +322,13 @@ class FakeAdapter(Planning, Running):
     # ---------------------------------------------------------------- simple operations
     def _op_capabilities(self, context, inp, site, audit):
         kinds = [{"kind": k, "support": v} for k, v in sorted(STEP_KINDS.items())]
-        return {"adapterId": ADAPTER_ID, "adapterVersion": ADAPTER_VERSION, "contractVersions": list(CONTRACT_VERSIONS),
-                "artifactSchemaVersions": list(ARTIFACT_SCHEMA_VERSIONS), "versionSets": list(VERSION_SETS),
+        return {"adapterId": ADAPTER_ID, "adapterVersion": ADAPTER_VERSION, "contractVersions": list(self.contract_versions),
+                "artifactSchemaVersions": list(self.artifact_schemas), "versionSets": list(VERSION_SETS),
                 "stepKinds": kinds,
                 "limits": {"maxRequestBytes": MAX_REQUEST_BYTES, "maxStepsPerArtifact": MAX_STEPS,
                            "maxMembersPerSync": MAX_MEMBERS, "planTokenTtlSeconds": PLAN_TOKEN_TTL},
                 "exportedProperties": copy.deepcopy(EXPORTED), "idempotencyRetentionSeconds": 30 * 86400,
-                "features": {"signatureVerification": False, "previewPredictsExport": True}}, False
+                "features": {"signatureVerification": False, "previewPredictsExport": True, **COMPILER_FEATURES}}, False
 
     def _op_provision_site(self, context, inp, site, audit):
         tenant = context["tenantId"]

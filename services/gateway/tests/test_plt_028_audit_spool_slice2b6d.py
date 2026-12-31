@@ -93,7 +93,9 @@ class Case(tx11.Tx11Case, slice2b6c.Case):
             self.assertIs(s.buffer_record(f"g{i}", f"t{i % 2 + 1}", dict(FIELDS, route="G" * 300), OK), True)
         while s.flush_batch():
             pass
-        s._conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+        with s._writer_lock:  # README 20 (a): a checkpoint outside the spool's calls is recorded as its own are
+            s._conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+            s._resee()
         s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
         self.assertGreater(os.path.getsize(self.db), 4096)
 
@@ -106,8 +108,9 @@ class Case(tx11.Tx11Case, slice2b6c.Case):
         self.assertEqual((s.state, s.reason, s.ready, s.writes_ready), (state, reason, False, False))
         self.assertEqual(s.pages[pages:], [(state, reason), *more])  # once, naming what was found
         marker = Path(self.db + ".corrupt")
-        self.assertEqual(marker.exists(), state == "corrupt")
-        if state == "corrupt":
+        marked = state == "corrupt" or reason == "main_file_replaced"  # card 2 (the last slice): a replaced one too
+        self.assertEqual(marker.exists(), marked)
+        if marked:
             self.assertEqual(set(json.loads(marker.read_text(encoding="utf-8"))), {"reason", "time"})
             self.assertEqual(json.loads(marker.read_text(encoding="utf-8"))["reason"], reason)  # no path, no tenant
         self.assertFalse(list(Path(self.dir).glob("*.failed")))
@@ -188,7 +191,8 @@ class EveryWriteTests(Case):
         self.assertEqual((s.state, s.reason), ("corrupt", "main_file_cut"))
 
     def test_an_older_copy_written_over_in_place(self) -> None:
-        """Same inode. Shorter than the size seen: `cut`. As long or longer: not found (README 18, the gap)."""
+        """Same inode. Shorter than the size seen: `cut`. As long or longer: found by size and time (README 20 (a));
+        on a clock coarser than the two writes the time is set one step on by hand (spec 3 names that gap)."""
         s = self.lost()
         shutil.copy(self.db, self.db + ".old")  # one page
         self.grown(s)
@@ -200,11 +204,15 @@ class EveryWriteTests(Case):
         self.grown(s)
         shutil.copy(self.db, self.db + ".same")
         with s._writer_lock:
-            shutil.copyfile(self.db + ".same", self.db)
-            self.assertIsNone(s._main_file_now())  # not found: the check sees the same inode and size
-            shutil.copy(self.db + "-wal", self.db + "-wal.same")
-            shutil.copyfile(self.db + "-wal.same", self.db + "-wal")
-            self.assertIsNone(s._main_file_now())  # a `-wal` written over in place is not found either
+            for path, i, found in ((self.db, 1, "rewritten"), (self.db + "-wal", 3, "wal rewritten")):
+                seen = s._seen[i]
+                shutil.copy(path, path + ".same")
+                shutil.copyfile(path + ".same", path)
+                os.utime(path, ns=(seen, seen))  # as on a clock coarser than the two writes: the same time (forced)
+                if os.stat(path).st_mtime_ns == seen:  # then one step on by hand, past the 1 microsecond allowance
+                    os.utime(path, ns=(seen + 1_001, seen + 1_001))  # (#1180 fix-check, Low A: +1 ns now only pages)
+                self.assertEqual(s._main_file_now(), found)
+                s._resee()
 
     def test_a_file_that_cannot_be_looked_at_refuses_the_write_only(self) -> None:
         s = self.start()
@@ -263,7 +271,7 @@ class StartTests(Case):
                 if how == "gone":
                     os.rename(self.db + ".away", self.db)  # even the right file put back is refused
                 s = self.start()
-                if state == "corrupt":
+                if state == "corrupt" or reason == "main_file_replaced":  # card 2: a replaced one too
                     self.assertEqual((s.state, s.reason), ("corrupt", "corrupt_marker_present"))
                 else:
                     self.assertEqual(s.state, "serving")
@@ -303,11 +311,15 @@ class CloseTests(Case):
                 change(self.db)
                 before, pages = self.on_disk(), len(s.pages)
                 s.close()
-                self.assertTrue(self.on_disk() == before)  # no diff of the bytes: no checkpoint
+                # no diff of the bytes: no checkpoint; the read of `PRAGMA data_version` before the look (#1180 round
+                # 2) moves SQLite's read marks in the -shm only
+                self.assertTrue({k: v for k, v in self.on_disk().items() if not k.endswith("-shm")}
+                                == {k: v for k, v in before.items() if not k.endswith("-shm")})
                 left = "" if reason == "wal_gone" else "; the -wal is left as it is"  # none to leave (2b-6f, L4)
                 lost = ("main_file_lost", f"tenant: {found(reason)}{left}")
                 self.assertEqual(s.pages[pages:], [(state, reason), lost])
-                self.assertEqual(Path(self.db + ".corrupt").exists(), state == "corrupt")
+                marked = state == "corrupt" or reason == "main_file_replaced"  # card 2
+                self.assertEqual(Path(self.db + ".corrupt").exists(), marked)
 
     def test_the_second_look_names_what_it_found(self) -> None:
         """D10: the look after the checkpoint at `close()` says gone, replaced or cut."""

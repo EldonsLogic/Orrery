@@ -4,8 +4,8 @@ and C that Eldon's side asked for (PR #950, comment 8206294982, about #1178), an
 A: a sign-in whose record is too large is refused exactly when, and as, a normal sign-in at that moment.
 C: a store answer that can be read but is impossible stops write-through as on `main`; only one that cannot be read is
 no answer (Q-917 (3) (b)).
-N1: a text becomes the placeholder only when that makes the record smaller, and the caller's identity only when one of
-its texts is the cause.
+N1: a text becomes the placeholder only when that makes the record smaller, and the caller's identity only when the
+record then fits (the last slice of PLT-028; was: only when one of its texts is the cause).
 
 Real files on disk, fake stores; clocks are patched, nothing sleeps.
 """
@@ -265,8 +265,8 @@ class ReadableButImpossibleTests(b4.Case):
 
 
 class FitOnlyWhatShrinksTests(b4.Case):
-    """N1: a text becomes the placeholder only when that makes the record smaller; the caller's identity only when one
-    of its texts is the cause, (P): it encodes longer than every value of the record that is not text."""
+    """N1: a text becomes the placeholder only when that makes the record smaller; the caller's identity only when the
+    record then fits, longest text first (the last slice: fix-check of #1178, Low 1; was: only when it is the cause)."""
 
     IDENTITY = {"memberRef": "m" * 40, "token_id": "t" * 40}
 
@@ -293,13 +293,16 @@ class FitOnlyWhatShrinksTests(b4.Case):
         self.assertEqual((body["memberRef"], body["token_id"]), (self.IDENTITY["memberRef"], self.IDENTITY["token_id"]))
         self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 1})
 
-    def test_a_role_list_is_no_cause_to_give_up_the_identity(self) -> None:
-        """Before: `memberRef` and `token_id` went too, and the record was written without the caller's identity."""
+    def test_a_role_list_costs_only_the_identity_text_that_makes_room(self) -> None:
+        """Before N1 `memberRef` and `token_id` both went; after N1 the record was only counted. Now the longest
+        identity text goes, the record is written with the other one, and it still pages."""
         s = self.start()
         route_saves = len(FIELDS["route"]) - len(BAD)
-        self.assertIs(s.buffer_record("a1", "t1", self.over_by(s, route_saves + 1), OK), False)
-        self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 1})  # only counted, and paged
-        self.assertEqual(len(s._ledger.buffer), 0)
+        self.assertIs(s.buffer_record("a1", "t1", self.over_by(s, route_saves + 1), OK), True)
+        s.flush_batch()
+        body = self.body(1)
+        self.assertEqual((body["route"], body["memberRef"], body["token_id"]), (BAD, BAD, self.IDENTITY["token_id"]))
+        self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 1})
         self.assertIn("ordinary_record_too_large", [e for e, _ in s.pages])
 
     def fit(self, record: dict, limit: int, groups=(constants.ROUTE_FIELDS, constants.IDENTITY_FIELDS)) -> bool:
@@ -325,16 +328,19 @@ class FitOnlyWhatShrinksTests(b4.Case):
         self.assertIs(self.fit(record, len(crypto.canonical_body({"method": BAD, "route": "r" * 11}))), True)
         self.assertEqual(record, {"method": BAD, "route": "r" * 11})
 
-    def test_an_identity_text_goes_only_when_it_is_the_cause(self) -> None:
-        """(P): longer than every value that is not text. Here the role list is longer: the identity stays."""
-        record = {"route": BAD, "memberRef": "m" * 40, "role_ids": ["r" * 60]}
-        limit = len(crypto.canonical_body(dict(record, memberRef=BAD)))
+    def test_an_identity_text_goes_only_when_the_record_then_fits(self) -> None:
+        """The role list is longer than `memberRef`: it goes when that is enough, and is put back when it is not."""
+        record = {"route": BAD, "memberRef": "m" * 40, "token_id": "t" * 40, "role_ids": ["r" * 60]}
+        fits = dict(record)
+        self.assertIs(self.fit(fits, len(crypto.canonical_body(dict(record, memberRef=BAD)))), True)
+        self.assertEqual(fits, dict(record, memberRef=BAD))
         kept = dict(record)
-        self.assertRaises(rows.BodyTooLarge, self.fit, kept, limit)
-        self.assertEqual(kept, record)
-        cause = dict(record, role_ids=["r" * 10])
-        self.assertIs(self.fit(cause, len(crypto.canonical_body(dict(cause, memberRef=BAD)))), True)
-        self.assertEqual(cause["memberRef"], BAD)
+        both = len(crypto.canonical_body(dict(record, memberRef=BAD, token_id=BAD)))
+        self.assertIs(self.fit(kept, both), True)
+        self.assertEqual(kept, dict(record, memberRef=BAD, token_id=BAD))
+        kept = dict(record)
+        self.assertRaises(rows.BodyTooLarge, self.fit, kept, both - 1)
+        self.assertEqual(kept, record)  # nothing that would not make it fit is lost
 
 
 class ConformanceSoundTests(unittest.TestCase):

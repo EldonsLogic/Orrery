@@ -277,9 +277,9 @@ class SecurityRefusalTests(step4.Case):
     `test_records_that_tx9_could_not_write_are_refused_at_once` (slice2b2); their counts go to the platform
     aggregate only, `test_one_aggregate_per_tenant_and_security_only_for_the_platform` (slice2b3); routing to the
     platform stream is `test_security_and_platform_rows_never_go_to_a_tenant` (slice4), through the 7.4 drain only.
-    Not shown: routing in normal forwarding (PLT-032's); a cross-tenant refusal, because the spec names no code for
-    it yet (Q-911); the three codes of the set are tried
-    with `named_tenant_id` set, which is how a cross-tenant token or payload would be recorded."""
+    Not shown: routing in normal forwarding (PLT-032's). The four codes of the set, `cross_tenant_refused` among them
+    (Q-911 (a), its own tests in last_rules), are tried
+    with `named_tenant_id` set, which is how a cross-tenant token or payload is recorded."""
 
     @staticmethod
     def stores(stream: str) -> dict:
@@ -287,7 +287,8 @@ class SecurityRefusalTests(step4.Case):
                 "mismatch": step4.FakeAuditStore(step4.at(0, step4.ZERO, 9, step4.OTHER, stream=stream))}
 
     def test_each_code_commits_before_it_is_sent_in_either_file_whatever_the_store_says(self) -> None:
-        self.assertEqual(constants.SECURITY_REFUSALS, {"caller_mismatch", "tenant_in_payload", "region_policy_refused"})
+        self.assertEqual(constants.SECURITY_REFUSALS,
+                         {"caller_mismatch", "tenant_in_payload", "cross_tenant_refused", "region_policy_refused"})
         for stream in ("tenant", "preauth"):
             path = os.path.join(self.dir, f"spool-{stream}.db")
             for kind, fake in self.stores(stream).items():

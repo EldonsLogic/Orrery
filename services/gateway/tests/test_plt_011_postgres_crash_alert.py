@@ -223,28 +223,34 @@ class VersionTests(base.PgCase):
         with self.assertRaises(BudgetStoreUnavailable):  # its sweep could charge without owing the alert
             store.headroom("t_a", base.TENANT)
         # 0006 gives the gateway's login no new function, so a version-5 gateway's own check still passes.
-        self.assertEqual(self.runtime_functions(name), self.runtime_functions())
+        self.assertEqual(self.runtime_functions(name), self.runtime_functions(self.database(6)[0]))
 
     def test_a_version_5_gateway_works_on_a_version_6_database_and_leaves_the_alert_to_a_version_6_one(self) -> None:
-        store = self.open()
+        # On a database of version 6 exactly (0007 would give the login a function neither of the two knows).
+        name, login = self.database(6)
+        v6_check = budget_postgres._ROLE_CHECK.replace(", 'backlog_age'", "")
         events, alerts = [], []
-        with mock.patch.object(budget_postgres, "_ROLE_CHECK", budget_postgres._ROLE_CHECK.replace(NEW_CHECK, "")), \
+        with mock.patch.object(budget_postgres, "_ROLE_CHECK", v6_check.replace(NEW_CHECK, "")), \
                 mock.patch.object(budget_postgres, "_ALERT_KINDS", ("overrun", "platform_over_cap")):
             self.assertNotIn("owe_estimate_charged", budget_postgres._ROLE_CHECK)  # the check of version 5
-            old = self.open()
+            old = self.open(connect_args=lambda: login)
             hold = old.reserve("t_a", base.TENANT, cost_micro_usd=10, tokens=1, attribution=base.WHO, ttl_s=600)
             old.mark_sent(hold.hold_id, tenant_id="t_a")
-            db().advance(700)
+            db().admin("UPDATE gateway_budget.hold SET expires_at = expires_at - interval '700 seconds'",
+                       database=name)
             self.assertEqual(old.sweep(), (hold.hold_id,))  # the database owes the alert, whoever sweeps
             router = _regional(_regional_meter(events), old, _transport(1, 1), alerts=alerts)
             with self.assertLogs("gateway.budget_postgres", logging.ERROR):
                 self.assertEqual(router.deliver_owed(old), 0)  # a kind it does not know: logged, never sent
-        self.assertEqual((alerts, len(crash_alerts())), ([], 1))  # still owed
-        end_claims()
-        router = _regional(_regional_meter(events), store, _transport(1, 1), alerts=alerts)
-        self.assertEqual(router.deliver_owed(store), 1)
+        owed = "SELECT count(*) FROM gateway_budget.owed WHERE kind = 'estimate_charged'"
+        self.assertEqual((alerts, db().admin(owed, database=name)[0][0]), ([], 1))  # still owed
+        db().admin("UPDATE gateway_budget.owed SET leased_until = leased_until - interval '3601 seconds'",
+                   database=name)
+        with mock.patch.object(budget_postgres, "_ROLE_CHECK", v6_check):
+            store = self.open(connect_args=lambda: login)
+            router = _regional(_regional_meter(events), store, _transport(1, 1), alerts=alerts)
+            self.assertEqual(router.deliver_owed(store), 1)
         self.assertEqual(alerts, [OverrunAlert("estimate_charged", "t_a", hold.hold_id, 10, 1, True)])
-
 
 if __name__ == "__main__":
     unittest.main()

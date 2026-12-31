@@ -4281,6 +4281,7 @@ class FrappeRuntimeBackend:
         grants = self._role_grants(f, defn)
         plans = [self._plan_rules(f, dt, name, grants.get(dt)) for dt in sorted(set(grants) | self._rule_doctypes(f, name))]
         stripped: set[str] = set()
+        checked = False
         try:
             if disabled is None:
                 f.get_doc({"doctype": "Role", "role_name": name, "desk_access": 0, "disabled": 0}).insert(ignore_permissions=True)
@@ -4290,13 +4291,42 @@ class FrappeRuntimeBackend:
                 self._write_rules(f, plan)
             self._strip_automatic_roles(f, stripped)  # ERP-008 S4: the whole site, after any copy of standard rules
             self._verify_rules(f, name, plans)
+            checked = True
+            if hasattr(f.db, "commit"):
+                f.db.commit()
+            self._clear_rule_caches(f, plans)
+            self._clear_doctype_caches(f, stripped)
+        except Exception:
+            self._roll_back_rules(f, plans, stripped)
+            if checked:  # the commit or the clear after it raised: the engine may hold a wider rule than the store shows
+                self._zero_role_rules(f, name, plans)
+            raise
+
+    def _zero_role_rules(self, f: Any, name: str, plans: list[dict[str, Any]]) -> None:
+        """ERP-008 S2 fix round 2: the commit of a role write, or the cache clear after it, raised. The engine runs
+        queued after-commit jobs inside `commit()`, so the rows may be kept while the step fails and the store keeps
+        the role's old version. So that no holder of the role keeps a right the store does not show, every rule row of
+        this role is set to all zero by a plain UPDATE (no document hook, no cache step) and committed, then each
+        touched type's cached rules are cleared. If the commit failed before keeping anything, this also takes the
+        role's old rules away (fail safe). The apply ends `recovery_required` either way, so the role gives no right
+        until a person resolves the block and the role is written again. Best effort: the caller raises the first
+        error."""
+        cols = ", ".join(f"`{k}` = 0" for k in (*RULE_FLAGS, "if_owner"))
+        try:
+            f.db.sql(f"UPDATE `tabCustom DocPerm` SET {cols} WHERE `role` = %s", (name,))
             if hasattr(f.db, "commit"):
                 f.db.commit()
         except Exception:
-            self._roll_back_rules(f, plans, stripped)
-            raise
-        self._clear_rule_caches(f, plans)
-        self._clear_doctype_caches(f, stripped)
+            if hasattr(f.db, "rollback"):
+                try:
+                    f.db.rollback()
+                except Exception:
+                    pass
+        for plan in plans:  # each type on its own: one failed clear leaves no other type cached
+            try:
+                self._clear_rule_caches(f, [plan])
+            except Exception:
+                pass
 
     def _disable_role(self, f: Any, role_id: Any) -> None:
         """A disabled role keeps its record and holds no rules (ADR-0039 RM-008)."""
@@ -4919,9 +4949,6 @@ class FrappeRuntimeBackend:
                         )
                         u_doc.insert(ignore_permissions=True)
                     written.append(email)
-
-                if hasattr(f.db, "commit"):
-                    f.db.commit()
             except Exception:
                 if hasattr(f.db, "rollback"):
                     try:
@@ -4934,23 +4961,40 @@ class FrappeRuntimeBackend:
                     except Exception:
                         pass
                 raise
+            # Fix round 2 (the Medium of review round 2): the commit itself can raise after the database kept the rows
+            # (the engine runs queued after-commit jobs inside `commit()`, and `User.on_update` queues one per saved
+            # user). Any commit failure therefore takes the same path as a failed clear below. The rollback first drops
+            # rows a commit that failed early did not keep, and the engine's rollback also drops the jobs still queued,
+            # so the disabling commit does not meet them again.
+            failed: Exception | None = None
+            try:
+                if hasattr(f.db, "commit"):
+                    f.db.commit()
+            except Exception as exc:  # noqa: BLE001 - raised below, after the disabling
+                failed = exc
+                if hasattr(f.db, "rollback"):
+                    try:
+                        f.db.rollback()
+                    except Exception:
+                        pass
             # RM-010, DENY-26: after the commit each written user's cached roles and rights are cleared (the engine's
             # `clear_cache(user)`, positional). Every user is tried; one failure skips none of the others.
-            failed: Exception | None = None
             for email in written:
                 try:
                     f.clear_cache(email)
                 except Exception as exc:  # noqa: BLE001 - the first failure is raised below
                     failed = failed or exc
             if failed is not None:
-                # M1 of review 6567858383 and of review 6567903311: a failed clear fails the call, and the caller's store
-                # then rolls back. So that no user this call wrote stays enabled without the store knowing it (a new
-                # member would stay able to act, and a later full sync would not find it), every written user is set
-                # disabled and committed before the error is raised. A plain UPDATE, because the engine's `set_value`
+                # M1 of review 6567858383 and of review 6567903311: a failed commit or clear fails the call, and the
+                # caller's store then rolls back. So that no user this call wrote stays enabled without the store
+                # knowing it (a new member would stay able to act, and a later full sync would not find it), every
+                # written user is set disabled and committed before the error is raised. A plain UPDATE, because the engine's `set_value`
                 # and a save both clear caches first (`clear_document_cache`, `User.on_update`), which is what just
                 # failed. Act-as reads `enabled` from the database (`enabled_shadow_user`). The roles stay on these
-                # disabled users until the same call again brings every member back. If this write fails as well, the
-                # users stay as written above, as before this fix: the error is raised all the same.
+                # disabled users until the same call again brings every member back. After a commit that failed before
+                # keeping anything, this also switches off members who were right before (fail safe; the same call
+                # brings them back). If this write or its commit fails as well (the database is gone), the users stay
+                # as the database holds them: the first error is raised all the same.
                 try:
                     for email in written:
                         f.db.sql("UPDATE `tabUser` SET `enabled` = 0 WHERE `name` = %s", (email,))

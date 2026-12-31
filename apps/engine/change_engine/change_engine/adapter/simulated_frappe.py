@@ -838,6 +838,18 @@ class SimulatedFrappeDB:
                 row["enabled"] = 0
             return ()
 
+        # ERP-008 S2 fix round 2: a role write whose commit raised sets every rule row of that role to all zero
+        m_zero = re.fullmatch(r"UPDATE `tabCustom DocPerm` SET ((?:`\w+` = 0, )*`\w+` = 0) WHERE `role` = %s", q)
+        if m_zero:
+            cols = re.findall(r"`(\w+)` = 0", m_zero.group(1))
+            unknown = set(cols) - ENGINE_TABLE_COLUMNS["Custom DocPerm"]
+            if unknown:
+                raise SimulatedUnknownColumn(sorted(unknown))
+            for row in site.rows.get("tabCustom DocPerm", {}).values():
+                if row.get("role") == str(p[0]):
+                    row.update(dict.fromkeys(cols, 0))
+            return ()
+
         # Generic entity column read/write for tab<DocType> (data_probe & column queries)
         m_sel = re.match(r"SELECT `([^`]+)` FROM `([^`]+)` WHERE `name` = %s", q, flags=re.IGNORECASE)
         if m_sel:

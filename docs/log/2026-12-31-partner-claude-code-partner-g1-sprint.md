@@ -55,6 +55,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 04:51Z: ERP-008: #1207 (S2) pushed at ba5d6596 on the branch of Eldon's #1206; check by Claude Sonnet 5.5 posted (6570387142): RULES 42 PASS, nothing above Low, real engine run green; the lost-write gap that is on main today is closed. The pre-push lane guard refused the first push (it counts Eldon's own commits against main); not bypassed: Eldon's side agreed on #950 (8244486079, on Eldon's general word, not read by them) that #1207 and the branches on it carry #1198 and #1206 unchanged. ERP-008 S4 pushed at 5c171f17 as #1212 on the branch of #1207; check posted (6570404578): RULES 42 PASS, nothing above Low. DENY-63 (builder) still running.
 - 05:05Z: ERP-008 DENY-63 (a hidden field is never a filter, sort or group-by on the list route; author Claude Opus 5.5) committed locally at b6a32499 on #1212; first full read with RULES 42 and one clean real-engine run started (Claude Sonnet 5.5, effort high as configured). real-bench-tests green on #1207 and #1212; told to Eldon's side, whose delta read of #1207 can start. Two contract questions of Eldon's side answered as a technical view (8244712112), not as a founder's word.
 - 05:05Z: coordinator 428 hands over to 429 (context limit). Merged today: 3 (ours 2). Rows finished today: 0; active 6 of 8.
+- 05:05Z: coordinator 429 takes over (automatic start 295 of 325).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

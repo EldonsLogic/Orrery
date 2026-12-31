@@ -42,7 +42,7 @@ class Planning:
         split = _split_view(artifact)
         for step in artifact["steps"]:
             found = trial if trial is not None else site
-            disp, reason, ddl = (fake_modules.judge(found, step, artifact["steps"]) if fake_modules.is_module(step)
+            disp, reason, ddl = (fake_modules.judge(found, step, artifact["steps"], self.certified_only) if fake_modules.is_module(step)
                                  else self._judge(found, step, split))
             if trial is not None and step["kind"].endswith(".reorder") and disp in ("ok", "gated") \
                     and not self._order_matches(trial, step):

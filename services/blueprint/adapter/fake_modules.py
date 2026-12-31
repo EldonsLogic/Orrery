@@ -3,8 +3,9 @@ A site holds its modules as the Blueprint does, by key; one that is off is kept 
 from __future__ import annotations
 
 import copy
+import json
 
-from .contract import canon
+from .contract import CONTRACTS, canon, validator_for
 from .fake_model import _Site
 
 # Always held for the gate (9.5): the storage a module needs is the adapter's own, and the artifact cannot know it.
@@ -13,6 +14,8 @@ MODULE_KINDS = {"module.configure": "gated", "module.disable": "gated", "module.
 EXPORTED_MODULE = ["abTests", "activityTypes", "batchFromWorkOrder", "bom", "campaignLink", "channels", "component", "consent",
                    "emailBlocks", "emailTemplates", "entities", "leadSources", "lostReasons", "materialTransfer", "operations",
                    "pipeline", "roles", "segments", "subcontracting", "taskStatuses", "timesheets", "views", "warehouses"]
+# What the adapter knows of a module node, at every depth: the module part of the Blueprint schema it was built with.
+_BLUEPRINT = json.loads((CONTRACTS / "blueprint.schema.json").read_text(encoding="utf-8"))["$id"]
 WITH_PROVENANCE = ("emailTemplates", "abTests")  # their entries carry a provenance of their own
 
 
@@ -34,6 +37,17 @@ def exported(on: dict) -> dict:
     return copy.deepcopy({key: {k: v for k, v in bare(node).items() if k in EXPORTED_MODULE} for key, node in on.items()})
 
 
+def known(key: str, node: dict) -> bool:
+    return set(node) <= {*EXPORTED_MODULE, "provenance"} and validator_for(f"{_BLUEPRINT}#/$defs/{key}Module").is_valid(node)
+
+
+def certified_only(key: str, node: dict) -> bool:
+    """Whether the node has a setting that a certified component writes, never the adapter: every one of `manufacturing` (until
+    BPL-058), and `projects` that bills hours (until BPL-057)."""
+    sheet = node.get("timesheets", {})
+    return key == "manufacturing" or (key == "projects" and (sheet.get("billable") is True or "invoicingComponent" in sheet))
+
+
 def refusal(on: dict, step: dict, steps: list[dict]) -> str | None:
     """The reason code of "Refuses what cannot run", for the part that is about the modules themselves: `on` is what the site
     has on when the step runs, `steps` are those of its artifact."""
@@ -53,12 +67,15 @@ def after(on: dict, step: dict) -> dict:
     return rest if step["kind"] == "module.disable" else {**rest, step["subject"]["id"]: p.get("after", p.get("definition"))}
 
 
-def judge(site: _Site, step: dict, steps: list[dict]) -> tuple[str, str | None, str]:
+def judge(site: _Site, step: dict, steps: list[dict], certified_only) -> tuple[str, str | None, str]:
     """Disposition, reason code and storage impact of one module step on the site as it finds it."""
-    on, ddl = site.config["modules"], step["ddlImpact"]
+    on, ddl, kind, key = site.config["modules"], step["ddlImpact"], step["kind"], step["subject"]["id"]
+    if not all(known(key, node) for node in step["params"].values()) or (
+            (kind != "module.disable" and certified_only(key, step["params"].get("after", step["params"].get("definition"))))):
+        return "blocked", "unsupported_value_type", ddl
     reason = refusal(on, step, steps)
     if reason is None:
-        held = _retained(site, step) if step["kind"] == "module.enable" else on[step["subject"]["id"]]
+        held = _retained(site, step) if kind == "module.enable" else on[key]
         if held is not None and not same(held, step["params"].get("before", step["params"].get("definition"))):
             reason = "definition_conflict"
     return ("blocked", reason, ddl) if reason else ("gated", "storage_not_additive", ddl)
@@ -82,6 +99,46 @@ def not_as_ordered(site: _Site, steps: list[dict]) -> dict | None:
         if held is None or (off and key in site.config["modules"]) or not same(held, wanted):
             return step
     return None
+
+
+def exactly_undone(step: dict) -> bool:
+    """9.5: whether the undo of a module step gives back the exact state from before. Written from the contract and kept apart
+    from the compiler's own rule: an adapter does not trust the flag it is sent."""
+    if step["kind"] != "module.configure":
+        return True
+    before, after = step["params"]["before"], step["params"]["after"]
+    if before["component"] != after["component"] or any(after["entities"].get(c) != e for c, e in before["entities"].items()):
+        return False
+    for entries, value in ((lambda n: n.get("pipeline", {}).get("stages", []), "kind"), (lambda n: n.get("taskStatuses", []), "engineStatus")):
+        now = {e["id"]: e[value] for e in entries(after)}
+        if any(now.get(e["id"], e[value]) != e[value] for e in entries(before)):
+            return False
+    return True
+
+
+def undo_faults(artifact: dict) -> list[str]:
+    """"Checks the undo" (9.4 item 8, 9.6): the pointers of the module steps whose `reversible` is not what their two nodes
+    give, or whose step in the embedded inverse is not the step itself turned round, word for word."""
+    inverse, faults = artifact.get("inverse"), set()
+    for part in (artifact, inverse or {"steps": []}):
+        for s in filter(is_module, part["steps"]):
+            try:
+                if s["reversible"] is not exactly_undone(s):
+                    faults.add(s["pointer"])
+            except (AttributeError, KeyError, TypeError):  # a node of a shape no compiler makes: `known` refuses it in the plan
+                pass
+    if inverse:
+        there = {s["pointer"]: canon([s["kind"], s["params"]]) for s in filter(is_module, inverse["steps"])}
+        turned = {s["pointer"]: canon(_turned_round(s)) for s in filter(is_module, artifact["steps"])}
+        faults |= {p for p in there.keys() | turned.keys() if there.get(p) != turned.get(p)}
+    return sorted(faults)
+
+
+def _turned_round(step: dict) -> list:
+    p = step["params"]
+    if step["kind"] == "module.configure":
+        return [step["kind"], {"before": p["after"], "after": p["before"]}]
+    return ["module.disable" if step["kind"] == "module.enable" else "module.enable", p]
 
 
 def _retained(site: _Site, step: dict) -> dict | None:

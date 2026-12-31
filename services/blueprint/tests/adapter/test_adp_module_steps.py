@@ -1,7 +1,7 @@
 """ADP-C-079 (since 0.5.0, engine-adapter.md 9.4 item 8), first part: the three module steps in plan, preview, apply, export
 and rollback, what cannot run, the one way to compare two nodes, the read-back and the undo of a failed run.
 
-On `Speaks05`, a build of the test adapter with the 0.5 pair in its lists (module_build.py). Synthetic data only."""
+On builds of the test adapter with the 0.5 pair in its lists (module_build.py); most let `manufacturing` through. Synthetic data only."""
 import copy
 import itertools
 import json
@@ -14,7 +14,7 @@ from adapter.fake_backward import named, names_what_is_missing
 from adapter.fake_modules import EXPORTED_MODULE, after, bare, refusal
 from adapter.harness import FakeHarness
 from conftest import CheckedHarness, assert_no_effect
-from module_build import KEYS, M, Speaks05, apply, compiled, modules, plan, reasons, revision, rollback, sample, send, site_on
+from module_build import KEYS, M, Speaks05, WithCertified, apply, compiled, modules, plan, reasons, revision, rollback, sample, send, site_on
 from compiler.backward import step_references  # noqa: E402  (module_build puts the compiler on the path)
 
 SETS = [c for n in range(5) for c in itertools.combinations(KEYS, n) if "marketing" not in c or "crm" in c]  # BP-MOD-019
@@ -273,7 +273,7 @@ def test_adp_c_079_values_are_kept_when_a_stage_is_dropped_or_the_module_goes_of
     assert not h.dropped_data()
 
 
-class LosesASetting(Speaks05):
+class LosesASetting(WithCertified):
     """Writes the module, but one setting does not arrive: `exists` and the count of modules see nothing of it."""
     kinds, once = (), True
 
@@ -300,7 +300,7 @@ def test_adp_c_079_a_setting_that_did_not_arrive_fails_the_run(name):
 
 
 def test_adp_c_079_a_module_that_stayed_on_fails_the_run_also_without_a_post_condition_for_it():
-    class StaysOn(Speaks05):
+    class StaysOn(WithCertified):
         def _exec(self, site, step):
             on = site.config["modules"]
             super()._exec(site, step)
@@ -357,7 +357,7 @@ def test_adp_c_079_the_undo_goes_through_a_state_that_a_plan_refuses():
 
 
 def test_adp_c_079_an_undo_that_does_not_end_on_the_base_is_not_called_undone():
-    class LosesAStage(Speaks05):
+    class LosesAStage(WithCertified):
         def _exec(self, site, step):
             super()._exec(site, step)
             if site is self.sites["t_alpha"] and step["kind"] == "module.enable":

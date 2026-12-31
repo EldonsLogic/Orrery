@@ -47,13 +47,19 @@ def compiled(target, base=None):
     return r.artifact
 
 
+class WithCertified(Speaks05):
+    """Lets the settings of a certified component through, which the contract blocks until BPL-057 and BPL-058: the only way to
+    run what it says of `manufacturing`, and of documents in it."""
+    certified_only = staticmethod(lambda key, node: False)
+
+
 def sample(name):
     return json.loads((t.EXAMPLES / f"compiled-artifact-v0-5-module-{name}.json").read_text(encoding="utf-8"))
 
 
 def site_on(bp, art, adapter=None, applied=None):
     """A site that holds the revision `bp`: the one before `art`, or, with `applied`, the one that `art` led to."""
-    h = CheckedHarness(FakeHarness(adapter or Speaks05()))
+    h = CheckedHarness(FakeHarness(adapter or WithCertified()))
     assert t.provision(h, site_class="sandbox", target=art["engineTarget"], blueprint_id=art["blueprint"]["id"])["ok"]
     site = h.adapter.sites["t_alpha"]
     site.config.update({s: copy.deepcopy(bp.get(s, [])) for s in SECTION_OF.values()}, modules=copy.deepcopy(bp.get("modules", {})))

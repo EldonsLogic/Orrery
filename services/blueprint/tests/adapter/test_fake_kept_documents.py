@@ -1,20 +1,20 @@
 """ADP-C-083 (since 0.5.0, 5.6.6) on the test adapter: before it reports `keptDocuments`, an adapter keeps in its own
 record which documents it counted, under the `auditId` of the run; without that record the run reports no number.
 
-On `Speaks05`, a build of the test adapter with the 0.5 pair in its lists (module_build.py), whatever ADAPTER_HARNESS names."""
+On `WithCertified`, a build of the test adapter with the 0.5 pair in its lists that lets manufacturing through (module_build.py), whatever ADAPTER_HARNESS names."""
 import json
 
 import pytest
 
 from adapter import testkit as t
 from adapter.fake import FakeAdapter, HooksDisabled
-from module_build import M, Speaks05, apply_call, plan, rollback_call, sample, send, site_on
+from module_build import M, WithCertified, apply_call, plan, rollback_call, sample, send, site_on
 
 ENABLE, NEW, DISABLE = "enable", "enable-new-entities", "disable"
 HUDA = "Order of Huda"  # an id of the engine can hold a person's name
 
 
-class NoSpace(Speaks05):
+class NoSpace(WithCertified):
     broken = False
 
     def _write_kept(self, audit_id, record):

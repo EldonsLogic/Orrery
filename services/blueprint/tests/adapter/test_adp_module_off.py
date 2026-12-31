@@ -9,10 +9,10 @@ import pytest
 from adapter import testkit as t
 from adapter.harness import FakeHarness
 from conftest import CheckedHarness
-from module_build import M, Speaks05, compiled
+from module_build import M, WithCertified, compiled
 
 
-class RoleCheck(Speaks05):
+class RoleCheck(WithCertified):
     """The rule of 5.6.6 as code: `role_refusal`, asked of the site as each step finds it."""
     bound = M.gone_entries(M.mapping_for(M._example()), M.mapping_for(M._with((), 1)))  # entity -> the module its entry goes with
 
@@ -98,7 +98,7 @@ def test_adp_c_085_a_right_does_not_come_with_the_module_it_waits_for(h):
 def test_adp_c_085_the_reference_passes_and_without_the_check_it_does_not():
     assert right_too_early(CheckedHarness(FakeHarness(RoleCheck())))
     with pytest.raises(AssertionError, match="needs_gate_approval"):
-        right_too_early(CheckedHarness(FakeHarness(Speaks05())))
+        right_too_early(CheckedHarness(FakeHarness(WithCertified())))
 
 
 def test_adp_c_085_a_right_taken_away_or_on_an_entity_that_the_plan_adds_passes():

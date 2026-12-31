@@ -17,6 +17,7 @@ from typing import Any, Callable
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
+from . import fake_modules
 from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
 from .fake_run import Running
@@ -66,6 +67,7 @@ SUPPORTED_TYPES = {"string", "text", "integer", "decimal", "money", "percent", "
 
 class FakeAdapter(Planning, Running):
     contract_versions, artifact_schemas = CONTRACT_VERSIONS, ARTIFACT_SCHEMA_VERSIONS  # a test build may list more
+    certified_only = staticmethod(fake_modules.certified_only)  # module settings the contract does not hand over yet (9.4 item 8)
 
     def __init__(self, test_hooks: bool = True, require_binding: bool = False):
         self.test_hooks = test_hooks
@@ -215,6 +217,8 @@ class FakeAdapter(Planning, Running):
         if artifact:
             audit["artifactId"] = artifact["artifactId"]
             self._check_integrity(artifact)
+            if faults := fake_modules.undo_faults(artifact):
+                raise AdapterError("invalid_request", {"fields": faults})
             self._check_target(artifact, site)
             self._check_eligibility(artifact, site)
         if tenant == "platform" and op not in ("capabilities", "health"):

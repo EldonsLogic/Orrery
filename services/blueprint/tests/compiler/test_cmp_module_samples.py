@@ -144,12 +144,54 @@ def test_an_undo_that_does_not_end_on_the_base_is_not_called_undone():
     assert M.failed_run(base, a["steps"], undo, 2)[0] == "recovery_required"
 
 
+WORK_ORDER, TASK = {"kind": "work_order", "status": "not_started"}, {"kind": "task", "status": "working"}
+
+
+def _sheet(*hours, status="submitted"):
+    return {"kind": "timesheet", "status": status, "hours": [{"billable": b, "billed": done} for b, done in hours]}
+
+
+@pytest.mark.parametrize("document,blocks,counted", [
+    (WORK_ORDER, True, True),  # submitted, and nobody has started it
+    ({"kind": "work_order", "status": "in_process"}, True, True),
+    *(({"kind": "work_order", "status": s}, False, False) for s in ("draft", "completed", "stopped", "closed", "cancelled")),
+    (_sheet((True, False)), True, True),
+    (_sheet((True, False), status="draft"), True, True),
+    (_sheet((True, True), (True, False), (True, False)), True, True),  # one timesheet is one document
+    (_sheet((True, True)), False, False),
+    (_sheet((False, False), (True, True)), False, False),  # hours that nobody bills block nothing
+    (_sheet((True, False), status="cancelled"), False, False),
+    (TASK, False, True),
+    ({"kind": "task", "status": "completed"}, False, False),
+    ({"kind": "opportunity", "status": "open"}, False, True),
+    ({"kind": "send", "status": "approved"}, False, True),
+])
+def test_what_blocks_a_switch_off_and_what_is_only_counted(document, blocks, counted):
+    """engine-adapter.md 5.6.6; what blocks is Eldon's side of ADR-0187 open point 4: open work orders and unbilled hours."""
+    on = copy.deepcopy(M._with(KEYS, 1)["modules"])
+    on["projects"]["timesheets"].update(billable=True)
+    module = M.MODULE_OF[document["kind"]]
+    del on["marketing"]  # crm cannot go off while it is on
+    on.setdefault(module, {})
+    off = {"kind": "module.disable", "subject": {"id": module}}
+    assert M.refusal(on, off, [off], {"doc": document}) == ("subject_in_use" if blocks else None)
+    assert M.kept_documents({"doc": document}, on, {}) == ({module: 1} if counted else None)
+
+
+def test_hours_count_only_while_the_module_bills_them():
+    on = M._with(("projects",), 1)["modules"]
+    off = {"kind": "module.disable", "subject": {"id": "projects"}}
+    assert on["projects"]["timesheets"]["billable"] is False
+    assert M.refusal(on, off, [off], {"doc": _sheet((True, False))}) is None
+    assert M.kept_documents({"doc": _sheet((True, False)), "task": TASK}, on, {}) == {"projects": 1}
+
+
 def test_work_opened_during_a_failed_run_does_not_stop_its_undo():
     """ADR-0187 open point 4: such work blocks a plan that switches the module off, but not the undo of a failed run,
     which ends on the base revision, keeps the documents and names them for a person."""
     base, target = M._with((), 1), M._with(("manufacturing", "projects"), 2)
     a = M.between(base, target)
-    opened = {"work_order_7": "manufacturing"}
+    opened = {"work_order_7": WORK_ORDER}
     assert M.refusal(target["modules"], a["inverse"]["steps"][0], a["inverse"]["steps"], opened) == "subject_in_use"
     assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, opened) == (
         "compensated", ["subject_in_use"], {"manufacturing": 1})
@@ -158,7 +200,7 @@ def test_work_opened_during_a_failed_run_does_not_stop_its_undo():
     on = M._with(("manufacturing",), 1)["modules"]
     assert M.failed_run(on, both["steps"], both["inverse"]["steps"], 1, opened) == ("compensated", [], None)
     # a number for each module that is off now; an id never leaves the site
-    more = {**opened, "work_order_8": "manufacturing", "Order of Huda": "projects"}
+    more = {**opened, "work_order_8": WORK_ORDER, "Order of Huda": TASK}
     assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, more)[2] == {"manufacturing": 2, "projects": 1}
     assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 1, opened)[2] == {"manufacturing": 1}
 

@@ -411,10 +411,11 @@ class Session:
             self._require_sandbox_site()
             before = self._export()["exportHash"]
             approvals = {"rollbackApproved": tk.ulid()}
-            inverse = self.last_applied.get("inverse")
+            inverse, plan = self.last_applied.get("inverse"), {}
             if inverse is not None and not self.last_applied["risk"]["irreversibleSteps"]:
                 # The inverse of a widening is a narrowing, which the storage gate must approve (contract 5.7).
-                if self._call("plan", {"artifact": inverse}, "/inverse")["verdict"] == "needs_gate_approval":
+                plan = self._call("plan", {"artifact": inverse}, "/inverse")
+                if plan["verdict"] == "needs_gate_approval":
                     approvals["gateApproved"] = tk.ulid()
             res = self._call("rollback", {"idempotencyKey": tk.key(), "forwardArtifact": self.last_applied,
                                           "reason": "owner_request", "approvals": approvals}, "/forwardArtifact")
@@ -426,7 +427,20 @@ class Session:
             out = self._outcome(res)
             out.update(ok=res.get("status") == "applied", stage="rollback", approvalsGranted=sorted(approvals), exportHashBefore=before,
                        exportHashAfter=after, siteChanged=before != after, site=self._site_view())
+            waits = [w for step in plan.get("steps", []) if out["error"] and step["seq"] == out["error"]["stepSeq"]
+                     for w in step.get("moduleOff", [])]
+            if waits:
+                out["error"]["moduleOff"] = [{"role": self._labels("roles", w["role"]), "entity": self._labels("entities", w["entity"]),
+                                              "module": w["module"]} for w in waits]
             return out
+
+    def _labels(self, section: str, element_id: str) -> dict:
+        """The labels of an element of a revision that was applied, the newest first; its id when none has it."""
+        for _, bp, _, _ in reversed(self.history):
+            for e in bp[section]:
+                if e["id"] == element_id:
+                    return e["labels"]
+        return {"en": element_id, "ar": element_id}
 
     def export_view(self) -> dict:
         with self._lock:

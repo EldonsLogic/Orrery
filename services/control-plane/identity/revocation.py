@@ -17,8 +17,8 @@ from .bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, ROLE_GRANT, ROLE_REMOVE, S
 from .errors import IdentityError
 from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, TenantChange,
                      TenantState, TenantStatus)
-from .policy import (RoleInfo, defined_roles, has_admin_rights, is_company_owner, is_company_owner_or_admin, is_owner,
-                     resolve_roles, role_requires_mfa, well_formed)
+from .policy import (RoleInfo, defined_roles, forms_of, has_admin_rights, is_company_owner, is_company_owner_or_admin,
+                     is_owner, resolve_roles, role_requires_mfa, well_formed)
 from .reason import MAX_REASON_LEN, reason_ok
 from .repository import AUDITED
 from .tokens import own_tenant
@@ -182,8 +182,10 @@ class Revocation:
     # store, and both checks compare it. The ticket is `ROLE_GRANT` or `ROLE_REMOVE`, the person id and
     # `role_change_digest(...)`.
     def _an_owner_can_take_part(self, person_id, tenant_id, role) -> None:
-        """An owner who can sign in is there, to start or to approve; whose owner role is being taken does not count."""
-        if has_admin_rights(role) and self._other_owners(tenant_id, person_id) is None:
+        """An owner who can sign in is there, to start or to approve; whose owner role is being taken does not count. The
+        role is judged as the store will judge it, so no session ends for a change that would be refused for this."""
+        forms = forms_of(self.roles, tenant_id, role, resolve_roles(self.roles, tenant_id, person_id))
+        if any(map(has_admin_rights, forms)) and self._other_owners(tenant_id, person_id) is None:
             raise IdentityError("IDN-091")
 
     def check_role_grant(self, caller, person_id, tenant_id, role: RoleInfo, step_up_ticket=None) -> None:

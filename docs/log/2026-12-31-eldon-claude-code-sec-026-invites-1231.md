@@ -35,6 +35,15 @@ Invites: only a role for the whole company may invite, an open invite can be wit
 - `services/operate/tests/channels/test_channels_phone.py`: the test of two places waits for the state it asserts and lets each answer go by hand; it had failed once on a slow GitHub machine.
 - Tests first, seen red. Identity 1621 passed, members 65 passed, `test_channels_phone.py` 135 passed, on the Mac. 13 conditions of the invites removed or weakened once each: a test failed every time. The test of two places passed 50 times quiet and 50 times under load; it fails with one place, with three, and with a third given out later.
 
+## Round 4, the partner's side read #1237 at 1cff4c98 (Claude Sonnet 5.5, approve; five Lows and nits)
+- #1237 was joined with `main` only; everything here is on the invites branch.
+- L1: tests that the member whose role it is does not count as the owner who takes part, and store cases for a paused starter and for held-back owner roles.
+- L2: identity judges a role in both its forms, as the company defines it now and as the member holds it, like the store. Before, an admin could start taking a role that had got admin rights since, with no owner there, and the member's sessions ended. Of the two ways this is the safer one.
+- L3 to L5: the lock, the window of the sign-in answer and the second factor in ADR-0194; the guard finds a TypeScript or JavaScript store; the action policy table says what the engine's copy lets through.
+- Nits: `well_formed` checks the name and the items of `functions`.
+- Q-975, fifth: Eldon's answer is recorded; the partner's is open, `contracts/build-states.md` is unchanged.
+- Tests for L2 and the nit first, seen red; those of L1 hold what was already so. Identity 1636 passed, members 65 passed, on the Mac. 14 conditions removed or weakened once each: a test failed every time.
+
 ## Tokens or cost
 Unknown.
 

@@ -123,6 +123,12 @@ def test_what_cannot_be_read_is_refused(w, who, answer):
 def test_a_role_that_nobody_can_judge_is_refused(w):
     for role in (None, "it_admin", scoped(ADMIN, None), scoped(ADMIN, ""), RoleInfo("it_admin", scope_type="company")):
         assert code(lambda: two(w, "p-owner", "p-admin", role)) == "IDN-012"
+    for odd in (RoleInfo(None, scope_type="company"), RoleInfo("", scope_type="company"),
+                RoleInfo("x", functions=frozenset({"sales", 7}), scope_type="company")):
+        w.resolver.defined += (odd,)  # the company's own list says it, and it is refused all the same
+        assert code(lambda: two(w, "p-owner", "p-admin", odd)) == "IDN-012"
+        assert code(lambda: two(w, "p-owner", "p-admin", SALES)) == "IDN-012"
+        w.resolver.defined = w.resolver.defined[:-1]
     w.resolver.role_definitions = fail
     assert code(lambda: two(w, "p-owner", "p-admin")) == "IDN-012"
 
@@ -150,6 +156,39 @@ def test_an_admin_starts_only_while_an_owner_could_approve(w, action, role):
     assert unspent(w, c, t, b) and w.repo.get_membership("p-acct", "t-a") == row  # no code and no session lost
     pause(w, "p-owner", status=MembershipStatus.ACTIVE)
     change(w, action, c, "p-acct", role)
+
+
+@pytest.mark.parametrize("action, held, defined", [(ROLE_REMOVE, PLAIN, LEAD), (ROLE_GRANT, LEAD, PLAIN)])
+def test_a_role_that_has_admin_rights_in_one_of_its_two_forms_needs_an_owner_to_start(w, action, held, defined):
+    """As the member holds it from before, and as the company defines it now: judged like the store does, and no session
+    ends for a change that the store would refuse."""
+    hold(w, "p-acct", held)
+    w.resolver.defined = (OWNER, ADMIN, SALES, defined)
+    pause(w, "p-owner", "p-owner2")
+    c, b = w.claims("p-admin"), (action, "p-acct", role_change_digest(action, "t-a", "p-acct", PLAIN))
+    t, row = w.put_ticket(c, *b), w.repo.get_membership("p-acct", "t-a")
+    assert code(lambda: change(w, action, c, "p-acct", PLAIN, t)) == "IDN-091"
+    assert unspent(w, c, t, b) and w.repo.get_membership("p-acct", "t-a") == row
+    pause(w, "p-owner", status=MembershipStatus.ACTIVE)
+    change(w, action, c, "p-acct", PLAIN)
+
+
+def test_taking_a_role_while_the_definitions_cannot_be_read_ends_no_session(w):
+    ready(w, ROLE_REMOVE, SALES)
+    w.resolver.role_definitions = fail
+    row = w.repo.get_membership("p-acct", "t-a")
+    assert code(lambda: change(w, ROLE_REMOVE, w.claims("p-admin"), "p-acct", SALES)) == "IDN-012"
+    assert w.repo.get_membership("p-acct", "t-a") == row
+
+
+@pytest.mark.parametrize("action", BOTH)
+def test_the_one_whose_role_it_is_is_not_the_owner_who_takes_part(w, action):
+    """p-owner's own owner role is being taken, so p-owner2 is the only owner who counts, and the change is about them."""
+    hold(w, "p-owner2", OWNER, *((ADMIN,) if action == ROLE_REMOVE else ()))
+    w.repo.bump_membership_session("p-owner", "t-a", None, owner_roles_ending=lambda names: names | {"owner"})
+    row = w.repo.get_membership("p-owner2", "t-a")
+    assert code(lambda: change(w, action, w.claims("p-owner"), "p-owner2", ADMIN)) == "IDN-091"
+    assert w.repo.get_membership("p-owner2", "t-a") == row
 
 
 @pytest.mark.parametrize("action", BOTH)

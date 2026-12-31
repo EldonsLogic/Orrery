@@ -21,11 +21,15 @@ from identity.policy import RoleInfo, check_role_change_people  # noqa: E402
 
 NAME = "role_definitions"
 CODE = ("services", "apps/engine", "connectors", "components", "infra", "scripts")
+SCRIPTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")  # not parsed: the name anywhere in it counts
 PROTOCOL = "services/control-plane/identity/policy.py"  # the shape a store has to have, and no store
 # Path of a file that defines `role_definitions` -> `fill(case, folder)`: it fills a new store with `case` (see `cases`) and
 # gives back two functions. `change()` asks that store for the change as its service would; a refusal is an exception.
 # `read()` opens the store a second time, not through the handle that writes, and gives (person -> roles, the rest): the
 # rest is all else that a change leaves behind, such as a version, a history row or a spent approval, but no log of refusals.
+# `case.away`: whose account or membership is not active. `case.held_back`: whose owner roles are stored and held back, so
+# they are not in the effective set; `read()` gives them all the same. A store in TypeScript or JavaScript is found too and
+# cannot pass yet: the cases have to see its own code run, which they can only in Python.
 WRITERS = {}
 
 
@@ -47,12 +51,13 @@ def says(text: str) -> bool:
 def stores(root: Path) -> list:
     found = []
     for top in CODE:
-        for path in sorted((root / top).rglob("*.py")):
+        for path in sorted((root / top).rglob("*")):
             where = path.relative_to(root)
-            if {"tests", "node_modules"} & set(where.parts) or where.as_posix() == PROTOCOL:
+            if (path.suffix not in (".py", *SCRIPTS) or {"tests", "node_modules"} & set(where.parts)
+                    or where.as_posix() == PROTOCOL or not path.is_file()):
                 continue
             text = path.read_text(encoding="utf-8")
-            if NAME in text and says(text):
+            if NAME in text and says(text) if path.suffix == ".py" else NAME in text or "roleDefinitions" in text:
                 found.append(where.as_posix())
     return found
 
@@ -84,6 +89,21 @@ def test_a_store_that_defines_roles_is_found(tmp_path, text):
     assert stores(tmp_path) == ["services/role-store/store.py"]
 
 
+@pytest.mark.parametrize("file", ["store.ts", "store.tsx", "store.mjs"])
+@pytest.mark.parametrize("text", ["export class Store { async roleDefinitions(tenant: string) { return [] } }",
+                                  "export const store = { ['role_definitions']: read }"])
+def test_a_store_in_typescript_is_found_and_does_not_pass_yet(tmp_path, file, text):
+    folder = tmp_path / "services" / "role-store"
+    (folder / "node_modules").mkdir(parents=True)
+    for at in (folder / "node_modules" / file, folder / file):
+        assert stores(tmp_path) == []
+        at.write_text(text)
+    assert stores(tmp_path) == [f"services/role-store/{file}"]
+    cases_at = tmp_path / "cases"
+    cases_at.mkdir()
+    assert wrong(small_store(right), cases_at, folder / file) == [f"nothing in {file} ran"]
+
+
 def test_only_an_answered_question_counts_as_decided():
     assert decided("| Q-1032 | ANSWERED 2027 by both founders | x |")
     assert not decided("| Q-1032 | OPEN 2026-12-30 | x |") and not decided("| Q-1032 | PARTLY ANSWERED | x |")
@@ -102,14 +122,14 @@ PLAIN = replace(LEAD, is_admin=False)  # the same role from before it had admin 
 BRANCH_OWNER = replace(OWNER, scope_type="branch")
 
 
-def case(starter, approver, role, written, *, giving=True, person="p-new", away=(), **roles):
+def case(starter, approver, role, written, *, giving=True, person="p-new", away=(), held_back=(), **roles):
     held = {"p-owner": (OWNER,), "p-owner2": (OWNER,), "p-admin": (ADMIN,), "p-admin2": (ADMIN,), "p-clerk": (SALES,),
             "p-new": (SALES,)}
     held.update({who.replace("_", "-"): what for who, what in roles.items()})
     if not giving:
         held[person] = (*held[person], role)
     return SimpleNamespace(starter=starter, approver=approver, person=person, role=role, giving=giving, roles=held,
-                           definitions=(OWNER, ADMIN, SALES, LEAD), away=away, written=written)
+                           definitions=(OWNER, ADMIN, SALES, LEAD), away=away, held_back=held_back, written=written)
 
 
 def cases() -> dict:
@@ -127,6 +147,14 @@ def cases() -> dict:
         "an owner of a branch": case("p-admin", "p-owner2", ADMIN, False, p_owner2=(BRANCH_OWNER,)),
         "an owner of a branch who is an admin": case("p-admin", "p-owner2", ADMIN, False, p_owner2=(BRANCH_OWNER, ADMIN)),
         "the owner is paused": case("p-admin", "p-owner", ADMIN, False, away=("p-owner",)),
+        "the owner who starts is paused": case("p-owner", "p-admin", ADMIN, False, away=("p-owner",)),
+        "the admin who starts is paused": case("p-admin", "p-owner", ADMIN, False, away=("p-admin",)),
+        "the owner who approves is held back": case("p-admin", "p-owner", ADMIN, False, p_owner=(OWNER, ADMIN),
+                                                    held_back=("p-owner",)),
+        "the owner who starts is held back": case("p-owner", "p-admin", ADMIN, False, p_owner=(OWNER, ADMIN),
+                                                  held_back=("p-owner",)),
+        "an admin starts about an owner who is held back": case("p-admin", "p-owner", SALES, False, person="p-owner2",
+                                                                held_back=("p-owner2",)),
         "the roles of the owner cannot be read": case("p-admin", "p-owner", ADMIN, False, p_owner=None),
         "one person twice": case("p-owner", "p-owner", ADMIN, False),
         "for oneself": case("p-owner", "p-admin", LEAD, False, person="p-admin"),
@@ -196,8 +224,12 @@ def small_store(steps):
         def held(who):
             return unpack(db.execute("select roles from held where who = ?", (who,)).fetchone()[0])
 
+        def asked(who):
+            """The effective set; for the one whose role it is, what is stored."""
+            return tuple(r for r in held(who) if who == c.person or who not in c.held_back or "owner" not in r.functions)
+
         def ask(check=check_role_change_people):
-            check(SimpleNamespace(roles_for=lambda tenant, who: held(who), role_definitions=lambda tenant: c.definitions),
+            check(SimpleNamespace(roles_for=lambda tenant, who: asked(who), role_definitions=lambda tenant: c.definitions),
                   "t-a", c.starter, c.approver, c.person, c.role, lambda who: who not in c.away)
 
         def put():
@@ -315,3 +347,22 @@ def test_a_store_that_asks_the_rule_about_the_wrong_rows_does_not_pass(tmp_path,
         put()
     failed = wrong(small_store(steps), tmp_path)
     assert failed and set(failed) <= set(REFUSED)
+
+
+@pytest.mark.parametrize("tell, active, failed", [
+    (None, lambda who, c: who == c.starter, ["the owner who starts is paused", "the admin who starts is paused"]),
+    (None, lambda who, c: who == c.approver, ["the owner is paused"]),
+    (lambda who, held, c: c.roles[who], None, ["the owner who approves is held back", "the owner who starts is held back"]),
+    (lambda who, held, c: () if who in c.held_back else held, None, ["an admin starts about an owner who is held back"]),
+], ids=["a paused starter", "a paused approver", "a held-back role counts", "the held-back role of the member is hidden"])
+def test_a_store_that_overlooks_one_of_them_fails_just_that(tmp_path, tell, active, failed):
+    def steps(db, c, ask, put, note):
+        def check(rows, tenant, starter, approver, person, role, can_sign_in):
+            def told(tenant, who):
+                held = rows.roles_for(tenant, who)
+                return tell(who, held, c) if tell else held
+            check_role_change_people(SimpleNamespace(roles_for=told, role_definitions=rows.role_definitions), tenant, starter,
+                                     approver, person, role, lambda who: bool(active and active(who, c)) or can_sign_in(who))
+        ask(check)
+        put()
+    assert wrong(small_store(steps), tmp_path) == failed

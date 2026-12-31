@@ -47,7 +47,9 @@ class RoleResolver(Protocol):
 
 def well_formed(role) -> bool:
     """A `RoleInfo` whose fields have their types, so no rule about owners, admins or scopes reads it wrongly."""
-    return (isinstance(role, RoleInfo) and isinstance(role.is_admin, bool) and isinstance(role.functions, frozenset)
+    return (isinstance(role, RoleInfo) and isinstance(role.name, str) and role.name != ""
+            and isinstance(role.is_admin, bool) and isinstance(role.functions, frozenset)
+            and all(isinstance(f, str) for f in role.functions)
             and (role.scope_type is None or isinstance(role.scope_type, str)))
 
 
@@ -108,6 +110,12 @@ def has_admin_rights(role: RoleInfo) -> bool:
     return is_owner_or_admin((role,))
 
 
+def forms_of(resolver, tenant_id: str, role: RoleInfo, target: tuple) -> tuple:
+    """This role as the company defines it now and as `target`, the roles of the member, still has it. The two differ once
+    a new version of the Blueprint changed it; what one of them says about admin rights or an owner counts."""
+    return tuple(r for r in (*defined_roles(resolver, tenant_id), *target) if r.name == role.name)
+
+
 def check_role_change_people(resolver, tenant_id, starter_id, approver_id, person_id, role, can_sign_in) -> None:
     """The two people of a role change, for the role store: asked in its write, for giving and for taking (ADR-0194
     points 1, 2, 8 and 9; ADR-0087 section 3 steps 1 and 2). `resolver` reads that same transaction, `role` is the
@@ -117,7 +125,8 @@ def check_role_change_people(resolver, tenant_id, starter_id, approver_id, perso
     rights. Anything that cannot be read is IDN-012. One call for each role of a request. `roles_for` gives for the
     member whose role it is what is stored, also while it is held back: the effective set (step 2) would hide that they
     are an owner. Not asked here: that both are people and not agents, their fresh
-    codes over this payload, and the hour it is valid (step 1)."""
+    codes over this payload, which also show the second factor, and the hour it is valid (step 1). The store takes the
+    lock of step 0 first; `can_sign_in` asks another database, so a pause after its answer does not stop the write."""
     people = (starter_id, approver_id)
     if not all(isinstance(p, str) and p for p in (*people, person_id)) or not well_formed(role):
         raise IdentityError("IDN-012")
@@ -126,7 +135,7 @@ def check_role_change_people(resolver, tenant_id, starter_id, approver_id, perso
     if starter_id == approver_id:
         raise IdentityError("IDN-092")
     starter, approver, target = (resolve_roles(resolver, tenant_id, p) for p in (*people, person_id))
-    same_name = tuple(r for r in (*defined_roles(resolver, tenant_id), *target) if r.name == role.name)
+    same_name = forms_of(resolver, tenant_id, role, target)
     if role not in same_name or not all(r.scope_type for r in (role, *target)):
         raise IdentityError("IDN-012")
     if not (is_company_owner_or_admin(starter) and is_company_owner_or_admin(approver)):

@@ -8,10 +8,11 @@ import copy
 
 from . import fake_modules
 from .contract import canon
-from .fake_model import SEMANTIC_PROPS, _segs, _Site
+from .fake_model import _MISSING, SEMANTIC_PROPS, _segs, _Site, _walk
 from .fake_rights import gone_entries, granted, refused_role, role_of, role_right
 
 NO_MAPPING: dict = {"entities": []}
+TYPE_PROPS = (SEMANTIC_PROPS - {"/required"}) | {"/target"}  # what a field is on its record; whether it must be filled is not
 
 
 # --- what the adapter keeps of all it built
@@ -97,14 +98,16 @@ def bindings(modules: dict) -> dict[str, list[str]]:
     return {entity: sorted(names) for entity, names in out.items()}
 
 
-def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict | None, taken: dict) -> dict[int, dict]:
+def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict | None, undo: dict) -> dict[int, dict]:
     """seq -> what `plan` says of each step that the mappings do not allow, for the base revision (`was`) and the target
-    (`now`). `site`: before the plan; `end`: as all its steps would leave it; `taken`: see `refused_role`."""
+    (`now`). `site`: before the plan; `end`: as all its steps would leave it; `undo`: what the site keeps of the run that this
+    artifact undoes, its roles and entities from before; empty for any other artifact."""
     nodes = {s["subject"]["id"]: s["params"].get("after", s["params"].get("definition"))
              for s in artifact["steps"] if s["kind"] in ("module.enable", "module.configure")}
     bound, out = bindings(nodes), {}
     built = remember(site.built, (was or NO_MAPPING, site.config)) if was or now else (NO_MAPPING, {})
-    gone = _gone(built, was or NO_MAPPING, now, site)
+    back = {_segs(s["pointer"])[1] for s in artifact["steps"] if s["kind"] == "entity.add"} & site.left.keys()  # not new: it was here
+    gone = _gone(built, was or NO_MAPPING, now, site, back) if was or now else {}
     conflict = {"reasonCode": "definition_conflict"}
     for step in artifact["steps"]:
         kind, segs = step["kind"], _segs(step["pointer"])
@@ -113,22 +116,28 @@ def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict
                 out[step["seq"]] = conflict
         elif now and step["subject"]["id"] in nodes and fake_modules.is_module(step):
             key = step["subject"]["id"]
-            back = (now, {**end.config, "modules": {key: nodes[key]}})
-            if not _as_mapped(built, now, {key: nodes[key]}) or _changed(built, (was or NO_MAPPING, site.config), back):
+            target = (now, {**end.config, "modules": {key: nodes[key]}})
+            if not _as_mapped(built, now, {key: nodes[key]}) or _changed(built, (was or NO_MAPPING, site.config), target):
                 out[step["seq"]] = conflict
-        elif now and segs[0] == "entities" and len(segs) > 2 and _entry(built[0], segs[1]) and not _entry(now, segs[1]) and _new(site, step):
+        elif now and segs[0] == "entities" and len(segs) > 2 and _entry(built[0], segs[1]) and not _entry(now, segs[1]) and _new(site, step, undo):
             out[step["seq"]] = {"reasonCode": "unsupported_value_type"}  # "Keeps an entity on its record": no entry says how to build it
-        elif kind == "role.upsert" and (found := refused_role(site.config, step, gone, taken)):
+        elif kind == "role.upsert" and (found := refused_role(site.config, step, gone, undo.get("roles", {}), {n: site.left[n] for n in back})):
             out[step["seq"]] = found
     return out
 
 
-def _gone(built: tuple[dict, dict], was: dict, now: dict | None, site: _Site) -> dict[str, str]:
-    """Entity on the site -> the module without which it has no entry (5.6.6). For a module that was never on, the adapter knows
-    it only from the mapping that switches it on."""
+def _gone(built: tuple[dict, dict], was: dict, now: dict | None, site: _Site, back: set) -> dict[str, str | None]:
+    """Entity on the site, or brought back by this plan (`back`) -> the module without which it has no entry (5.6.6). For a module
+    that was never on, the adapter knows it only from the mapping that switches it on; without that, no module: None."""
     held = {e["blueprintEntity"]: e for e in [*(now or NO_MAPPING)["entities"], *built[0]["entities"]]}
     there = {e["id"] for e in site.config["entities"]}
-    return {e: m for e, m in gone_entries({"entities": list(held.values())}, was).items() if e in there}
+    gone = {e: m for e, m in gone_entries({"entities": list(held.values())}, was).items() if e in there}
+    gone.update({e: None for e in there | back if e not in held})
+    for name in back & held.keys():  # the base revision lacks it, so its entry there says nothing: the entry itself and its modules do
+        modules = {_module(c) for c in held[name].get("concepts", [])}
+        if modules and not stays(held[name]) and not modules & site.config["modules"].keys():
+            gone[name] = min(modules)
+    return gone
 
 
 def _changed(*pairs: tuple[dict, dict]) -> bool:
@@ -144,11 +153,18 @@ def _as_mapped(built: tuple[dict, dict], now: dict, node: dict) -> bool:
     return all(given.get(c) == entity and not _moved(built, now, entity) for entity, names in bindings(node).items() for c in names)
 
 
-def _new(site: _Site, step: dict) -> bool:
-    """Whether the step builds something on the record of an entity. What was removed and comes back is there already."""
+def _new(site: _Site, step: dict, undo: dict) -> bool:
+    """Whether the step builds something on the record of an entity: a field, or another type of one. What was removed and comes
+    back is there already, and so is the type that an undo gives back exactly as it was."""
     if step["kind"].endswith(".add"):
         return step["pointer"] not in site.retained
-    return step["ddlImpact"] != "none" or step["params"].get("property") in SEMANTIC_PROPS | {"/target"}
+    return step["params"].get("property") in TYPE_PROPS and not _as_before(undo, step)
+
+
+def _as_before(undo: dict, step: dict) -> bool:
+    segs = _segs(step["pointer"])
+    old = _walk({segs[0]: list(undo.get("entities", {}).values())}, [*segs, *_segs(step["params"]["property"])])
+    return bool(undo) and canon([] if old is _MISSING else [old]) == canon([step["params"]["after"]] if "after" in step["params"] else [])
 
 
 # --- a module comes back as it was

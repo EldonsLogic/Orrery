@@ -67,7 +67,7 @@ def site_on(bp, art, adapter=None, applied=None):
     site.history = [{"artifactId": "art_" + "0" * 32, "revision": art["blueprint"]["base"]}]
     if applied:
         site.history.append({"artifactId": art["artifactId"], "revision": art["blueprint"]["target"]})
-        site.undo[art["artifactId"]] = {"digest": art["inverse"]["integrity"]["contentHash"], "roles": {}, "exact": True}
+        site.undo[art["artifactId"]] = {"digest": art["inverse"]["integrity"]["contentHash"], "roles": {}, "entities": {}, "exact": True}
     site.applied, site.applied_ids = copy.deepcopy(site.history[-1]), {a["artifactId"] for a in site.history}
     return h
 

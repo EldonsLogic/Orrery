@@ -167,7 +167,8 @@ def test_adp_c_079_nothing_new_is_built_on_an_entity_whose_entry_is_gone(entity,
         assert apply(h, art)["status"] == "applied"
 
 
-@pytest.mark.parametrize("prop,after", [("/type", "text"), ("/target", "item"), ("/labels/en", "Other")])
+@pytest.mark.parametrize("prop,after", [("/type", "text"), ("/target", "item"), ("/unique", True), ("/maxLength", 9),
+                                        ("/required", True), ("/labels/en", "Other")])
 def test_adp_c_079_another_field_type_is_something_new_and_a_label_is_not(prop, after):
     h, off = _off_again()
     field = _entity(off, "subcontracting_receipt")["fields"][0]
@@ -177,7 +178,7 @@ def test_adp_c_079_another_field_type_is_something_new_and_a_label_is_not(prop, 
                           "subject": {"kind": "field", "id": field["id"], "parents": [{"kind": "entity", "id": "subcontracting_receipt"}]},
                           "params": {"property": prop, "before": None, "after": after}} for s in part["steps"]]
         part["postConditions"] = [{"id": "pc_001", "check": "exists", "pointer": "/entities/subcontracting_receipt"}]
-    blocked = {} if prop == "/labels/en" else {("field.set_property", art["steps"][0]["pointer"]): "unsupported_value_type"}
+    blocked = {} if prop in ("/labels/en", "/required") else {("field.set_property", art["steps"][0]["pointer"]): "unsupported_value_type"}
     assert judged(h, t.seal(art)) == blocked
 
 

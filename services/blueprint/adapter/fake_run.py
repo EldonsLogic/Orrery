@@ -9,6 +9,11 @@ from .fake_backward import give_back, is_link, set_aside
 from .fake_model import PLAN_TOKEN_TTL, AdapterError, _Early, _key, _MISSING, _prune_empty, _segs, _set_path, _Site, _walk
 
 
+def _undone_exactly(artifact: dict) -> bool:
+    """5.7 and 9.5: whether the stored inverse gives back the state before. The flag of each step decides, whatever the count says."""
+    return artifact["risk"]["irreversibleSteps"] == 0 and all(s["reversible"] for s in artifact["steps"])
+
+
 class Running:
     # ---------------------------------------------------------------- step execution
     def _exec(self, site: _Site, step: dict) -> None:
@@ -166,7 +171,7 @@ class Running:
                 reject("rollback_not_possible", {"reasonCode": "not_latest"})
             if forward.get("inverse") is None:
                 reject("rollback_not_possible", {"reasonCode": "no_inverse"})
-            if forward["risk"]["irreversibleSteps"] > 0 or not all(s["reversible"] for s in forward["steps"]):  # 9.5: a step decides
+            if not _undone_exactly(forward):
                 reject("rollback_not_possible", {"reasonCode": "irreversible_step"})
         try:
             self._plan_checks(site, artifact)
@@ -208,6 +213,7 @@ class Running:
         site.bound = fake_mapping.bindings(site.config["modules"])
         modules = site.config["modules"]  # a step puts a new object in place and never edits this one
         roles = {r["id"]: r for r in site.config["roles"]}  # a step puts a new role in place and never edits one
+        entities = {e["id"]: copy.deepcopy(e) for e in site.config["entities"]}
         failure: AdapterError | None = None
         comp_fault = False
         if self._lock_hook:
@@ -257,14 +263,15 @@ class Running:
             stages.append({"stage": "finalize", "status": "failed"})
             finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error())
             return
+        site.left.update({name: roles for name in entities.keys() - {e["id"] for e in site.config["entities"]}})
         if operation == "rollback":
             site.history.pop()
             site.applied = copy.deepcopy(site.history[-1]) if site.history else None
         else:
             site.applied = {"artifactId": artifact["artifactId"], "revision": copy.deepcopy(artifact["blueprint"]["target"])}
             site.history.append(copy.deepcopy(site.applied))
-            site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles,
-                                                 "exact": all(s["reversible"] for s in artifact["steps"])}
+            site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles, "entities": entities,
+                                                 "exact": _undone_exactly(artifact)}
         site.applied_ids.add(artifact["artifactId"])
         fake_jobs.settle(site, modules, self.now)
         stages.append({"stage": "finalize", "status": "done"})

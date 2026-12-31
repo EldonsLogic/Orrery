@@ -77,7 +77,7 @@ class Planning:
             steps.append(entry)
         was, now = (self._mapping(ref) for ref in (artifact["blueprint"]["base"], artifact["blueprint"]["target"]))
         undo = undoes(site, artifact)
-        refused = fake_mapping.refused(site, trial or site, artifact, was, now, undo["roles"] if undo else {})
+        refused = fake_mapping.refused(site, trial or site, artifact, was, now, undo or {})
         if artifact["kind"] == "inverse" and not undo:  # an undo of something the site is not on: no step of it can run
             refused = {s["seq"]: refused.get(s["seq"], {"reasonCode": "definition_conflict"}) for s in steps}
         for entry in steps:

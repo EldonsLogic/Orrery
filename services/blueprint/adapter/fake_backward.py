@@ -111,7 +111,7 @@ def restorable(held: dict, accepted: list[dict], later: tuple[list[dict], Any] |
         return held in accepted
     relations, workflow = later
     kept = sorted(held.get("relations", []), key=_key)
-    return (_bare(held) in [_bare(d) for d in accepted] and kept == sorted(relations[:len(kept)], key=_key)
+    return (_bare(held) in [_bare(d) for d in accepted] and kept == relations[:len(kept)]
             and ("workflow" not in held or (held["workflow"] == workflow and len(kept) == len(relations))))
 
 

@@ -180,13 +180,16 @@ def test_fake_adapter_applies_the_compiled_fixture_and_every_post_condition_pass
     assert tk.status(h)["applied"]["artifactId"] == a["artifactId"]
 
 
-def test_a_bound_compile_round_trips_through_the_fake_adapter():
-    """compiled-artifact 0.3.0 (ADR-0106): compiled with the fake's own artifactSchemaVersions, an initial build, a
-    change with its bound inverse, and the rollback all pass the adapter's eligibility check on a sandbox site."""
+@pytest.mark.parametrize("newest", ["0.3.0", "0.4.0"])
+def test_a_bound_compile_round_trips_through_the_fake_adapter(newest):
+    """compiled-artifact 0.3.0 (ADR-0106) and 0.4.0 (ADR-0115): compiled with the fake's own artifactSchemaVersions up to this one
+    and its features, an initial build, a change with its bound inverse, and the rollback all pass the adapter's eligibility check
+    on a sandbox site."""
     from compiler import compile_blueprint
     h, tk, adapter_id = _fake()
-    schemas = h.call("capabilities", tk.ctx("platform"), {})["result"]["artifactSchemaVersions"]
-    assert "0.3.0" in schemas
+    caps = h.call("capabilities", tk.ctx("platform"), {})["result"]
+    assert caps["artifactSchemaVersions"][-1] == "0.4.0"
+    given = {"artifact_schemas": [v for v in caps["artifactSchemaVersions"] if v <= newest], "adapter_features": caps["features"]}
     base, mp = H.blueprint(), H.mapping()
     base["meta"]["engineTarget"]["adapter"] = mp["engine"]["adapter"] = adapter_id
     for e in base["entities"]:
@@ -199,12 +202,12 @@ def test_a_bound_compile_round_trips_through_the_fake_adapter():
     target["meta"]["revision"] = base["meta"]["revision"] + 1
     customer = next(e for e in target["entities"] if e["id"] == "customer")
     customer["fields"].append({"id": "notes", "type": "text", "labels": {"ar": "ملاحظات", "en": "Notes"}})
-    initial = compile_blueprint(base, reg, mp, environment="sandbox", artifact_schemas=schemas)
-    fwd = compile_blueprint(target, reg, mp, environment="sandbox", base=base, artifact_schemas=schemas)
+    initial = compile_blueprint(base, reg, mp, environment="sandbox", **given)
+    fwd = compile_blueprint(target, reg, mp, environment="sandbox", base=base, **given)
     assert initial.ok and fwd.ok, [str(e) for e in initial.errors + fwd.errors]
     initial, fwd = initial.artifact, fwd.artifact
     for a in (initial, fwd, fwd["inverse"]):
-        assert a["artifactSchema"] == "0.3.0" and all("certificationLevel" in c for c in a["components"])
+        assert a["artifactSchema"] == newest and all("certificationLevel" in c for c in a["components"])
     assert tk.provision(h, blueprint_id=base["meta"]["id"], target=initial["engineTarget"], site_class="sandbox")["ok"]
     out = tk.apply_artifact(h, initial)
     assert out["ok"] and out["result"]["status"] == "applied", out

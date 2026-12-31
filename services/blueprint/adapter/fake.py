@@ -25,8 +25,11 @@ from .fake_run import Running
 
 ADAPTER_ID = "change_engine"  # the one canonical adapter id (Q-53, contract 16.12); never the engine's own name
 ADAPTER_VERSION = "0.1.0"
-CONTRACT_VERSIONS = ["0.1.3", "0.2.1", "0.3.0"]  # 0.2: derived reorder (ADR-0072); 0.2.1: features.splitLinkCycles (ADR-0075); 0.3: component eligibility (ADR-0106)
-ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0", "0.3.0"]  # 0.2.0: derived reorder steps (ADR-0072); 0.3.0: certification binding (ADR-0106)
+# 0.2: derived reorder (ADR-0072); 0.2.1: features.splitLinkCycles (ADR-0075); 0.3: component eligibility (ADR-0106); 0.4: a step names
+# only what is there when it runs (ADR-0115); 0.4.2: a step that cannot be built in full is blocked (ADR-0180)
+CONTRACT_VERSIONS = ["0.1.3", "0.2.1", "0.3.0", "0.4.2"]
+# 0.2.0: derived reorder steps (ADR-0072); 0.3.0: certification binding (ADR-0106); 0.4.0: detached relations and links (ADR-0115)
+ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0", "0.3.0", "0.4.0"]
 # Contract 4.4 (0.3.0, ADR-0106): certification levels a site class allows. The registry's environment table
 # (services/blueprint/registry ELIGIBLE_LEVELS); a drift test keeps the two equal. draft is allowed for no class.
 ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}

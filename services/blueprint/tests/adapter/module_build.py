@@ -20,8 +20,8 @@ KEYS = ("crm", "manufacturing", "marketing", "projects")
 
 
 class Speaks05(FakeAdapter):
-    contract_versions = [*CONTRACT_VERSIONS, "0.4.2", "0.5.0"]
-    artifact_schemas = [*ARTIFACT_SCHEMA_VERSIONS, "0.4.0", "0.5.0"]
+    contract_versions = [*CONTRACT_VERSIONS, "0.5.0"]
+    artifact_schemas = [*ARTIFACT_SCHEMA_VERSIONS, "0.5.0"]
 
 
 def revision(on, number):

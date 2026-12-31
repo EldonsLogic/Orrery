@@ -2,8 +2,8 @@
 relations and workflow link are steps of their own, also when the entity is undone, restored or added again.
 
 An adapter that lists artifact schema 0.4.0 runs every case itself. For any other one the first case holds it to the
-refusal, and the rest runs on `Speaks04`, the test adapter with the 0.4 pair in its lists: that proves nothing about the
-adapter that ADAPTER_HARNESS names. The artifacts are the compiler's. Synthetic data only."""
+refusal, and the rest runs on the test adapter, which lists it: that proves nothing about the adapter that ADAPTER_HARNESS
+names. The artifacts are the compiler's. Synthetic data only."""
 import copy
 import sys
 from functools import lru_cache
@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from adapter import testkit as t
-from adapter.fake import ARTIFACT_SCHEMA_VERSIONS, CONTRACT_VERSIONS, FakeAdapter
 from adapter.harness import FakeHarness
 from conftest import CheckedHarness, assert_no_effect
 
@@ -25,11 +24,6 @@ V3 = ["0.1.0", "0.2.0", "0.3.0"]
 VISIT, FLOW, CALL = "/entities/site_visit", "/workflows/visit_flow", "/entities/visit_call"
 
 
-class Speaks04(FakeAdapter):
-    contract_versions = [*CONTRACT_VERSIONS, "0.4.2"]
-    artifact_schemas = [*ARTIFACT_SCHEMA_VERSIONS, "0.4.0"]
-
-
 def lists_04(h) -> bool:
     caps = h.call("capabilities", t.ctx("platform"), {})["result"]
     speaks = any(v.split(".")[:2] == ["0", "4"] for v in caps["contractVersions"])
@@ -39,7 +33,7 @@ def lists_04(h) -> bool:
 
 @pytest.fixture
 def b(h):
-    return h if lists_04(h) else CheckedHarness(FakeHarness(Speaks04()))
+    return h if lists_04(h) else CheckedHarness(FakeHarness())
 
 
 # ------------------------------------------------------------------ revisions and artifacts
@@ -183,7 +177,7 @@ def test_adp_c_077_a_first_build_names_nothing_too_early_and_gives_the_export_of
     preview = send(site(b), "preview", first)["result"]
     assert blocked(plan(b, first)) == []
     run(b, first)
-    old = CheckedHarness(FakeHarness(Speaks04()))
+    old = CheckedHarness(FakeHarness())
     run(site(old), art("first in 0.3"))
     assert t.export(b)["export"] == t.export(old)["export"]
     assert t.export(b)["exportHash"] == preview["predictedExportHash"]
@@ -370,7 +364,7 @@ def test_adp_c_077_a_fault_is_undone_and_the_retry_applies(b, name, at):
     assert {s["status"] for s in out["steps"]} <= {"compensated", "failed", "not_run"}
     assert blocked(plan(b, artifact)) == []
     run(b, artifact)
-    clean = CheckedHarness(FakeHarness(Speaks04()))
+    clean = CheckedHarness(FakeHarness())
     site(clean, *(["first"] if name == "add" else []), name)
     assert sections(b) == sections(clean)
 
@@ -386,7 +380,7 @@ def test_adp_c_077_a_second_fault_loses_nothing_that_the_first_left(b, first, se
         run(b, artifact, "compensated")
         assert blocked(plan(b, artifact)) == []
     run(b, artifact)
-    assert sections(b) == sections(site(CheckedHarness(FakeHarness(Speaks04())), "first", "add"))
+    assert sections(b) == sections(site(CheckedHarness(FakeHarness()), "first", "add"))
 
 
 def test_adp_c_077_a_rolled_back_entity_comes_back_with_the_same_artifact(b):
@@ -451,7 +445,7 @@ def test_adp_c_077_a_fault_in_a_rollback_that_brings_the_entity_back_is_undone(b
     rollback(b, art("remove"), "compensated")
     assert t.export(b) == before
     rollback(b, art("remove"))
-    assert sections(b) == sections(site(CheckedHarness(FakeHarness(Speaks04())), "first", "add"))
+    assert sections(b) == sections(site(CheckedHarness(FakeHarness()), "first", "add"))
 
 
 def test_adp_c_077_a_kept_relation_and_link_wait_for_their_own_steps(b):

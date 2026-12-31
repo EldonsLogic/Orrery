@@ -1,0 +1,151 @@
+"""WEB-062: a question in other words than the page has. What the AI names is the first button, everyday words are understood by code, a question that nothing here
+answers keeps the choice, and one outside the job hears so. No figure of a question that was not asked: every rule of `sides` holds."""
+import re
+
+import pytest
+from ask_other_words import FIRST_SET, LAST_SET, NONE, SECOND_SET, measure, rows
+from test_practice_ask import MONTH, PLAN, A, Chooser, answer, ask, heard, plans_validated_once, split  # noqa: F401 - the fixture works here too
+from test_practice_ask_forms import HELD, NOT_LISTED, REPORTED, REPORTED_AR
+
+from services.studio.practice import sides
+
+SETS = {"first": FIRST_SET, "second": SECOND_SET, "last": LAST_SET}
+
+
+def near(out) -> list:
+    return [n["question"] for n in out.get("near") or []]
+
+
+# ----- what the AI names is the first button ------------------------------------------------------------------------
+# No word the lists know, words about something else, one side, both sides, a question no answer fits, a name of the records and one that nobody has.
+LOOSE = split("How are we doing this month?|What was that again?|Is there anything I need to know about Mona Haddad?|Which customers pay with a smile?|Did we sell more than we bought?|worst customer|which orders are late|"
+              "What should I worry about?|Did anyone forget to pay?|Which bills are open?|sales and stock|ما رأيك|كيف حال الشغل؟|وين رايحة فلوسنا؟|هل وضعنا المالي جيد؟|متى ندفع")
+
+
+@pytest.mark.parametrize("pick", A.IDS)
+def test_whatever_question_the_ai_names_is_the_first_button(pick):
+    for text in LOOSE:
+        for lang in ("en", "ar"):
+            out = ask(text, PLAN, MONTH, HELD, lang, choose := Chooser(pick))
+            assert choose.seen, text
+            if out["kind"] in ("answer", "which"):   # as before: a word is about it and its figure has no side
+                assert out["question"] == pick and out["by"] == "ai" and not sides.SIDE[pick], text
+            else:
+                assert (out["kind"], near(out)[0], len(set(near(out)))) == ("unsure", pick, 3) and "figure" not in out, (text, out)
+
+
+@pytest.mark.parametrize("pick", A.IDS)
+def test_beside_the_name_of_a_customer_it_is_the_first_button_too(pick):
+    out = ask("how good is Al Khaima", PLAN, MONTH, HELD, "en", choose := Chooser(pick))
+    assert choose.seen and "khaima" not in choose.seen[0][0]
+    assert out["kind"] in ("unsure", "cannot") and near(out)[0] == pick and len(set(near(out))) == 3 and "figure" not in out, out
+
+
+@pytest.mark.parametrize("pick", [q for q in A.IDS if sides.SIDE[q]])
+def test_one_button_of_each_side_stays_beside_it(pick):
+    for text in (*REPORTED, *REPORTED_AR, *NOT_LISTED):
+        out = ask(text, PLAN, MONTH, HELD, "en", choose := Chooser(pick))
+        assert "figure" not in out or out["by"] == "code", text
+        if choose.seen and out["kind"] == "unsure":
+            assert near(out)[0] == pick and {sides.IN, sides.OUT} <= {sides.SIDE[q] for q in near(out)}, (text, near(out))
+
+
+# ----- everyday words -----------------------------------------------------------------------------------------------
+ANSWERED = {
+    "low_stock": "Which product should I order again soon?|What should we reorder?|what do we need to buy again|which items have to be ordered again|What will run out soon?|ما الذي يجب أن نطلبه من جديد؟|وش لازم نطلب مرة ثانية|ايه اللي لازم نشتريه تاني؟|إيش قرب يخلص؟",
+    "waiting": "Is there anything I need to sign today?|What needs my signature?|what do I have to sign|does anything need my OK?|What is waiting for my signature?|ما الذي يحتاج توقيعي؟|وش يبي توقيعي|في حاجة محتاجة إمضتي؟|هل هناك ما ينتظر توقيعي اليوم؟",
+    "overdue": "Which customers are slow to pay?|Who is slow to pay us?|which clients pay late|who forgot to pay us|Which customers are behind on payment?|أي عميل تأخر في الدفع؟|من تأخر في السداد لنا|مين الزباين اللي بيتأخروا في الدفع؟",
+    "sales_month": "بعنا بكام الشهر ده؟|كم بعنا هالشهر",
+}
+
+
+@pytest.mark.parametrize("text,question", [(text, q) for q, texts in ANSWERED.items() for text in split(texts)])
+def test_an_everyday_question_with_one_meaning_is_answered_by_code_under_the_question_it_answers(text, question):
+    for lang in ("en", "ar"):
+        out = ask(text, PLAN, MONTH, HELD, lang, choose := Chooser("payables"))
+        assert out == answer(question, PLAN, MONTH, HELD, lang) and out["by"] == "code" and not choose.seen
+
+
+FIRST = {   # certain enough for the first button, not for a figure
+    "overdue": "Did anyone forget to pay?|who pays late|Who is behind on payment?|Who should I call first about money?|مين نسي يدفع؟",
+    "sales_month": "How is business?|كيف حال الشغل؟|How are we doing this month?|What did we make this month?",
+    "waiting": "sign|my signature|ما المطلوب مني",
+    "low_stock": "order again|which goods do we have to get more of",
+}
+
+
+@pytest.mark.parametrize("text,question", [(text, q) for q, texts in FIRST.items() for text in split(texts)])
+def test_an_everyday_question_that_may_mean_more_has_its_button_first(text, question):
+    for choose in (None, Chooser("none"), Chooser(RuntimeError("down"))):
+        out = ask(text, PLAN, MONTH, HELD, "en", choose)
+        assert (out["kind"], near(out)[0], len(set(near(out)))) == ("unsure", question, 3) and "figure" not in out
+
+
+@pytest.mark.parametrize("text,two", [("Did we sell more than we bought?", "sales_month purchases_month"), ("هل بعنا أكثر مما اشترينا؟", "sales_month purchases_month"), ("sales and stock", "sales_month stock_on_hand"),
+                                      ("What should I restock and what needs my signature?", "low_stock waiting"), ("Is our financial position good?", "bank_balance receivables")])
+def test_where_two_questions_fit_both_come_first(text, two):
+    assert set(near(ask(text, PLAN, MONTH, HELD, "en"))[:2]) == set(two.split())
+
+
+@pytest.mark.parametrize("text", split(
+    "Which customers order again?|Did Ahmed forget to pay?|which suppliers are slow to pay|are we slow to pay|Is Zebra behind on payment|Which customers of Zebra are slow to pay|did we forget to pay|who did we forget to pay|"
+    "Which product did Zebra order again|what did we buy again this month|What needs the signature of Zebra?|how do I sign in|what did I sign last month|did the customer sign|which customers are not slow to pay|"
+    "Which customers were slow to pay in September|how many customers are slow to pay|which product should we not order again|who should not sign|أي مورد تأخر في الدفع؟|هل تأخرنا في الدفع؟|من تأخر علينا في الدفع من الموردين|"
+    "أحمد نسي يدفع لنا|ما الذي يحتاج توقيع أحمد؟|مين الزباين اللي مش بيتأخروا في الدفع|كم عميل يتأخر في الدفع|"
+    "How much is in the till?|are we going to run out|which customers always pay late|who takes the longest to pay us|what are our products worth|what did we not order again|وش ناقصنا|كم في الخزنة|who pays us|which customers pay us|who is to pay us|what do we order|what do I need to buy|what is in the account"))
+def test_one_word_that_changes_the_meaning_takes_the_figure_away(text):
+    for pick in ("overdue", "low_stock", "sales_month"):
+        out = ask(text, PLAN, MONTH, HELD, "en", Chooser(pick))
+        assert "figure" not in out or (out["by"], out["question"]) == ("ai", pick), (text, out.get("question"))
+    out = ask(text, PLAN, MONTH, HELD, "en")
+    assert out["kind"] in ("unsure", "cannot") and "figure" not in out, (text, out.get("question"))
+
+
+# ----- what no answer fits ------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("text,first", [("worst customer", "sales_by_customer"), ("Who is our worst client?", "sales_by_customer"), ("أسوأ عميل", "sales_by_customer"), ("which orders are late", "record_state"),
+                                        ("where does our money go", "purchases_month"), ("وين رايحة فلوسنا؟", "purchases_month"), ("هل وضعنا المالي جيد؟", "bank_balance"), ("متى ندفع", "payables"), ("What should I worry about?", "overdue")])
+def test_a_question_that_nothing_answers_gets_the_nearest_ones(text, first):
+    out = ask(text, PLAN, MONTH, HELD, "en")
+    assert (out["kind"], near(out)[0]) == ("unsure", first), near(out)
+
+
+OUTSIDE = "Tell me a joke|What will the weather be tomorrow?|who won the football match|write me a poem|What time is it?|ما حالة الطقس غداً؟|احكي لي نكتة|مين كسب الماتش؟|كم الساعة؟"
+
+
+@pytest.mark.parametrize("text", split(OUTSIDE))
+def test_a_question_outside_the_job_hears_what_this_page_does_and_goes_to_no_ai(text):
+    for lang in ("en", "ar"):
+        out = ask(text, PLAN, MONTH, HELD, lang, choose := Chooser("sales_month"))
+        assert (out["kind"], out["text"], len(near(out))) == ("cannot", A.WORDS[lang]["cannot.outside"], 3) and not choose.seen
+
+
+@pytest.mark.parametrize("text", split("which invoices match|weather and sales|how much stock of the film|do our customers like football|the match of payments and invoices|حالة طلب|Sales of Weather Company"))
+def test_a_question_about_the_company_is_never_called_outside(text):
+    assert ask(text, PLAN, MONTH, HELD, "en").get("text") != A.WORDS["en"]["cannot.outside"]
+
+
+def test_the_sentence_holds_no_figure_and_is_short():
+    for lang in ("en", "ar"):
+        said = A.WORDS[lang]["cannot.outside"]
+        assert not re.search(r"\d", said) and len(said) < 180
+
+
+# ----- the numbers ----------------------------------------------------------------------------------------------------
+def test_there_are_enough_questions_in_both_languages():
+    for table in SETS.values():
+        texts = [text for text, _ in rows(table)]
+        arabic = [text for text in texts if re.search("[\u0600-\u06ff]", text)]
+        assert len(texts) == len(set(texts)) >= 60 and len(arabic) >= 25 and len(texts) - len(arabic) >= 25 and set(table) <= {*A.IDS, NONE}
+
+
+@pytest.mark.parametrize("name", SETS)
+def test_other_words_find_their_question_and_never_a_wrong_figure(name, monkeypatch):
+    monkeypatch.setattr(A, "answer", lambda question, *_, **__: {"kind": "answer", "question": question, "text": "", "page": {"id": "blueprint"}, "rows": []})   # which question it is, not its sum
+    alone, wrong, helped = (measure(SETS[name], lambda text, choose: ask(text, PLAN, MONTH, HELD, "en", choose), pick) for pick in (lambda _: "none", lambda _: "best_item", lambda right: right))
+    assert alone["wrong figure"] == wrong["wrong figure"] == helped["wrong figure"] == 0
+    assert alone["first"] >= FLOOR[name][0] * alone["of"] and alone["among"] >= FLOOR[name][1] * alone["of"], alone
+    assert helped["first"] >= FLOOR[name][2] * helped["of"], helped["missed"]
+
+
+# At least this share of the questions: first and among the three without an AI, and first with one that names the right question. The numbers of 2026-12-31 are in the session log.
+FLOOR = {"first": (0.95, 0.95, 0.95), "second": (0.9, 0.9, 0.9), "last": (0.65, 0.78, 0.9)}

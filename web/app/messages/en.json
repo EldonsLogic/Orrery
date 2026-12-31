@@ -3760,7 +3760,7 @@
     "cannot": "The practice month can't answer this",
     "canAsk": "You can ask:",
     "unsure": "Which question do you mean?",
-    "unsureText": "We're not sure what you asked. Choose one of these, or ask in other words.",
+    "unsureText": "This page answers a fixed set of questions about your practice company. These come closest to yours. Choose one, or ask in other words.",
     "aiLimit": "The AI has read its share of your questions for today. Choose one of these questions. Code still answers all of them.",
     "ordersOf": "What did {name} order?",
     "owedBy": "What does {name} owe us?",

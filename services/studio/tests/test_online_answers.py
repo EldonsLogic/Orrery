@@ -127,6 +127,13 @@ def test_whatever_the_ai_says_the_answer_is_one_of_ours(make, says):
     assert out.status == 200 and out.json["kind"] == "unsure" and len(out.json["near"]) == 3
 
 
+def test_what_the_ai_names_is_the_first_button_also_for_words_that_say_nothing_and_a_joke_costs_no_pick(make):
+    b = approved(make(ai := Chooser('{"id": "best_item"}')))
+    assert [n["question"] for n in asks(b, "What was that again?").json["near"]] == ["best_item", "sales_month", "waiting"] and count(b, "picks") == 1
+    out = asks(b, "Tell me a joke").json
+    assert (out["kind"], out["text"]) == ("cannot", practice_ask.WORDS["en"]["cannot.outside"]) and count(b, "picks") == len(ai.picked) == 1
+
+
 def test_without_the_ai_and_after_the_days_messages_the_visitor_chooses(make):
     b = approved(make(Provider()))
     b.app = make()  # the same visitor, on a host without the AI

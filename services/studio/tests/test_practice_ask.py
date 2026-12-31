@@ -135,7 +135,7 @@ CANNOT = {
     "act": "pay the supplier|please send a reminder to Al Khaima|delete INV-0001|احذف الفاتورة|أرسل تذكير|approve SO-0012",
 }
 # Too little, or two things at once: the code must not claim to know.
-UNSURE = ("hello|how is business|ask Saleh about Salem|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|tell me a joke|مرحبا|biggest invoice|who|orders|"
+UNSURE = ("hello|how is business|ask Saleh about Salem|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|مرحبا|biggest invoice|who|orders|"
           "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|which orders are approved|purchase orders|cash sales|cash flow|bank loan|how much stock did we sell|stock for customers|payables aging|when do we pay suppliers|what is due|worst branch|orders by branch|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay|"
           "overdue supplier invoices|late suppliers|when do we pay|when is the VAT due|largest purchase order|top customer by orders|what did I approve|purchases by supplier|"
           "what do we owe the bank|what do we owe on loans|sales and stock|كم علينا للبنك|المبيعات والمخزون|الموردين المتأخرين|متى ندفع")

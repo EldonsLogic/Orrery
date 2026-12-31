@@ -228,7 +228,7 @@ def test_no_other_number_of_the_sentence_is_kept_in_it(host, ai):  # noqa: F811
 
 def test_an_amount_of_money_is_not_put_on_the_only_limit_we_have_when_that_is_a_percentage():
     assert read("The approval limit is 90,000", {DISCOUNT: 15}) == read("no, the limit is 90,000", {DISCOUNT: 15}) == ({}, {SALES: {90000}, ORDERS: {90000}})
-    assert read("no, make it 12", {DISCOUNT: 15}) == ({DISCOUNT: 12}, {})
+    assert read("no, make it 12", {DISCOUNT: 15}) == ({}, {DISCOUNT: {12}}) and read("no, make it 12", {DISCOUNT: 15}, waiting=(DISCOUNT,)) == ({DISCOUNT: 12}, {})
 
 
 @pytest.mark.parametrize("text", ["Sales orders above 10000000 need my approval", "Sales orders above 1234567890 need my approval", "طلبات البيع فوق 10000000 تحتاج موافقتي"])

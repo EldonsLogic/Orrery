@@ -259,7 +259,7 @@ def test_a_list_without_a_limit_and_a_question_about_a_limit(chat):  # noqa: F81
     for text in spellings("Anything above 90,000 needs my approval", "كل شيء فوق 90,000 يحتاج موافقتي"):
         assert read(text, {SALES: 75000}) == read(text, {SALES: 75000}, waiting=(SALES,)) == ({}, {SALES: {90000}, ORDERS: {90000}})
     assert read("it's 5,000", {SALES: 75000}, waiting=(SALES,)) == ({SALES: 5000}, {})
-    assert read("no, 90,000 for sales orders", {SALES: 75000, ORDERS: 20000}, waiting=(SALES, ORDERS)) == ({SALES: 90000}, {})
+    assert read("no, 90,000 for sales orders", {SALES: 75000, ORDERS: 20000}, waiting=(SALES, ORDERS)) == ({}, {SALES: {90000}})  # "2000 for orders" may be a count
     assert read("no, make it 5,000", {SALES: 75000, ORDERS: 20000}, waiting=(SALES,))[0] == {SALES: 5000}  # the one in the list
     assert read("actually 5,000", {ORDERS: 20000}, asked=SALES)[0] == {SALES: 5000}  # the question on the screen
     assert read("actually 5,000", {}, asked=SALES)[0] == {SALES: 5000} and read("sorry, 5,000") == ({}, {})

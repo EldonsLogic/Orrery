@@ -395,7 +395,7 @@ class DiscoveryRuntime:
         self.interviewer.amount_typed(session, *given)
         if given:
             self.interviewer.advance(session)
-        offered = [q for q in MONEY if q in session.offers and any(currency.another(session.offers[q], own, p.value) for p in read(session.offers[q].get("quote", ""))[1])]
+        offered = [q for q in MONEY if q in session.offers and any(currency.another(session.offers[q], own, p.value, offered=True) for p in read(session.offers[q].get("quote", ""))[1])]
         for qid in offered:
             del session.offers[qid]
         return [words["other_currency"].format(currency=own)] if changed or given or offered else []

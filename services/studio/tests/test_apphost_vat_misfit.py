@@ -359,3 +359,49 @@ def test_a_waiting_commercial_registration_is_asked_for_again_too_and_the_same_c
     ai.on("No, we are in Egypt", [("q_country", {"country": "eg"}, "in Egypt")])
     reply = say(host, "No, we are in Egypt")
     assert not {"q_cr_number", "q_vat_number"} & set(s.answers) and "took it off the list" in reply
+
+
+# ---- a corrected country and the VAT number of the new one in one message
+NEW = {"eg": "987654321", "ae": "100012345600003"}
+MORE = {"en": ". Our VAT number is {}", "ar": ". رقمنا الضريبي {}"}
+
+
+def both_in_one(srv, ai, old, new, number, locale, state):  # noqa: F811
+    """The company is in `old`, confirmed or waiting for a yes, and the owner writes that it is in `new`, with a VAT number beside it."""
+    s = at(srv, "q_vat_number" if state == "at the number" else "q_languages", {"q_sector": {"q_sector": "trading_distribution"}, "q_country": {"country": old}, "q_vat_registered": {"vat_registered": True}})
+    s.answers["q_country"]["status"] = "proposed" if state == "waits" else "confirmed"
+    text = SORRY[new][locale] + MORE[locale].format(number)
+    ai.on(text.replace(number, "[pd:number]"), [("q_country", {"country": new}, WHERE[new][locale])])
+    return s, say(srv, text, locale=locale)
+
+
+@BOTH
+@pytest.mark.parametrize("state", ["waits", "confirmed", "at the number"])
+@pytest.mark.parametrize("old,new", [("sa", "eg"), ("ae", "eg"), ("eg", "ae")])
+def test_a_number_beside_the_corrected_country_is_read_in_its_form(host, ai, old, new, state, locale):  # noqa: F811
+    s, reply = both_in_one(host, ai, old, new, NEW[new], locale, state)
+    assert s.answers["q_vat_number"]["values"] == {"vat_number": NEW[new]} and NEW[new] in reply and W[locale]["check"] in reply
+    assert not any(W[locale][k].split("{")[0] in reply for k in ("hidden_number", "number_unfit", "number_not_asked", "number_misfit", "number_moved_ask"))
+    assert NEW[new] not in json.dumps(ai.calls)
+    say(host, YES[locale], locale=locale)
+    rest(host, locale)
+    assert company(host) == (True, NEW[new]) and s.answers["q_country"]["values"] == {"country": new}
+
+
+@BOTH
+@pytest.mark.parametrize("state", ["waits", "confirmed", "at the number"])
+def test_one_in_the_form_of_the_old_country_is_not_kept_and_the_owner_hears_why(host, ai, state, locale):  # noqa: F811
+    s, reply = both_in_one(host, ai, "sa", "eg", VAT, locale, state)
+    assert "q_vat_number" not in s.answers and "q_vat_number" not in s.pending and misfit(host, "eg", locale) in reply
+    assert VAT not in json.dumps(ai.calls)
+    say(host, YES[locale], locale=locale)
+    assert any(NUMBER[locale] in r for r in rest(host, locale)) and company(host) == (True, None)
+
+
+@pytest.mark.parametrize("text", ["Sorry, we are in Egypt. Call me on 987654321", "Sorry, we are in Egypt. It is 987654321", "Sorry, we are in Egypt. We have VAT, my phone is 987654321",
+                                  "Sorry, we are in Egypt. Our VAT number is 98765432", "Sorry, we are in Egypt. VAT 987654321 or VAT 123456789"])
+def test_nine_digits_without_the_name_of_the_number_are_not_it(host, ai, text):  # noqa: F811
+    s = at(host, "q_languages", {"q_sector": {"q_sector": "trading_distribution"}, "q_country": {"country": "sa"}})
+    ai.extract = lambda r: ai.calls.append(r) or {"facts": [{"qid": "q_country", "values": {"country": "eg"}, "quote": "Egypt"}], "other_requests": []}
+    say(host, text)
+    assert "q_vat_number" not in s.answers and "q_vat_number" not in s.pending and "98765432" not in json.dumps(ai.calls)

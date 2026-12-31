@@ -14,12 +14,13 @@ import pytest
 
 from services.gateway.router import ProviderNotReached, ProviderResponse, TransportFailure
 from services.studio import _paths as P
-from services.studio import online, review
+from services.studio import online, review, stand_in_ai
 from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits, Store
-from services.studio import sector
+from services.studio import apphost, sector
 from services.studio.server import StudioConfigError
 from services.studio.talk import NAMES, _norm, plain_yes_no
+from test_apphost_number_marks import SAMPLE
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
 HOST_KEY = "a-made-up-key-for-these-tests-only"
@@ -146,6 +147,27 @@ def test_a_judge_goes_from_a_story_to_an_approved_plan(make):
     r = b.approve(code)
     assert r.status == 200 and r.json["ok"] is True
     assert b.call("GET", "/v1/demo/phone").json["code"] != code  # used once: none until the phone's next half minute
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+def test_the_example_story_of_the_demo_reaches_a_plan_with_one_yes(make, language):
+    """The story that the button types, with the stand-in for the AI: its limit is on the list, and nothing about it is asked."""
+    def send(route, request, ctx):
+        said = stand_in_ai.reply_to({"messages": [{"content": request.payload["user"]}]})
+        return ProviderResponse(output=said, model_id=MODEL, input_tokens=1, output_tokens=1)
+    b, words, speaks = Browser(make(send)).sign_in(), apphost.LABELS[language], {"HTTP_ACCEPT_LANGUAGE": language}
+
+    def say(text):
+        return "".join(json.loads(x[6:]).get("delta", "") for x in b.send(text, **speaks).raw.decode().splitlines() if x.startswith("data: "))
+    listed = say(SAMPLE[language])
+    assert words["understood"] in listed and "AED\u00a075,000" in listed and words["check"] in listed
+    assert not any(words[k].split("{")[0] in listed for k in ("limit_set", "limit_next", "limit_pick"))
+    reply = say("نعم" if language == "ar" else "yes")
+    assert words["saved"] in reply and words["limit_set"].split("{")[0] not in reply
+    say(words["usual_reply"])
+    plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
+    assert '"value": 75000' in json.dumps(plan) and b.answers()["q_sales_order_threshold"]["status"] == "confirmed"
+    assert b.approve().status == 200
 
 
 def test_what_the_plan_lacks_for_a_restaurant_is_listed_and_worked_out_once_for_the_same_answers(make, monkeypatch):

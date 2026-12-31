@@ -282,7 +282,9 @@ class Talk:
             if not more_than_number(text):
                 self.iv.begin_turn(s)  # it goes nowhere: neither to the AI nor into a list that waits for a yes
                 return unfit
-            return unfit + self._read(s, None, text, words, lang, hidden=False)  # the number is hidden from the AI, and no answer
+            lines = self._read(s, None, text, words, lang, hidden=False)  # the number is hidden from the AI, and no answer
+            taken = q.id in self.open(s) or words["number_misfit"].split("{")[0] in " ".join(lines)  # it was for another country, which the message names
+            return lines if taken else unfit + lines
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
         return self._read(s, q, text, words, lang)
@@ -306,6 +308,9 @@ class Talk:
                 for q in map(self.iv.catalog.get, r.kept)]
         self.unheard = r.failed
         moved = self._moved(before, s, r.moved, words, lang) if r.moved else []
+        if r.misfit:  # for the country before, beside the name of the new one
+            q_country, digits = self.iv.catalog.get("q_country"), instantiate_module().number_digits("vat_number", self._country(s))
+            moved.append(words["number_misfit"].format(country=_show(q_country, {"country": self._country(s)}, lang), digits=digits))
         which = [" ".join([words["limit_in_list"].format(amounts=self._wrote([x for typed in r.unplaced.values() for x in typed], words), **self._limits(s, r.unplaced, words, lang, waiting=True)),
                            *(words["limit_write"].format(example=words[f"limit_example_{q}"]) for q in r.unplaced)])] if r.unplaced else []
         if r.failed:
@@ -382,6 +387,8 @@ class Talk:
         else: it is read like any message, and the question comes back."""
         qids = self._offered(s)
         offer, answer = s.offers[qids[0]], plain_yes_no(text)
+        if answer is None and not asks(text):  # "no thanks", «لا شكرا»: here it can only be a no
+            answer = plain_yes_no(" ".join(w for w in _norm(text).split() if w not in ("thanks", "thank", "you", "شكرا")))
         if _norm(text) == _norm(words["usual_reply"]):  # the limits that have no value yet are asked for first (`Interviewer.use_defaults`)
             s.offers.clear()
             if self.can_finish(s):
@@ -389,7 +396,8 @@ class Talk:
             return []
         if answer is True and len(offer["values"]) == 1:
             self.iv.begin_turn(s)
-            stated = any(p.value == offer["values"][0] for p in read(offer["quote"])[1])  # a sum of ours is not in the owner's words
+            whole = offer["quote"].join(offer.get("around", ("", "")))
+            stated = any(p.value == offer["values"][0] for p in read(whole)[1])  # a sum of ours is not in the owner's words
             quote = (offer["quote"], tuple(offer.get("around", ()))) if stated else ("",)
             for qid in qids:
                 self.iv.propose(s, self.iv.catalog.get(qid), {qid: offer["values"][0]}, *quote)

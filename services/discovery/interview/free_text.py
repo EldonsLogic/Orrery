@@ -113,6 +113,7 @@ class TellResult:
     failed: bool = False                                # no usable reply: ask one question at a time
     limits: list = field(default_factory=list)          # the owner's words for approval limits that code read, and the AI did not
     asked: list = field(default_factory=list)           # approval limits with an amount to ask about, now in `Session.offers`
+    misfit: bool = False                                # the message corrects the country, and its VAT number has the length of the one before
     moved: list = field(default_factory=list)           # registration numbers that waited, and were for the country before this one
     unplaced: dict = field(default_factory=dict)        # the same for a limit in the list that waits for a yes: {question: the owner's words}
 
@@ -347,17 +348,21 @@ def _asks_to_record(text: str, w: re.Match, start: int, end: int) -> bool:
                 and (w[0] in _RECORD_IT or here or front and front["please"]))
 
 
-def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None) -> tuple:
+def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None, corrected: bool = False) -> tuple:
     """(the VAT number as typed, its digits) when the message holds one single run with exactly the digits of one, else two empty texts. The
     word beside it decides: the last one before it in its part of the sentence, else the first one after it, else the nearest. One that names
     another number refuses it. Without any such word it counts only when we have just `asked` for it, or miss it in the plan.
-    In a `country` whose numbers have another length (Egypt) a sentence gives none: there the number is read when it stands alone."""
-    if instantiate_module().vat_number_digits(country) not in (None, _LONG_VAT_NUMBER):
-        return "", ""
+    In a `country` whose numbers have another length (Egypt) a sentence gives none: there the number is read when it stands alone, or beside its
+    name in the message that `corrected` the country."""
+    length = instantiate_module().vat_number_digits(country) or _LONG_VAT_NUMBER
+    if length != _LONG_VAT_NUMBER:
+        if not corrected:
+            return "", ""
+        asked = False  # nine digits can be a phone number: only its name says what it is
     runs = {}
     for m in _RUN.finditer(text):
         digits = re.sub(r"\D", "", m["digits"]).translate(_ASCII_DIGITS)
-        if len(digits) == _LONG_VAT_NUMBER and not digits.startswith("00") and without_personal(digits) == digits:
+        if len(digits) == length and not digits.startswith("00") and without_personal(digits) == digits:
             runs.setdefault(digits, m)
     if len(runs) != 1:
         return "", ""
@@ -373,14 +378,14 @@ def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None)
     return (m[0], digits) if (near[0]["vat"] is not None if near else asked) else ("", "")
 
 
-def _registration_facts(asked: Optional[str], catalog, text: str, country: Optional[str]) -> list:
+def _registration_facts(asked: Optional[str], catalog, text: str, country: Optional[str], corrected: bool = False) -> list:
     """Company registration and VAT numbers are read here, and the model is not asked for them: the VAT number in a sentence
     (`vat_number_in`), or a number of 5 to 15 digits sent on its own while its question is on the screen (`asked`). One written
     with only digits, spaces, dots, dashes, slashes and underscores is stored as digits, and so is one behind its own name; one with other
     letters stays as typed. Once the country is known, a number with letters beside it must fit it."""
     q = catalog.get(asked) if asked else None
     code, plain = _code_alone(text)
-    typed, number = vat_number_in(text, asked == REGISTRATION[1], country)
+    typed, number = vat_number_in(text, asked == REGISTRATION[1], country, corrected)
     if number and (not code or asked != REGISTRATION[0]):  # alone at the question for the commercial registration, it is an answer to that one
         return [{"qid": "q_vat_number", "values": {"vat_number": number}, "quote": typed}]
     if q and q.id in REGISTRATION:
@@ -436,9 +441,15 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     s.language = detect_language(text, s.language)
     waiting = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values())
     asked = None if waiting or s.offers else s.current  # while a list or an amount waits for a yes, the next question is not on the screen
-    own = _registration_facts(asked, iv.catalog, text, iv.country(s))
-    if own and vat_number_in(text, True)[0] and not vat_number_in(_apart(owner_text), True)[0]:
-        own = []  # "phone<hidden sign>number 3000..." became "phonenumber"
+    country = iv.country(s)
+
+    def registration(corrected: bool = False) -> list:
+        found = _registration_facts(asked, iv.catalog, text, country, corrected)
+        at = (True, country, True) if corrected else (True,)
+        joined = found and vat_number_in(text, *at)[0] and not vat_number_in(_apart(owner_text), *at)[0]
+        return [] if joined else found  # "phone<hidden sign>number 3000..." became "phonenumber"
+
+    own = registration()
     # Code reads the approval limits too, and keeps those that the AI passes over, or that were not sent to it ("above 90000" beside "VAT").
     given = {q: next(iter((s.pending.get(q) or s.answers[q]["values"]).values())) for q in LIMITS
              if q in s.pending or s.answers.get(q, {}).get("status", "default") != "default"}
@@ -511,7 +522,18 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         if qid not in kept:
             check({"qid": qid, "values": {qid: value}, "quote": quote}, text, by_code=True)
             out.limits += [quote] if qid in kept else []
-    for quote in (*out.limits, *(w for seen in unsure.values() for w in seen)) if out.hidden else ():  # an amount that we show was not left out
+    named, before = {v["country"] for _, v, *_ in kept.get("q_country", ())}, s.pending.get("q_country") or s.answers.get("q_country", {}).get("values")
+    new = named.pop() if len(named) == 1 else None
+    if new and before and before["country"] != new:  # the owner corrects the country: the VAT number beside it is one of the new country
+        country = new
+        typed, fits = kept.pop(REGISTRATION[1], None), registration(corrected=True)
+        for f in fits:
+            if f["qid"] == REGISTRATION[1]:
+                check(f, text)
+        digits = instantiate_module().vat_number_digits(new)
+        if typed and digits and any(len(v["vat_number"]) != digits for _, v, *_ in typed):
+            out.misfit, s.misfit = REGISTRATION[1] not in kept, s.misfit or "told"
+    for quote in (*out.limits, *(q for _, _, q, _ in kept.get(REGISTRATION[1], ())), *(w for seen in unsure.values() for w in seen)) if out.hidden else ():  # an amount that we show was not left out
         heard = heard.replace(quote, " ")
         out.hidden = len(_HIDDEN_NUMBER.findall(hide_registration(getattr(port, "mask", str)(heard), about))) > len(_HIDDEN_NUMBER.findall(heard))
     if limits_too:  # only the chat asks about them
@@ -524,7 +546,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         else:
             s.offers[qid] = _offer(iv.catalog.get(qid), seen, text, getattr(port, "mask", str))
             out.asked.append(qid)
-    numbers, country = [x for x in REGISTRATION if x in listed], next((v["country"] for _, v, *_ in kept.get("q_country", ())), None)
+    numbers = [x for x in REGISTRATION if x in listed]
     for q in iv.catalog.questions:
         found = kept.get(q.id, [])
         if len({repr(sorted(v.items())) for _, v, *_ in found}) > 1:  # two values: ask rather than choose
@@ -539,6 +561,6 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
                 out.changed.append(q.id)
             elif waited:
                 out.kept.append(q.id)
-    out.moved = [x for x in numbers if country and x not in out.understood + out.changed and x not in s.pending and s.answers.get(x, {}).get("status") != "proposed"]
+    out.moved = [x for x in numbers if new and x not in out.understood + out.changed and x not in s.pending and s.answers.get(x, {}).get("status") != "proposed"]
     iv.advance(s)
     return out

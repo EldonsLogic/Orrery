@@ -111,7 +111,9 @@ def check_role_change_people(resolver, tenant_id, starter_id, approver_id, perso
     definition found there, not the one that was approved, and `can_sign_in(person_id)` says whether that account and
     membership are active now. Raises unless both are owners or admins of the whole company, two people, neither of them
     the one whose role it is, an owner started what is about an owner, and one of them is an owner if the role has admin
-    rights. Anything that cannot be read is IDN-012. Not asked here: that both are people and not agents, their fresh
+    rights. Anything that cannot be read is IDN-012. One call for each role of a request. `roles_for` gives for the
+    member whose role it is what is stored, also while it is held back: the effective set (step 2) would hide that they
+    are an owner. Not asked here: that both are people and not agents, their fresh
     codes over this payload, and the hour it is valid (step 1)."""
     people = (starter_id, approver_id)
     if not all(isinstance(p, str) and p for p in (*people, person_id)) or not well_formed(role):

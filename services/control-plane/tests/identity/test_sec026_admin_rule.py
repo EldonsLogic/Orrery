@@ -14,7 +14,7 @@ from test_sec026_role_scope import NOT_COMPANY, hold, scoped
 from identity import MembershipStatus, RoleInfo
 from identity.bindings import ROLE_GRANT, ROLE_REMOVE, role_change_digest
 from identity.errors import MESSAGES, PUBLIC_TEXT, PUBLIC_TEXT_AR
-from identity.policy import check_role_change_people
+from identity.policy import check_role_change_people, has_admin_rights
 
 LEAD = RoleInfo("team_lead", is_admin=True, functions=frozenset({"sales"}), scope_type="branch")  # a company's own role
 PLAIN = dataclasses.replace(LEAD, is_admin=False)
@@ -56,6 +56,17 @@ def test_one_of_the_two_is_an_owner_when_admin_rights_move(w, action, role):
     two(w, "p-owner", "p-admin", role)
     two(w, "p-admin", "p-owner", role)
     two(w, "p-owner", "p-owner2", role)
+
+
+def test_an_owner_role_counts_as_admin_rights_without_the_admin_mark(w):
+    for scope in ("company", "branch"):
+        assert has_admin_rights(RoleInfo("boss", functions=frozenset({"owner"}), scope_type=scope))
+    assert not has_admin_rights(SALES) and not has_admin_rights(FINANCE)
+    boss = RoleInfo("boss", functions=frozenset({"owner"}), scope_type="branch")
+    w.resolver.defined += (boss,)
+    pause(w, "p-owner2")
+    w.repo.bump_membership_session("p-owner", "t-a", None, owner_roles_ending=lambda names: names | {"owner"})
+    assert code(lambda: change(w, ROLE_GRANT, w.claims("p-owner"), "p-acct", boss)) == "IDN-091"
 
 
 def test_two_admins_still_change_a_role_without_admin_rights(w):
@@ -216,4 +227,5 @@ def test_owners_paused_in_the_last_moment_are_left_to_the_store(w):
 def test_the_new_refusals_have_plain_words_in_both_languages():
     for c in ("IDN-091", "IDN-092"):
         assert c in MESSAGES and c in PUBLIC_TEXT and c in PUBLIC_TEXT_AR
+    assert "authenticator app" in PUBLIC_TEXT["IDN-091"] and "تطبيق المصادقة" in PUBLIC_TEXT_AR["IDN-091"]
     assert "owner of the whole company" in PUBLIC_TEXT["IDN-091"] and "مالك للشركة كلها" in PUBLIC_TEXT_AR["IDN-091"]

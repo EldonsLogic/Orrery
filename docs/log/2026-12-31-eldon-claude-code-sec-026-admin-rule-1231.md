@@ -12,7 +12,7 @@ When a role with admin rights is given or taken, one of the two people is an own
 - `services/control-plane/identity/policy.py`: `has_admin_rights` and `check_role_change_people`, the rule for the two people, named on the port `RoleResolver`.
 - `services/control-plane/identity/revocation.py`: both role checks refuse if no owner who can sign in could take part (IDN-091).
 - `services/control-plane/identity/errors.py`: IDN-091 and IDN-092, in English and Arabic; `services/control-plane/README.md`.
-- `services/control-plane/tests/identity/test_sec026_admin_rule.py` (new); `test_sec026_no_role_store_yet.py`: a role store without a call of the rule fails CI.
+- `services/control-plane/tests/identity/test_sec026_admin_rule.py` (new); `test_sec026_no_role_store_yet.py`: a role store has to be listed there, and its write runs the cases of the rule.
 - `docs/decisions/ADR-0194`: point 9, what it amends in ADR-0087 section 3 step 1, the answers. `ADR-0118`: the answers. `INDEX.md`: both, and ADR-0141 is Accepted, as its file says. `docs/open-questions.md`: Q-975. `docs/security/action-policy-table.md`: row AP-PERM-01 and its note.
 
 ## Decisions
@@ -24,8 +24,14 @@ When a role with admin rights is given or taken, one of the two people is an own
 - The executable copy of row AP-PERM-01 (`action_policy_enforcer.py`, the partner's lane) lets two people with `tenant_admin` through. It is not changed here.
 
 ## Checks
-- Tests first: red without the function, then green. All `test_sec026_*` files of identity, `test_mfa.py` and `test_review_fixes.py`: 1044 passed on the Mac. Each condition of the rule was removed or weakened once, 19 times in all; every time a test failed.
+- Tests first: red without the function, then green. All `test_sec026_*` files of identity, `test_mfa.py` and `test_review_fixes.py`: 1044 passed on the Mac. 19 conditions of the rule were removed or weakened once and a test failed each time. The review found one more that had no test, that an owner role counts as admin rights; it has one now.
 - Own security review of the diff: the rule only adds refusals, reads nothing from the caller, and an answer that cannot be read refuses.
+
+## Round 2, after the review at acf07c792 (R131, Claude Sonnet 5.6)
+- Eldon answered the open half by button on 2026-12-31: taking admin rights away needs the same two people. The records name giving and taking apart, each with its own words, and quote what the partner typed.
+- ADR-0194: the later Blueprint version is listed as the writer's own choice, with a question for both founders (Q-975, fifth); the way out when no owner can sign in; four amendments; how the store asks whether both can sign in.
+- The guard in CI runs the cases through the write of each listed store, so a call in dead code does not pass. IDN-091 names the authenticator app.
+- `main` was not joined in this round, as asked.
 
 ## Tokens or cost
 Unknown.

@@ -81,8 +81,8 @@ class AdapterHarness(abc.ABC):
         """A fresh instance built like production, with no fault hooks (ADP-C-069)."""
         raise NotImplementedError
 
-    # --- since 0.5.0: asked only of an adapter that lists artifact schema 0.5.0 (ADP-C-080, 083 and 085; 5.6.6, 9.4 item 8), so a
-    # harness that predates it stays as it is. All of them are for test builds.
+    # --- since 0.5.0: asked only of an adapter that lists artifact schema 0.5.0 (ADP-C-080, 083, 085 and 089; 5.6.6, 5.9, 9.4
+    # item 8), so a harness that predates it stays as it is. All of them are for test builds.
     def use_mapping(self, mapping: dict, revision: int = 0) -> None:
         """The engine mapping (contracts/engine-mapping.md) that fits this Blueprint revision and each later one, until a later
         one is given its own. Given before the artifact that leads to the revision is planned."""
@@ -114,6 +114,15 @@ class AdapterHarness(abc.ABC):
 
     def jobs(self, tenant_id: str | None = None) -> dict[str, str]:
         """The view of the jobs of a site: job_id -> scheduled, queued, done (it had its effect) or ended (without effect)."""
+        raise NotImplementedError
+
+    def lose_member(self, member_ref: str, tenant_id: str | None = None) -> None:
+        """The adapter's own record loses a member. The shadow user stays on the site as it is, so an active one can still act."""
+        raise NotImplementedError
+
+    def lost_accounts(self, tenant_id: str | None = None) -> list[dict]:
+        """The lines that the adapter wrote to its own log about such accounts of a tenant, oldest first: {"auditId" of the call,
+        "tenant", "site" (an opaque id), "accounts" (how many it switched off)}."""
         raise NotImplementedError
 
     def requires_binding(self) -> bool:
@@ -193,6 +202,12 @@ class FakeHarness(AdapterHarness):
 
     def jobs(self, tenant_id=None):
         return self.adapter.jobs(tenant_id or self.default_tenant)
+
+    def lose_member(self, member_ref, tenant_id=None):
+        self.adapter.lose_member(tenant_id or self.default_tenant, member_ref)
+
+    def lost_accounts(self, tenant_id=None):
+        return self.adapter.lost_accounts(tenant_id or self.default_tenant)
 
     def requires_binding(self):
         return self.adapter.require_binding

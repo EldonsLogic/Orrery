@@ -53,7 +53,7 @@ the coordinator, on Eldon's general word of 2026-12-30: point 10 with ADR-0187
 [8248115460](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8248115460). Eldon has not read them one by one.
 
 The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3, 5.4, 5.6, 5.6.4, 5.6.6, 5.6.7, 5.7, 5.9, 9.4 to
-9.6 and ADP-C-086 to ADP-C-088.
+9.6 and ADP-C-086 to ADP-C-089.
 
 ## Alternatives rejected
 - Allow the billing to go off and count the hours for a person (Q-1038 (B)): less work, but earned money can be lost from view.

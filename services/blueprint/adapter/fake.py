@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
-from . import fake_documents, fake_jobs, fake_mapping, fake_modules, fake_rights
+from . import fake_accounts, fake_documents, fake_jobs, fake_mapping, fake_modules, fake_rights
 from .fake_backward import out_of_order, without_other_half
 from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
@@ -134,12 +134,22 @@ class FakeAdapter(Planning, Running):
 
     def auth_probe(self, tenant_id, member_ref):
         self._need_hooks()
-        return {"exists": member_ref in self.sites[tenant_id].members, "canAuthenticate": False, "emailSent": False}
+        return {"exists": fake_accounts.on_site(self.sites[tenant_id], member_ref) is not None, "canAuthenticate": False, "emailSent": False}
 
     def action_probe(self, tenant_id, member_ref):
         self._need_hooks()
-        member = self.sites[tenant_id].members.get(member_ref)
+        member = fake_accounts.on_site(self.sites[tenant_id], member_ref)
         return {"allowed": bool(member and member["status"] == "active" and member["roleIds"])}
+
+    def lose_member(self, tenant_id, member_ref):
+        """The adapter's record loses a member whose account stays on the site (5.9)."""
+        self._need_hooks()
+        fake_accounts.lose(self.sites[tenant_id], member_ref)
+
+    def lost_accounts(self, tenant_id):
+        """What the adapter's own log says about such accounts. Never part of a response."""
+        self._need_hooks()
+        return copy.deepcopy(self.sites[tenant_id].lost_log)
 
     def open_document(self, tenant_id, kind, document_id, status, hours=()):
         """Someone opens a document on the site or brings it into another status (5.6.6). `document_id` is the adapter's own; `hours`
@@ -473,11 +483,13 @@ class FakeAdapter(Planning, Running):
                 updated += 1
                 disabled += int(old["status"] == "active" and new["status"] == "disabled")
             site.members[m["memberRef"]] = new
+            site.lost.pop(m["memberRef"], None)  # the record has it again
         if inp["mode"] == "full":
             for ref, member in site.members.items():
                 if ref not in listed and member["status"] == "active":
                     member["status"] = "disabled"
                     disabled += 1
+            fake_accounts.switch_off(site, context["tenantId"], audit["auditId"])
         site.sync_version = inp["syncVersion"]
         result = {"syncVersion": site.sync_version, "created": created, "updated": updated, "disabled": disabled, "unchanged": unchanged}
         self._idem_store(site, "sync_members", inp, result)

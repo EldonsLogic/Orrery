@@ -44,6 +44,7 @@ Asked only of an adapter that lists artifact schema 0.5.0; the base class says "
 | `open_document(kind, id, status, hours)` | 083 | somebody opens a document, or brings it into another status |
 | `kept_record(audit_id)` | 083 | the adapter's own record of the documents that a run counted |
 | `add_job(module, id, after_seconds)`, `run_jobs()`, `jobs()` | 080 | a job that the adapter runs for a module; its worker comes by once; the state of each job: `scheduled`, `queued`, `done`, `ended` |
+| `lose_member(ref)`, `lost_accounts()` | 089 | the adapter's own record loses a member whose account stays on the site; the lines of its own log about such accounts |
 
 A green ADP-C-074 to ADP-C-076 proves the certification binding on the fake only until the engine adapter lists a 0.3 contract version (ERP-046); before that, those cases on the engine adapter end at `unsupported_contract_version`.
 
@@ -56,6 +57,7 @@ A green ADP-C-074 to ADP-C-076 proves the certification binding on the fake only
 | `fake.py` | The fake adapter: envelope, checks before an operation, the simple operations, test hooks |
 | `fake_model.py` | Its lists, errors, pointers and the state of one site |
 | `fake_plan.py`, `fake_run.py` | `plan` and `preview`; `apply` and `rollback` with the undo |
+| `fake_accounts.py` | Accounts on the site that the adapter's own record has lost |
 | `fake_backward.py` | Backward-only references and detached steps (artifact schema 0.4.0) |
 | `fake_modules.py`, `fake_mapping.py`, `fake_rights.py`, `fake_documents.py`, `fake_jobs.py` | Module steps, the mapping of each revision, and rights, documents and jobs while a module is off (artifact schema 0.5.0). The fake blocks what the contract leaves to a certified component (`manufacturing`, `projects` that bills hours); the cases on those run on a test build that lets them through, `../tests/adapter/module_build.py` |
 | `contract.py` | Canonical JSON, hashes, schema loading (shared by fake and suite) |

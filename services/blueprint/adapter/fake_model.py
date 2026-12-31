@@ -185,6 +185,8 @@ class _Site:
         self.bound: dict[str, list[str]] = {}  # entity -> its concepts, as a run finds them and its own entity.add steps say
         self.data: dict[str, Any] = {}
         self.members: dict[str, dict] = {}
+        self.lost: dict[str, dict] = {}  # account on the site that the adapter's own record of members has lost (5.9)
+        self.lost_log: list[dict] = []  # the adapter's own log: one line for each call that switched such accounts off
         self.documents: dict[tuple[str, str], dict] = {}  # (kind, id) of a document on the site -> its kind, status and hours
         self.jobs: dict[str, dict] = {}  # id of a job that runs for a module -> the module, when it is due, its state
         self.sync_version = 0

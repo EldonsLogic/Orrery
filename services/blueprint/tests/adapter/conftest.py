@@ -65,7 +65,7 @@ class CheckedHarness:
 
 NOT_YET = "ADP-C-082 and ADP-C-084: this adapter's harness does not state member_rules() (contract 15.1)"
 
-NO_MODULES = "ADP-C-080, 083 and 085: this adapter does not list artifact schema 0.5.0"
+NO_MODULES = "ADP-C-080, 083, 085 and 089: this adapter does not list artifact schema 0.5.0"
 
 
 def states_member_rules(harness) -> bool:

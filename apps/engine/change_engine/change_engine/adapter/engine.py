@@ -63,6 +63,153 @@ ARTIFACT_INPUT_KEY = {"plan": "artifact", "preview": "artifact", "apply": "artif
 # Contract 4.4: the certification levels a site class allows (the registry's environment table, ADR-0034); draft is
 # allowed for no class and a class not listed here allows nothing.
 ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
+# Contract 4.4 (ERP-046): on a production site every component a step adds, enables, configures or binds stands in its
+# part's list. The kinds whose params can name one (Blueprint `componentId`: a component entry, an entity's bindings,
+# compliance.eInvoicing.componentId, a module's component and its invoicing component); removals put none to work;
+# every other kind names none. A test walks both schemas against these three sets.
+COMPONENT_NAMING_KINDS = frozenset({"component.enable", "component.configure", "binding.add", "binding.set_property",
+                                    "entity.add", "entity.set_property", "settings.set", "module.enable",
+                                    "module.configure"})
+COMPONENT_REMOVAL_KINDS = frozenset({"component.disable", "binding.disable", "entity.quarantine", "module.disable"})
+COMPONENT_FREE_KINDS = frozenset({
+    "location.upsert", "location.disable", "field.add", "field.set_property", "field.reorder", "field.quarantine",
+    "option.add", "option.reorder", "option.quarantine", "relation.add", "relation.set_property", "relation.quarantine",
+    "role.upsert", "role.disable", "workflow.upsert", "workflow.disable", "approval.upsert", "approval.disable",
+    "report.upsert", "report.disable"})
+_E_INVOICING_COMPONENT = ("compliance", "eInvoicing", "componentId")
+
+
+def _named_components(step: Any) -> list[str] | None:
+    """The component ids `step` adds, enables, configures or binds, read from its pointer (what the adapter acts on), its
+    subject and its params; None when a reference cannot be read or the kind is unknown (the caller refuses: fail
+    closed, never skipped)."""
+    if not isinstance(step, dict):
+        return None
+    kind, params, subject, pointer = step.get("kind"), step.get("params"), step.get("subject"), step.get("pointer")
+    if not isinstance(pointer, str) or not isinstance(params, dict):
+        return None
+    segs = _segs(pointer)
+    if kind in COMPONENT_REMOVAL_KINDS:
+        return []
+    if kind in COMPONENT_FREE_KINDS or kind == "settings.set":
+        if segs[:1] == ["components"] or (segs[:1] == ["entities"] and segs[2:3] == ["components"]):
+            return None  # a kind that names no component, pointed into the component list or an entity's bindings
+        if kind != "settings.set":
+            return []
+    elif kind not in COMPONENT_NAMING_KINDS:
+        return None
+    sid = subject.get("id") if isinstance(subject, dict) else None
+    out: list[Any] = []
+    if kind.startswith("component."):
+        if len(segs) != 2 or segs[0] != "components":
+            return None
+        out += [segs[1], sid]
+        if "definition" in params:
+            d = params["definition"]
+            if not isinstance(d, dict):
+                return None
+            if "id" in d:
+                out.append(d["id"])
+    elif kind.startswith("binding."):
+        if len(segs) != 4 or segs[0] != "entities" or segs[2] != "components":
+            return None
+        out += [segs[3], sid]
+        if kind == "binding.add":
+            d = params.get("definition")
+            if not isinstance(d, dict):
+                return None
+            out.append(d.get("component"))
+        else:
+            prop = params.get("property")
+            if not isinstance(prop, str):
+                return None
+            if prop.startswith("/component/"):
+                return None
+            if prop == "/component":
+                out.append(params.get("after"))
+    elif kind.startswith("entity."):
+        if len(segs) < 2 or segs[0] != "entities":
+            return None
+        if kind == "entity.add":
+            d = params.get("definition", {})
+            if len(segs) != 2 or not isinstance(d, dict):
+                return None
+            bindings = d.get("components", [])
+        else:
+            prop = params.get("property")
+            if not isinstance(prop, str):
+                return None
+            path = segs[2:] + _segs(prop)
+            if path[:1] != ["components"]:
+                return []
+            if path != ["components"]:
+                return None  # one binding changed below the list: its component is not in the step
+            bindings = params.get("after", [])
+        if not isinstance(bindings, list) or not all(isinstance(b, dict) for b in bindings):
+            return None
+        out += [b.get("component") for b in bindings]
+    elif kind == "settings.set":
+        prop = params.get("property")
+        if not (prop is None or isinstance(prop, str)):
+            return None
+        path = tuple(segs + (_segs(prop) if prop else []))
+        if path[:len(_E_INVOICING_COMPONENT)] == _E_INVOICING_COMPONENT and len(path) > len(_E_INVOICING_COMPONENT):
+            return None  # below a text value
+        if path != _E_INVOICING_COMPONENT[:len(path)] or "after" not in params:
+            return []
+        value = params["after"]
+        for part in _E_INVOICING_COMPONENT[len(path):]:
+            if value is None:
+                return []
+            if not isinstance(value, dict):
+                return None
+            value = value.get(part)
+        if value is None:
+            return []
+        out.append(value)
+    else:  # module.enable, module.configure (0.5.0): the node put in place names its component
+        node = params.get("definition" if kind == "module.enable" else "after")
+        if not isinstance(node, dict):
+            return None
+        out.append(node.get("component"))
+        timesheets = node.get("timesheets")
+        if timesheets is not None:
+            if not isinstance(timesheets, dict):
+                return None
+            if "invoicingComponent" in timesheets:
+                out.append(timesheets["invoicingComponent"])
+    if not all(isinstance(c, str) and c for c in out):
+        return None
+    return out
+
+
+def _held_components(site: Any) -> set[str] | None:
+    """The ids of the components the site's own record holds (`config.components`, what `component.enable` writes);
+    None when that record cannot be read. A site that never had a build (no applied artifact, no history, no artifact
+    ever applied) holds nothing even then; any other site with an unreadable record is refused (fail closed)."""
+    config = site.config
+    comps = config.get("components") if isinstance(config, dict) else None
+    ids = [c.get("id") if isinstance(c, dict) else None for c in comps] if isinstance(comps, list) else None
+    if ids is not None and all(isinstance(i, str) for i in ids):
+        return set(ids)
+    if site.applied is None and not site.history and not site.applied_ids:
+        return set()
+    return None
+
+
+def _components_after(held: set[str], steps: list[Any]) -> set[str]:
+    """What the record holds after `steps` run on `held`, in step order: `component.enable` adds, `component.disable`
+    takes out, each by its pointer `/components/<id>` (what the step acts on)."""
+    out = set(held)
+    for step in steps:
+        segs = _segs(step["pointer"])
+        if len(segs) != 2 or segs[0] != "components":
+            continue
+        if step["kind"] == "component.enable":
+            out.add(segs[1])
+        elif step["kind"] == "component.disable":
+            out.discard(segs[1])
+    return out
 # The site states a stored site can hold: contracts/engine-adapter/common.schema.json `siteStatus.state` without "absent"
 # (a state no row holds). A saved copy naming any other state is damaged (ERP-022).
 SITE_STATES = frozenset({"provisioning", "ready", "applying", "recovery_required", "failed"})
@@ -525,6 +672,8 @@ class ChangeEngineAdapter:
         self.lease_seconds = lease_seconds
         self.store = store if store is not None else SQLiteAdapterStore(db_path=db_path)
         assert_store_allowed(self.store, production)
+        if not self._require_binding:  # ERP-046: said once, after every refusal above; no tenant, no store path
+            _LOGGER.warning("the pre-binding refusal is switched off in this test build (test hooks on, ADP-C-075)")
         self.frappe_backend = frappe_backend
         self._action_policy = action_policy
         self._action_handlers = dict(action_handlers or {})
@@ -1070,6 +1219,28 @@ class ChangeEngineAdapter:
                 digest = comp.get("manifestDigest")
                 if comp.get("certificationLevel") not in allowed or not (isinstance(digest, str) and _DIGEST_RE.fullmatch(digest)):
                     raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/components/{i}"})
+        if site.site_class != "production":
+            return
+        for prefix, part in parts:  # every component a step puts to work is listed (and so checked above) in its part
+            listed = {c["id"] for c in part["components"]}
+            steps = part.get("steps")
+            if not isinstance(steps, list):
+                raise AdapterError("invalid_request", {"fields": [prefix + "/steps"]})
+            for i, step in enumerate(steps):
+                named = _named_components(step)
+                if named is None or not listed.issuperset(named):
+                    raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/steps/{i}"})
+        held = _held_components(site)
+        if held is None:
+            raise AdapterError("component_not_eligible", {"pointer": "/components"})
+        applied = site.applied
+        if artifact["blueprint"]["base"] != (applied["revision"] if applied else None) and not (
+                applied and applied["artifactId"] == artifact["artifactId"]):
+            return  # the record is neither at this artifact's base nor at it: the handler answers (replay or refusal)
+        for prefix, part in parts:  # each part also lists what the site runs at its end: forward, then the undo after it
+            held = _components_after(held, part["steps"])
+            if not {c["id"] for c in part["components"]}.issuperset(held):
+                raise AdapterError("component_not_eligible", {"pointer": prefix + "/components"})
 
     def _need_site(self, site: SiteRecord | None, ready: bool = True) -> SiteRecord:
         if site is None:

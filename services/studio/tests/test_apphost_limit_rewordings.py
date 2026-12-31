@@ -409,7 +409,7 @@ def test_the_tables_of_round_8_have_both_languages():
 
 @pytest.mark.parametrize("text", ROUND_8)
 def test_a_yes_is_about_the_number_that_the_last_answer_named(start, text):
-    asks = {ONE: text in SWAPPED + BESIDE_A_COUNT, TWO: text in [*SWAPPED, *BESIDE_A_COUNT, "75,000 is wrong"]}  # with two it may be the number for purchases
+    asks = dict.fromkeys((ONE, TWO), text in [*SWAPPED, *BESIDE_A_COUNT, "75,000 is wrong"])
     for mode in MODES[:3] + MODES[4:]:
         for state in (ONE, TWO):
             held = informed(start, mode, state, text)
@@ -677,14 +677,39 @@ def test_a_number_called_wrong_is_asked_about_for_the_limit_that_has_it(start, t
         assert stored(s) == {SALES: 90000, ORDERS: 20000}, mode
 
 
-@pytest.mark.parametrize("text", [*STILL_AMOUNTS, "our year ends 31 - 12 - 2026", "from 2026-12-31 on", "2024 - 2025 - 2026", "why not 90,000?"])
+@pytest.mark.parametrize("text", [*IS_WRONG, "sales orders above 75,000 is wrong", "أوامر البيع فوق ٧٥ ألف غلط"])
+def test_a_yes_does_not_save_the_only_limit_when_its_number_was_called_wrong(start, text):
+    lang = lang_of(text)
+    w = apphost.LABELS[lang]
+    for mode in ("silent", "down", "none"):
+        srv, s = start(mode, ONE)
+        reply = say(srv, text, locale=lang)
+        assert w["limit_in_list"].split("{old}")[0].format(limits=w[f"limit_{SALES}"]) in reply and w["check"] not in reply, (mode, reply)
+        for _ in range(2):
+            assert w["limit_in_list"].split("{old}")[0].format(limits=w[f"limit_{SALES}"]) in say(srv, YES[lang], locale=lang)
+            assert not stored(s), mode
+        say(srv, "90,000", locale=lang)
+        say(srv, YES[lang], locale=lang)
+        assert stored(s) == {SALES: 90000}, mode
+        srv, s = start(mode, ONE)  # they come back to it: "keep it" is a clear answer
+        for x in (text, w["limit_keep_reply"], YES[lang]):
+            say(srv, x, locale=lang)
+        assert stored(s) == {SALES: 75000}, mode
+        srv, s = start(mode, GIVEN)
+        s.answers.pop(ORDERS)
+        assert "75,000" in say(srv, text, locale=lang) and stored(s) == {SALES: 75000}, mode  # after the yes nothing changes, and the reply names it
+
+
+@pytest.mark.parametrize("text", [*STILL_AMOUNTS, "our year ends 31 - 12 - 2026", "from 2026-12-31 on", "2024 - 2025 - 2026", "why not 90,000?",
+                                  "our year is 01/01/2026 - 31/12/2026", "from 1 / 1 / 2026 to 31 / 12 / 2026", "2026/12/31", "2026 / 12 / 31", "2024/2025/2026", "31/12/2026 -- 30/06/2027", "سنتنا 01/01/2026 - 31/12/2026",
+                                  "customers pay in 30/60/90/120 days", "15/30/45/60 days", "30 / 60 / 90 / 120", "open 24/7", "sizes 1200/800/600", "10-20-30-40 units"])
 def test_dates_years_and_amounts_are_not_hidden_as_private(text):
     assert hide_private(text) == text
 
 
 @pytest.mark.parametrize("text", PRIVATE_GROUPED)
 def test_a_grouped_private_number_is_not_sent_to_the_ai(text):
-    assert not any(c.isdigit() for c in hide_registration(text))
+    assert not any(c.isdigit() for c in hide_registration(text)) and not any(c.isdigit() for c in hide_private(text))  # nor in the saved conversation of the demo
 
 
 @pytest.mark.parametrize("text", ["why not 20,000?", "ليش لا؟ 20 ألف"])

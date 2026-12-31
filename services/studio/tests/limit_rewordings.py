@@ -176,12 +176,15 @@ def typed_with(coin: str) -> list:
 
 
 ATTACHED = [(t, country) for country, coin in CURRENCIES for t in typed_with(coin)]
-IS_WRONG = [  # with two limits: the number of one of them is called wrong
+IS_WRONG = [  # the number of a limit on the list is called wrong
     "75,000 is wrong", "75,000 is not right", "no, 75,000 is wrong", "75k isn't correct", "75,000 is too low", "75,000 was a mistake", "why 75,000?", "I said sales, not 75,000",
     "٧٥ ألف غلط", "75 ألف مش مضبوط", "75 ألف مو صح", "لا، ٧٥ ألف خطأ", "٧٥ ألف قليلة", "ليش 75 ألف؟",
 ]
 PRIVATE_GROUPED = [  # digit groups joined by spaced hyphens, long dashes or underscores: one number, as with plain hyphens
     "4111 - 1111 - 1111 - 1111", "my card is 4111 \u2013 1111 \u2013 1111 \u2013 1100", "055\u2013123\u20134567", "call 055 - 123 - 4567", "0551_234_567", "id 2345_6789_1234", "055 \u2014 1234567",
+    # Round 10: two marks or wide gaps between the groups, a minus sign, slashes.
+    "4111  -  1111  -  1111  -  1111", "4111 -- 1111 -- 1111 -- 1111", "card 4111  --  1111  --  1111  --  1100", "055\u2212123\u22124567", "055 \u2212 123 \u2212 4567", "call 055 / 123 / 4567", "055/123/4567",
+    "4111/1111/1111/1111", "4111 // 1111 // 1111 // 1111", "id 2345 -/- 6789 -/- 1234", "id 2345678  --  9012345  --  6789012", "جوالي ٠٥٥ / ١٢٣ / ٤٥٦٧", "بطاقتي ٤١١١ -- ١١١١ -- ١١١١ -- ١١٠٠", "رقمي ٠٥٥\u2212١٢٣\u2212٤٥٦٧",
     "بطاقتي ٤١١١ - ١١١١ - ١١١١ - ١١٠٠", "جوالي ٠٥٥\u2013١٢٣\u2013٤٥٦٧", "كلمني على 055_123_4567", "رقم هويتي 1010 - 1234 - 5678",
 ]
 SAID_PRIVATE = [  # a round number that the message itself calls a phone, a card or an id number
@@ -189,4 +192,5 @@ SAID_PRIVATE = [  # a round number that the message itself calls a phone, a card
 ]
 STILL_AMOUNTS = [  # and what stays an amount: a range, a list of amounts, a round number alone or beside a word for the limit
     "75000 - 90000 is closer", "between 80000 \u2013 95000", "80000 - 85000 - 90000", "80,000 \u2014 90,000", "5000000", "the number is 5000000", "call me above 5000000", "الرقم ٥٠٠٠٠٠٠", "كلمني فوق 5000000", "بين 80000 \u2013 95000",
+    "80000 / 85000 / 90000", "80000/90000", "80000 -- 90000", "75000 \u2212 90000", "80000 \u2212 85000 \u2212 90000", "بين 80000 / 95000",
 ]

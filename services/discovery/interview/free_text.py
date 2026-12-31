@@ -474,8 +474,9 @@ def _offer(q: Question, seen: dict, text: str, mask, open_: Optional[dict] = Non
     quote = next(_owner_words(words, text), "")
     around = tuple(_HIDDEN.sub("…", hide_registration(mask(x), q.id)) for x in _around(words, quote, text)) if quote else ()
     old = open_ or {}
-    # an amount that cannot be kept is named, and then no other one is offered for a yes
-    return {"typed": _more(old.get("typed"), seen), "values": _more(old.get("values"), values) if quote else [], **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
+    # an amount that cannot be read ("90.000") or kept is named, and then no other one is offered for a yes; "60%" beside an amount of money is neither
+    lost = any(p.value is None for w in seen for p in read(w)[1]) or any(v is not None for v in seen.values()) and not values
+    return {"typed": _more(old.get("typed"), seen), "values": _more(old.get("values"), values) if quote and not lost else [], **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
 
 
 def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: bool = False) -> TellResult:

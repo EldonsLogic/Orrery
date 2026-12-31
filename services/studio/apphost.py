@@ -9,6 +9,7 @@ their test-only parts (local-only exception, ADR-0133, Q-897)."""
 from __future__ import annotations
 
 import argparse
+import copy
 import getpass
 import hmac
 import json
@@ -33,7 +34,7 @@ for _sub in ("services/discovery", "services/discovery/templates", "services/ope
 
 from agui.audit import Auditor  # noqa: E402
 from agui.core import Dependencies, authenticate, handle_request  # noqa: E402
-from agui.errors import AuthFailure  # noqa: E402
+from agui.errors import AuthFailure, InputRejected  # noqa: E402
 from agui.events import MAX_FIELD_CHARS, sanitize  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
@@ -130,21 +131,37 @@ class DiscoveryRuntime:
 
     def _checked(self, ctx, mid: str) -> list:
         """The reply as events that the stream lets through."""
-        text, own = split_own("\n\n".join(self._turn(ctx)))
+        key = (ctx.principal.tenant_id, ctx.principal.subject)
+        with self._lock:
+            before = copy.deepcopy(self._sessions.get(key, (None, None))[0])
+        try:
+            text, own = split_own("\n\n".join(self._turn(ctx)))
+        except (AuthFailure, InputRejected):
+            raise
+        except Exception as exc:  # a fault of ours: the owner gets a sentence, and the interview is as it was before this message
+            log.error("chat turn failed: %s", type(exc).__name__, exc_info=exc)  # online only its kind and place are written
+            with self._lock:
+                self._sessions[key] = (before or self.interviewer.start(uuid.uuid4().hex, "ar" if ctx.locale == "ar" else "en"), None)
+            return self._not_shown(key, mid, ctx.locale)
         # The list repeats the owner's sentence for each fact, so it can be longer than one event may be: cut between words.
         parts = [{"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": m[0],
                   "own": [(a - m.start(), b - m.start()) for a, b in own if a < m.end() and b > m.start()]}
                  for m in re.finditer(rf"(?s).{{1,{MAX_FIELD_CHARS - 1}}}(?:\s|\Z)", text)]
         if any(sanitize(x) is None for x in parts):  # the stream would drop it, and the owner would see nothing
             log.warning("chat reply refused by the stream's check: a fixed sentence goes out")
-            with self._lock:
-                session = self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)][0]
-                if self.lists.open(session):  # a yes counts only for a list that was seen
-                    self.lists._settle(session, False)
-                # its question was not seen either: the next message is not an answer, and gets the question again
-                self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)] = (session, None)
-            parts = [{**parts[0], "delta": LABELS["ar" if ctx.locale == "ar" else "en"]["not_shown"], "own": []}]
+            return self._not_shown(key, mid, ctx.locale)
         return parts
+
+    def _not_shown(self, key: tuple, mid: str, locale: str) -> list:
+        """The sentence in place of a reply that the owner does not get. A yes counts only for what was seen: no list and no amount waits for one any more."""
+        with self._lock:
+            session = self._sessions[key][0]
+            session.offers.clear()
+            if self.lists.open(session):
+                self.lists._settle(session, False)
+            # its question was not seen either: the next message is not an answer, and gets the question again
+            self._sessions[key] = (session, None)
+        return [{"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": LABELS["ar" if locale == "ar" else "en"]["not_shown"], "own": []}]
 
     def _turn(self, ctx) -> list:
         """One owner message in, the paragraphs of the reply out."""
@@ -175,7 +192,7 @@ class DiscoveryRuntime:
             amounts, waiting = not waiting and bool(session.offers), waiting or bool(session.offers)  # `amounts`: the question about one is on the screen
             listed, had = VAT_NUMBER in self.lists.open(session), self.lists.listed(session)
             answers = {q: dict(a) for q, a in session.answers.items()}
-            fresh = self.talk and not session.answers
+            fresh = self.talk and not session.answers and not session.offers  # a question about an amount is shown before it is answered
             parts += [words["number_personal"]] if personal else []
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
             # by the AI, or else as the company's name. What is found in it waits for a yes.
@@ -198,7 +215,7 @@ class DiscoveryRuntime:
             elif amounts and (told := self.lists.on_offer(session, text, words)) is not None:
                 parts += told
             elif waiting and not self.talk:  # a yes, a no and the amount of a limit are read; anything else shows the list again
-                parts += self.lists.on_list_by_code(session, text, words)
+                parts += self.lists.on_list_by_code(session, text, words) + (self._number_form(session, None, text, words, by_code=False) if amounts else [])
             # "Not registered": No to the VAT question at that question, at the one for the VAT number (with an AI, `Talk` reads it
             # there) and as the reply to our offer to take back the Yes that a VAT number stands for. Beside a Yes, confirmed or
             # taken, it waits for the owner's yes at any other question. At the one for the commercial registration it is about that one.

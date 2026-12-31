@@ -2,11 +2,15 @@
 sentences of the review of #1201; then what a yes, a no and another amount do, with an AI that finds nothing, with one that is down and without one."""
 from __future__ import annotations
 
+import copy
 import json
+import random
+import re
+from types import SimpleNamespace
 
 import pytest
 
-from services.studio import apphost
+from services.studio import apphost, currency, online, talk
 from test_apphost import draft, say
 from test_apphost_free_text import ai, at, host, session  # noqa: F401
 from test_apphost_limit_certainty import at_question, read, spellings  # noqa: F401
@@ -14,6 +18,7 @@ from test_apphost_limits import DISCOUNT, NEEDED, ORDERS, SALES, asked_in, chat,
 from limit_sentences import DENIES, OTHER, STATES
 from interview.catalog import load_catalog
 from interview.limits import LIMITS, limits_in
+from interview.number_words import number_values
 from interview.session import Session, SessionInvalid
 
 EN, AR = apphost.LABELS["en"], apphost.LABELS["ar"]
@@ -258,3 +263,208 @@ def test_a_long_amount_without_commas_is_never_passed_over(chat, text):  # noqa:
 ])
 def test_what_only_looks_like_a_plain_sentence_is_not_listed(text, held, at, want):
     assert limits_in(text, held, **at) == ({}, want)
+
+
+# ---- Round 10: whatever is typed to a question about a limit, no turn ends in an error, and a yes stores only what the last answer named.
+YES = {"en": "yes", "ar": "نعم"}
+OFFER = {"typed": ["500,000"], "values": [500000], "quote": "500,000", "around": ["about ", " sales"]}
+SHARE = {"typed": ["40%"], "values": [40], "quote": "40%", "around": ["about ", " discounts"]}
+TWO_AMOUNTS = {"typed": ["500,000", "60,000"], "values": [500000, 60000], "quote": "500,000"}
+# Every question of the chat that can save a limit: the limits given before, those on the list, the doubts about it, the question about an amount.
+QUESTIONS = {
+    "set": ({}, {}, {}, {SALES: OFFER}), "change": ({SALES: 75000}, {}, {}, {SALES: OFFER}), "pick": ({SALES: 75000}, {}, {}, {SALES: TWO_AMOUNTS}),
+    "several": ({}, {}, {}, {SALES: OFFER, ORDERS: OFFER, DISCOUNT: SHARE}), "share": ({}, {}, {}, {DISCOUNT: SHARE}), "one": ({}, {SALES: 75000}, {}, {}),
+    "two": ({}, {SALES: 75000, ORDERS: 20000}, {}, {}), "share listed": ({}, {DISCOUNT: 15}, {}, {}), "doubted": ({}, {SALES: 75000}, {SALES: ["88,000"]}, {}),
+    "sales asked": ({}, {}, {}, {}), "purchases asked": ({SALES: 75000}, {}, {}, {}), "discounts asked": ({SALES: 75000, ORDERS: 20000}, {}, {}, {})}
+ASKED = {"sales asked": SALES, "purchases asked": ORDERS, "discounts asked": DISCOUNT}
+UNREAD = ["90.000", "make it 90.000", "90.000 ريال", "SR 90.000", "٩٠.٠٠٠", "AED 90,00", "raise it by AED 5.000", "about 90.000.0 sales", "حوالي ٩٠٫٠٠٠٫٠ للمبيعات", "90 000", "90.000,00", "9,0000"]
+
+
+def number_forms() -> list:
+    """Made-up ways to type a number, the same ones on every run: right, wrong and incomplete."""
+    rnd, out = random.Random(62), [*UNREAD, ".", ",", "-", "٫", "$", "%", "5-", "-5", "90.", ".90", ",90", "90,", "90..000", "1e5", "½", "٩٠٬", "0", "0.0", "000", "9" * 20, "٩" * 17 + "٫٥"]
+    signs, marks = ["", "", "", "-", "+", "\u2212", "~", "("], [".", ",", "\u066b", "\u066c", "\u060c", " ", "'", "\u00a0", "..", ",.", " , ", "-", "/", " - "]
+    coins = ["", "", "AED", "SAR", "SR", "Dhs", "$", "€", "USD", "ريال", "درهم", "د.إ", "ر.س", "دولار", "%", "k", "ألف", "million"]
+    frames = ["{}", "{}", "{}", "make it {}", "no, {} please", "raise it by {}", "about {} sales", "sales orders above {} need my approval", "{} or 60,000", "discounts above {}",
+              "خليها {}", "زودها {}", "حوالي {} للمبيعات", "أوامر الشراء فوق {} تحتاج موافقتي", "لا، {}"]
+    while len(out) < 304:
+        one = rnd.random() < 0.5  # one mark all the way, or a new one each time
+        mark, number = rnd.choice(marks), str(rnd.choice([1, 5, 9, 12, 50, 90, 100, 750, 1000, 90000]))
+        for _ in range(rnd.randrange(4)):
+            number += (mark if one else rnd.choice(marks)) + "".join(rnd.choice("0005") for _ in range(rnd.choice([0, 1, 2, 3, 3, 3, 4])))
+        digits = rnd.choice(["0123456789", "٠١٢٣٤٥٦٧٨٩", "۰۱۲۳۴۵۶۷۸۹"])
+        number = rnd.choice(signs) + "".join(digits[int(c)] if c.isdigit() else c for c in number)
+        coin, gap = rnd.choice(coins), rnd.choice(["", " "])
+        text = rnd.choice(frames).format(rnd.choice([f"{coin}{gap}{number}", f"{number}{gap}{coin}"]).strip())
+        if text not in out:
+            out.append(text)
+    return out
+
+
+class Chats:
+    """The chat without the web server around it. `ai`: None, or what it does: finds nothing, is down, or reads 90,000 into everything."""
+
+    def __init__(self):
+        port = SimpleNamespace(model_id="m", prompt_version="1", mask=str, extract=self._extract)
+        self.runtimes, self.mode = {True: apphost.DiscoveryRuntime(ai=port), False: apphost.DiscoveryRuntime()}, "none"
+        self.owner = apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=("owner",))
+
+    def _extract(self, request):
+        if self.mode == "down":
+            raise RuntimeError("no connection")
+        return {"facts": [{"qid": SALES, "values": {SALES: 90000}, "quote": request["untrusted_text"]}] if self.mode == "guess" else [], "other_requests": []}
+
+    @property
+    def runtime(self):
+        return self.runtimes[self.mode != "none"]
+
+    @property
+    def s(self):
+        return self.runtime._sessions[self.owner.tenant_id, self.owner.subject][0]
+
+    def open(self, mode, question):
+        self.mode = mode
+        given, listed, doubts, offers = copy.deepcopy(QUESTIONS[question])
+        s = self.runtime.interviewer.start("s-1", "en")
+        s.answers = {"q_company_name": {"values": {"name_en": "Al Noor", "name_ar": "النور"}, "source": "owner", "status": "confirmed", "quote": "typed"},
+                     **{q: {"values": dict(v), "source": "owner", "status": "confirmed"} for q, v in NEEDED.items()},
+                     **{q: {"values": {q: v}, "source": "owner", "status": status, "quote": f"above {v:,}"} for rows, status in ((given, "confirmed"), (listed, "proposed")) for q, v in rows.items()}}
+        s.doubts, s.offers = doubts, offers
+        if question in ASKED:
+            ids = self.runtime.interviewer.catalog.ids()  # the questions behind it stay open, so no plan is built on every turn
+            s.retries = {q: 9 for q in ids[:ids.index(ASKED[question])] if q not in s.answers}
+        self.runtime.interviewer.advance(s)
+        assert question not in ASKED or s.current == ASKED[question]
+        self.runtime._sessions[self.owner.tenant_id, self.owner.subject] = (s, "th-1")
+
+    def say(self, text, lang="en") -> str:
+        return "".join(x.get("delta", "") for x in self.runtime.run(SimpleNamespace(principal=self.owner, locale=lang, thread_id="th-1", user_text=text)))
+
+    def stored(self) -> dict:
+        return {q: a["values"][q] for q, a in self.s.answers.items() if q in LIMITS and a["status"] == "confirmed"}
+
+
+@pytest.fixture(scope="module")
+def chats():
+    return Chats()
+
+
+def named_in(reply: str) -> set:
+    """The amounts of a reply as the chat writes them; "90.000", which it only repeats, is none of them."""
+    return {float(x.replace(",", "")) for x in re.findall(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\d]|[.,]\d)", reply) if not re.fullmatch(r"\d{1,3}\.\d{3}", x)}
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("question", QUESTIONS)
+def test_no_way_to_type_a_number_ends_in_an_error_and_a_yes_stores_only_what_was_named(chats, question, lang):
+    forms = number_forms()
+    assert len(set(forms)) == len(forms) >= 300
+    for i, text in enumerate(forms):
+        mode = ("silent", "down", "none", "guess")[i % 4]
+        chats.open(mode, question)
+        given = chats.stored()
+        reply = chats.say(text, lang)
+        assert reply and apphost.LABELS[lang]["not_shown"] not in reply, (mode, text)
+        typed = chats.stored()
+        assert all(q == ASKED.get(question) and v in number_values(text) for q, v in typed.items() if given.get(q) != v), (mode, text, typed)  # a plain answer to its question
+        for _ in range(2):
+            before, last, reply = chats.stored(), reply, chats.say(YES[lang], lang)
+            new = {v for q, v in chats.stored().items() if before.get(q) != v}
+            assert new <= named_in(last) and apphost.LABELS[lang]["not_shown"] not in reply, (mode, text, new, last)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("text", UNREAD)
+def test_an_amount_that_cannot_be_read_is_asked_about_by_name(chats, text, lang):
+    """And no yes takes the amount of before, which the owner did not want: they write the number first."""
+    for mode in ("silent", "down", "none"):
+        for question in ("set", "change"):
+            chats.open(mode, question)
+            given, reply = chats.stored(), chats.say(text, lang)
+            number = re.search(r"[\d.,\u066b]*\d(?: 000)?", text)[0].translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789."))
+            named = reply.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789."))
+            assert number in named, (mode, question, reply)
+            for _ in range(2):
+                chats.say(YES[lang], lang)
+                assert chats.stored() == given, (mode, question)
+            if "SR" in text or "ريال" in text:  # the question goes, and the limit is asked for at its turn
+                assert apphost.LABELS[lang]["other_currency"].format(currency="AED") in reply and not chats.s.offers
+                continue
+            chats.say("90,000", lang)
+            chats.say(YES[lang], lang)
+            assert chats.stored()[SALES] == 90000, (mode, question)
+
+
+@pytest.mark.parametrize("text", ["make it 900 trillion", "900,000,000,000,000"])
+def test_an_amount_that_no_plan_can_hold_is_named_and_no_yes_takes_the_one_before(chats, text):
+    for mode in ("silent", "down", "none"):
+        chats.open(mode, "set")
+        assert "900,000,000,000,000" in chats.say(text) and "Which number" in chats.say("yes") and not chats.stored(), mode
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("question", QUESTIONS)
+@pytest.mark.parametrize("where", ["_other_currency", "_build", "summary", "tell"])
+def test_an_error_inside_a_turn_leaves_no_question_that_a_blind_yes_answers(chats, monkeypatch, where, question, lang):
+    """The rule behind the readers: the owner gets a sentence, nothing of that turn is kept, and the next yes meets no open question."""
+    for mode in ("silent", "none"):
+        for text in ("90,000", "hello", YES[lang]):
+            chats.open(mode, question)
+            given, rt, hits = chats.stored(), chats.runtime, []
+
+            def fail(*_a, **_k):
+                hits.append(1)
+                raise TypeError("a fault of ours")
+            with monkeypatch.context() as m:
+                m.setattr(*{"_other_currency": (rt, where), "_build": (rt, where), "summary": (rt.lists, where), "tell": (talk, where)}[where], fail)
+                reply = chats.say(text, lang)
+            if not hits:
+                continue
+            assert reply == apphost.LABELS[lang]["not_shown"] and chats.stored() == given
+            assert not chats.s.offers and not chats.runtime.lists.open(chats.s)
+            for _ in range(2):
+                chats.say(YES[lang], lang)
+                assert chats.stored() == given
+
+
+@pytest.mark.parametrize("mode", ["silent", "none"])
+def test_an_error_in_the_first_message_of_all_leaves_a_chat_that_goes_on(chats, monkeypatch, mode):
+    chats.mode = mode
+    chats.runtime._sessions.clear()
+    with monkeypatch.context() as m:
+        m.setattr(chats.runtime, "_other_currency", lambda *a: 1 / 0)
+        assert chats.say("about 500,000 sales") == EN["not_shown"]
+    assert not chats.s.answers and not chats.s.offers
+    assert EN["not_shown"] not in chats.say("hello") and not chats.stored()
+
+
+def test_an_error_inside_a_turn_is_logged_online_with_its_kind_and_place_and_no_words(chats, monkeypatch, caplog, capsys):
+    chats.open("none", "set")
+    monkeypatch.setattr(chats.runtime, "_other_currency", lambda *a: float("my secret 90.000"))
+    chats.say("my secret 90.000")
+    online._TypeAndPlace().emit(caplog.records[-1])
+    said = capsys.readouterr().err
+    assert '"type": "ValueError"' in said and "test_apphost_limit_questions.py:" in said and "secret" not in said and "90.000" not in said
+
+
+def test_only_the_owner_still_gets_the_refusal_and_not_the_sentence(chats):
+    with pytest.raises(apphost.AuthFailure):
+        list(chats.runtime.run(SimpleNamespace(principal=apphost.Principal(tenant_id="t", subject="x", role_ids=("clerk",)), locale="en", thread_id="t", user_text="yes")))
+
+
+@pytest.mark.parametrize("mode", ["silent", "none"])
+def test_a_yes_in_another_window_does_not_answer_a_question_that_window_never_showed(chats, mode):
+    """The first message of all brought the question about an amount, so no answer is stored yet."""
+    chats.open(mode, "set")
+    chats.s.answers.clear()
+    chats.runtime._sessions[chats.owner.tenant_id, chats.owner.subject] = (chats.s, "another")
+    reply = chats.say("yes")
+    assert not chats.stored() and "500,000" in reply
+    chats.say("yes")
+    assert chats.stored() == {SALES: 500000}
+
+
+def test_the_currency_check_takes_an_amount_without_a_value():
+    assert not currency.another({"quote": "90.000"}, "AED", None, offered=True)
+    assert not currency.another({"quote": "AED 90.000"}, "AED", None)
+    assert currency.another({"quote": "$90.000"}, "AED", None, offered=True)

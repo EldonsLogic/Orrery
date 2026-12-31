@@ -79,8 +79,10 @@ _MORE = re.compile(rf"\s?(?:{_COIN}\w*)?\s?(?:\+|(?:and|or) (?:above|more|over|u
 _CODE = re.compile(r"(?:\b(?:(?:l?po|order|file|ref|reference|invoice)(?: no\.?| number)?|id)|#|(?:طلب|امر|ملف|فاتور[هة])(?: رقم)?)\s?$")  # "order 12345", but not "No. 95500" and "the number 95500"
 # Seven digits or more in one run: an id, a phone or a card, unless it is a round amount, one with decimals, or two amounts ("75000 90000").
 _LONG = re.compile(r"(?<![\d,])(?!(?:(?=(?:\W?\d){7,9}(?!\W?\d))(?:\W?[1-9]){1,3}[\W0]*|\d{4,6}\.\d\d?|\d(?:[ .]\d{3}){2}|\d{2,4}00\W+\d{2,4}00)(?!\W?\d))\d(?:[ \-./()]{0,2}\d){6,}(?!,?\d)")
-# Digit groups joined by " - ", a long dash or "_": three of them, or two with a zero in front, but not the amounts "80000 - 85000 - 90000", a date or years.
-_GROUPS = re.compile(r"(?<![\d,])(?=(?:[ _\-\u2010-\u2015]*\d){7})(?!\d*[05]0(?:~\d*[05]0)+(?!\d|~\d))(?!(?:\d\d?~){0,2}(?:19|20)\d\d(?:~(?:19|20)\d\d)*(?!\d|~\d))(?:0\d+(?=~)|\d\d+(?=~\d+~\d\d))(?:~\d\d+)+(?!,?\d)".replace("~", r" ?[\-_\u2010-\u2015] ?"))
+# Digit groups joined by one to three hyphens, dashes, minus signs, underscores or slashes, with or without spaces: three of them, or two with a zero in front. But not the amounts
+# "80000 - 85000 - 90000", the days "30/60/90/120", dates or years.
+_GROUPS = re.compile(r"(?<![\d,])(?=(?:[ _/\-\u2010-\u2015\u2212]*\d){7})(?!(?:\d*[05]0|[1-9]\d?5|[1-9]?[1-46-9]0)(?:~(?:\d*[05]0|[1-9]\d?5|[1-9]?[1-46-9]0))+(?!\d|~\d))(?!(?:\d\d?~){0,2}(?:19|20)\d\d(?:~(?:\d\d?|(?:19|20)\d\d))*(?!\d|~\d))(?:0\d+(?=~)|\d\d+(?=~\d+~\d\d))(?:~\d\d+)+(?!,?\d)"
+                     .replace("~", r" {0,2}[\-_/\u2010-\u2015\u2212](?: ?[\-_/\u2010-\u2015\u2212]){0,2} {0,2}"))
 # A round number of seven digits or more is a phone, a card or an id when the words right beside it say so: "call 5550000", «رقمي ٥٥٥٠٠٠٠», "5550000 is my number".
 _ID, _ID_AFTER = re.compile(r"(?:\b(?:(?:call|ring|reach|contact)(?: (?:me|us))?(?: (?:on|at))?|(?:card|id|my number)(?: (?:number|no))?(?: is)?)|(?<![^\W_])(?:(?:اتصل|كلم)[^\W_]{0,2}(?: بي| بنا)?(?: علي)?|(?:رقم|بطاقت|هويت)(?:ي|نا)(?: هو)?))[\s:#]{1,3}$"), re.compile(r"\s?(?:(?:is|هو|هذا) )?(?:my (?:number|id|card)|(?:رقم|بطاقت|هويت)(?:ي|نا))(?![^\W_])")
 _MINUS = re.compile(r"(?:(?<![^\W_])(?:minus|ناقص|سالب)\s|(?<![\w ])[\-\u2212]|^[\-\u2212]|(?<= )[\-\u2212])$")  # "-5", but not "above 5000-6000"
@@ -149,13 +151,13 @@ def _counts(copy: str, p, coin: bool, order: bool = False) -> bool:
     return bool(_COUNT.match(copy, p.to) or (p.value or 32) <= 31 and (_MONTH.match(copy, p.to) or _WHICH.search(copy, max(0, p.at - 9), p.at)))
 
 
-def _within(run, copy: str, p) -> bool:
-    return any(m.start() < p.to and m.end() > p.at for m in run.finditer(copy, max(0, p.at - 24), p.to + 24))
+def _within(run, copy: str, p, reach: int = 24) -> bool:
+    return any(m.start() < p.to and m.end() > p.at for m in run.finditer(copy, max(0, p.at - reach), p.to + reach))
 
 
 def is_private(copy: str, p) -> bool:
     """`p` is a part of a phone, a card or an id number, by its groups or by the words beside it."""
-    return bool(_within(_GROUPS, copy, p) and not _within(_DATE, copy, p) or copy[p.at:p.to].isdigit() and p.to - p.at > 6 and (_ID.search(copy, max(0, p.at - 40), p.at) or _ID_AFTER.match(copy, p.to)))
+    return bool(_within(_GROUPS, copy, p, 40) or copy[p.at:p.to].isdigit() and p.to - p.at > 6 and (_ID.search(copy, max(0, p.at - 40), p.at) or _ID_AFTER.match(copy, p.to)))
 
 
 def _elsewhere(copy: str, start: int, p, coin: bool) -> bool:
@@ -174,8 +176,8 @@ def _beside(copy: str, start: int, p) -> list:
 
 
 def _refused(copy: str, p, rows: dict) -> list:
-    """With two limits on the list (`rows`): those that have the number `p`, when the words beside it call it wrong. It is about them, not about the other one."""
-    return [q for q, v in rows.items() if v == p.value] if len(rows) > 1 and (_WRONG.match(copy, p.to) or _NOT.search(copy, max(0, p.at - 14), p.at)) else []
+    """The limits on the list (`rows`) that have the number `p`, when the words beside it call it wrong. It is about them, not about another one."""
+    return [q for q, v in rows.items() if v == p.value] if (_WRONG.match(copy, p.to) or _NOT.search(copy, max(0, p.at - 14), p.at)) else []
 
 
 def left_over(text: str, placed: set, now: dict, listed=None) -> dict:
@@ -190,7 +192,7 @@ def left_over(text: str, placed: set, now: dict, listed=None) -> dict:
         without = {m.lastgroup for m in _FOR.finditer(copy, start, end) if found}.difference(*beside.values())  # "20,000 for purchases is fine" says nothing about sales, but "20,000 for purchases, sales too" does
         for p, share, coin, _ in _numbers(copy, start, found, (), True, False):
             words = text[p.start:m.end() if (m := PERCENT_AFTER.match(text.lower(), p.end)) else p.end]
-            wrong = [] if beside[p.at] & set(LIMITS) else _refused(copy, p, listed)
+            wrong = [q for q in _refused(copy, p, listed) if q in beside[p.at] or not beside[p.at] & set(LIMITS)]
             for q in now if words not in placed and (p.value is None or p.value not in placed) else ():
                 if q in wrong or not wrong and (q == DISCOUNT and (share or p.value is None or p.value <= 100 and not coin) or q != DISCOUNT and not share) and (q in without or all(p.value != listed.get(x, "") for x in beside[p.at])) \
                         and (p.value is None or now[q] not in (p.value, p.value * 1000 if len(now) == 1 else p.value)):

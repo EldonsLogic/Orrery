@@ -284,11 +284,11 @@ class Talk:
         return None
 
     def on_list_by_code(self, s, text: str, words: dict) -> list:
-        """The same without an AI, where code reads the limits and nothing else beside a list."""
+        """The same without an AI, where code reads the limits and nothing else beside a list or below the question about an amount."""
         lines = self.on_list(s, text, words)
         if lines is None and vat_number_in(text)[0]:
             self.pass_over(s, text)
-        elif lines is None and any(q in LIMITS for q in self.open(s)):
+        elif lines is None and (s.offers or any(q in LIMITS for q in self.open(s))):
             tell(self.iv, s, text, None, limits_too=True)
         return lines or []
 

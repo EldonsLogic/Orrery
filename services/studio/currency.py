@@ -84,8 +84,8 @@ def another(said: dict, own, value, offered: bool = False) -> bool:
 
 
 def _amounts(text: str, value) -> list:
-    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand"."""
-    return [(p.start, p.end) for p in read(text)[1] if p.value == float(value)]
+    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand". None stands for the amounts that cannot be read ("90.000")."""
+    return [(p.start, p.end) for p in read(text)[1] if p.value == value]
 
 
 def of_company(answers: dict):

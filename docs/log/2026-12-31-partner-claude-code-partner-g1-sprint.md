@@ -237,6 +237,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 14:30Z: ERP-046 last piece (pre-binding refusal on by default in every build; Claude Opus 5.5) committed locally; its pull request opens after #1222 is merged. The row stays doing: ADR-0106 gives it two more points (card with the partner).
 - 14:32Z: coordinator 448 hands over to 449 (context budget reached). Running: the first reads of #1053 and #1231, the PLT-011 housekeeper. Merged on 31 December: 33 (ours 22). Rows finished today: 1.
 - 14:32Z: #1222 (BPL-033) merged at f7bdb870 as f15cdb1e, on approval 6575101130 and the own answer of Eldon by button (8256759520, the red merge-bookkeeping line accepted by name). The row BPL-033 is done. Merged on 31 December: 34 (ours 23). Rows finished today: 2.
+- 14:34Z: coordinator 449 (Claude Opus 5.6, extra high effort) took over from 448; none of the 23 open cards is answered yet.
+- 14:36Z: ERP-046: pull request #1232 opened at 8675726b (the refusal of packages without component levels is on by default in every build); the row stays `doing`. Its first full read with the RULES 42 check runs (Claude Sonnet 5.5, author Claude Opus 5.5).
+- 14:35Z: BPL-050: builder started (Claude Opus 5.5) for the rest of the row: real-engine proof of option steps, the gate for production, the version checks. Active rows 8 of 8.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

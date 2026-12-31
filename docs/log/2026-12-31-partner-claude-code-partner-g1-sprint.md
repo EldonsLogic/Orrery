@@ -62,6 +62,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 05:43Z: #1213 first read PASS (Sonnet 5.5), posted. First read of DENY-63 final at b6a32499: RULES 42 PASS, six Lows, one clean real-engine run (208 OK, 10 skipped); the builder of the follow-up closes the Lows before the PR opens. 428 settled.
 - 05:44Z: #1213 now at 324aa3ae (state X counts as gone too), fix-check PASS posted, his side asked for the read.
 - 05:47Z: our technical view on the three contract points of 8245445662 posted on #950 (c429-contract-view, Sonnet 5.5, reading only); it corrects our answer 8244712112: apply of a bare inverse is not refused by our adapter today, we add the refusal with the 0.5.0 step.
+- 05:49Z: coordinator 430 takes over (automatic start 296 of 325). The builder on the third part of ERP-008 (DENY-63, the hidden-field guard and the answers of the first reads) still runs; #1212 and #1213 wait for their tests.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

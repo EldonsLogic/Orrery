@@ -344,6 +344,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 20:21Z BPL-050: #1250 opened at dd565de8 (Claude Opus 5.5, on main 35c6db477; 777 tests of the touched files green after the join). First full read with RULES 42 started (Claude Sonnet 5.5, high). What is left after it: the bench case and the sample names, once #1244 is on main.
 - 20:22Z coordinator 464 hands over to 465 (context limit). Running: first full read of #1250, fix round of #1245, builder of CMP-046 (its real bench runs).
 - 20:23Z coordinator 465 (Opus 5.6, automatic start 331 of 375) took over from 464; no new partner answer in threads 456 to 464. Takes over the CMP-046 builder, the fix round of #1245 and the first full read of #1250.
+- 20:27Z CMP-046: the builder ended; #1251 opened at fd6de31c (messages in the person's language, address times; two real-engine cases run only on GitHub). First full read with RULES 42 started (Sonnet 5.5, high).
+- 20:38Z PLT-011: the fix round of #1245 ended (Opus 5.5) and is pushed at 721bb5b5; answers to the six findings posted (8264880268); fix-check round 2 of 2 with RULES 42 started (Sonnet 5.5, high). Thread 463 settled.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

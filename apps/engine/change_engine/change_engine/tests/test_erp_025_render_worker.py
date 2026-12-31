@@ -60,7 +60,7 @@ def gone(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/status") as handle:
             return any(line.startswith("State:") and "Z" in line for line in handle)
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second when it ends between open and read
         return True
 
 
@@ -326,6 +326,20 @@ class ParentTests(unittest.TestCase):
         self.assertIsNotNone(proc.returncode)  # reaped
         with self.assertRaises(ProcessLookupError):
             os.killpg(proc.pid, 0)
+
+    def test_a_process_that_ends_while_its_state_is_read_counts_as_gone(self):
+        proc = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(proc.stdin.close)
+        real_open = open
+
+        def open_then_end(*args, **kwargs):
+            handle = real_open(*args, **kwargs)
+            proc.kill()
+            proc.wait()
+            return handle
+
+        with mock.patch.dict(globals(), open=open_then_end):
+            self.assertTrue(gone(proc.pid))
 
     def test_the_pdf_cap_and_at_most_one_byte_more_is_read(self):
         read, real_read = [], os.read

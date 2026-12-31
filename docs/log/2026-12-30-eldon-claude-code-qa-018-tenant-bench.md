@@ -57,3 +57,10 @@ QA-018: after #1199 is merged, join main and run the bench again. The row stays 
 6. Partner's lane: in `qa_018_bench_books.py` one line reads the companies from the shared loader, with its import. The file is new in this PR and falls under the yes quoted at the top ("New files only"). No existing file of that lane is touched.
 7. The row stays `doing`. Eldon's answer (8234567846) makes four sample companies enough, and says with it: "The row closes only when the four companies match on the real bench." That run starts with this push. When it is green (four companies match, five faults caught by name), the row can be set done.
 8. Tests before the push: the new tests on the old code, 10 red; five planted code and figure faults, each red. Then `evals/tests` 1,000 passed, 22 expected failures (83 of the passed are in the two tenant files); the bench-runner tests that read workflows, 76 passed. Security read of this round's own diff: test code and synthetic figures only, no new input, secret, network call or permission; the workflow is unchanged.
+
+## Round 3, 2026-12-31: row done (writer W72, Claude Opus 5.6)
+1. The real bench is green at d08effe04 ([run 52948227945](https://github.com/EldonsLogic/Orrery/actions/runs/52948227945)): 9 of 9 as wanted. All four companies match (`golden_sar` SI-3 105.35, `kwd_three_decimals` SI-1 16.625), and all five faults are caught by name. `whole_unit_totals` is red on SI-3 with 105.00, beside a clean `golden_sar` whose smallest fraction reads 0.01.
+2. That meets the condition of Eldon's answer (#950 comment 8234567846): "The row closes only when the four companies match on the real bench." QA-018 is set `done`; no other word of the row is changed. "Per configured tenant" stands for four sample companies, on that answer.
+3. The review at d08effe04 (Claude Sonnet 5.6) approved with one note: no offline test pinned the value of the whole-unit fault. A test now does; it is red when the value is 0.01.
+
+Closes: QA-018

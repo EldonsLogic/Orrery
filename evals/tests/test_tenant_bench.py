@@ -133,6 +133,12 @@ def test_a_total_rounded_to_a_whole_riyal_fails():
     assert "SI-3 Round Off - Q18: engine [[35, 0]], expected []" in failures
 
 
+def test_the_whole_unit_fault_takes_the_riyals_smallest_fraction_away():
+    """0 makes the engine round totals to whole riyals; 0.01 is the good setting, and the site would then be no fault."""
+    fault = port.FAULTS["whole_unit_totals"]
+    assert fault["setting"] == ("Currency", "smallest_currency_fraction_value", "0", TENANTS[fault["tenant"]]["currency"])
+
+
 def test_a_row_with_the_wrong_party_or_posting_date_fails():
     receivable = lambda gl: next(r for r in gl.values() if r["account"] == "Accounts receivable")  # noqa: E731
     sales = lambda gl: next(r for r in gl.values() if r["account"] == "Sales")  # noqa: E731

@@ -41,7 +41,7 @@ from typing import Any
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
-                              item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
+                              item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names)
 from .uae_note_compare import CHARGE_EXCEEDS, compare_refusals
 from . import uae_party_facts as party_facts
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
@@ -82,6 +82,46 @@ HELP_KEYS = {SUPPLY_DATE_FIELD: "uae_field_supply_date_help",
 # Decree-Law Art. 67(1): the tax invoice is issued within 14 days of the date of supply. Past it, a
 # warning on the draft and at posting, never a refusal (ADR-0142 point 1).
 LATE_INVOICE_DAYS = 14
+
+
+class _Words:
+    """The catalogue's words for a person, in their own language: Arabic when the engine's language for the request
+    (``local.lang``: the user's own language, else the site's) starts with ``ar``, English otherwise, as the app's
+    other messages choose it (``i18n.hijri_fields``, ``guarded_apply.policy_enforcer``). The words are the catalogue's
+    own; the engine's translation layer is not asked and leaves an Arabic text as it is. In Arabic a name or number
+    put inside the words is isolated (U+2068 ... U+2069), so it reads in its own direction, and a list is joined with
+    the Arabic comma. The Arabic waits for the native review (ADR-0033)."""
+
+    def __init__(self, fm: Any) -> None:
+        lang = getattr(getattr(fm, "local", None), "lang", None)
+        self.arabic = isinstance(lang, str) and lang.strip().lower().startswith("ar")
+
+    def __call__(self, key: str) -> str:
+        from .document_labels import DOCUMENT_LABELS
+
+        return DOCUMENT_LABELS[key][0 if self.arabic else 1]
+
+    def value(self, text: Any) -> str:
+        return f"\u2068{text}\u2069" if self.arabic else str(text)
+
+    def join(self, texts: Any) -> str:
+        return ("\u060c " if self.arabic else ", ").join(texts)
+
+    def field(self, field: str) -> str:
+        return self(LABEL_KEYS[field])
+
+
+def _say(fm: Any, codes: list[str]) -> None:
+    """One message of these catalogue codes' words in the person's language (``_Words``). The catalogue is loaded only
+    when there is something to say, and a failure to load or show it never stops a save (item 2 of Eldon's side's
+    read of #1059)."""
+    if not codes or not hasattr(fm, "msgprint"):
+        return
+    try:
+        words = _Words(fm)
+        fm.msgprint(" ".join(words(code) for code in codes))
+    except Exception:
+        return
 
 
 class InvoiceFactsError(Exception):
@@ -307,15 +347,13 @@ def _stale(before: Any, doc: Any, field: str, current: str, edited: Any) -> bool
 
 
 def _warn_asked_again(fm: Any, fields: list[str]) -> None:
-    """One message naming the answers cleared because a fact they rest on changed, in the catalogue's English
-    words (as the posting refusal). Never stops a save."""
+    """One message naming the answers cleared because a fact they rest on changed, in the person's language
+    (``_Words``, as the posting refusal). Never stops a save."""
     if not fields or not hasattr(fm, "msgprint"):
         return
     try:
-        from .document_labels import DOCUMENT_LABELS
-
-        fm.msgprint(DOCUMENT_LABELS["uae_answers_asked_again"][1] + " "
-                    + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[field]][1] for field in fields))
+        words = _Words(fm)
+        fm.msgprint(words("uae_answers_asked_again") + " " + words.join(words.field(field) for field in fields))
     except Exception:
         return
 
@@ -376,11 +414,15 @@ def _as_time(value: Any) -> datetime | None:
     return None
 
 
-def _address_time(fm: Any, address: str, quiet: bool) -> datetime | None:
+# A read of an Address's time that failed on a save that skips the defaults (``_address_time``).
+_FAILED = object()
+
+
+def _address_time(fm: Any, address: str, quiet: bool) -> Any:
     """When the Address record was last saved, read with the saving user's own rights (ADR-0142 point 8, as
     ``_address_country``); ``None`` when it is missing, may not be read, or has no readable time. A read that fails
     stops the save (fail closed), except with ``quiet`` (a save that skips the defaults, which may be another
-    market's draft): there it counts as not edited."""
+    market's draft): there it gives ``_FAILED`` (``_address_edited``, ADR-0142 addendum 3)."""
     try:
         if not fm.db.exists("Address", address) or not fm.has_permission("Address", "read", doc=address):
             return None
@@ -388,15 +430,17 @@ def _address_time(fm: Any, address: str, quiet: bool) -> datetime | None:
     except Exception:
         if not quiet:
             raise
-        return None
+        return _FAILED
 
 
 def _address_edited(fm: Any, before: Any, doc: Any, field: str, read: dict[str, Any], quiet: bool) -> bool:
     """ADR-0142 addendum 2: an address ``field`` rests on was saved after the stored invoice ``before`` was (strictly
-    later) and not after this save's own time (a later time, from a clock set back, is used once it has passed). Asked
-    only when ``_facts_changed`` is false, so the record is the one the stored invoice names. A time that is missing
-    or cannot be read counts as not edited, so that no save asks again at every save. ``read``: the times read in this
-    save, by address name."""
+    later) and not after this save's own time (a later time is used once it has passed). Asked only when
+    ``_facts_changed`` is false, so the record is the one the stored invoice names. A time that is missing, may not be
+    read or cannot be compared counts as not edited, so that no save asks again at every save (the engine itself
+    refuses a save with the person's own rights when they may not read the customer's billing or delivery
+    address). A read that failed (``_FAILED``, only with ``quiet``) counts as edited (ADR-0142 addendum 3).
+    ``read``: the times read in this save, by address name."""
     if field not in _RESTS_ON:
         return False
     since, until = _as_time(_get_attr_or_key(before, "modified")), _as_time(_get_attr_or_key(doc, "modified"))
@@ -408,6 +452,8 @@ def _address_edited(fm: Any, before: Any, doc: Any, field: str, read: dict[str, 
             continue
         if name not in read:
             read[name] = _address_time(fm, name, quiet)  # one read per address and save
+        if read[name] is _FAILED:
+            return True
         try:
             if read[name] is not None and since < read[name] <= until:
                 return True
@@ -450,10 +496,10 @@ def _keep_stored_source(doc: Any, fm: Any) -> None:
     it rests on was edited after the invoice was last saved, is cleared too, and stays the person's to give again
     (``_stale``, ADR-0142 addendum 2), without a message. After such an edit an answer under code's letter that is
     not code's value is cleared too, when this save's company or the stored invoice's is a UAE company (a draft that
-    was never a UAE company's keeps it). A failed read of an address's time counts as not edited here. A new
-    customer or an amendment's first save (``_asks_again``) clears every answer and records that nobody gave it, as
-    on a UAE draft; not on a save of a posted or cancelled invoice. Otherwise a record that cannot be read
-    (``_sources``) and an answer field not installed stay as stored."""
+    was never a UAE company's keeps it). A failed read of an address's time counts as edited here, and never stops
+    the save. A new customer or an amendment's first save (``_asks_again``) clears every
+    answer and records that nobody gave it, as on a UAE draft; not on a save of a posted or cancelled invoice.
+    Otherwise a record that cannot be read (``_sources``) and an answer field not installed stay as stored."""
     if not _has_field(doc, SOURCE_FIELD):
         return
     before = _before(doc)
@@ -473,7 +519,7 @@ def _keep_stored_source(doc: Any, fm: Any) -> None:
                and _raw(doc, field) != _raw(before, field)]
     source.update(dict.fromkeys(changed, _PERSON))
     draft = (_get_attr_or_key(doc, "docstatus") or 0) == 0
-    edited, uae = _edited_since(fm, before, doc, quiet=True), []
+    uae: list[bool] = []
 
     def in_uae() -> bool:  # read once, only for an answer under code's letter, not code's value, left as stored
         if not uae:
@@ -483,6 +529,8 @@ def _keep_stored_source(doc: Any, fm: Any) -> None:
             except Exception:
                 uae.append(False)  # never stops a save of another market's draft
         return uae[0]
+
+    edited = _edited_since(fm, before, doc, quiet=True)  # a failed read of an address's time asks again here
 
     for field in _RESTS_ON:  # the buyer's answer first: the reverse-charge facts include it
         if not (draft and _has_field(doc, field)):
@@ -762,21 +810,20 @@ def vat_mark(doc: Any) -> tuple[str, int | str | None] | None:
     return None
 
 
-def vat_mark_words(doc: Any) -> str:
-    """The refusal's sentence naming the first VAT mark (``vat_mark``) in the catalogue's English words;
-    empty when there is none."""
-    from .document_labels import DOCUMENT_LABELS
-
+def vat_mark_words(doc: Any, fm: Any = None) -> str:
+    """The refusal's sentence naming the first VAT mark (``vat_mark``) in the catalogue's words, in the language of
+    the person ``fm`` serves (``_Words``; English without one); empty when there is none."""
     found = vat_mark(doc)
     if found is None:
         return ""
+    words = _Words(fm)
     key, where = found
-    text = DOCUMENT_LABELS[key][1]
+    text = words(key)
     if isinstance(where, int):
-        text += " " + str(where)
+        text += " " + words.value(where)
     elif isinstance(where, str):
-        text += " " + DOCUMENT_LABELS[LABEL_KEYS[where]][1]
-    return DOCUMENT_LABELS["uae_vat_mark_found"][1] + " " + text + "."
+        text += " " + words.field(where)
+    return words("uae_vat_mark_found") + " " + text + "."
 
 
 # ADR-0188 (rows 1a to 1c of the question on #950): what the UAE page can never print because of its total, refused at
@@ -820,7 +867,7 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     (``party_facts.print_refusals``; the partner's answer of 2026-12-29 on #1161 review M1), under
     their own heading. And, while the VAT rate pin is unsigned, the sentences about the VAT rate
     ("EE: A"; review M1 on #1059: VAT typed by hand). The words are loaded only when there is
-    something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
+    something to say, and never stop a save (``_say``, item 2 of Eldon's side's read of #1059)."""
     try:  # card 32: a company without a TRN and an invoice without VAT print the plain page (PR 1186 review M2)
         plain = party_facts.plain_sale(fm, doc)
     except Exception:  # never stops a save; the print refuses in its own words
@@ -851,16 +898,16 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     head = [lead, *(codes or [])] if codes or codes is None else []
     stops = ["uae_invoice_will_not_post", *stopping] if stopping else []
     failed = ["uae_invoice_checks_not_run"] if parties is None else []
-    warn(fm, head + rate_codes + failed + stops)  # one message per save
+    _say(fm, head + rate_codes + failed + stops)  # one message per save
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
     """Art. 67(1): a warning, never a refusal, when the invoice is dated more than 14 days after
-    the date of supply. Nothing is changed, and a failure to show it never stops a save (``warn``)."""
+    the date of supply. Nothing is changed, and a failure to show it never stops a save (``_say``)."""
     supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
     posted = _as_date(_get_attr_or_key(doc, "posting_date"))
     if supplied and posted and (posted - supplied).days > LATE_INVOICE_DAYS:
-        warn(fm, ["uae_invoice_late_after_supply"])
+        _say(fm, ["uae_invoice_late_after_supply"])
 
 
 def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
@@ -1142,29 +1189,27 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
 
 def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
             accounts: list[str] | None = None) -> None:
-    """Throw every reason in the catalogue's English words, with the names each one needs
-    (``accounts``: the note's own accounts named by ``compare_refusals``, quoted and escaped)."""
+    """Throw every reason in the catalogue's words, in the person's language (``_Words``), with the names each one
+    needs (``accounts``: the note's own accounts named by ``compare_refusals``, quoted and escaped)."""
     if codes:
-        from .document_labels import DOCUMENT_LABELS
-
-        # English only: the Arabic waits for the native review (ADR-0033), as in the router.
-        words = []
+        words, said = _Words(fm), []
         for code in dict.fromkeys(codes):
-            text = DOCUMENT_LABELS[code][1]
+            text = words(code)
             if code == "uae_special_cases_missing":  # name each blank field
-                text += " (" + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[f]][1] for f in missing_special_cases(doc)) + ")"
+                text += " (" + words.join(words.field(f) for f in missing_special_cases(doc)) + ")"
             elif code in NUMBERED and (number := named_number(doc)):
                 # The account to look for: the number in force on the date of supply.
-                text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
+                text += " " + words("uae_vat_account_number") + " " + words.value(number)
             elif code == CHARGE_EXCEEDS and accounts:
-                text += " " + ", ".join(accounts)
-            elif code == SUPPLIER_TRN_NEEDED and (mark := vat_mark_words(doc)):  # #1182 review Low 2
+                text += " " + words.join(words.value(account) for account in accounts)
+            elif code == SUPPLIER_TRN_NEEDED and (mark := vat_mark_words(doc, fm)):  # #1182 review Low 2
                 text += " " + mark
             elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
-                text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
-                    doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))
-            words.append(text)
-        fm.throw(" ".join(words))
+                rows = typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]
+                text += " " + words("uae_tax_row_typed_rows") + " " + words.join(
+                    words.value(name) for name in typed_row_names(doc, fm, rows=rows))
+            said.append(text)
+        fm.throw(" ".join(said))
 
 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLIER_TRN_NEEDED",

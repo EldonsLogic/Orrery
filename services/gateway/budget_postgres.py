@@ -44,6 +44,7 @@ from .budget_store import (
     TenantLatched,
     UnsettledCharge,
     _new_hold_id,
+    check_settle_limit,
     new_op_id,
 )
 from .metering import LAYER_KINDS, BudgetLayer, BudgetPolicy, BudgetRefusedError
@@ -82,7 +83,7 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
             AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve_unless_latched',
                 'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
                 'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'release_owed',
-                'owed_of', 'record_release', 'backlog_age'))
+                'owed_of', 'record_release', 'backlog_age', 'due_tenants'))
         OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL
         OR to_regprocedure('gateway_budget.owe_estimate_charged(text[])') IS NULL"""
 # Owed alert kinds this gateway sends (migrations 0004 and 0006). A row of any other kind is logged, never sent and
@@ -94,6 +95,8 @@ _MAX_KEPT_RELEASES = 10_000
 # (as the router's owed delivery on a call), so the worst case is this time plus one attempt limit.
 _FLUSH_ON_CALL = 20
 _FLUSH_ON_CALL_S = 0.25
+# A kept release whose write failed in this many sweeps while the database answered no longer holds the charge back.
+_SWEEP_WAITS = 3
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
 # Refused for what was sent (a data or integrity error, or a value the driver cannot encode), never for an outage.
 _CONTENT_STATES = ("22", "23")
@@ -276,6 +279,11 @@ class PostgresBudgetStore(BudgetStore):
         # hold). In memory only, so a restart loses them and their holds are charged their estimate at the TTL, as
         # before slice C2 (README). Written down by the tenant's next reservation or by `sweep`; never refuses anyone.
         self._releases: dict[str, tuple[str, str]] = {}
+        # By the same operation id: sweeps in which its write failed while the database answered (`_SWEEP_WAITS`).
+        self._release_fails: dict[str, int] = {}
+        # Tenants whose last replay by the settle step failed (a lock it waited for, an outage): they go last on the
+        # next pass, so one tenant never takes the step from the others. Only tenants still listed are kept.
+        self._settle_failed: set[str] = set()
 
     def close(self) -> None:
         with self._pending_lock:
@@ -422,13 +430,14 @@ class PostgresBudgetStore(BudgetStore):
             raise _odd("record_release")
         return row["due"]
 
-    def _flush_releases(self, tenant_id: str | None, budget_s: float, limit: int) -> None:
+    def _flush_releases(self, tenant_id: str | None, budget_s: float, limit: int, every: bool = False) -> list[str]:
         """Writes down the releases this process kept (one tenant's, or with None all of them), each with its own
         operation id, at most `limit` of them and no new write after `budget_s` (each write has one attempt limit), so
         a reservation stays fast however many are kept; what is left is written by a later call. Never raises and
-        never refuses: a kept release only counts a hold for longer. Stops at the first write that fails for an outage
-        and moves that release to the back; one refused for its content is dropped and logged."""
-        end = time.monotonic() + budget_s
+        never refuses: a kept release only counts a hold for longer. A write that fails for an outage moves that
+        release to the back and stops the flush, or with `every` (the sweep) the next is still tried; returns the
+        operation ids whose write failed so. One refused for its content is dropped and logged."""
+        end, failed = time.monotonic() + budget_s, []
         with self._pending_lock:
             kept = [(op, t, h) for op, (t, h) in self._releases.items() if tenant_id is None or t == tenant_id]
         for op_id, tenant, hold_id in kept[:limit]:
@@ -442,9 +451,14 @@ class PostgresBudgetStore(BudgetStore):
                 with self._pending_lock:  # to the back, unless another thread has written it meanwhile
                     if self._releases.pop(op_id, None) is not None:
                         self._releases[op_id] = (tenant, hold_id)
-                break
+                failed.append(op_id)
+                if not every:
+                    break
+                continue
             with self._pending_lock:
                 self._releases.pop(op_id, None)
+                self._release_fails.pop(op_id, None)
+        return failed
 
     def headroom(self, tenant_id: str, layers: tuple[BudgetLayer, ...]) -> Spend | None:
         columns = _columns(layers)
@@ -458,17 +472,49 @@ class PostgresBudgetStore(BudgetStore):
                        for key, has_cap in zip(("cost", "tokens"), capped)))
 
     def sweep(self) -> tuple[str, ...]:
-        """Writes down the releases this process kept (until `deadline_s`), then, in the database: retries at most 50
-        written-down releases; prunes finished unsettled rows; charges sent holds past their TTL their estimate once and
-        ends unsent ones free, except a hold whose release is written down and still due (it waits for its release);
-        each charge owes one `estimate_charged` alert in the same transaction (migration 0006), sent by `deliver_owed`;
-        prunes old hold records (README). A release kept only in memory does not protect its hold from the charge.
-        Caps do not depend on it. At most 1000 holds or rows per step and call, so run it on a schedule
+        """Tries once to write down each release this process kept (none started after `deadline_s`), then, in the
+        database: retries at most 50 written-down releases; prunes finished unsettled rows; charges sent holds past
+        their TTL their estimate once and ends unsent ones free, except a hold whose release is written down and still
+        due (it waits for its release); each charge owes one `estimate_charged` alert in the same transaction (migration
+        0006), sent by `deliver_owed`; prunes old hold records (README). While a release is still kept here after that
+        write, this sweep charges nothing: it logs the ids and fails (BudgetStoreUnavailable), so the housekeeper backs
+        off and its stale alarm sees it. A release refused for its content is dropped, so it never holds the charge
+        back; one whose write failed in `_SWEEP_WAITS` sweeps while the database answered stays kept and retried, but no
+        longer holds it back (logged at error level). A release kept by another process does not protect its hold from
+        this sweep. Caps do not depend on it. At most 1000 holds or rows per step and call, so run it on a schedule
         (`BudgetHousekeeper`)."""
-        self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES)
+        failed = self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES, every=True)
+        if self._waiting_releases() and failed and self._answers():
+            with self._pending_lock:
+                for op_id in failed:
+                    if op_id in self._releases:
+                        self._release_fails[op_id] = self._release_fails.get(op_id, 0) + 1
+                        if self._release_fails[op_id] == _SWEEP_WAITS:
+                            tenant, hold_id = self._releases[op_id]
+                            _log.error("budget hold release no longer holds back the sweep, still kept: tenant=%s "
+                                       "hold=%s tries=%d", tenant, hold_id, _SWEEP_WAITS)
+        waiting = self._waiting_releases()
+        if waiting:
+            tenant, hold_id = waiting[0]
+            _log.warning("budget sweep charged nothing, releases still kept in this process: region=%s kept=%d "
+                         "tenant=%s hold=%s", self.region, len(waiting), tenant, hold_id)
+            raise BudgetStoreUnavailable("releases are still kept in this process")
         rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2, $3)",
                              (self.region, self._retention, self._keep), self._deadline_s)
         return tuple(row[0] for row in rows)
+
+    def _waiting_releases(self) -> list[tuple[str, str]]:
+        with self._pending_lock:
+            return [v for op, v in self._releases.items() if self._release_fails.get(op, 0) < _SWEEP_WAITS]
+
+    def _answers(self) -> bool:
+        """Whether the database answers at all (one attempt), so a failed write counts against `_SWEEP_WAITS` only then:
+        a long outage never uses up the waits."""
+        try:
+            self._db.call("probe", "SELECT 1", (), self._attempt_s)
+        except Exception:
+            return False
+        return True
 
     def attribution(self, tenant_id: str) -> AttributionSummary:
         self._check_tenant(tenant_id)
@@ -526,9 +572,10 @@ class PostgresBudgetStore(BudgetStore):
             raise _odd("record")
         return row["due"]
 
-    def _flush(self, tenant_id: str, refuse: bool = True) -> tuple[UnsettledCharge, ...]:
+    def _flush(self, tenant_id: str | None, refuse: bool = True) -> tuple[UnsettledCharge, ...]:
         """Writes what the database did not take yet, before any reservation; refuses this tenant if one of its own is
-        still not written (or, with `refuse=False`, returns them). While the database is out a reservation waits for
+        still not written (or, with `refuse=False`, returns them). With None (the settle step) it writes every tenant's
+        that was not refused for its content. While the database is out a reservation waits for
         at most one failed write: the failed charge goes last. A charge refused for its content is tried again only
         for its own tenant (each of them, once per call of that tenant)."""
         with self._pending_lock:
@@ -556,9 +603,9 @@ class PostgresBudgetStore(BudgetStore):
             raise TenantLatched("an unsettled charge of the tenant is not written down yet")
         return own
 
-    def _settle(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+    def _settle(self, tenant_id: str, deadline_s: float | None = None) -> tuple[UnsettledCharge, ...]:
         rows = self._db.call("settle", "SELECT * FROM gateway_budget.settle_due($1, $2)", (self.region, tenant_id),
-                             self._settle_s)
+                             self._settle_s if deadline_s is None else deadline_s)
         left = tuple(_unsettled(row, tenant_id) for row in rows)
         self._latch_log.tell(tenant_id, left)  # `stuck`, `meter` (event owed) or `commit` (the replay failed)
         return left
@@ -574,6 +621,44 @@ class PostgresBudgetStore(BudgetStore):
             if own:
                 return own
             raise
+
+    def settle_all(self, limit: int) -> tuple[UnsettledCharge, ...]:
+        """As the port says. First writes down the charges this process kept (any tenant's, not one the database refused
+        for its content), then lists up to `limit` tenants of the region with a charge due (`due_tenants`, migration
+        0008) and replays each with `settle_due`, each in its own transaction with one attempt limit, no new tenant
+        after `settle_deadline_s`. A tenant whose replay fails (a lock it waited for, an outage) is logged (its id and
+        the error class), the next one is tried, and it goes last on the next pass; it raises only when the list fails
+        or every replay it tried failed. No tenant check: a tenant gone from the directory is still settled, as
+        `sweep` charges it."""
+        check_settle_limit(limit)
+        self._flush(None, refuse=False)
+        with self._pending_lock:
+            failed_before = set(self._settle_failed)
+        ask = min(1000, limit + len(failed_before))
+        rows = self._db.call("due_tenants", "SELECT * FROM gateway_budget.due_tenants($1, $2)", (self.region, ask),
+                             self._deadline_s)
+        try:
+            listed = [_text(row[0]) for row in rows]
+        except (TypeError, ValueError, KeyError, IndexError):
+            raise _odd("due_tenants") from None
+        if len(listed) > ask or len(set(listed)) != len(listed):
+            raise _odd("due_tenants")
+        tenants = ([t for t in listed if t not in failed_before] + [t for t in listed if t in failed_before])[:limit]
+        end, left, tried, failed = time.monotonic() + self._settle_s, [], set(), set()
+        for tenant_id in tenants:
+            if time.monotonic() >= end:
+                break
+            tried.add(tenant_id)
+            try:
+                left.extend(self._settle(tenant_id, self._attempt_s))
+            except Exception as exc:  # any failure of one tenant (an outage, an odd row) never ends the step
+                failed.add(tenant_id)
+                _log.warning("budget settle step: replay failed: tenant=%s error=%s", tenant_id, type(exc).__name__)
+        with self._pending_lock:
+            self._settle_failed = ((self._settle_failed & set(listed)) - (tried - failed)) | failed
+        if tried and failed == tried:
+            raise BudgetStoreUnavailable("no due charge could be replayed")
+        return tuple(left)
 
     def mark_event_written(self, tenant_id: str, charge_id: str, event_id: str) -> bool:
         self._check_tenant(tenant_id)
@@ -613,8 +698,9 @@ class PostgresBudgetStore(BudgetStore):
         return tuple(_owed_item(r, tenant_id) for r in rows)
 
     def backlog(self) -> Backlog:
-        """As the port says, from the database (migration 0007; a database without it fails here only, never a call).
-        Releases kept only in this process's memory are not in it until they are written down (`sweep` writes them)."""
+        """As the port says, from the database (migrations 0007 and 0008; a database without them fails here only, never
+        a call). Releases kept only in this process's memory are not in it until they are written down (`sweep` writes
+        them), nor are charges kept there (the settle step writes them)."""
         row = self._db.call("backlog", "SELECT * FROM gateway_budget.backlog_age($1)", (self.region,),
                             self._deadline_s)
         if len(row) != 1:
@@ -627,11 +713,17 @@ class PostgresBudgetStore(BudgetStore):
             oldest_release = None if row["release_op"] is None else OldestItem(
                 _text(row["release_op"]), "release", _text(row["release_tenant"]), _age(row["release_age_s"]),
                 _text(row["release_hold"]))
-        except (TypeError, ValueError):
+            charges = _count("backlog", row["charges_due"])
+            if row["due_charge"] is not None and row["due_stage"] not in ("commit", "stuck", "meter"):
+                raise ValueError("not a stage")
+            oldest_charge = None if row["due_charge"] is None else OldestItem(
+                _text(row["due_charge"]), row["due_stage"], _text(row["due_tenant"]), _age(row["due_age_s"]))
+        except (TypeError, ValueError, KeyError):  # KeyError: a database of version 7
             raise _odd("backlog") from None
-        if (oldest_owed is None) != (owed == 0) or (oldest_release is None) != (due == 0):
+        if ((oldest_owed is None) != (owed == 0) or (oldest_release is None) != (due == 0)
+                or (oldest_charge is None) != (charges == 0)):
             raise _odd("backlog")
-        return Backlog(owed, due, oldest_owed, oldest_release)
+        return Backlog(owed, due, oldest_owed, oldest_release, charges, oldest_charge)
 
 
 def _text(value: object) -> str:

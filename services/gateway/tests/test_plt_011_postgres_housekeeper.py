@@ -27,7 +27,7 @@ from gateway.budget_store import Backlog, OldestItem  # noqa: E402
 from gateway.housekeeper import BudgetHousekeeper, HousekeeperConfig  # noqa: E402
 
 CONFIG = dict(interval_s=10.0, owed_alarm_s=300.0, release_alarm_s=300.0, stale_alarm_s=600.0, delivery_limit=1000,
-              delivery_deadline_s=30.0, max_backoff_s=80.0)
+              delivery_deadline_s=30.0, max_backoff_s=80.0, charge_alarm_s=300.0, settle_limit=100)
 B_LAYERS = (pg.layer("tenant", "t_b", cost=10_000),)
 LAYERS = (pg.layer("tenant", "t_a", cost=10_000),)
 
@@ -137,12 +137,12 @@ class HousekeeperTests(base.PgCase):
         keeper = self.keeper(store, alerts)
         real = store._db.call
         with mock.patch.object(store._db, "call", side_effect=BudgetStoreUnavailable("budget store unavailable")):
-            self.assertEqual(keeper.run_once("r1"), ("sweep", "deliver", "backlog"))
-            self.assertEqual(keeper.run_once("r1"), ("sweep", "deliver", "backlog"))
-        self.assertEqual([keeper.next_wait("r1", s) for s in ("sweep", "deliver", "backlog")], [40.0] * 3)
+            self.assertEqual(keeper.run_once("r1"), ("settle", "sweep", "deliver", "backlog"))
+            self.assertEqual(keeper.run_once("r1"), ("settle", "sweep", "deliver", "backlog"))
+        self.assertEqual([keeper.next_wait("r1", s) for s in ("settle", "sweep", "deliver", "backlog")], [40.0] * 4)
         self.assertIs(store._db.call.__func__, real.__func__)
         self.assertEqual(keeper.run_once("r1"), ())
-        self.assertEqual([keeper.next_wait("r1", s) for s in ("sweep", "deliver", "backlog")], [10.0] * 3)
+        self.assertEqual([keeper.next_wait("r1", s) for s in ("settle", "sweep", "deliver", "backlog")], [10.0] * 4)
         self.assertEqual([a.hold_id for a in alerts], [hold_id])
 
     def test_one_tenants_failing_alert_never_holds_up_another(self) -> None:
@@ -240,9 +240,9 @@ class VersionTests(base.PgCase):
         keeper = BudgetHousekeeper(router, HousekeeperConfig(**CONFIG), clock=lambda: now[0])
         db().admin("UPDATE gateway_budget.hold SET expires_at = expires_at - interval '700 seconds'", database=name)
         with self.assertLogs("gateway.housekeeper", logging.WARNING):
-            self.assertEqual(keeper.run_due("r1"), ("backlog",))
+            self.assertEqual(keeper.run_due("r1"), ("settle", "backlog"))  # both need 0007 or 0008
         self.assertEqual([a.hold_id for a in alerts], [hold.hold_id])
-        # The read fails on every try, and only the read backs off: sweep and delivery keep their interval.
+        # The read and the settle step fail on every try, and only they back off: sweep and delivery keep their interval.
         ran = []
         with mock.patch.object(store, "sweep", side_effect=lambda: ran.append("sweep") or ()), \
                 mock.patch.object(router, "deliver_owed", side_effect=lambda *a, **k: ran.append("deliver") or 0), \
@@ -251,7 +251,8 @@ class VersionTests(base.PgCase):
                 now[0] += CONFIG["interval_s"]
                 keeper.run_due("r1")  # the read runs again at the second pass, then at the sixth
         self.assertEqual(ran, ["sweep", "deliver"] * 6)
-        self.assertEqual([keeper.next_wait("r1", s) for s in ("sweep", "deliver", "backlog")], [10.0, 10.0, 80.0])
+        self.assertEqual([keeper.next_wait("r1", s) for s in ("settle", "sweep", "deliver", "backlog")],
+                         [80.0, 10.0, 10.0, 80.0])
 
     def test_a_version_6_gateway_refuses_a_version_7_database(self) -> None:
         # Its login may run a function a version-6 gateway does not know (the role check of every version).

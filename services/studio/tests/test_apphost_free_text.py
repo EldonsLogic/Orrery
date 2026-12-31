@@ -886,6 +886,16 @@ def test_the_reply_becomes_typed_facts_and_the_cost_is_counted():
     assert "temperature" not in sent and "Al Noor" not in sent["system"]
 
 
+def test_every_call_of_the_demo_has_one_audit_id_of_its_own():
+    port, seen = connect(Client({"facts": [], "other_requests": []})), []
+    execute = port.router.execute
+    port.router.execute = lambda ctx, call: seen.append((ctx.correlation_id, call.audit_id)) or execute(ctx, call)
+    port.extract(request())
+    port.extract(request())
+    port.choose({"system": "", "user": "", "schema": {}})
+    assert len({c for c, _ in seen}) == 3 and all(c == a and c.startswith("aud_") for c, a in seen)
+
+
 def test_identifiers_never_leave_this_machine():
     c = Client({"facts": [], "other_requests": []})
     connect(c).extract(request("Call me on +971 50 123 4567 or a@b.com. VAT 300012345600003. Orders above 75,000."))

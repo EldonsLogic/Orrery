@@ -5,7 +5,7 @@ It yields allow-listed AG-UI event dicts and `RuntimeUsage` items only. The endp
 renders records itself; the stream carries the call, its status, any approval id and `said`, the text code wrote for the
 person: the figures of a metric or report with what they cover, or the sentence of a refusal (ADR-0168 item 7).
 
-Tenant binding (H2): the model port is built per request by `model_for(principal, run_id)` (for the gateway:
+Tenant binding (H2): the model port is built per request by `model_for(principal, correlation_id)` (for the gateway:
 `gateway_port.gateway_model_for(router)`), so budgets and metering land on the caller's tenant. The older shared
 `model=` still works for unbound ports (tests, scripted fakes); a port bound to another tenant fails the run closed.
 
@@ -62,7 +62,7 @@ class AguiRuntimeAdapter:
         market = self.market_for(p.tenant_id) if self.market_for else None
         try:  # no model port is built for a refused market; the gate stops the run on its first call
             check_market(market)
-            model = self.model_for(p, ctx.run_id) if self.model_for else self.model
+            model = self.model_for(p, ctx.correlation_id) if self.model_for else self.model
         except MarketRefused:
             model = None
         model = PrivacyModelPort(model, market)
@@ -72,7 +72,8 @@ class AguiRuntimeAdapter:
                          hash_salt=self.hash_salt_for(p.tenant_id) if self.hash_salt_for else None)
         caller = Caller(p.tenant_id, p.subject, tuple(p.role_ids), p.session_id)
         taint = self.taint_for(ctx) if self.taint_for else None
-        for ev in loop.stream(caller=caller, run_id=ctx.run_id, user_text=ctx.user_text,
+        for ev in loop.stream(caller=caller, run_id=ctx.run_id, correlation_id=ctx.correlation_id,
+                              audit_run_id=ctx.audit_run_id, user_text=ctx.user_text,
                               instructions=self.instructions_for(ctx.locale), locale=ctx.locale, taint=taint):
             d = ev.data
             if ev.kind == "text":

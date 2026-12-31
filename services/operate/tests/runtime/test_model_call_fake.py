@@ -8,7 +8,7 @@ import evstream  # on the path via conftest, like test_trace_gateway: a missing 
 import pytest
 from jsonschema import Draft202012Validator
 
-from runtime.model_call_fake import Entry, FakeModelCallPort, ModelCallRefused, content_hash, tool_hash
+from runtime.model_call_fake import FAKE_AUDIT_ID, Entry, FakeModelCallPort, ModelCallRefused, content_hash, tool_hash
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SCHEMA = json.loads((CONTRACTS / "model-call.schema.json").read_text(encoding="utf-8"))
@@ -72,7 +72,7 @@ def conv(trust="user", role="user", turn=2, text="hi", **kw):
 def test_examples_validate_and_fake_reply_matches_schema():
     for f in sorted((CONTRACTS / "examples").glob("model-call-*.json")):
         valid(json.loads(f.read_text(encoding="utf-8")))
-    assert REQ["contract_version"] == "0.3.0" and SCHEMA["version"] == "0.4.0"   # 0.4.0 accepts both
+    assert REQ["contract_version"] == "0.3.0" and SCHEMA["version"] == "0.7.0"   # 0.7.0 accepts all three
     assert REQ["blocks"][0]["content_hash"] == content_hash(P_TEXT)
     assert REQ["blocks"][1]["content_hash"] == content_hash(T_TEXT)
     p = port()
@@ -190,10 +190,11 @@ def test_configured_layer_without_an_id_refuses():
 
 def test_meter_identity_comes_from_the_principal():
     p = port()
-    p.complete(req(caller=dict(REQ["caller"], correlation_id="corr_9")))
+    p.principal["correlation_id"] = "aud_session"
+    p.complete(req(caller=dict(REQ["caller"], correlation_id="corr_9")))   # neither used nor compared (Q-906)
     ev = p.events[0]
     assert ev["tenant_id"] == "t_acme" and ev["actor"]["id"] == "ag_sales_1" and ev["data"]["agent_id"] == "ag_sales_1"
-    assert ev["correlation_id"] == "corr_9"
+    assert ev["correlation_id"] == ev["trace"]["audit_id"] == "aud_session"
 
 
 # -- finding 4: idempotency ------------------------------------------------------------------------------------------
@@ -364,7 +365,7 @@ def test_reservation_reserve_then_commit_and_meter_event():
     assert out["usage"]["cost_micro_usd"] == r.committed == p.spent["tenant"] == p.spent["run"]
     [ev] = p.events
     assert ev["type"] == "meter.ai_usage" and ev["event_id"] == out["meter_event_id"]
-    assert ev["tenant_id"] == "t_acme" and ev["correlation_id"] == "run_1" and ev["data_class"] == "operational"
+    assert ev["tenant_id"] == "t_acme" and ev["correlation_id"] == FAKE_AUDIT_ID and ev["data_class"] == "operational"
     assert set(ev["data"]) == {"model_id", "tier", "input_tokens", "output_tokens", "cached_tokens",
                                "cost_micro_usd", "purpose", "agent_id"}
     assert ev["trace"]["model_id"] == "mid-primary"
@@ -587,7 +588,7 @@ def user_req(**caller):
 
 
 def test_human_actor_is_member_ref_plus_token_id_from_the_principal():
-    p = port(USER_PRINCIPAL, layers=("tenant", "session"))
+    p = port(dict(USER_PRINCIPAL, correlation_id="aud_1"), layers=("tenant", "session"))
     assert p.complete(user_req())["kind"] == "reply"
     ev = p.events[0]
     assert ev["actor"]["kind"] == "user" and ev["actor"]["id"] == "mem_42" and ev["correlation_id"] == "aud_1"
@@ -661,6 +662,21 @@ def tenant_req(tenant):
     r = req(max_output_tokens=1, min_output_tokens=1)
     r["caller"]["tenant_id"] = tenant
     return r
+
+
+def test_the_shared_platform_layer_refuses_and_never_lowers_the_limit():
+    """Q-904: a limit lowered by that layer would tell a tenant something about what others spend."""
+    wanted = tenant_req("t_a") | {"max_output_tokens": 800, "min_output_tokens": 1}
+    probe = tenant_port("t_a", None, 10**9, 10**9)
+    probe.complete(wanted)
+    full = probe.reservations[0].amount
+    assert refused(tenant_port("t_a", None, full - 1, 10**9), wanted) == ("budget_refused", "exceeded")
+    own = tenant_port("t_a", None, 10**9, full - 1)          # the same shortage on the tenant's own layer lowers it
+    assert own.complete(wanted)["kind"] == "reply" and own.reservations[0].amount < full
+    both = tenant_port("t_a", None, full - 1, full - 2)      # lowered by its own layer, it fits the platform layer too
+    assert both.complete(wanted)["kind"] == "reply"
+    only = port(PRINCIPAL, layers=("platform",), budgets={"platform": 1})
+    assert refused(only, req()) == ("budget_refused", "exceeded")
 
 
 def test_one_tenant_overrun_never_blocks_the_platform_layer_for_others():

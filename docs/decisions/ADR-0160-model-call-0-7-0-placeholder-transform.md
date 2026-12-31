@@ -51,7 +51,7 @@ Both are words of `contracts/model-call.md` in the same version 0.7.0. The gatew
 Both are also the least work. Who decided: the partner, 2026-12-31, "A as recommended for all opened cards" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8253059538)); for Eldon's side the coordinator (an AI model), on Eldon's general word of 2026-12-30 ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8253665247)). Eldon has not read them.
 
 How our side meets them (2026-12-31):
-- Operate makes one audit id for each run (`new_audit_id` in `services/operate/agui/ports.py`) and builds the verified context with it. The run id that an AG-UI client sends stays the stream's name of the run and stands in `data.run_id`; the event `agent.run_started` holds both, so it joins a run with its audit lines, its spans and its usage events. A repeated run id gets a new audit id.
+- Operate makes one audit id for each run (`new_audit_id` in `services/operate/agui/ports.py`) and builds the verified context with it. The run id that an AG-UI client sends stays the stream's name of the run; `data.run_id` of its events holds the fixed-form name that `client_ref` (same file) makes from it, always the same one for the same id. The event `agent.run_started` holds that name and the audit id, so it joins a run with its audit lines, its spans and its usage events. A repeated run id gets a new audit id.
 - A scheduled run has the run id that the scheduler makes as its audit id; no client sends one.
 - The fake port (`services/operate/runtime/model_call_fake.py`) follows both sentences.
 

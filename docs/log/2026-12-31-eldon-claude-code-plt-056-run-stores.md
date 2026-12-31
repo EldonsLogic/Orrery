@@ -16,7 +16,7 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - services/control-plane/identity/agent_tokens.py, run_registry.py: owner, expiry and terms on a grant; session id or schedule id on a run; verify reads the run
 - services/control-plane/requirements.txt: new, asyncpg 0.32.0, which the repo already uses
 - services/control-plane/tests/identity/: one contract test on fake and PostgreSQL, a PostgreSQL test, their harness; the run token tests got the new fields
-- .github/workflows/tests.yml: one step with a real server
+- .github/workflows/tests.yml: one step with a real server; .github/dependabot.yml: watches the new requirements.txt
 - services/control-plane/README.md, docs/decisions/ADR-0120-agent-run-tokens.md (stays Proposed), docs/PLAN.md, NOTICE.md, docs/legal/licence-register.md
 
 ## Decisions

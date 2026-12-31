@@ -2,7 +2,11 @@
 ADP-C-074 to ADP-C-076, ADP-C-075 as a MUST; ADR-0106, Q-297). Offline, on the in-memory adapter (no engine).
 
 The shared suite proves the same items through the harness: run (1) is the whole suite against make_harness (the test
-build, refusal off), the CI step "Engine adapter conformance suite"; run (2) is test_adp_c_075_run_2 below.
+build, refusal off by name), the CI step "Engine adapter conformance suite"; run (2) is test_adp_c_075_run_2 below.
+
+The refusal is on by default in every build, test builds included (ERP-046). A test here switches it off only by name
+(make_old_sample_adapter) and only where a pre-binding artifact must reach a production site; production sites
+otherwise start from the bound initial build.
 """
 from __future__ import annotations
 
@@ -21,7 +25,10 @@ from change_engine.adapter import engine as engine_mod
 from change_engine.adapter import frappe_backend as engine_backend
 from change_engine.adapter.engine import STEP_KINDS, ChangeEngineAdapter, HooksDisabled
 from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeRuntimeBackend, FrappeSiteResolver
-from change_engine.adapter.harness import make_frappe_adapter, make_harness
+from change_engine.adapter.harness import (
+    ChangeEngineHarness, make_frappe_adapter, make_frappe_harness, make_harness, make_old_sample_adapter,
+)
+from change_engine.adapter.store_api import StoreRefused
 from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
 from change_engine.tests.erp_046_harness import DurableStandIn, make_refusing_harness
 from change_engine.tests.test_bpl_012_engine_adapter import REPO_ROOT, _ctx, _load_example, _make_initial_build, _seal
@@ -67,8 +74,11 @@ def provision(a, tenant="t_alpha", site_class="production"):
 
 
 def at_rev1(a, tenant="t_alpha", site_class="production", initial=None):
+    """Rev 1 from the initial build; on a production site the bound (0.3.0) one, which the default build accepts."""
     provision(a, tenant, site_class)
-    out = apply(a, initial or _make_initial_build(), tenant)
+    if initial is None:
+        initial = bound_initial() if site_class == "production" else _make_initial_build()
+    out = apply(a, initial, tenant)
     assert out["ok"] and out["result"]["status"] == "applied", out
 
 
@@ -195,7 +205,7 @@ def _set_class(a, tenant, site_class):
 
 @pytest.mark.parametrize("op", OPS)
 def test_an_unknown_site_class_allows_nothing(op):
-    a = ChangeEngineAdapter(test_hooks=True)  # refusal off: the class alone refuses
+    a = make_old_sample_adapter()  # refusal off by name, so the class alone refuses (also the 0.1.0 artifact below)
     at_rev1(a, site_class="sandbox")
     _set_class(a, "t_alpha", "staging")
     empty = copy.deepcopy(bound())
@@ -232,8 +242,8 @@ def test_duplicate_or_unsorted_ids_are_refused_before_any_level(op, kind, where)
 
 # ------------------------------------------------------------------ ADP-C-075 (MUST): pre-binding artifacts on production
 def _refusing_builds():
-    return [ChangeEngineAdapter(test_hooks=True, require_binding=True), ChangeEngineAdapter(environment="dev"),
-            ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"))]
+    return [ChangeEngineAdapter(test_hooks=True), ChangeEngineAdapter(test_hooks=True, require_binding=True),
+            ChangeEngineAdapter(environment="dev"), ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"))]
 
 
 @pytest.mark.parametrize("op", OPS)
@@ -262,10 +272,10 @@ def test_rollback_of_an_applied_pre_binding_artifact_once_binding_is_required(tm
     """Contract 4.4 hazard: the forward artifact's schema decides, so a 0.1.0 artifact applied on a production site
     before the refusal can no longer be rolled back through the adapter (the way back is a new bound artifact)."""
     db = str(tmp_path / "adapter.db")
-    before_binding = ChangeEngineAdapter(test_hooks=True, db_path=db)
-    at_rev1(before_binding, site_class=site_class)
+    before_binding = make_old_sample_adapter(db_path=db)  # off by name: stands for an adapter from before the refusal
+    at_rev1(before_binding, site_class=site_class, initial=_make_initial_build())
     assert apply(before_binding, pre_binding())["result"]["status"] == "applied"
-    a = ChangeEngineAdapter(test_hooks=True, db_path=db, require_binding=True)  # the same store, now refusing
+    a = ChangeEngineAdapter(test_hooks=True, db_path=db)  # the same store, the default build: refusing
     if is_refused:
         refused_without_effect(a, "rollback", pre_binding(), pointer="/components")
     else:
@@ -274,16 +284,74 @@ def test_rollback_of_an_applied_pre_binding_artifact_once_binding_is_required(tm
 
 
 def test_the_refusal_switch_exists_in_test_builds_only():
-    assert ChangeEngineAdapter(test_hooks=True).require_binding is False  # so the 0.1.0 suites keep running
     assert all(a.require_binding is True for a in _refusing_builds())
-    for kwargs in ({"environment": "dev"}, {"environment": "production", "store": DurableStandIn("t_alpha")}):
+    assert make_old_sample_adapter().require_binding is False  # the one named way off, a test build
+    for kwargs in ({"environment": "dev"}, {"environment": "test"}, {"test_hooks": False, "environment": "test"},
+                   {"environment": "production", "store": DurableStandIn("t_alpha")}):
         with pytest.raises(ValueError):
             ChangeEngineAdapter(require_binding=False, **kwargs)
 
 
+def test_the_refusal_is_on_by_default_in_every_build(monkeypatch):
+    """ERP-046: no argument, a test build, a dev build and the production configuration all refuse; so do the
+    factories, except the ADP-C-075 run (1) harnesses, which switch it off by name."""
+    monkeypatch.delenv("CHANGE_ENGINE_ENV", raising=False)
+    unset = ChangeEngineAdapter(test_hooks=True)  # nothing set anywhere: a test build
+    monkeypatch.setenv("CHANGE_ENGINE_ENV", "test")  # the offline engine simulator needs dev or test (ERP-027)
+    builds = [unset, ChangeEngineAdapter(test_hooks=True, environment="test"),
+              ChangeEngineAdapter(environment="dev"), ChangeEngineAdapter(environment="test"),
+              ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha")),
+              make_frappe_adapter(simulated=True, test_hooks=True), ChangeEngineHarness().adapter]
+    assert all(a.require_binding is True for a in builds)
+    assert make_harness().requires_binding() is False and make_frappe_harness().requires_binding() is False
+    for a in builds[:4]:  # a production site on each non-production build: the pre-binding artifact is refused
+        provision(a)
+        refused_without_effect(a, "plan", pre_binding(), pointer="/components")
+
+
+@pytest.mark.parametrize("odd", [None, 0, 0.0, "", "false", "False", "0", [], "off"])
+def test_none_and_odd_values_leave_the_refusal_on(monkeypatch, odd):
+    """Only the literal False switches it off: any other value, falsy or not, leaves it on in every build."""
+    monkeypatch.setenv("CHANGE_ENGINE_ENV", "test")
+    for a in (ChangeEngineAdapter(test_hooks=True, require_binding=odd),
+              ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"), require_binding=odd),
+              make_frappe_adapter(simulated=True, test_hooks=True, require_binding=odd)):
+        assert a.require_binding is True
+
+
+@pytest.mark.parametrize("env", ["production", "", "  ", "staging", "prod", "unknown"])
+def test_the_switch_is_refused_where_the_environment_is_production_or_unknown(monkeypatch, env):
+    """Empty or unknown environments count as production (ADR-0041): there test hooks, and so the switch, are refused,
+    whether the environment comes as an argument or from CHANGE_ENGINE_ENV. With nothing set at all, test hooks make a
+    test build (is_production), so the switch works only with them."""
+    with pytest.raises(StoreRefused):
+        ChangeEngineAdapter(test_hooks=True, environment=env, require_binding=False)
+    with pytest.raises(StoreRefused):
+        make_old_sample_adapter(environment=env)
+    with pytest.raises((ValueError, StoreRefused)):
+        ChangeEngineAdapter(environment=env, store=DurableStandIn("t_alpha"), require_binding=False)
+    monkeypatch.setenv("CHANGE_ENGINE_ENV", env)
+    with pytest.raises(StoreRefused):
+        make_old_sample_adapter()
+
+
+@pytest.mark.parametrize("hooks", [False, None, 0])
+def test_the_switch_needs_test_hooks(monkeypatch, hooks):
+    """A build without test hooks cannot switch it off, with the environment set to test or with nothing set."""
+    monkeypatch.setenv("CHANGE_ENGINE_ENV", "test")
+    with pytest.raises(ValueError):
+        ChangeEngineAdapter(test_hooks=hooks, environment="test", require_binding=False)
+    with pytest.raises(ValueError):
+        make_frappe_adapter(simulated=True, test_hooks=hooks, require_binding=False)
+    monkeypatch.delenv("CHANGE_ENGINE_ENV")
+    with pytest.raises(ValueError):  # nothing set, no hooks: a production build (with a production store)
+        ChangeEngineAdapter(test_hooks=hooks, store=DurableStandIn("t_alpha"), require_binding=False)
+
+
 def test_harness_reports_the_adapter_flag_and_builds_the_production_instance():
-    assert make_harness().requires_binding() is False  # run (1)
+    assert make_harness().requires_binding() is False  # run (1), off by name
     assert make_harness().without_test_hooks().requires_binding() is True
+    assert ChangeEngineHarness().requires_binding() is True  # a harness given no adapter gets the default
     h = make_refusing_harness()  # run (2)
     prod = h.without_test_hooks()
     assert h.requires_binding() is True and prod.requires_binding() is True

@@ -754,3 +754,12 @@ refused: no filters or an empty list, and a report equal to the one the site alr
 labels (a site from before this rule is not stuck; a changed filter, more readers, other columns or another entity with
 the same filters are refused). The example Blueprint, its sealed samples and the trading
 template lost their filters in WEB-062 (#1174). The list above still names `report_filters` for such an older report.
+
+Component binding (ERP-046, contract 4.4, ADP-C-074 to ADP-C-076): after the integrity and target checks the adapter
+refuses, forward and inverse, a component level below the site class's, an unknown site class, and on a production site
+an artifact without levels and digests (schema 0.1.0 or 0.2.0, `component_not_eligible`, pointer `/components`). That
+last refusal (`require_binding`) is on by default in every build, test builds included. Only the literal `False` turns it
+off, and only in a build with test hooks, which a production or unknown environment refuses. A test that applies an old
+sample to a production site says so by name: `harness.make_old_sample_adapter`, or `make_harness` and
+`make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). The level is the sender's
+claim until artifacts are signed (ERP-054).

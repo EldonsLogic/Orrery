@@ -23,6 +23,7 @@ from change_engine.adapter.storage import SQLiteAdapterStore
 from change_engine.tests.test_bpl_012_engine_adapter import _ctx
 from change_engine.tests.test_erp_026_durable_adapter_state import PROVISION
 from change_engine.tests.test_sec_022_bpl_032_roles import TENANT, _Base, grant, role, step
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 SYSTEM = {"kind": "system", "id": "assignments"}
 LOGGER = "change_engine.adapter.frappe_backend"
@@ -254,7 +255,7 @@ class SyncAtTheAdapter(unittest.TestCase):
     def test_deny_02_an_artifact_naming_a_user_or_an_assignment_refuses_at_plan(self):
         from change_engine.tests.test_erp_012_frappe_adapter import _make_initial_build
 
-        adapter = ChangeEngineAdapter(test_hooks=True)
+        adapter = make_old_sample_adapter()
         self.assertTrue(adapter.call("provision_site", _ctx(), PROVISION)["ok"])
         art = _make_initial_build()
         self.assertTrue(adapter.call("plan", _ctx(), {"artifact": art})["ok"])  # allowed control
@@ -338,7 +339,7 @@ class RolesNamedByTheCaller(unittest.TestCase):
 
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(adapter, "t_alpha")
         site_db = sim.sites["t-alpha.localhost"]
         site_db.rows["tabItem"]["ITEM-001"] = {"name": "ITEM-001", "item_code": "ITEM-001", "standard_rate": 25.0,
@@ -1051,7 +1052,7 @@ class FailedClearAtTheAdapter(unittest.TestCase):
 
         self.sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: self.sim, auto_create_sites=True, offline_ddl_simulator=True)
-        self.adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        self.adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(self.adapter, "t_alpha")
         from change_engine.adapter.mapping import engine_role_name
         self.sim.sites["t-alpha.localhost"].doctype_meta["Item"]["perms"][engine_role_name("sales_rep")] = {"read": 1}

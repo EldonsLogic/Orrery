@@ -505,15 +505,16 @@ class ChangeEngineAdapter:
         action_policy: ActionPolicyEnforcer | None = None,
         action_handlers: dict[str, Callable[[Any, AuthorizedAction], Any]] | None = None,
         resolve_session_tenant: Callable[[str], str | None] | None = None,
-        require_binding: bool | None = None,
+        require_binding: bool = True,
     ) -> None:
         production = is_production(test_hooks, environment)
         if production and test_hooks:
             raise StoreRefused("test hooks are refused in production (unset, empty or unknown environments count as production)")
-        # ADP-C-075 (contract 4.4, ERP-046): refuse a pre-binding artifact on a production site. Always on in a build
-        # without test hooks, so in every production build; only a test build may switch it off (ADP-C-069), and does
-        # by default, so the suites that apply 0.1.0 samples to production sites keep running.
-        self._require_binding = (not test_hooks) if require_binding is None else require_binding is not False
+        # ADP-C-075 (contract 4.4, ERP-046): refuse a pre-binding artifact on a production site. On by default in every
+        # build, test builds included, so a forgotten switch cannot leave it off. Only the literal False turns it off
+        # (None, 0, "" or "false" leave it on), and only in a test build (ADP-C-069): a test that needs it off says so
+        # by name (harness.make_old_sample_adapter, make_harness and make_frappe_harness for ADP-C-075 run (1)).
+        self._require_binding = require_binding is not False
         if not self._require_binding and not test_hooks:
             raise ValueError("the pre-binding refusal can be switched off in a test build only (ADP-C-069, ADP-C-075)")
         if store is None and production:

@@ -16,6 +16,7 @@ from change_engine.adapter.mariadb_store import MariaDBAdapterStore
 from change_engine.adapter.storage import SQLiteAdapterStore, TenantMismatch
 from change_engine.tests.test_bpl_012_engine_adapter import _ctx, _make_initial_build
 from change_engine.tests.test_erp_026_durable_adapter_state import PROVISION, MariaDBBase, mariadb_only
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 SYSTEM = {"kind": "system", "id": "assignments"}
 FUTURE = 10_000_000  # seconds: far past any lease
@@ -276,7 +277,7 @@ class SqliteCases(Cases, unittest.TestCase):
         self.real_clock = self.store.clock
 
     def worker(self, backend=None):
-        return ChangeEngineAdapter(test_hooks=True, environment="test", store=self.store, frappe_backend=backend)
+        return make_old_sample_adapter(environment="test", store=self.store, frappe_backend=backend)
 
     def expire(self, adapter):
         self.store.clock = lambda: time.time() + FUTURE
@@ -290,7 +291,7 @@ class MariaCases(Cases, MariaDBBase):
     """MariaDB: one connection per worker, so the locks and the compare-and-set are the database's own."""
 
     def worker(self, backend=None):
-        return ChangeEngineAdapter(test_hooks=True, environment="test", store=self.make_store(), frappe_backend=backend)
+        return make_old_sample_adapter(environment="test", store=self.make_store(), frappe_backend=backend)
 
     def expire(self, adapter):
         adapter.store.clock = lambda: time.time() + FUTURE

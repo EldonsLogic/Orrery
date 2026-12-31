@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 
 from change_engine.adapter import ChangeEngineAdapter
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 from change_engine.adapter.mariadb_store import MariaDBAdapterStore
 from change_engine.adapter.storage import IdempotencyConflict, SQLiteAdapterStore, TenantMismatch
 from change_engine.adapter.store_api import AdapterStore, StoreRefused
@@ -262,7 +263,7 @@ class MariaDBConformance(MariaDBBase, StoreConformance):
         s.write_field_data("t_alpha", "customer", "/f", 42)
         dump = subprocess.run(["docker", "exec", CONTAINER, "mariadb-dump", f"-u{self.user}", f"-p{self.pw}", "--single-transaction",
                                self.db], capture_output=True, check=True).stdout
-        later = ChangeEngineAdapter(test_hooks=True, store=self.reopen(s))  # real apply after the dump: lost by the restore
+        later = make_old_sample_adapter(store=self.reopen(s))  # real apply after the dump: lost by the restore
         inp = _apply_input(later, "apply_after_dump_0001")
         applied = later.call("apply", _ctx(), inp)
         self.assertEqual(applied["result"]["status"], "applied", applied)
@@ -271,7 +272,7 @@ class MariaDBConformance(MariaDBBase, StoreConformance):
         self._admin.cursor().execute(f"CREATE DATABASE {self.db} CHARACTER SET utf8mb4")
         subprocess.run(["docker", "exec", "-i", CONTAINER, "mariadb", f"-u{self.user}", f"-p{self.pw}", self.db],
                        input=dump, capture_output=True, check=True)
-        restored = ChangeEngineAdapter(test_hooks=True, store=self.reopen(later.store))
+        restored = make_old_sample_adapter(store=self.reopen(later.store))
         replay = restored.call("provision_site", _ctx(), PROVISION)
         self.assertTrue(replay["ok"] and replay["replayed"], replay)
         self.assertEqual(restored.store.read_field_data("t_alpha", "customer", "/f"), 42)

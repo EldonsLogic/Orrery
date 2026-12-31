@@ -204,6 +204,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:29Z: first full read of #1215 (BPL-061 part 3) at 0fb08cd5 posted as changes requested (review 6574558800, Claude Sonnet 5.5): RULES 42 PASS, three Medium, five Low.
 - 13:31Z: first full read of #1229 (PLT-056, new) started: Claude Sonnet 5.5, high, RULES 42.
 - Correction of the 13:09Z line on #1222: the time limit of the CE-SEC-005 bench group goes to 390 s, not 480 s (a pinned test allows no more).
+- 13:32Z: #1222 (BPL-033) fix round 2 of 2 and the join of main pushed: f7bdb870. 1,000 tests of the row, 251 of the bench runner and the rollback group pass on the joined tree (12 collection errors of three real-bench files in one combined call are the same on plain main; alone they skip). Fix-check by Claude Sonnet 5.5, high, started.
+- 13:33Z: first full read of #1227 (SEC-024, text of ADR-0184) started: Claude Sonnet 5.5, high, RULES 42.
+- 13:35Z: coordinator 445 ends at its context limit; 446 goes on.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -40,11 +40,6 @@ class Revocation:
         return check()
 
     # -- customer sessions and members ---------------------------------------------------
-    def _void_invites(self) -> dict:
-        """For the write that ends the sessions of an account that may be stolen: the invites it sent end too."""
-        now = self.now()
-        return {"invites_void_at": lambda before: now if before is None else max(before, now)}
-
     def _bump_all(self, memberships, **fields) -> None:
         """Bump every row even if one is busy; raise IDN-075 at the end, so one busy
         row never spares the others. A row gone meanwhile has no session left."""
@@ -68,7 +63,7 @@ class Revocation:
             for m in members:
                 for family_id in self.repo.families_for(person_id, m.tenant_id):
                     self.repo.revoke_family(family_id)
-            self._bump_all(members, **(self._void_invites() if reason == "logout" else {}))
+            self._bump_all(members, end_invites=reason == "logout")
 
     def end_own_sessions(self, caller) -> None:
         """Sign out everywhere: every session of the caller in every tenant, this one too. The invites they sent
@@ -135,8 +130,8 @@ class Revocation:
             else:
                 self._pay(lambda: self._may_act_on(caller, person_id, tenant_id), caller, step_up_ticket,
                           SESSION_REVOKE, person_id, member_act_digest(SESSION_REVOKE, tenant_id, person_id, reason))
-            void = self._void_invites() if reason == "compromise" else {}
-            if not self.repo.bump_membership_session(person_id, tenant_id, None if me == person_id else caller, **void):
+            if not self.repo.bump_membership_session(person_id, tenant_id, None if me == person_id else caller,
+                                                     end_invites=reason == "compromise"):  # a stolen account's too
                 raise IdentityError("IDN-083")
 
     def suspend_membership(self, caller, person_id, tenant_id, step_up_ticket=None) -> None:

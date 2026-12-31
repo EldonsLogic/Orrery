@@ -73,7 +73,7 @@ class Membership:
     invited_by: Optional[str] = None
     created_at: int = 0
     owner_roles_ending: frozenset = frozenset()  # names of owner roles being taken away: none makes an owner who stays
-    invites_void_at: Optional[int] = None  # invites this person sent until then let nobody in (their sessions were ended)
+    invites_from_session: int = 0  # invites this person sent in an earlier session version let nobody in
 
 
 @dataclass(frozen=True)
@@ -170,6 +170,7 @@ class Invite:
     expires_at: int
     used_at: Optional[int] = None
     withdrawn_at: Optional[int] = None
+    sender_session: int = 0  # the session version of `created_by` when it was stored; 0 lets nobody in
 
 
 @dataclass(frozen=True)

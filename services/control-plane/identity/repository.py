@@ -239,17 +239,19 @@ class Repository(ABC):
         return self._cas_membership_by(actor, cur, new, other_owners)
 
     def bump_membership_session(self, person_id: str, tenant_id: str, actor=None, other_owners=None,
-                                **fields) -> bool:
+                                *, end_invites: bool = False, **fields) -> bool:
         """End every session of this membership: raise its session version by one
-        (and set `status`, `mfa_required`, `owner_roles_ending` or `invites_void_at` when given) on the current row, changing
+        (and set `status`, `mfa_required` or `owner_roles_ending` when given) on the current row, changing
         nothing else, so a concurrent suspension or bump is never undone (N2). A function given for a field
         gets the value on the current row. False if there is no row."""
-        if not set(fields) <= {"status", "mfa_required", "owner_roles_ending", "invites_void_at"}:
+        if not set(fields) <= {"status", "mfa_required", "owner_roles_ending"}:
             raise IdentityError("IDN-051")  # a coding mistake, not a lost race
         for _ in range(self._CAS_TRIES):
             cur = self.get_membership(person_id, tenant_id)
             if cur is None:
                 return False
+            if end_invites:  # what was sent up to this write is of an earlier version (`put_invite` asks for it)
+                fields["invites_from_session"] = cur.session_version + 1
             new = replace(cur, session_version=cur.session_version + 1,
                           **{k: v(getattr(cur, k)) if callable(v) else v for k, v in fields.items()})
             if self._write_membership(cur, new, actor, other_owners):
@@ -374,7 +376,7 @@ class Repository(ABC):
         """Raise the session high-water mark to the current row's version, then
         delete that row only if it is unchanged, so a bump landing in between is
         never lost from the mark. False if there is no row. `at` is kept with the mark
-        (`left_at`): invites from until then neither bring this person back nor count as theirs."""
+        (`left_at`): invites from until then do not bring this person back."""
         for _ in range(self._CAS_TRIES):
             cur = self.get_membership(person_id, tenant_id)
             if cur is None:
@@ -519,7 +521,8 @@ class Repository(ABC):
         """Every membership of the person, in any status (SEC-005 session revocation)."""
     @abstractmethod
     def put_invite(self, invite: Invite, actor) -> None:
-        """Store it; IDN-009 in the same atomic step, with nothing stored, unless `still_signed_in(actor, tenant)`."""
+        """Store it; IDN-009 in the same atomic step, with nothing stored, unless `still_signed_in(actor, tenant)`. That
+        rule also makes `sender_session`, the version in the claims, the one of the sender's row at that moment."""
     @abstractmethod
     def get_invite(self, invite_hash: str) -> Optional[Invite]: ...
     @abstractmethod
@@ -535,16 +538,16 @@ class Repository(ABC):
 
     def invite_refused(self, invite: Invite) -> Optional[str]:
         """Why this invite lets nobody in, or None. Its sender has to be in the company still, with an active account
-        and membership, without having left since, and without `invites_void_at` since. That it has ended (`expires_at`) is
-        asked by the reader and by `accept_invite`."""
+        and membership, and the invite has to be from after they last left (every version up to the high-water mark) and
+        from no session before `invites_from_session`. Versions and no clock, so nothing slips in between. That it has
+        ended (`expires_at`) is asked by the reader and by `accept_invite`."""
         if invite.used_at is not None or invite.withdrawn_at is not None:
             return "used" if invite.used_at is not None else "withdrawn"
         p, m = self.get_person(invite.created_by), self.get_membership(invite.created_by, invite.tenant_id)
-        left = self.left_at(invite.created_by, invite.tenant_id)
         if p is None or p.active is not True or m is None or m.status is not MembershipStatus.ACTIVE \
-                or (left is not None and left >= invite.created_at):
+                or invite.sender_session <= self.get_session_high_water(invite.created_by, invite.tenant_id):
             return "sender_gone"
-        if m.invites_void_at is not None and m.invites_void_at >= invite.created_at:
+        if invite.sender_session < m.invites_from_session:
             return "sender_signed_out"
         return None
 

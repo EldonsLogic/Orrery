@@ -41,7 +41,7 @@ class InviteService:
             now = self.idn.now()
             secret = secrets.token_urlsafe(32)
             self.idn.repo.put_invite(Invite(secret_hash(secret), tenant_id, channel.normalised(),
-                                            caller.subject, now, now + ttl), caller)
+                                            caller.subject, now, now + ttl, sender_session=caller.session_version), caller)
             return secret
 
     def withdraw(self, caller: AccessClaims, tenant_id: str, invite_hash: str) -> None:
@@ -64,7 +64,7 @@ class InviteService:
     def accept(self, secret, person_id: str) -> Membership:
         """`person_id` is the signed-in person accepting; their verified channels
         must include the channel the invite is bound to."""
-        with self.idn.decision("invite.accept", Realm.CUSTOMER, person_id, None):
+        with self.idn.decision("invite.accept", Realm.CUSTOMER, person_id, None) as ctx:
             if not isinstance(secret, str) or not 0 < len(secret) <= 256:
                 raise IdentityError("IDN-031")
             h = secret_hash(secret)
@@ -89,9 +89,12 @@ class InviteService:
             if left is not None and left >= invite.created_at:
                 raise IdentityError("IDN-031", "person_left_since")
             # Both founders: a new invite waits until the old roles are really gone. The invite is not used up by waiting.
-            if self.idn.repo.get_session_high_water(person_id, invite.tenant_id) \
-                    and resolve_roles(self.idn.roles, invite.tenant_id, person_id):
-                raise IdentityError("IDN-093")
+            # The company's log says who waits, so that somebody can help: address and secret have matched by now.
+            if self.idn.repo.get_session_high_water(person_id, invite.tenant_id):
+                ctx.update(tenant=invite.tenant_id, detail=f"invite={h[:12]}")
+                if resolve_roles(self.idn.roles, invite.tenant_id, person_id):
+                    raise IdentityError("IDN-093")
+                ctx.clear()
             version = self.idn.next_session_version(person_id, invite.tenant_id)
             now = self.idn.now()
             membership = Membership(person_id, invite.tenant_id, invited_by=invite.created_by,

@@ -28,6 +28,13 @@ Invites: only a role for the whole company may invite, an open invite can be wit
 - Using an invite and joining are one write, which also asks for the end time. The log line of a withdrawal has a short mark of the invite. Texts and the record say what a paused sender, a second account and a suspended company mean.
 - Tests first, seen red. Identity 1611 passed, members 65 passed, on the Mac. 18 more conditions removed or weakened once each: a test failed every time, one of them only after a test was added.
 
+## Round 3, after the approval of c27c1409b (five Lows), local
+- #1237 at 1cff4c98 and `main` at afeab3f7f joined; the one conflict was in `docs/decisions/INDEX.md`, both new rows kept.
+- The invites of a sender are judged by session version and no longer by the clock, so none slips past a sign-out (L1). Two sign-outs have a test (L2). A former member who waits is in the log of the company (L3). ADR-0159 quotes the cost whole (L4) and names the risk after a lift (L5).
+- ADR-0194: the two Lows of the read of #1237.
+- `services/operate/tests/channels/test_channels_phone.py`: the test of two places waits for the state it asserts and lets each answer go by hand; it had failed once on a slow GitHub machine.
+- Tests first, seen red. Identity 1621 passed, members 65 passed, `test_channels_phone.py` 135 passed, on the Mac. 13 conditions of the invites removed or weakened once each: a test failed every time. The test of two places passed 50 times quiet and 50 times under load; it fails with one place, with three, and with a third given out later.
+
 ## Tokens or cost
 Unknown.
 

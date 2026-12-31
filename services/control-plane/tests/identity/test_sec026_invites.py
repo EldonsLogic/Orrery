@@ -1,5 +1,7 @@
 """SEC-026: who may invite and withdraw an invite, and which open invites end when somebody leaves (ADR-0118 "Answers of
 2026-12-29", ADR-0159 open question 4)."""
+import threading
+
 import pytest
 from conftest import ADMIN, OWNER, SALES
 from test_plt034 import code
@@ -251,6 +253,8 @@ def test_a_new_invite_waits_until_the_old_roles_are_gone(w, old):
     w.clock.advance(60)
     secret = invite(w)
     assert code(lambda: accept(w, secret)) == "IDN-093" and w.repo.get_membership("p-new", "t-a") is None
+    e = w.audit.events()[-1]  # the company sees that somebody waits, and for which invite
+    assert (e.subject, e.tenant, e.detail) == ("p-new", "t-a", f"invite={secret_hash(secret)[:12]}")
     hold(w, "p-new")
     accept(w, secret)  # the same invite, once they are gone
 
@@ -261,7 +265,7 @@ def test_a_new_invite_waits_while_the_old_roles_cannot_be_read(w):
     w.clock.advance(60)
     secret, first = invite(w), invite(w, channel=OTHER)
     w.resolver.roles[("t-a", "p-new")] = RuntimeError("down")
-    assert code(lambda: accept(w, secret)) == "IDN-012"
+    assert code(lambda: accept(w, secret)) == "IDN-012" and w.audit.events()[-1].tenant == "t-a"
     w.add_person("p-other", OTHER.address, mfa=False, member_of=())
     w.resolver.roles[("t-a", "p-other")] = RuntimeError("down")
     accept(w, first, "p-other")  # who was never a member has no old roles to wait for
@@ -275,6 +279,19 @@ def test_roles_in_another_company_are_not_waited_for(w):
     w.clock.advance(60)
     w.resolver.roles[("t-b", "p-new")] = (OWNER,)
     accept(w, invite(w))
+
+
+def test_only_the_one_who_waits_is_named_in_the_company(w):
+    accept(w, invite(w))
+    hold(w, "p-new", SALES)
+    w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
+    w.clock.advance(60)
+    secret = invite(w)
+    for who, s, want in (("p-clerk", secret, "IDN-033"), ("p-new", "guess", "IDN-031"), ("nobody", secret, "IDN-010")):
+        assert code(lambda: accept(w, s, who)) == want and w.audit.events()[-1].tenant is None
+    hold(w, "p-new")
+    before_the_write(w, lambda: withdraw(w, secret))
+    assert code(lambda: accept(w, secret)) == "IDN-031" and w.audit.events()[-1].tenant is None
 
 
 # --- a stolen account -------------------------------------------------------------------------------------------------
@@ -297,7 +314,6 @@ def test_the_invites_of_a_stolen_account_end_with_its_sessions(w, act):
     assert code(lambda: accept(w, secret)) == "IDN-031" and "sender_signed_out" in why(w)[3]
     accept(w, stays)
     w.repo.remove_membership_recording_version("p-new", "t-a", at=w.clock())
-    assert code(lambda: accept(w, invite(w, "p-admin"))) == "IDN-031"  # the same second: not known which came first
     w.clock.advance(1)
     accept(w, invite(w, "p-admin"))
 
@@ -310,15 +326,32 @@ def test_signing_out_everywhere_ends_the_invites_in_every_company(w):
     assert code(lambda: accept(w, secret)) == "IDN-031"
 
 
-def test_it_happens_in_the_write_that_ends_the_sessions(w):
-    writes, write = [], w.repo._write_membership
-    w.repo._write_membership = lambda cur, new, *a: writes.append((cur, new)) or write(cur, new, *a)
-    compromise(w, "p-admin")
-    [(cur, new)] = writes
-    assert new.session_version == cur.session_version + 1 and new.invites_void_at == w.clock()
-    w.clock.t -= 50  # a clock that went back forgets nothing
-    everywhere(w, "p-admin")
-    assert w.repo.get_membership("p-admin", "t-a").invites_void_at == w.clock() + 50
+@pytest.mark.parametrize("act", [everywhere, compromise])
+def test_an_invite_stored_right_before_the_sessions_end_is_ended_too(w, act):
+    """Stored after every read of the service, seconds later on the clock, and before the write."""
+    swap, secrets = w.repo._swap_membership, []
+    thief = w.claims("p-admin")
+    w.repo._staff_lock = threading.RLock()  # the invite comes from this thread, right in front of the write
+
+    def late(expected, new):
+        if new is not None and new.person_id == "p-admin" and not secrets:
+            w.clock.advance(5)
+            secrets.append(w.invites.create(thief, "t-a", NEW))
+        return swap(expected, new)
+    w.repo._swap_membership = late
+    act(w, "p-admin")
+    assert code(lambda: accept(w, secrets[0])) == "IDN-031" and "sender_signed_out" in why(w)[3]
+    assert code(lambda: w.invites.create(thief, "t-a", NEW)) == "IDN-009"
+
+
+@pytest.mark.parametrize("act", [everywhere, compromise])
+def test_a_second_sign_out_ends_what_was_sent_since_the_first(w, act):
+    act(w, "p-admin")
+    w.clock.advance(60)
+    secret = invite(w, "p-admin")
+    act(w, "p-admin")
+    assert code(lambda: accept(w, secret)) == "IDN-031"
+    accept(w, invite(w, "p-admin"))  # sent in the new session, in the same second
 
 
 @pytest.mark.parametrize("reason", sorted(REVOKE_REASONS - {"compromise"}))

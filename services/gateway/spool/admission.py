@@ -122,7 +122,7 @@ class PhysicalGuard:
     def refusal(self, conn: sqlite3.Connection, path: str) -> str | None:
         now = _monotonic()
         if self._read_at is None or now - self._read_at >= GUARD_REFRESH_SECONDS:
-            self._read_at, self._reading = now, _measure(self._path)
+            self._read_at, self._reading = now, _measure(self._path, conn)
         (held,) = conn.execute("SELECT count(*) FROM open_intents").fetchone()
         return self.cached_refusal(held, path)
 
@@ -141,15 +141,22 @@ class PhysicalGuard:
 _monotonic = time.monotonic
 
 
-def _measure(path: str) -> tuple[int, int] | None:
-    """`size(db) + size(wal)` and the bytes free to this user (`f_bavail`, so blocks kept for root do not count)."""
+def _measure(path: str, conn: sqlite3.Connection) -> tuple[int, int] | None:
+    """The size the file cap counts and the bytes free to this user (`f_bavail`, so blocks kept for root do not count).
+
+    README 12 (a): the main file counts only its pages in use, `page_count - freelist_count`, read on the writer's own
+    connection, so the pages that TX5 frees count as room again (SQLite reuses them; the file never gets shorter, as
+    condition 18 needs). The `-wal` counts its real size. A file or volume that cannot be read gives None.
+    """
     try:
-        size = os.stat(path).st_size
         try:
-            size += os.stat(path + "-wal").st_size
+            size = os.stat(path + "-wal").st_size
         except FileNotFoundError:  # no WAL yet
-            pass
+            size = 0
+        os.stat(path)
         volume: Any = os.statvfs(path)
-        return size, volume.f_bavail * volume.f_frsize
     except OSError:
         return None
+    (pages,), (free_pages,), (page_size,) = (
+        conn.execute(f"PRAGMA {name}").fetchone() for name in ("page_count", "freelist_count", "page_size"))
+    return size + (pages - free_pages) * page_size, volume.f_bavail * volume.f_frsize

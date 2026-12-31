@@ -13,7 +13,7 @@ from collections import Counter
 import time
 
 from .constants import AGGREGATE_INTERVAL_SECONDS, AGGREGATE_SOURCES_MAX, PLATFORM_ONLY_PATHS
-from .errors import SpoolError, SpoolNotServing
+from .errors import SpoolError, SpoolNotServing, short_error
 
 _monotonic = time.monotonic
 
@@ -25,9 +25,11 @@ class AggregateLoop:
         now = _monotonic()
         if now - self._aggregated_at >= AGGREGATE_INTERVAL_SECONDS:
             self._aggregated_at = now
-            self.write_aggregates()
+            refused = self.write_aggregates()
+            if refused:  # #1191 M1: a count the store refused stays in memory and pages, once a round (60 s)
+                self._page("aggregates_failing", f"{self.stream}: {', '.join(sorted(refused))}")
 
-    def write_aggregates(self) -> None:
+    def write_aggregates(self) -> set[str]:
         """One TX4 per tenant with a count not yet written. S counts go only into the platform's (`tenant_id = ''`),
         with the sources that have the most; `preauth` writes one aggregate for everything (4.6). If TX4 is refused,
         the counts stay and that tenant's window keeps its start. A crash loses what is not written (9).
@@ -36,11 +38,15 @@ class AggregateLoop:
         (`_last_counts`); the tenants not reached keep their window start, and the drain's call writes their counts.
 
         One call at a time: two would both write the same counts. Never call it with the writer lock held.
+
+        Returns the short names of the refusals (`short_error`, never a tenant or the error's text), empty when every
+        count was written. #1191 M1: the flusher pages them as `aggregates_failing`; `close()` pages what is left as
+        `refusal_counts_lost` instead.
         """
         unsent: list[tuple[str, str, dict]] = []
         try:
             with self._aggregates_lock:
-                self._write_pending_aggregates(unsent)
+                return self._write_pending_aggregates(unsent)
         finally:
             for start, end, counts in unsent:
                 self._counts_to_platform(start, end, counts)
@@ -55,8 +61,8 @@ class AggregateLoop:
         except Exception as exc:  # noqa: BLE001 - the counts stay; the next round sends them again
             self._page("preauth_counts_unsent", f"{self.stream}: {type(exc).__name__}")
 
-    def _write_pending_aggregates(self, unsent: list) -> None:
-        ledger = self._ledger
+    def _write_pending_aggregates(self, unsent: list) -> set[str]:
+        ledger, refused = self._ledger, set()
         with ledger.mutex:
             end = self._clock()
             pending, sources = ledger.refused - ledger.written, Counter(ledger.sources)
@@ -87,8 +93,10 @@ class AggregateLoop:
                     unsent.append((start, end, counts))
                 if isinstance(exc, SpoolNotServing):
                     raise
+                refused.add(short_error(exc))  # 16 MiB guard, the band, the 8-row cap: the count stays (#1191 M1)
                 self._windows[tenant_id] = start
         self._window_start = end
+        return refused
 
 
 def _named_sources(sources: Counter, total: int) -> dict:

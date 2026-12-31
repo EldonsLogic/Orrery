@@ -529,7 +529,7 @@ class FlusherTests(Case):
             self.put(s, "a2")
             s.close()
         self.assertFalse(s._flusher.is_alive())
-        self.assertEqual((self.ids(), s.audit_drop_count, s.state), (["a1", "a2", None], 0, "closed"))  # None: the aggregate of the count above
+        self.assertEqual((self.ids(), s.audit_drop_count, s.state), (["a1", None, "a2"], 0, "closed"))  # None: the aggregate of the count above, written before the last flush (Q-915)
 
     def test_256_waiting_records_end_the_wait(self) -> None:
         s = self.start()

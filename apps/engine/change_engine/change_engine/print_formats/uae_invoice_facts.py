@@ -582,6 +582,40 @@ def vat_mark_words(doc: Any) -> str:
     return DOCUMENT_LABELS["uae_vat_mark_found"][1] + " " + text + "."
 
 
+# ADR-0188 (rows 1a to 1c of the question on #950): what the UAE page can never print because of its total, refused at
+# posting with the reason and the way out. A total still rounded is refused by both pages (``uae_rounded_total_unsupported``
+# and the plain list), so for every UAE company; an invoice discount taken off the total after VAT only by the tax
+# invoice page (``uae_discount_after_vat_unsupported``): the plain page of a company without a TRN prints it (Eldon's
+# answer on #1186). The same tests as the pages'. A note is not judged here: its own checks refuse a rounded note once
+# the rate file is signed (ADR-0179), and until then a UAE note posts unchecked, as before.
+ROUNDED_TOTAL_NOT_POSTABLE = "uae_rounded_total_not_postable"
+DISCOUNT_AFTER_VAT_NOT_POSTABLE = "uae_discount_after_vat_not_postable"
+
+
+def _nonzero_or_unreadable(doc: Any, field: str) -> bool:
+    from .uae_invoice_routing import _nonzero  # the router imports this module
+
+    try:
+        return _nonzero(doc, field)
+    except (ValueError, ArithmeticError):  # the page cannot read it either
+        return True
+
+
+def total_refusals(fm: Any, doc: Any) -> list[str]:
+    """Codes of ``ROUNDED_TOTAL_NOT_POSTABLE`` and ``DISCOUNT_AFTER_VAT_NOT_POSTABLE`` for an invoice that is not a
+    note; the company's record is read only for a discount after VAT (``party_facts.plain_sale``). Nothing is computed."""
+    codes = [ROUNDED_TOTAL_NOT_POSTABLE] if _nonzero_or_unreadable(doc, "rounding_adjustment") else []
+    basis = str(_get_attr_or_key(doc, "apply_discount_on") or "").strip()
+    if basis == "Grand Total" and _nonzero_or_unreadable(doc, "discount_amount"):  # the converter's test
+        try:
+            plain = party_facts.plain_sale(fm, doc)
+        except Exception:  # fail closed: the tax invoice page refuses it
+            plain = False
+        if not plain:
+            codes.append(DISCOUNT_AFTER_VAT_NOT_POSTABLE)
+    return codes
+
+
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
     posted but its UAE print would be refused for good (the fields lock after posting). In the same
@@ -606,12 +640,19 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
         rate_codes = []
+    try:  # refused at posting too (ADR-0188), so said under that heading and not as a print blocker
+        totals = total_refusals(fm, doc)
+    except Exception:  # never stops a save; posting checks again
+        totals = []
+    if ROUNDED_TOTAL_NOT_POSTABLE in totals and codes:
+        codes = [code for code in codes if code != "uae_plain_invoice_rounded_total_unsupported"]
+    stopping = [*totals, *(parties or [])]
     # The list of what stops posting comes last, under its own heading; beside it the print blockers do
     # not say that the invoice can be posted.
-    lead = (("uae_plain_invoice_will_not_print" if parties else "uae_plain_invoice_posts_but_will_not_print")
-            if plain else "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print")
+    lead = (("uae_plain_invoice_will_not_print" if stopping else "uae_plain_invoice_posts_but_will_not_print")
+            if plain else "uae_invoice_will_not_print" if stopping else "uae_invoice_posts_but_will_not_print")
     head = [lead, *(codes or [])] if codes or codes is None else []
-    stops = ["uae_invoice_will_not_post", *parties] if parties else []
+    stops = ["uae_invoice_will_not_post", *stopping] if stopping else []
     failed = ["uae_invoice_checks_not_run"] if parties is None else []
     warn(fm, head + rate_codes + failed + stops)  # one message per save
 
@@ -889,6 +930,7 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
         _refuse(fm, view, codes, typed, accounts)
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
+    codes += total_refusals(fm, doc)  # ADR-0188
     rate_codes, typed = _rate_refusals(doc, fm)  # one read per row: the codes and the names
     codes += rate_codes
     if codes:
@@ -928,7 +970,7 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLIER_TRN_NEEDED",
            "carries_vat", "INSTALLED_FIELDS", "plain_blockers", "PARTY_FACTS_FIELD", "vat_mark", "vat_mark_words",
-           "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
+           "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD", "total_refusals",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",
            "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

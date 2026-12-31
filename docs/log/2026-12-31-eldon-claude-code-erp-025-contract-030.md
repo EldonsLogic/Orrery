@@ -45,3 +45,12 @@ Unknown.
 ## Next step
 ERP-025: the partner's word for the one line, then a review by another model, then the gateway handler (7e) to 0.3.0 and
 the screen texts.
+
+## Review round 1 (still local)
+A read by Claude Sonnet 5.6 at the first commit: FIX FIRST, RULES 42 PASS, one Medium, two Lows. All three are fixed in
+the text; the fixes have not been read again.
+- Medium: ADR-0195 now says that two exchange journals that cancel each other out print today with both left off, what
+  that does to the figures, and that an accountant and a founder decide. Compared with `_ledger_statement`,
+  `_ledger_balance` and the renderer's sum checks; the engine's report source was not read.
+- Low 1: the contract's header says that ADR-0195 holds for the three codes and the two limits.
+- Low 2: ADR-0195 no longer counts slices 7b and 7c and the hidden-field refusal as open.

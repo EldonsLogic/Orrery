@@ -23,7 +23,7 @@ The partner's side wrote ten replacements ([comment on PR #1221](https://github.
 
 | Line | Change | Rests on |
 |---|---|---|
-| 3, 7 | Version 0.3.0; the header names this record and says that ADR-0145 holds with its section 5 notes on cards 25 and 32 | this record |
+| 3, 7 | Version 0.3.0; the header says that ADR-0145 holds, except for the three codes and the two limits, where this later record holds | this record |
 | 15 | For a statement, `customerId` and `companyId` are our record ids (`rec_` and a ULID); any other text that passes `ID` answers the one `404 document_not_available`, from the engine; a receipt's `recordId` is still the engine's record name | the code (`act_as_hook.py`, `_record_name`); ADR-0126 item 9; ADR-0145 2.2 left it to 7c |
 | 47 | The three codes in the 422 row, each with its meaning | point 1; ADR-0145 section 5 |
 | 51 | `document_render_limit` also means that the read left too little of the render slot, which a customer with a long history can meet on every try although the code is retryable | the code (`_read_document`); ADR-0145 section 5, switch-on point (a) |
@@ -38,10 +38,11 @@ The partner's side wrote ten replacements ([comment on PR #1221](https://github.
 - Edit ADR-0145: it is Accepted.
 
 ## Consequences
-- The gateway handler (7e) can be built to 0.3.0. The route stays off; the other points of ADR-0145's switch-on list are open, the English and Arabic screen texts among them.
+- The gateway handler (7e) can be built to 0.3.0. The route stays off. Of ADR-0145's switch-on list, slices 7b and 7c and the refusal for a hidden ledger field are merged, and this change names the codes, limits and order in the contract. Still open are, among others, slice 7e, SEC-024 (7d), the reviewed grant, the Arabic label review, the screen texts, a bound on the report's read of the history before the period, and the outside security check.
 - The engine's code-table test no longer waits for the contract: `AWAITING_CONTRACT` is emptied in the same change.
 - Open, for the partner's side: on a host with one or two processors one tenant's two renders can take every slot (review of #1221, Low 1). A lower tenant cap there or a smallest host size belongs on the switch-on list.
-- Open, for an accountant and a founder (ADR-0145 section 5, points (b) and (c)): a customer whose books were opened inside the period, and the rare pair of exchange journals. Another answer than today's refusal comes as a new version of the contract.
+- Open, for an accountant and a founder (ADR-0145 section 5, point (b)): a customer whose books were opened inside the period. Today the statement is refused with `statement_opening_entry_in_period`. Another answer comes as a new version of the contract.
+- Open, for an accountant and a founder (ADR-0145 section 5, point (c)): exchange gain-or-loss journals of a zero-balance revaluation, which the engine's report leaves out. With one such journal up to the end date the statement is refused, because the closing row and the ledger sum disagree. **With two that cancel each other out, both up to the end date, the statement prints today without them and nothing warns.** The closing balance, what the customer owes, is right, and opening plus entries still equals closing. What is wrong: entries dated in the period are missing from the page and from its debit and credit totals, and if one journal is dated before the period and the other in it, the opening balance is off by that amount. They accept this rare case or ask for a guard before the switch-on; a guard with a code of its own needs a new version of the contract.
 
 ## Supersedes
 none. It extends ADR-0145 section 2 item 5 and changes the entry and host numbers of its section 3 (3.1 and 3.3).

@@ -3,9 +3,10 @@ A site holds its modules as the Blueprint does, by key; one that is off is kept 
 from __future__ import annotations
 
 import copy
-import json
 
-from .contract import CONTRACTS, canon, validator_for
+from validator.versions import load_versions
+
+from .contract import canon, validator_for
 from .fake_model import _Site
 
 # Always held for the gate (9.5): the storage a module needs is the adapter's own, and the artifact cannot know it.
@@ -14,8 +15,6 @@ MODULE_KINDS = {"module.configure": "gated", "module.disable": "gated", "module.
 EXPORTED_MODULE = ["abTests", "activityTypes", "batchFromWorkOrder", "bom", "campaignLink", "channels", "component", "consent",
                    "emailBlocks", "emailTemplates", "entities", "leadSources", "lostReasons", "materialTransfer", "operations",
                    "pipeline", "roles", "segments", "subcontracting", "taskStatuses", "timesheets", "views", "warehouses"]
-# What the adapter knows of a module node, at every depth: the module part of the Blueprint schema it was built with.
-_BLUEPRINT = json.loads((CONTRACTS / "blueprint.schema.json").read_text(encoding="utf-8"))["$id"]
 WITH_PROVENANCE = ("emailTemplates", "abTests")  # their entries carry a provenance of their own
 
 
@@ -38,7 +37,10 @@ def exported(on: dict) -> dict:
 
 
 def known(key: str, node: dict) -> bool:
-    return set(node) <= {*EXPORTED_MODULE, "provenance"} and validator_for(f"{_BLUEPRINT}#/$defs/{key}Module").is_valid(node)
+    """What the adapter knows of a module node, at every depth: its own list of settings and the module part of the current
+    Blueprint schema."""
+    schema = list(load_versions().values())[-1]["$id"]
+    return set(node) <= {*EXPORTED_MODULE, "provenance"} and validator_for(f"{schema}#/$defs/{key}Module").is_valid(node)
 
 
 def certified_only(key: str, node: dict) -> bool:

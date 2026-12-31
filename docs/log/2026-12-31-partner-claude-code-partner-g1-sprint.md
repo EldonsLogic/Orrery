@@ -328,6 +328,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 19:03Z: #1243 (records) is green on the eight required checks but cannot merge: the plan edit sits inside the commit that joins main (coordinator 461's mistake; merge-bookkeeping red). Asked the partner for the word to close it and open a clean copy.
 - 19:03Z: Eldon's side named #1242 at c8d74903 and #1237 at 5af6e836 as final; both fix-checks with RULES 42 started, one child, Claude Sonnet 5.5 at high.
 - 19:08Z: coordinator 461 hands over to 462 (context limit). Four readers run: #1244, #1245, #1239, and #1242 with #1237.
+- 19:14Z (coordinator 462, Claude Opus 5.6, took over from 461 at 19:10Z): **#1233 (BPL-050, choice lists on live sites) and #1238 (CMP-046, UAE tax answers asked again) MERGED** at 6657e6d0 and d4486ea0, on Eldon's own answers by button (#950 comments 8263182697 and 8263182342) and the formal approvals at these heads (6577816339, 6577816004). Both are Tier 3 under ADR-0164: two reads each by models other than the author's (Sonnet 5.5 ours, Sonnet 5.6 theirs), RULES 42 PASS in both, the eight required checks green. Eldon's answers are clicks, not a line-by-line read.
+- 19:14Z: Q-1039, first half: Eldon by button "Yes, a person checks first" (8263183074); the partner had said yes (8260981736). Their side writes the record.
+- 19:15Z: BPL-050, the pull request that closes the row: builder started (Claude Opus 5.5, high, task type security, base main 4d29848e). The bench case for the single removal waits for #1244.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

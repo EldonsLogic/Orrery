@@ -43,6 +43,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 02:52Z: ERP-008: #1206 at 0c575107 joined into S2 (local d978f48e), a builder (Claude Opus 5.5) brings the member sync in line with section 5.9 of the adapter contract; S2's fix round 2 joined into S4 (local 7bf39d94, one conflict in the role write, 148 related tests green).
 - 03:08Z: ERP-008 S2 (#1207): the member sync follows section 5.9 of the adapter contract (Claude Opus 5.5; both adapter suite runs 432 passed, S2 file 55 tests); local commit 25825790 on #1206 at 0c575107, not pushed. Check of both new steps and RULES 42 by the same Claude Sonnet 5.5 reader started. Answers to Eldon's side on the failed cache clear, rights while a module is off, and the order of refusals: posted on #950.
 - 03:08Z: coordinator 427 takes over (automatic start 293 of 325).
+- 03:20Z: check of #1207 at the local head 25825790 (Claude Sonnet 5.5): no Blocker or High, RULES 42 PASS; one Medium older than the PR and also on main (a `full` member sync left an account the store never knew enabled). Kept inside ERP-008, no new row; Eldon's side asked for the same (#950 8242756093).
+- 03:33Z: the gap is closed locally by a new builder (Claude Opus 5.5, advisor twice): commit c2842374, S2 file 65 passed, adapter suite 432 twice; real bench not run yet. The check of this commit, with a real bench run, has started (Claude Sonnet 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -222,7 +222,10 @@ class Proxy:
 
     def close(self) -> None:
         if self._server.fileno() >= 0:
-            self._server.shutdown(socket.SHUT_RDWR)  # wakes the accept call, which would keep the port open
+            try:  # wakes the accept call, which would keep the port open (Linux); macOS raises here, and needs none
+                self._server.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             self._server.close()
 
 

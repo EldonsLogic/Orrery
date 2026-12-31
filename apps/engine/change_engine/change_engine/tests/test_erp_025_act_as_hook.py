@@ -659,8 +659,7 @@ class CodeTableTests(unittest.TestCase):
     # Codes the engine hands back that the contract adds in its next minor version (written for Eldon's side; card 25
     # A, and #1221 review Low 2 and Medium 2). Take each code out of this set in the same change that adds it to the
     # contract: the test fails while the set holds a code the contract lists (#1221 review, Low 9).
-    AWAITING_CONTRACT = {"statement_entries_on_other_account", "statement_finance_book_entry",
-                         "statement_opening_entry_in_period"}
+    AWAITING_CONTRACT = set()
 
     def test_codes_match_the_contract_hand_back_list(self):
         text = (PKG.parents[3] / "contracts" / "document-routes.md").read_text(encoding="utf-8")

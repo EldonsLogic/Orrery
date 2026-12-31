@@ -30,12 +30,14 @@ from typing import Any, Callable, Mapping, Sequence
 from .budget_store import (
     Attribution,
     AttributionSummary,
+    Backlog,
     BudgetStore,
     BudgetStoreUnavailable,
     CommitOutcome,
     Hold,
     HoldNotFound,
     LatchLog,
+    OldestItem,
     OverrunAlert,
     OwedItem,
     Spend,
@@ -80,7 +82,7 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
             AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve_unless_latched',
                 'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
                 'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'release_owed',
-                'owed_of', 'record_release'))
+                'owed_of', 'record_release', 'backlog_age'))
         OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL
         OR to_regprocedure('gateway_budget.owe_estimate_charged(text[])') IS NULL"""
 # Owed alert kinds this gateway sends (migrations 0004 and 0006). A row of any other kind is logged, never sent and
@@ -461,7 +463,8 @@ class PostgresBudgetStore(BudgetStore):
         ends unsent ones free, except a hold whose release is written down and still due (it waits for its release);
         each charge owes one `estimate_charged` alert in the same transaction (migration 0006), sent by `deliver_owed`;
         prunes old hold records (README). A release kept only in memory does not protect its hold from the charge.
-        Caps do not depend on it. At most 1000 holds or rows per step and call, so run it on a schedule."""
+        Caps do not depend on it. At most 1000 holds or rows per step and call, so run it on a schedule
+        (`BudgetHousekeeper`)."""
         self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES)
         rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2, $3)",
                              (self.region, self._retention, self._keep), self._deadline_s)
@@ -608,6 +611,39 @@ class PostgresBudgetStore(BudgetStore):
         rows = self._db.call("owed", "SELECT * FROM gateway_budget.owed_of($1, $2)", (self.region, tenant_id),
                              self._deadline_s)
         return tuple(_owed_item(r, tenant_id) for r in rows)
+
+    def backlog(self) -> Backlog:
+        """As the port says, from the database (migration 0007; a database without it fails here only, never a call).
+        Releases kept only in this process's memory are not in it until they are written down (`sweep` writes them)."""
+        row = self._db.call("backlog", "SELECT * FROM gateway_budget.backlog_age($1)", (self.region,),
+                            self._deadline_s)
+        if len(row) != 1:
+            raise _odd("backlog")
+        row = row[0]
+        try:
+            owed, due = _count("backlog", row["owed"]), _count("backlog", row["releases_due"])
+            oldest_owed = None if row["owed_id"] is None else OldestItem(
+                _text(row["owed_id"]), _text(row["owed_kind"]), _text(row["owed_tenant"]), _age(row["owed_age_s"]))
+            oldest_release = None if row["release_op"] is None else OldestItem(
+                _text(row["release_op"]), "release", _text(row["release_tenant"]), _age(row["release_age_s"]),
+                _text(row["release_hold"]))
+        except (TypeError, ValueError):
+            raise _odd("backlog") from None
+        if (oldest_owed is None) != (owed == 0) or (oldest_release is None) != (due == 0):
+            raise _odd("backlog")
+        return Backlog(owed, due, oldest_owed, oldest_release)
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError("not an id")
+    return value
+
+
+def _age(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("not an age")
+    return max(0.0, float(value))
 
 
 def _unsettled(row: Any, tenant_id: str) -> UnsettledCharge:

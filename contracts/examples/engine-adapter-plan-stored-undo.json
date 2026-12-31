@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "auditId": "aud_example00000001",
+  "replayed": false,
+  "result": {
+    "planToken": "pln_example000000000002",
+    "artifactId": "art_d2410f9012062cff6000e1136f11a380",
+    "siteConfigHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "verdict": "needs_gate_approval",
+    "carriedOutBy": "rollback",
+    "steps": [
+      {
+        "seq": 1,
+        "disposition": "gated",
+        "ddlImpact": "none",
+        "reasonCode": "storage_not_additive"
+      },
+      {
+        "seq": 2,
+        "disposition": "gated",
+        "ddlImpact": "none",
+        "reasonCode": "storage_not_additive"
+      }
+    ],
+    "storage": {
+      "additive": 0,
+      "semantic": 0,
+      "statementCount": 0
+    },
+    "evidenceRef": "evd_example02",
+    "expiresInSeconds": 900
+  }
+}

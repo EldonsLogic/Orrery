@@ -108,8 +108,10 @@ Eldon's side has an answer to each point, taken by the coordinator on Eldon's ge
 ([comment 8236432489](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236432489)); not read or answered one by
 one; can be changed. Two parts were taken later on the same word and are not in that comment: the narrower exception in
 point 1, which replaces the comment's wider wording, and the undo of a failed run in point 4. Point 1 is Eldon's. Points 2
-to 5 are for both founders: the partner's yes is owed, and they stay open until it is given. Point 1 is built as in (a), in
-the second change of BPL-061. Until an answer to the others is built: 2 is as in (b), as today; 3 is refused, as in (c); 4
+to 5 are for both founders. The partner said yes to them as recommended on 2026-12-31, "A as recommended for all"
+([comment 8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667), card 44); Eldon has not read
+them. Point 1 is built as in (a), in the second change of BPL-061, and point 2 as in (a), in the third. Until an answer to the
+others is built: 3 is refused, as in (c); 4
 cannot come up, because an adapter blocks `manufacturing` and `projects` that bills hours (decision 11); 5 is as in (a).
 
 1. **One mapping for two revisions (Eldon; built as in (a), engine-mapping.md rule 11, `CMP-MAP-013`).** Before, the
@@ -147,13 +149,13 @@ cannot come up, because an adapter blocks `manufacturing` and `projects` that bi
    taken on the general word of 2026-12-30 23:52, for correctness. The compiler has the rule
    (`mapping_conflicts`), and its tests switch between every set of the four modules; `module_samples.py` has the adapter's
    part as code, for the test adapter to take over.
-2. **Team review for plans that change no module (both).** With `manufacturing` on, a new field on `item` compiles as
-   0.4.0 with both flags false; a test pins it. (a) The compiler applies decision 6 to every version once a revision has
+2. **Team review for plans that change no module (both; built as in (a)).** Before, with `manufacturing` on,
+   a new field on `item` compiled as 0.4.0 with both flags false. (a) The compiler applies decision 6 to every version once a revision has
    modules: more team reviews, and those artifacts change their bytes, which decision 3 then has to say. Recommended, for
    security and correctness. (b) It stays as it is, and only a module change asks for the review.
 
    Eldon's side: (a), such plans also wait for a team review once a module is on. Correctness. Not the cheap one. The
-   compiler change, and turning around the test that pins today's rule, belong to the second change of BPL-061.
+   compiler change, and turning around the test that pinned the rule before, came with the third change of BPL-061.
 3. **A module that cannot come back (both).** Switched on again it needs its old definition. When a role or warehouse in
    it is gone, the old one is not valid and any other is refused. (a) A later contract version lets `module.enable` carry
    another definition where the difference is one that `module.configure` could undo exactly, and blocks the rest.
@@ -177,8 +179,9 @@ cannot come up, because an adapter blocks `manufacturing` and `projects` that bi
    its end all the same, so the site returns to a known state; documents that people opened in between are kept, never
    deleted. The outcome counts them for each module in `keptDocuments`, and the adapter keeps in its own record which
    documents they are (engine-adapter.md 5.6.6; taken on the same general word,
-   [comment 8239884025](https://github.com/EldonsLogic/Orrery/pull/1206#issuecomment-8239884025)). The partner's answer is
-   owed here as well.
+   [comment 8239884025](https://github.com/EldonsLogic/Orrery/pull/1206#issuecomment-8239884025)). The partner's
+   yes covers this point too (card 44); Eldon has not read it. The billing of `projects` has a rule of its own (Q-1038, card 74,
+   ADR-0192 point 9).
 5. **Settings an adapter does not write (both).** Q-961 option 1 lets an adapter answer `applied` for settings on its own
    list, shown in the plan. The plan has no place for that list yet. The text here keeps module settings, such as consent
    and tracking, off that list. (a) Keep it so. Recommended, for security. (b) Allow it for named settings once the plan

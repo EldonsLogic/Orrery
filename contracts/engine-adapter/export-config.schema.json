@@ -6,6 +6,15 @@
   "description": "Neutral, normalised export of the active configuration the site actually holds, in Blueprint shape. Quarantined and disabled elements are not in export; they are listed in retained, which is outside the hashed document so that apply followed by rollback gives a byte-identical export. Deterministic: the same configuration gives byte-identical canonical JSON on any site and any day. No business records, no timestamps, no engine-generated ids, no secrets.",
   "anyOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/response" }],
   "$defs": {
+    "module": {
+      "type": "object", "minProperties": 1,
+      "description": "One module that is on. Provenance is never exported: a change of it alone gives no step, so the site cannot keep it up to date (engine-adapter.md 9.4 item 8).",
+      "properties": {
+        "provenance": false,
+        "emailTemplates": { "type": "array", "items": { "type": "object", "properties": { "provenance": false } } },
+        "abTests": { "type": "array", "items": { "type": "object", "properties": { "provenance": false } } }
+      }
+    },
     "request": { "allOf": [{ "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/requestEnvelope" }], "properties": { "input": { "type": "object", "maxProperties": 0 } } },
     "response": { "oneOf": [{ "$ref": "#/$defs/ok" }, { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/errorResponse" }] },
     "ok": {
@@ -55,7 +64,12 @@
             "roles": { "type": "array", "items": { "$ref": "#/$defs/element" } },
             "workflows": { "type": "array", "items": { "$ref": "#/$defs/element" } },
             "approvals": { "type": "array", "items": { "$ref": "#/$defs/element" } },
-            "reports": { "type": "array", "items": { "$ref": "#/$defs/element" } }
+            "reports": { "type": "array", "items": { "$ref": "#/$defs/element" } },
+            "modules": {
+              "type": "object", "minProperties": 1, "additionalProperties": false,
+              "description": "Active modules by key, as in the Blueprint, each node with only the properties listed for module in exportedProperties. Absent when no module is on, so the export of a site without modules is the same bytes as before (ADR-0187). Arrays inside a module keep their Blueprint order.",
+              "properties": { "crm": { "$ref": "#/$defs/module" }, "projects": { "$ref": "#/$defs/module" }, "manufacturing": { "$ref": "#/$defs/module" }, "marketing": { "$ref": "#/$defs/module" } }
+            }
           }
         }
       }

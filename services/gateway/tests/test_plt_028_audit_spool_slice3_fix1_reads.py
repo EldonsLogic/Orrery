@@ -190,6 +190,7 @@ class TenantWalTests(Case):
                 s.write_intent(f"r{n}", "t1", s2b9.FIELDS)
                 s.record_outcome(f"r{n}", s2b9.OK)
             self.assertEqual(s._conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[0], 0)
+            s._resee()  # README 20 (a): a checkpoint outside the spool's calls is recorded as its own are
         s.write_intent("w1", "t1", s2b9.FIELDS)
         s._conn = s2b9._TookThenRaises(s._conn, "", s2b9.IOERR)
         self.assertIsNone(s.record_outcome("w1", s2b9.OK))

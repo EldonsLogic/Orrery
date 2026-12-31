@@ -58,6 +58,8 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - Read of 7c17b508f (Claude Sonnet 5.6): approved, one new Low. Done here, tests first: after a restore a later suspension no longer hides `agent_restored` from the person who releases; the number is still that of the last stop. Two rules on PostgreSQL, one test on the fake
 - contracts/model-call.md section 6 item 3: one sentence on caps and bill after the hold's record is gone, asked for by the partner side's builder and checked against the gateway (it charges only what is above the held amount). It says "for that call in total", because the two amounts can fall on different days
 - Joined with main again after #1235, #1240 and #1241, no conflict
+- Read of 5682245f1 (Claude Sonnet 5.6): approved, one new Low. Done here, test first: a suspension of a held agent moves the number of its hold, so a release that was read before it stays stale after a revoke and after a kill. `max(x.n) OVER ()` is gone. One table in test_agent_store_contract.py says what an agent is after each of restore, suspend, kill, revoke and release; one test follows all 312 orders of up to four events that begin with a kill or a restore, on both stores. Before the fix 45 were wrong on the fake. The SQL has not run on this machine; written out as a small model outside the repo it was wrong in 49 before and in none now, also in all 7812 orders of up to six events
+- Left as it is: a write that the witness did not hear of can get its number again when an older copy is restored and reopened before the regular check
 
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.

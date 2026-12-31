@@ -197,11 +197,12 @@ class InMemoryAgentStore:
                 key = next((k for k, g in self._grants.items() if k[0] == tenant_id and g.agent_id == whom
                             and self._states[k] != "revoked"), key)
             was = self._states[key]
-            if _RANKS.index(state) > _RANKS.index(was) or state == was and state in ("suspended", "killed"):
-                if state == "suspended":
-                    why, _ = self._stops.get((tenant_id, whom), ("grant_stopped", 0))  # the word of a hold stays
-                    self._stops[(tenant_id, whom)] = (why, self._next())
-                elif was == "suspended" and state == "revoked" and self._stops[(tenant_id, whom)][0] == "grant_stopped":
+            why, _ = self._stops.get((tenant_id, whom), ("grant_stopped", 0))
+            counts = _RANKS.index(state) > _RANKS.index(was) or state == was and state in ("suspended", "killed")
+            if state == "suspended" and (counts or why != "grant_stopped"):  # for a held agent always, and its word stays
+                self._stops[(tenant_id, whom)] = (why, self._next())
+            if counts:
+                if was == "suspended" and state == "revoked" and why == "grant_stopped":
                     del self._stops[(tenant_id, whom)]  # a suspension ends with its grant, a hold does not
                 self._grants[key] = replace(self._grants[key], version=self._grants[key].version + 1)
                 self._states[key] = state

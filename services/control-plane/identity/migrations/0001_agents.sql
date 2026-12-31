@@ -156,10 +156,10 @@ CREATE FUNCTION agents.end_open_runs(p_tenant text, p_grant text, p_schedule tex
     WHERE r.tenant_id = p_tenant AND r.status = 'running' AND (r.grant_id = p_grant OR r.schedule_id = p_schedule);
 $$;
 
--- What a release of this agent has to know. The number is that of its last stop. The word is that of the hold whenever there
--- is one: a release ends the hold too, so a suspension after a restore must not hide `agent_restored`.
+-- What a release of this agent has to know: the last stop and its number. That is the hold whenever there is one, because a
+-- release ends it, and because a suspension of a held agent moves the number of the hold (stop_grant).
 CREATE FUNCTION agents.stop_now(p_tenant text, p_agent text) RETURNS TABLE (why text, n bigint) LANGUAGE sql AS $$
-  SELECT x.why, max(x.n) OVER () FROM (
+  SELECT x.why, x.n FROM (
     SELECT 'agent_' || h.why, h.n FROM agents.agent_hold h WHERE h.tenant_id = p_tenant AND h.agent_id = p_agent
     UNION ALL
     SELECT 'grant_stopped', g.stopped FROM agents.agent_grant g WHERE g.tenant_id = p_tenant AND g.agent_id = p_agent
@@ -245,8 +245,9 @@ BEGIN
   RETURN head;
 END $$;
 -- A stop never weakens an earlier one: a killed grant that is paused stays killed. Then nothing changes. A second kill or
--- suspension counts as a new stop, so a release that was decided before it is stale. A kill is for the agent: it holds the
--- agent and stops the grant the agent has now, also when an earlier, revoked one was named.
+-- suspension counts as a new stop, so a release that was decided before it is stale. A suspension of a held agent counts for
+-- the hold, which outlives the grant. A kill is for the agent: it holds the agent and stops the grant the agent has now, also
+-- when an earlier, revoked one was named.
 CREATE FUNCTION agents.stop_grant(p_tenant text, p_seen bigint, p_grant text, p_state text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE head bigint; target text := p_grant; whom text; was text;
@@ -261,6 +262,9 @@ BEGIN
       ON CONFLICT (tenant_id, agent_id) DO UPDATE SET why = 'killed', n = excluded.n;
     SELECT g.grant_id, g.state INTO target, was FROM agents.agent_grant g
       WHERE g.tenant_id = p_tenant AND g.agent_id = whom AND g.state <> 'revoked';
+  END IF;
+  IF p_state = 'suspended' THEN
+    UPDATE agents.agent_hold h SET n = head WHERE h.tenant_id = p_tenant AND h.agent_id = whom;
   END IF;
   IF array_position(ranks, p_state) > array_position(ranks, was) OR p_state = was AND p_state IN ('suspended', 'killed') THEN
     UPDATE agents.agent_grant g SET state = p_state, version = g.version + 1, stopped = head

@@ -2,6 +2,7 @@
 are real, because the durable store has a clock of its own."""
 import time
 from dataclasses import replace
+from itertools import product
 
 import pytest
 
@@ -496,16 +497,66 @@ def test_a_start_compares_the_owner_of_the_grant_in_the_fake_too():
     refused(start, "IDN-077", "grant_other")
 
 
-def test_a_suspension_does_not_hide_an_earlier_restore_in_the_fake_too():
-    """The fake has no restore, so its hold is set by hand; the rule on PostgreSQL is in test_agent_store_postgres.py."""
-    store = InMemoryAgentStore()
-    store.put_grant(grant())
-    store.stop_grant("t-a", "gr_1", "suspended")
-    store._stops[("t-a", "agt_1")] = ("agent_restored", decided := seen(store))
-    store.stop_grant("t-a", "gr_1", "suspended")
-    refused(lambda: store.put_grant(grant(version=4), release=decided), "IDN-077", "release_stale")
-    refused(lambda: store.put_grant(grant(version=4)), "IDN-077", "agent_restored")
-    store.stop_grant("t-a", "gr_1", "revoked")  # ends the suspension, not the hold
-    refused(lambda: store.put_grant(grant(grant_id="gr_2")), "IDN-077", "agent_restored")
-    store.put_grant(grant(grant_id="gr_2"), release=seen(store))
-    assert store.stop_of_agent("t-a", "agt_1") is None
+# -- a release lifts only what the releaser was shown, in every order of events ----------------------------------------------
+EVENTS = ("restore", "suspend", "kill", "revoke", "release")
+AFTER = {  # what the agent is before the event: what it is after each of EVENTS
+    "active": ("agent_restored", "grant_stopped", "agent_killed", "no grant", "active"),
+    "no grant": ("agent_restored", "no grant", "agent_killed", "no grant", "active"),
+    "grant_stopped": ("agent_restored", "grant_stopped", "agent_killed", "no grant", "active"),
+    "agent_restored": ("agent_restored", "agent_restored", "agent_killed", "agent_restored", "active"),
+    "agent_killed": ("agent_killed", "agent_killed", "agent_killed", "agent_killed", "active"),
+}
+ORDERS = [(first, *rest) for first in ("restore", "kill") for more in range(4) for rest in product(EVENTS, repeat=more)]
+
+
+def reopen_fake(store, tenant):
+    """What agents.reopen_company does to the grants of a company, for the fake."""
+    n = store._next()
+    for key, g in list(store._grants.items()):
+        if key[0] == tenant:
+            store._grants[key] = replace(g, version=g.version + 1)
+            store._states[key] = store._states[key] if store._states[key] in ("revoked", "killed") else "suspended"
+            killed = store._stops.get((tenant, g.agent_id), ("",))[0] == "agent_killed"
+            store._stops[(tenant, g.agent_id)] = ("agent_killed" if killed else "agent_restored", n)
+
+
+def follow(store, reopen, order):
+    """One agent in a company of its own, with `stop_of_agent` read after each event. Then every number that was read before a
+    later stop or release is tried, and no release, and the number of now. True: each was answered as AFTER says."""
+    tenant, state, stop, grants, shown, old, got, want = "-".join(order), "active", None, [], [], [], [], []
+
+    def put(release):
+        live = store.grant_of_agent(tenant, "agt_1")
+        new = dict(grant_id=live.grant_id, version=live.version + 1) if live else dict(grant_id=f"gr_{len(grants) + 1}")
+        try:
+            store.put_grant(grant(tenant_id=tenant, **new), release=release)
+        except IdentityError as e:
+            return e.reason
+        grants.append(new["grant_id"])
+        return "accepted"
+    put(None)
+    for event in order:
+        if event == "restore":
+            reopen(store, tenant)
+        elif event == "release":
+            got.append(put(stop and stop.number))
+            want.append("accepted")
+        else:
+            store.stop_grant(tenant, grants[-1], {"suspend": "suspended", "kill": "killed", "revoke": "revoked"}[event])
+        if event != "revoke":  # another stop, or a release: what was read before it is worth nothing now
+            old, shown = old + shown, []
+        state, stop = AFTER[state][EVENTS.index(event)], store.stop_of_agent(tenant, "agt_1")
+        shown += [stop.number] if stop else []
+    stopped = state in ("grant_stopped", "agent_restored", "agent_killed")
+    got += [stop and stop.why, *(put(n) for n in (old if stopped else old + shown)), put(None)]
+    want += [state if stopped else None, *["release_stale"] * len(old if stopped else old + shown), state if stopped else "accepted"]
+    if stopped:
+        got.append(put(stop and stop.number))
+        want.append("accepted")
+    return got == want and store.stop_of_agent(tenant, "agt_1") is None
+
+
+@pytest.mark.parametrize("first", ["restore", "kill"])
+def test_a_release_lifts_only_what_was_shown_in_every_order(store, first, request):
+    reopen = reopen_fake if isinstance(store, InMemoryAgentStore) else request.getfixturevalue("pg").reopen
+    assert ["-".join(o) for o in ORDERS if o[0] == first and not follow(store, reopen, o)] == []

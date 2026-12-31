@@ -134,6 +134,10 @@ class PgAgents:
             if who != "witness":
                 self.admin(f"GRANT CONNECT ON DATABASE {self.name} TO {self.name}_{who}")
 
+    def reopen(self, store, tenant_id):
+        """As after a restore that lost one write of this company, without making the copy."""
+        self.admin("SELECT agents.reopen_company($1, (SELECT h.n + 1 FROM agents.company_head h WHERE h.tenant_id = $1))", tenant_id)
+
     def empty(self):
         self.admin("TRUNCATE agents.company_head, agents.agent_hold, agents.agent_grant, agents.confirmed_schedule, agents.agent_run")
         self.admin("TRUNCATE agents_witness.seen", database=self.side)

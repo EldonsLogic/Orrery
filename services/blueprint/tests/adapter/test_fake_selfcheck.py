@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator
 from adapter import testkit as t
 from conftest import optional
 from adapter.contract import _REGISTRY, artifact_hashes, canon
-from adapter.harness import FakeHarness, make_harness
+from adapter.harness import AdapterHarness, FakeHarness, make_harness
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "diff"))
 
@@ -69,3 +69,5 @@ def test_the_fake_provides_every_harness_extension():
     h.set_site_state("t_alpha", "failed")
     assert isinstance(h.audit_log(), list) and h.dropped_data() == [] and isinstance(h.execution_journal(), list)
     assert isinstance(h.without_test_hooks(), FakeHarness)
+    doors = {name for name, value in vars(AdapterHarness).items() if callable(value) and not name.startswith("_")}
+    assert {"jobs", "use_mapping", "call"} <= doors <= set(vars(FakeHarness))

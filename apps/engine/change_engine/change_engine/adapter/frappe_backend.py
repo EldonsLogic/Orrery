@@ -4280,6 +4280,14 @@ class FrappeRuntimeBackend:
         name, disabled = self._managed_role(f, role_id)
         grants = self._role_grants(f, defn)
         plans = [self._plan_rules(f, dt, name, grants.get(dt)) for dt in sorted(set(grants) | self._rule_doctypes(f, name))]
+        # ERP-008 S4 fix round 1 (M1 of the RULES 42 read): a write that only takes rights away commits first, with a type
+        # the role loses only cleared, and the layout of those types and the clean-up follow in their own transaction
+        # (`_clean_after_revoke`), so a failing clean-up cannot hold a revoke back. Any other write keeps one transaction
+        # with the clean-up inside it: nothing it gives takes effect before the automatic roles are clean.
+        lost = [p["doctype"] for p in plans if not grants.get(p["doctype"])]
+        narrowing = disabled == 0 and self._only_takes_away(f, plans, grants)
+        if narrowing:
+            plans = [self._clear_only_plan(f, p["doctype"], name) if p["doctype"] in lost else p for p in plans]
         stripped: set[str] = set()
         checked = False
         try:
@@ -4289,7 +4297,8 @@ class FrappeRuntimeBackend:
                 f.db.set_value("Role", name, "disabled", 0)
             for plan in plans:
                 self._write_rules(f, plan)
-            self._strip_automatic_roles(f, stripped)  # ERP-008 S4: the whole site, after any copy of standard rules
+            if not narrowing:
+                self._strip_automatic_roles(f, stripped)  # ERP-008 S4: the whole site, after any copy of standard rules
             self._verify_rules(f, name, plans)
             checked = True
             if hasattr(f.db, "commit"):
@@ -4301,6 +4310,8 @@ class FrappeRuntimeBackend:
             if checked:  # the commit or the clear after it raised: the engine may hold a wider rule than the store shows
                 self._zero_role_rules(f, name, plans)
             raise
+        if narrowing:  # outside the block above: a failing clean-up never reaches `_zero_role_rules`
+            self._clean_after_revoke(f, name, lost, revoking=False)
 
     def _zero_role_rules(self, f: Any, name: str, plans: list[dict[str, Any]]) -> None:
         """ERP-008 S2 fix round 2: the commit of a role write, or the cache clear after it, raised. The engine runs
@@ -4333,21 +4344,114 @@ class FrappeRuntimeBackend:
         name, disabled = self._managed_role(f, role_id)
         if disabled is None:
             return
-        plans = [self._plan_rules(f, dt, name, None, revoking=True) for dt in sorted(self._rule_doctypes(f, name))]
-        stripped: set[str] = set()
+        # ERP-008 S4 fix round 1 (M1): first only take away (every rule row of the role to zero, the role disabled) and
+        # commit; the field layout, which can move a field back to level 0, and the clean-up follow on their own.
+        doctypes = sorted(self._rule_doctypes(f, name))
+        plans = [self._clear_only_plan(f, dt, name) for dt in doctypes]
         try:
             for plan in plans:
                 self._write_rules(f, plan)
-            self._strip_automatic_roles(f, stripped)
             self._verify_rules(f, name, plans)
             f.db.set_value("Role", name, "disabled", 1)
             if hasattr(f.db, "commit"):
                 f.db.commit()
         except Exception:
-            self._roll_back_rules(f, plans, stripped)
+            self._roll_back_rules(f, plans)
             raise
-        self._clear_rule_caches(f, plans)
-        self._clear_doctype_caches(f, stripped)
+        self._clear_doctype_caches(f, set(doctypes))  # every type tried, the first failure raised
+        self._clean_after_revoke(f, name, doctypes, revoking=True)
+
+    @staticmethod
+    def _only_takes_away(f: Any, plans: list[dict[str, Any]], grants: dict[str, Any]) -> bool:
+        """ERP-008 S4 fix round 1 (M1): True only when the planned write gives no managed role anything it does not hold
+        now. A type the role loses is written clear-only first (its layout follows with the clean-up). On every other
+        type: it already has custom rules; no field moves to level 0 (where a role the adapter does not own, an automatic
+        one too, may read it); a planned level-0 rule asks for no right outside what that role holds on level 0 now; and
+        a planned rule on a higher level asks, for every field that will sit there (moved or staying), for no right
+        outside what that role holds now on the level the field sits on today (managed rules on higher levels that the
+        plan does not name are cleared, and a level a rule of another role holds is never used, so nothing else changes
+        there). An owner-only rule never becomes one on every record. Anything else counts as widening (fail closed)."""
+
+        def held(rows: list[dict[str, Any]], owner_only: bool) -> set[str]:
+            return {k for r in rows if owner_only or not int(r.get("if_owner") or 0) for k in RULE_FLAGS if int(r.get(k) or 0)}
+
+        for plan in plans:
+            if not grants.get(plan["doctype"]):
+                continue
+            moves = dict(plan["setters"])
+            if not plan["custom"] or any(level == 0 for level in moves.values()):
+                return False
+            old = {d.fieldname: int(getattr(d, "permlevel", 0) or 0)
+                   for d in f.get_meta(plan["doctype"]).fields if getattr(d, "fieldname", None)}
+            new = {fn: moves.get(fn, lvl) for fn, lvl in old.items()}
+            for (role, level), values in plan["target"].items():
+                want = {k for k in RULE_FLAGS if int(values.get(k) or 0)}
+                owner_only = bool(int(values.get("if_owner") or 0))
+                if not want:
+                    continue
+                levels = {old[fn] for fn, lvl in new.items() if lvl == level} if level else {0}
+                if not levels or any(not want <= held(plan["rows"].get((role, lvl), []), owner_only) for lvl in levels):
+                    return False
+        return True
+
+    def _clear_only_plan(self, f: Any, doctype: str, role_name: str) -> dict[str, Any]:
+        """A plan that sets every rule row of `role_name` on `doctype` to zero and changes nothing else (no field moves, no
+        other role's row); the shape `_plan_rules` gives a revoke that finds no free level."""
+        rows = self._rule_rows(f, doctype)
+        managed = [r for r in rows if r["role"].startswith(ENGINE_NAME_PREFIX)]
+        by_key: dict[tuple[str, int], list[dict[str, Any]]] = {}
+        for r in managed:
+            by_key.setdefault((r["role"], r["permlevel"]), []).append(r)
+        return {"doctype": doctype, "custom": bool(rows), "target": {}, "rows": by_key,
+                "clear": [r for r in managed if r["role"] == role_name], "setters": []}
+
+    def _clean_after_revoke(self, f: Any, name: str, doctypes: list[str], *, revoking: bool) -> None:
+        """ERP-008 S4 fix round 1 (M1 of the RULES 42 read; ADR-0191 decision 4): the second transaction after a revoke
+        that committed. It lays the fields of `doctypes` out again without the role (as the one-transaction write did),
+        cleans the automatic roles, reads both back and commits. A failure rolls it back, clears the cached rules of
+        every type it touched or began to touch, and is logged with a fixed marker; the revoke stands and the step goes
+        on (the apply answers `applied`: the step's own change is complete, the clean-up is not a step of the artifact).
+        Until a later role write or provisioning run cleans the automatic roles, they keep only what they held
+        before; the fields of the lost types stay on their levels (hidden from more roles than needed, never from fewer)
+        until a later write of a role that reads that type lays it out again. A rollback that itself fails raises: the
+        clean-up's writes are never left open in a shared session behind a success."""
+        plans: list[dict[str, Any]] = []
+        stripped: set[str] = set()
+        try:
+            plans = [self._plan_rules(f, dt, name, None, revoking=revoking) for dt in doctypes]
+            for plan in plans:
+                self._write_rules(f, plan)
+            self._strip_automatic_roles(f, stripped)
+            self._verify_rules(f, name, plans)
+            if hasattr(f.db, "commit"):
+                f.db.commit()
+        except Exception as exc:
+            if hasattr(f.db, "rollback"):
+                f.db.rollback()
+            for dt in sorted({*doctypes, *stripped}):  # each type on its own, best effort
+                try:
+                    self._clear_doctype_caches(f, {dt})
+                except Exception:
+                    pass
+            reason = exc.details.get("reasonCode") if isinstance(exc, FrappeBackendError) else None
+            _LOGGER.error("automatic_role_cleanup_failed: tenant=%s site=%s role=%s reason=%s; the revoke stands, the "
+                          "clean-up after it was rolled back and runs again at the next role write or provisioning run",
+                          *self._log_site(f), name, reason or type(exc).__name__)
+            return
+        try:
+            self._clear_doctype_caches(f, {*doctypes, *stripped})
+        except Exception as exc:  # committed: a cached rule left is one the role or the automatic roles held before
+            _LOGGER.error("automatic_role_cleanup_failed: tenant=%s site=%s role=%s reason=%s; the clean-up after the "
+                          "revoke committed, a cache clear failed, and a later run finds nothing to clean and does not "
+                          "clear it again", *self._log_site(f), name, type(exc).__name__)
+
+    def _log_site(self, f: Any) -> tuple[Any, Any]:
+        """(tenant id, site name) of the bound engine session, for an error line; None where it cannot be read."""
+        site = self._safe_attr(f, "local", "site")
+        try:
+            return self.site_resolver.tenant_of(site), site
+        except Exception:
+            return None, site
 
     @staticmethod
     def _verify_rules(f: Any, name: str, plans: list[dict[str, Any]]) -> None:
@@ -4416,9 +4520,17 @@ class FrappeRuntimeBackend:
 
     @staticmethod
     def _clear_doctype_caches(f: Any, doctypes: set[str]) -> None:
-        if hasattr(f, "clear_cache"):
-            for doctype in sorted(doctypes):
+        """Each type on its own: one failed clear skips none of the others; the first failure is raised at the end."""
+        if not hasattr(f, "clear_cache"):
+            return
+        failed: Exception | None = None
+        for doctype in sorted(doctypes):
+            try:
                 f.clear_cache(doctype=doctype)
+            except Exception as exc:  # noqa: BLE001 - raised below
+                failed = failed or exc
+        if failed is not None:
+            raise failed
 
     @staticmethod
     def _automatic_excess(f: Any) -> list[dict[str, Any]]:
@@ -4444,29 +4556,34 @@ class FrappeRuntimeBackend:
         type with standard rules only gets them copied first (the engine's own `setup_custom_perms`, which keeps every
         other role's rules), then the extra flags of the automatic roles' custom rows go to 0 (rows are kept, so no type
         falls back to its standard rules and no level is freed). A list that does not pass its own checks, an unknown
-        rule column, or a read-back that still finds a right off the list raises before the caller commits, and the
-        caller rolls back. A second run finds nothing and writes nothing. Returns the types it wrote; a caller's
-        `written` set gets each type before its write starts, so a failure part way still names it."""
-        if entry_refusals(ALLOWLIST, frozenset(AUTOMATIC_FLAGS)):
-            raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_allowlist"}, stage="execute")
-        columns = getattr(f.db, "get_table_columns", None)
-        if callable(columns) and any(set(columns(t)) - _RULE_COLUMNS for t in ("DocPerm", "Custom DocPerm")):
-            raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_readback"}, stage="execute")
+        rule column, or a read-back that still finds a right off the list raises before the caller commits; any failure
+        rolls back first (fix round 1, L5). A second run finds nothing and writes nothing. Returns the types it wrote;
+        a caller's `written` set gets each type before its write starts, so a failure part way still names it."""
         written = set() if written is None else written
-        for parent in sorted({r["parent"] for r in self._automatic_excess(f) if r["table"] == "DocPerm"}):
-            written.add(parent)
-            self._copy_standard_rules(f, parent)
-        for r in self._automatic_excess(f):
-            if r["table"] != "Custom DocPerm":
-                break  # the copy did not happen: the read-back below refuses
-            written.add(r["parent"])
-            doc = f.get_doc("Custom DocPerm", r["name"])
-            doc.update(dict.fromkeys(r["excess"], 0))
-            doc.save(ignore_permissions=True)
-        if self._automatic_excess(f):
+        try:
+            if entry_refusals(ALLOWLIST, frozenset(AUTOMATIC_FLAGS)):
+                raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_allowlist"}, stage="execute")
+            columns = getattr(f.db, "get_table_columns", None)
+            if callable(columns) and any(set(columns(t)) - _RULE_COLUMNS for t in ("DocPerm", "Custom DocPerm")):
+                raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_readback"}, stage="execute")
+            for parent in sorted({r["parent"] for r in self._automatic_excess(f) if r["table"] == "DocPerm"}):
+                written.add(parent)
+                self._copy_standard_rules(f, parent)
+            for r in self._automatic_excess(f):
+                if r["table"] != "Custom DocPerm":
+                    break  # the copy did not happen: the read-back below refuses
+                written.add(r["parent"])
+                doc = f.get_doc("Custom DocPerm", r["name"])
+                doc.update(dict.fromkeys(r["excess"], 0))
+                doc.save(ignore_permissions=True)
+            if self._automatic_excess(f):
+                raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_readback"}, stage="execute")
+        except Exception:
+            # Any failure rolls back here (fix round 1, L5), also on provisioning, which has no rollback of its own: a
+            # half-made copy is never left in an open transaction that a shared session may commit later.
             if hasattr(f.db, "rollback"):
-                f.db.rollback()  # also on provisioning, which has no rollback of its own
-            raise FrappeBackendError("postcondition_failed", {"reasonCode": "automatic_role_readback"}, stage="execute")
+                f.db.rollback()
+            raise
         return written
 
     def role_gives_first_read(self, tenant_id: str, role_id: Any, defn: Any, fields: set[tuple[str, str]]) -> bool:

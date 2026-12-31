@@ -4,9 +4,10 @@ items 1, 15 and 24; DENY-13, DENY-37).
 What the offline fake cannot show: the real engine's denial. A Website User holding no role of ours (only the automatic
 `All` and `Guest`) reads Country, its own ToDo and Contact, and File before the clean-up (so the probes are not empty),
 and nothing after it; a member's shadow user made by `sync_members` still reads the Customer its managed role grants.
-The clean-up runs where the adapter runs it, inside a real `role.upsert`. A second run writes nothing. The last test is
-the undo ADR-0191 describes (each automatic role's custom rule back to its standard rule) and checks that the rules in
-force are again exactly those before. Same skip and fail-closed rules as the CE-SEC-005 live suites
+The clean-up runs where the adapter runs it, inside a real `role.upsert`. A second run writes nothing. test_06 is the
+undo ADR-0191 describes (each automatic role's custom rule back to its standard rule) and checks that the rules in force
+are again exactly those before. test_07 (fix round 1, M1): a clean-up that fails after a role disable leaves the role
+disabled in the database, and the clean-up's own writes rolled back. Same skip and fail-closed rules as the CE-SEC-005 live suites
 (`CE_SEC_005_REAL_BENCH=1`); synthetic data only. Users, the role, the customer, the ToDo and the Contact are removed
 after; the copied custom rules of the types the clean-up touched stay (equal to the standard ones after the undo).
 """
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import time
 import unittest
+from unittest import mock
 
 try:
     import frappe  # type: ignore[import-not-found]
@@ -200,11 +202,54 @@ class TestErp008DefaultDenyBench(_sec005_bench.RealBenchTestCase):
         role is disabled first: a role write cleans up again."""
         self._step("role.disable")
         self.assertEqual(in_force(), {})
+        self._rules_back()
+        self.assertEqual(in_force(), self.before)
+        self.assertTrue(self.can(self.bare, "Country"))
+
+    def _rules_back(self) -> None:
         for name, rights in self.image.items():
             frappe.db.set_value("Custom DocPerm", name, rights, update_modified=False)
         self._standard_rights_back(keep=set(self.image))  # rules the clean-up copied (no custom rule before)
+
+    def test_07_a_clean_up_that_fails_after_a_disable_leaves_the_role_disabled(self) -> None:
+        """M1 of the RULES 42 read: the disable commits first; its clean-up runs in a transaction of its own. Here the
+        clean-up's read-back fails after it wrote: its writes roll back, the disable stands in the database, and the
+        member loses the role's read. A second disable then cleans without an error (the clean-up's own transaction works on
+        the real engine, and a retry is not refused). The site is left as test_06 left it."""
+        role_name, member = engine_role_name(self.rid), shadow_user_email(self.ref)
+        self._step("role.upsert", {"id": self.rid, "labels": {"en": "r", "ar": "r"}, "scope": {"type": "company"},
+                                   "permissions": [{"entity": "customer", "actions": ["read"]}]})  # cleans in one go
+        self.assertEqual(in_force(), {})
+        self.assertTrue(self.can(member, "Customer", self.customer))  # allowed control
+        self._rules_back()
         self.assertEqual(in_force(), self.before)
-        self.assertTrue(self.can(self.bare, "Country"))
+        real, calls = FrappeRuntimeBackend._automatic_excess, []
+
+        def excess(f):
+            calls.append(1)
+            if len(calls) == 3:  # the clean-up's read-back, after it set rights to 0
+                raise RuntimeError("forced: the clean-up's read-back fails")
+            return real(f)
+        with mock.patch.object(FrappeRuntimeBackend, "_automatic_excess", staticmethod(excess)), \
+                self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+            self._step("role.disable")
+        self.assertEqual(len(calls), 3)
+        self.assertIn("automatic_role_cleanup_failed", logs.output[0])
+        frappe.db.rollback()  # read only what is committed
+        self.assertEqual(frappe.db.get_value("Role", role_name, "disabled"), 1)
+        rows = frappe.get_all("Custom DocPerm", filters={"role": role_name}, fields=list(AUTOMATIC_FLAGS))
+        self.assertTrue(rows)
+        self.assertEqual({k for r in rows for k in AUTOMATIC_FLAGS if int(r[k] or 0)}, set())
+        self.assertEqual(in_force(), self.before, "the clean-up's writes were rolled back")
+        self.assertFalse(self.can(member, "Customer", self.customer))
+        self.assertIn(self._site, logs.output[0], "the line names the site")
+        with self.assertNoLogs("change_engine.adapter.frappe_backend", "ERROR"):  # a retry cleans on the real engine
+            self._step("role.disable")
+        frappe.db.rollback()
+        self.assertEqual(in_force(), {})
+        self.assertEqual(frappe.db.get_value("Role", role_name, "disabled"), 1)
+        self._rules_back()  # leave the site as test_06 left it
+        self.assertEqual(in_force(), self.before)
 
 
 if __name__ == "__main__":

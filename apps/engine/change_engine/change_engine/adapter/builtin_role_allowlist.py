@@ -1,5 +1,5 @@
 """ERP-008 S4 (ADR-0039 items 1, 9, 15 and 24; ADR-0191): the reviewed list of what built-in and automatic engine roles
-may still hold. Everything else they hold on any document type is taken away (`frappe_backend.strip_automatic_role_rules`).
+may still hold. Everything else they hold on any document type is taken away (`FrappeRuntimeBackend._strip_automatic_roles`).
 
 Each entry: (document type, role, level, rights, reason). Rights are read-only (`select`, `read`) unless the entry carries
 a `justification`; a reviewer of a different model or a founder reviews every change to this file. The list is empty:

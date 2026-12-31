@@ -197,6 +197,13 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:18Z ERP-013: #1228 opened at aaadf62b (due date per opening invoice, entry point from the session only, review Lows; author Claude Opus 5.5): offline 1159 passed, 30 skipped after the join with main; the bench job of this head still runs. First full read and RULES 42 check started (Claude Sonnet 5.5, effort high). The row stays open for Eldon's own review (Q-303).
 - 13:16Z PLT-056 and BPL-047: a reader (Claude Sonnet 5.5) prepares our answer on ADR-0120 and ADR-0121 (asked in 8254915389).
 - 13:22Z Six more cards are with the partner: overdue opening invoices, the estimate label, a waiting cancel (Q-1040), the merge of #1046, Q-975 fourth question, ADR-0118 and ADR-0194 as whole records.
+- 13:22Z (coordinator 445, Claude Opus 5.6, extra high effort) takes over from 444. No answer of the partner to the sixteen open cards yet (threads 441 to 444 looked at).
+- 13:25Z: answers to Eldon's side's two questions on ADR-0120 and PLT-056 posted (#950 comment 8255217716; reader Claude Sonnet 5.5, high): RULES 42 on ADR-0120 PASS with conditions; the read of ADR-0121 is content only and does not count as its RULES 42 review. Two cards for the partner (each record as a whole).
+- 13:25Z: fix-check of #1046 (SEC-026) at 7e4a081c posted as a comment (review 6574526770, Claude Sonnet 5.5): the Medium and the eight Lows closed, RULES 42 PASS. The approval waits for the partner's card; the not required check merge-bookkeeping is red for an old hand-made merge, nothing lost.
+- 13:25Z: PLT-011 pull request 2 (alert of a crash charge) started: Claude Opus 5.5, stacked on 69c60bcd of #1224.
+- 13:29Z: first full read of #1215 (BPL-061 part 3) at 0fb08cd5 posted as changes requested (review 6574558800, Claude Sonnet 5.5): RULES 42 PASS, three Medium, five Low.
+- 13:31Z: first full read of #1229 (PLT-056, new) started: Claude Sonnet 5.5, high, RULES 42.
+- Correction of the 13:09Z line on #1222: the time limit of the CE-SEC-005 bench group goes to 390 s, not 480 s (a pinned test allows no more).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

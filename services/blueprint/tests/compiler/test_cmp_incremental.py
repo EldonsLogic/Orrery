@@ -32,7 +32,7 @@ def _field(bp, eid, fid):
 
 
 def _edit(base):
-    """Revision 2: one of each reversible change kind."""
+    """Revision 2: one of each change kind whose step is marked reversible."""
     t = copy.deepcopy(base)
     t["meta"]["revision"] = 2
     cust = _entity(t, "customer")
@@ -44,6 +44,18 @@ def _edit(base):
     t["company"]["tradeName"]["en"] = "Al Waha Trading"                    # settings.set
     t["workflows"][0]["labels"]["en"] = "Order flow"                      # workflow.upsert
     t["locations"].append({"id": "wh_dammam", "kind": "warehouse", "labels": {"ar": "مستودع الدمام", "en": "Dammam"}})
+    return t
+
+
+def _edit_undone_exactly(base):
+    """The same edit with the length left alone and a label of that field changed instead: a longer field stays longer after an undo,
+    so its undo step is marked not reversible and the rollback is refused (engine-adapter.md 5.7)."""
+    t, name = _edit(base), _field(base, "customer", "customer_name")
+    field = _field(t, "customer", "customer_name")
+    field.pop("maxLength")
+    if "maxLength" in name:
+        field["maxLength"] = name["maxLength"]
+    field["labels"]["en"] = "Client name"                                  # field.set_property
     return t
 
 
@@ -157,7 +169,9 @@ def test_forward_then_rollback_restores_the_base_export_on_the_fake_adapter():
     h, tk, adapter_id = _fake()
     base, reg, mp = _inputs(adapter_id)
     initial = _compile(base, None, reg, mp)
-    fwd = _compile(_edit(base), base, reg, mp)
+    fwd = _compile(_edit_undone_exactly(base), base, reg, mp)
+    with_length = _compile(_edit(base), base, reg, mp)
+    assert [(s["kind"], s["pointer"]) for s in fwd["steps"]] == [(s["kind"], s["pointer"]) for s in with_length["steps"]]
     assert tk.provision(h, blueprint_id=base["meta"]["id"], target=initial["engineTarget"], site_class="sandbox")["ok"]
     assert tk.apply_artifact(h, initial)["result"]["status"] == "applied"
     base_hash = tk.export(h)["exportHash"]
@@ -170,6 +184,26 @@ def test_forward_then_rollback_restores_the_base_export_on_the_fake_adapter():
     assert back["result"]["artifactId"] == fwd["inverse"]["artifactId"]
     assert tk.export(h)["exportHash"] == base_hash
     assert tk.status(h)["applied"]["artifactId"] == initial["artifactId"]
+
+
+def test_a_plan_that_makes_a_field_longer_is_applied_and_its_rollback_refused():
+    """5.7: every step of the plan is marked reversible, and one of its undo is not. The site stays as the plan left it."""
+    h, tk, adapter_id = _fake()
+    base, reg, mp = _inputs(adapter_id)
+    initial, fwd = _compile(base, None, reg, mp), _compile(_edit(base), base, reg, mp)
+    assert fwd["risk"]["irreversibleSteps"] == 0
+    assert [(s["pointer"], s["params"]["property"]) for s in fwd["inverse"]["steps"] if not s["reversible"]] == [
+        ("/entities/customer/fields/customer_name", "/maxLength")]
+    assert tk.provision(h, blueprint_id=base["meta"]["id"], target=initial["engineTarget"], site_class="sandbox")["ok"]
+    assert tk.apply_artifact(h, initial)["result"]["status"] == "applied"
+    out = tk.apply_artifact(h, fwd)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    before, applied = tk.export(h), tk.status(h)["applied"]
+    err = tk.rejected_error(tk.rollback(h, fwd, approvals=_rollback_approvals(tk)))
+    assert err["code"] == "rollback_not_possible" and err["details"]["reasonCode"] == "irreversible_step"
+    assert (tk.export(h)["export"], tk.export(h)["exportHash"]) == (before["export"], before["exportHash"])
+    assert tk.status(h)["applied"] == applied and applied["artifactId"] == fwd["artifactId"]
+    _assert_state(before["export"], _edit(base))
 
 
 def test_the_fake_adapter_refuses_to_roll_back_an_irreversible_artifact():
@@ -395,7 +429,7 @@ def _assert_state(export, target):
 
 
 @pytest.mark.parametrize("fixture, edit", [
-    ("trading", _edit), ("trading", lambda t: _remove_and_reorder(t)), ("trading", _option_add_and_reorder),
+    ("trading", _edit_undone_exactly), ("trading", lambda t: _remove_and_reorder(t)), ("trading", _option_add_and_reorder),
     ("trading", _prepend_and_swap), ("trading", _both_labels),
     ("edited", _remove_and_reorder), ("edited", _option_add_and_reorder), ("edited", _prepend_and_swap),
     ("edited", _both_labels),
@@ -403,7 +437,7 @@ def _assert_state(export, target):
 def test_forward_reaches_the_target_and_rollback_restores_the_base_on_the_fake_adapter(fixture, edit):
     h, tk, adapter_id = _fake()
     base, reg, mp = _fixture_inputs(fixture, adapter_id)
-    target = edit(copy.deepcopy(base)) if edit is _edit else _rev2(base, edit)
+    target = edit(copy.deepcopy(base)) if edit is _edit_undone_exactly else _rev2(base, edit)
     initial, fwd = _compile(base, None, reg, mp), _compile(target, base, reg, mp)
     assert tk.provision(h, blueprint_id=base["meta"]["id"], target=initial["engineTarget"], site_class="sandbox")["ok"]
     if base["meta"]["revision"] > 1:  # reach the edited base the way a site would: initial build, then the change

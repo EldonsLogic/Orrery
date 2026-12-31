@@ -388,10 +388,6 @@ class PruneTests(base.PgCase):
         self.assertEqual(finished(), first)  # a later change keeps the time it finished
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def due_row(op_id: str, tenant: str, hold_id: str) -> None:
     """A release written down and due, as record_release leaves it when its hold is locked."""
     db().admin("INSERT INTO gateway_budget.unsettled (charge_id, tenant_id, hold_id, cost, tokens, est_cost, "
@@ -625,3 +621,7 @@ class FixRoundOneTests(base.PgCase):
         store._db.call = spy
         store.sweep()
         self.assertEqual(seen, [0.3])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -150,7 +150,7 @@ del _cls
 
 class SharedSuiteTests(PgCase):
     def test_the_shared_suite_did_not_shrink(self) -> None:
-        self.assertGreaterEqual(len(SHARED), 69, SHARED)
+        self.assertGreaterEqual(len(SHARED), 116, SHARED)
 
     def test_random_histories_end_the_same_on_both_stores(self) -> None:
         rng = random.Random(11)
@@ -222,6 +222,13 @@ class SharedSuiteTests(PgCase):
             a, b = both(lambda i, s: s.attribution(tenant))
             self.assertEqual((a.committed_by_agent, a.committed_by_grant), (b.committed_by_agent, b.committed_by_grant))
         self.assertGreater(min(seen.values()), 20, seen)
+        # The same holds owe a crash charge alert on both stores (migration 0006); only that kind is compared, as the
+        # in-process store owes a commit's items only when the commit names a claim.
+        owing = [sorted(n for n, (owner, ids) in enumerate(holds)
+                        if (ids[i], "estimate_charged") in {item.key for item in store.owed(owner)})
+                 for i, store in enumerate(stores)]
+        self.assertEqual(owing[0], owing[1])
+        self.assertGreater(len(owing[0]), 0)
 
 
 # --- concurrency and dead processes ---

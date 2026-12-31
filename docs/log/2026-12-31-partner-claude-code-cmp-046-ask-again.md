@@ -20,7 +20,7 @@ review of #1219 (6574299140) and the three text Lows of that review.
 - The other three answers rest on no fact of the invoice; only a new customer or an amendment asks them again.
 - Written as ADR-0142 addendum 2 (Proposed): the partner's answer A of 2026-12-31 15:43Z (8258661285); Eldon's side's
   condition of its merge yes on #1219 (8254611395), on Eldon's general word; Eldon's own word still owed.
-- Low 1: Q-1045 in `docs/open-questions.md`, recorded as decided. Low 2: the CMP-046 row says the exact totals are
+- Low 1: Q-1045 in `docs/open-questions.md`, recorded as decided (the entry comes with #1243). Low 2: the CMP-046 row says the exact totals are
   merged (#1199, 11bdc03a6; the answers with #1219). Low 3: the addendum corrects the first addendum's "Silent" bullet.
 
 Market tag change: CMP-046 (ADR-0165)
@@ -59,7 +59,7 @@ at posting. The real-engine case `test_06` was not run here; CI runs it.
 - `docs/decisions/ADR-0142-uae-tax-invoice-facts-on-the-invoice.md`: addendum 2 (the accepted text and the first
   addendum are not edited)
 - `docs/compliance/uae-tax-invoice.md`: the facts table's note names addendum 2
-- `docs/open-questions.md`: Q-1045
+- `docs/open-questions.md`: Q-1045 (the entry itself is in our pull request #1243, so that this one does not change that file)
 - `docs/PLAN.md`: row CMP-046, the exact totals are merged
 
 ## Decisions

@@ -691,7 +691,13 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         from change_engine.patches.erp_025_move_stored_invoice_copies import move_stored_invoice_copies
 
         frappe.db.set_single_value("System Settings", "store_attached_pdf_document", 1)
+        # ERP-008 S4 (ADR-0191) takes the automatic `All` rule on File away; the old leak rode on it, so this test gives
+        # it back for its own run and `finally` puts it back as it was
+        all_file = frappe.db.get_value("Custom DocPerm", {"parent": "File", "role": "All", "permlevel": 0}, ["name", "read"])
         try:
+            if all_file:
+                frappe.db.set_value("Custom DocPerm", all_file[0], "read", 1)
+                frappe.clear_cache(doctype="File")
             frappe.get_doc("User", NO_CUSTOMER).add_roles("Inbox User")
             copies = []
             for _ in range(2):
@@ -732,6 +738,9 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         finally:
             frappe.db.rollback()
             frappe.db.delete("Has Role", {"parent": NO_CUSTOMER, "role": "Inbox User"})
+            if all_file:
+                frappe.db.set_value("Custom DocPerm", all_file[0], "read", all_file[1])
+                frappe.clear_cache(doctype="File")
             frappe.clear_cache(user=NO_CUSTOMER)
             frappe.db.set_single_value("System Settings", "store_attached_pdf_document", 0)
             frappe.db.commit()

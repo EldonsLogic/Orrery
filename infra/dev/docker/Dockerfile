@@ -56,6 +56,12 @@ RUN pip install --no-cache-dir --no-deps \
 RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/0c/27/855f823c6d03844599493065fe6128070150f623bd009eb1cb6c5aa9f7b3/pypdf-7.3.1-py3-none-any.whl#sha256=2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3'
 
+# INF-006: Frappe pins pyarrow 25.0, whose bundled Brotli decoder GHSA-9v8h-qqgm-4m35 (Critical, on CISA's list of exploited flaws)
+# affects; only 26.0.1 and later are fixed. Frappe uses pyarrow only for its optional DuckDB copy of the ledger, which
+# we do not switch on. Remove this step once the base image ships 26.0.1 or later; Frappe v15 has not moved its pin.
+RUN pip install --no-cache-dir --no-deps \
+    'https://files.pythonhosted.org/packages/e6/87/6bf528898ef82dc3e8d762cbec7b42ae127a543895cc78c5df26a1f497f5/pyarrow-26.0.1-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=39cb0f2418282c24bea6ceda77b03e5a8f0a5766b63a8bf194d4e2a2c423548c'
+
 # Compile the HRMS Arabic catalogue next to the base image's compiled catalogues
 # (assets/locale), reached through the sites/assets link the entrypoint creates.
 RUN cd /home/frappe/frappe-bench && \
@@ -81,14 +87,15 @@ ENV ENGINE_OFFLINE_INSTALL=1
 
 # INF-006: the headless runtime ships no curl and no git. It has no outbound network and does not need
 # them: they are build tooling (Frappe reads app versions through git and shows them empty without it), and git is the only other user of libcurl, which carries unfixed Critical and High findings.
+# vim goes as well: nobody edits files in there, and it carries an unfixed High finding.
 # The simulated purge must name exactly these packages, so a new dependency on them stops the build.
 USER root
 RUN set -eu; \
-    pkgs="curl git git-man libcurl3-gnutls libcurl4"; \
+    pkgs="curl git git-man libcurl3-gnutls libcurl4 vim vim-common vim-runtime"; \
     removed="$(apt-get -s purge ${pkgs} | awk '$1 == "Purg" {print $2}' | sort | xargs)"; \
     [ "${removed}" = "${pkgs}" ] || { echo "purge would also remove: ${removed}" >&2; exit 1; }; \
     DEBIAN_FRONTEND=noninteractive apt-get -y purge ${pkgs}; \
-    if command -v curl || command -v git; then echo "curl or git is still in the image" >&2; exit 1; fi
+    if command -v curl || command -v git || command -v vim; then echo "curl, git or vim is still in the image" >&2; exit 1; fi
 USER frappe
 # The bench command imports GitPython, which stops at import when there is no git binary unless told not to.
 ENV GIT_PYTHON_REFRESH=quiet

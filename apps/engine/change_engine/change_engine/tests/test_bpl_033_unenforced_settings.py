@@ -769,7 +769,8 @@ class TestTheOneList(unittest.TestCase):
                      ("/permissions/customer/actions/create", "role_action_not_given"),
                      ("/permissions/customer/actions/update", "role_action_not_given")):
             self.assertIn(want, notes)
-        self.assertNotIn(("/permissions/customer/actions/export", "role_action_not_given"), notes)
+        # ERP-008 S2 (ADR-0039 items 23 and 24): export is not given on a masked grant, so the plan names it
+        self.assertIn(("/permissions/customer/actions/export", "role_action_not_given"), notes)
         plain = {**clerk, "isAdmin": False, "canUseChatActions": True}
         self.assertFalse({s for _, s, _ in not_written_settings({"kind": "role.upsert", "pointer": "/roles/clerk",
                                                                  "params": {"definition": plain}})}

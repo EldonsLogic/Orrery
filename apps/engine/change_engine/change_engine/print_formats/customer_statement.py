@@ -15,9 +15,19 @@ entries, a ``Total`` row and a ``Closing (Opening + Total)`` row (L410-461, L465
 ``debit_in_account_currency`` and ``credit_in_account_currency``. Entries before the period are
 netted into the opening (L561-575); period entries add to the total and the closing on each side
 (L577-582); cancelled entries are left out unless asked for (L340-341). An ``is_opening`` entry
-dated inside the period is netted into the opening by the engine (L561-575) while the entries list
-omits it; such a statement is refused with ``statement_balance_disagrees`` (fails closed). The
-closing row is two sums, not a balance, so it carries the engine's own wording.
+is netted into the opening and the closing by the engine whatever its date (L561-575), never into
+the entries or the total, so one dated inside the period is not listed. Nothing here can see that
+case: the closing is netted again each time such an entry is added, so the sums disagree (and
+the statement is refused with ``statement_balance_disagrees``) only when the running closing holds
+amounts on both sides at that moment; otherwise the page prints the right closing and amount owed
+with an opening that is not the balance on the first day and the entry left out. The route's
+statement (``document_reader.read_member_statement``) therefore refuses any live opening entry in
+the period before the report, always (``statement_opening_entry_in_period``, #1221 review,
+Medium 2). The page's statement (``document_reader._statement``) does not count them and still
+prints or refuses by these sums, as before. One dated after ``to_date`` enters the report's opening
+too but not ``ledger_balance_on_to_date``, so the closing and that balance disagree and it is
+refused (on the page and on the route). The closing row is two sums, not a balance, so it
+carries the engine's own wording.
 
 The last line is ``ledger_balance_on_to_date``: the sum of the ledger entries for ``account``,
 ``to_date``, ``party_type`` "Customer", ``party`` and ``company``, debit minus credit in account

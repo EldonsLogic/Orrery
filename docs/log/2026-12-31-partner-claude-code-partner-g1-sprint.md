@@ -174,6 +174,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:45Z ERP-008: after #1207 GitHub reported a conflict on #1212 and #1214 (two merge bases each; git joins them cleanly). Joined by the coordinator (Claude Opus 5.6), no hand edit: #1212 now 5851ad1f (main at 25152abe6), #1214 now 07a36613 (the new #1212). ERP-008, ERP-013 and workflow tests pass in the joined trees. Heads named to Eldon's side on #950; join read dispatched to Claude Sonnet 5.5 (read only).
 - 12:48Z ERP-008: join reads of #1212 (5851ad1f) and #1214 (07a36613) by Claude Sonnet 5.5 posted: RULES 42 PASS for the join, no finding; each branch keeps the same own change, file by file. Waiting for the checks and for Eldon's side.
 - 12:49Z QA-018: #1200 approved at e2c31881 (review 6574236204; fix-check by Claude Sonnet 5.5, RULES 42 PASS; the partner's yes is in #950 8253059538; 8 required checks, tenant-acceptance and real-bench-tests green). Eldon's side merges it.
+- 12:57Z Found by Eldon's side (#950 8254324957): our posting script had put readers' working notes below five of our reviews (#1207, #1212, #1214, #1218, #1226). Taken out by the coordinator; verdicts, findings and heads unchanged; the script now refuses such a text; 594 pull requests searched, no other case. The edit history still holds the old versions: a question for the partner.
+- 12:57Z QA-018: #1200 is merged by Eldon's side at e2c31881 (5186212e4).
+- 12:59Z CMP-046: #1219 approved for Eldon at 0da1cd32 (review 6574299140, Claude Sonnet 5.6, RULES 42 PASS; merge yes in 8254611395 on Eldon's general word). Not merged: the read lists one Medium that main already has, and ADR-0164 says no open Medium. Asked the partner.
+- 12:59Z BPL-033: #1222 has changes requested at 7b2b3094 (review 6574289244, one Medium, RULES 42 FIX FIRST). One fix round follows; details are not public.
+- 12:59Z PLT-011: fix round 1 of #1224 ended (Claude Opus 5.5): three Medium fixed by its report, Q-1040 new, text of ADR-0138 decision 4 brought in line. Published by the coordinator; the fix-check goes to Claude Sonnet 5.5.
+- 12:59Z Coordinator 442 ends at its context limit; coordinator 443 continues this log.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

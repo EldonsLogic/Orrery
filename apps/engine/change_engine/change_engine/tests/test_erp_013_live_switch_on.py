@@ -15,7 +15,7 @@ import pytest
 from change_engine.importer import ImportFailure, OpeningImporter, live_check, live_post, live_schema
 from change_engine.importer import live as live_module
 from change_engine.importer.engine import OpeningImporter as Engine
-from change_engine.importer import entry
+from change_engine.importer import entry, validation
 from change_engine.importer.errors import MESSAGES
 from change_engine.importer.live_check import check_balance_sheet_accounts
 from change_engine.importer.validation import MAX_BATCH_ID, business_key, verify_upstream
@@ -863,7 +863,9 @@ def test_point_6_a_due_date_the_books_keep_differently_is_refused_with_its_row(m
     f = posting_engine()
     f.due_edit[(where, doctype)] = "2026-01-01"
     error = code_of(live_post.post_opening, posting_backend(monkeypatch, f), OPENING, pending())
-    assert (error.code, error.where) == ("IMP-RECONCILE", {"list": kind, "rows": [1], "field": "due_date"})
+    assert (error.code, error.where) == ("IMP-DUE-DATE-KEPT", {"list": kind, "rows": [1], "field": "due_date"})
+    en, ar = error.to_dict()["messages"].values()
+    assert "due date" in en and "Nothing was posted" in en and "تاريخ استحقاق" in ar and "لم يُرحَّل شيء" in ar
 
 
 def test_point_6_the_read_back_is_by_this_company_and_live_ledger_rows_only(monkeypatch):
@@ -889,9 +891,34 @@ def test_point_6_without_the_preview_guard_the_engine_refuses_an_early_date_and_
 
 
 def test_point_6_the_due_date_texts_never_name_the_engine_and_have_both_languages():
-    for code in ("IMP-DUE-DATE", "IMP-DUE-DATE-EARLY"):
+    for code in ("IMP-DUE-DATE", "IMP-DUE-DATE-EARLY", "IMP-DUE-DATE-KEPT"):
         en, ar = MESSAGES[code]
         assert en and ar and not any(w in t.lower() for t in (en, ar) for w in ("frappe", "erpnext"))
+        assert not any(ch.isdigit() for ch in (en + ar).replace("2026-03-31", ""))  # no amount, no other number
+
+
+@pytest.mark.parametrize("code", ["IMP-DUE-DATE", "IMP-DUE-DATE-EARLY"])
+def test_point_6_both_date_texts_say_gregorian_year_month_day(code):
+    en, ar = MESSAGES[code]
+    assert "Gregorian" in en and "year-month-day" in en and "ميلادي" in ar and "سنة-شهر-يوم" in ar
+
+
+def test_point_6_the_arabic_example_date_shows_in_the_order_the_import_takes():
+    # In a right-to-left line a bare 2026-03-31 is shown as 31-03-2026, which the import refuses.
+    assert "\u20662026-03-31\u2069" in MESSAGES["IMP-DUE-DATE"][1]
+    assert "2026-03-31" not in MESSAGES["IMP-DUE-DATE"][1].replace("\u20662026-03-31\u2069", "")
+
+
+@pytest.mark.parametrize("value", ["1447-09-15", "1446-01-01", "1499-12-30"])
+def test_point_6_a_hijri_date_written_year_month_day_is_refused_as_a_date_and_not_as_overdue(value):
+    error = code_of(validation.due_date, value, "2026-01-01")
+    assert error.code == "IMP-DUE-DATE"
+
+
+@pytest.mark.parametrize("value", ["2026-03-31 ", " 2026-03-31", "2026-03-31\t", "2026-03-31\n"])
+def test_point_6_a_due_date_with_a_space_around_it_is_refused(value):
+    assert code_of(validation.due_date, value, "2026-01-01").code == "IMP-DUE-DATE"
+    assert validation.due_date("2026-03-31", "2026-01-01") == "2026-03-31"
 
 
 # -- switch-on point 10: tenant, company and person from the trusted session only (Q-303) ----------------------
@@ -929,9 +956,24 @@ def test_point_10_the_person_who_confirms_is_never_an_argument_even_the_signed_i
 def test_point_10_an_argument_the_stage_does_not_take_is_refused(backend, stage, arguments):
     def run():
         result = entry.call(OpeningImporter(backend), stage, session_body(batch()), **arguments)
-        raise ImportFailure(result["errors"][0]["code"], where=result["errors"][0]["where"])
+        raise ImportFailure(result["errors"][0]["code"], where=result["errors"][0].get("where"))
     error = code_of(run)
-    assert (error.code, error.where) == ("IMP-SCHEMA", {"field": next(iter(arguments))})
+    assert (error.code, error.where) == ("IMP-SCHEMA", None)
+
+
+@pytest.mark.parametrize("name", ["x" * 5000, "bad\nname", "line\r\nbreak"])
+@pytest.mark.parametrize("stage", ["preview", "apply"])
+def test_point_10_an_unknown_argument_name_never_comes_back(backend, stage, name):
+    """A name the caller sent is never named back (validation.py), whatever its length or characters."""
+    if stage == "preview":
+        result = entry.call(OpeningImporter(backend), stage, session_body(batch()), **{name: 1})
+        (error,) = result["errors"]
+        assert error["code"] == "IMP-SCHEMA" and "where" not in error
+        assert all(name not in str(v) for v in error["messages"].values())
+    else:
+        error = code_of(lambda: entry.call(OpeningImporter(backend), stage, session_body(batch()), **{name: 1}))
+        assert (error.code, error.where) == ("IMP-SCHEMA", None)
+        assert "where" not in error.to_dict()
 
 
 @pytest.mark.parametrize("companies", [[], ["Synthetic Trading", "Other Co"], "Synthetic Trading", [""], None])

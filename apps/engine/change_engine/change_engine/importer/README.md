@@ -305,7 +305,8 @@ value is the session's own; the entry then fills in the session's tenant and com
 and the signed-in user as the person who confirms. Each stage takes only its own
 arguments (`confirm`: `owner_confirmed_distinct`, `plan_hash`; `apply` and
 `apply_parts`: `plan_hash`; `confirm_part`: `owner_confirmed_distinct`, `part_hash`;
-the others none); any other argument is `IMP-SCHEMA` with the field. A session with
+the others none); any other argument is `IMP-SCHEMA` without a field, because a name the
+caller sent is never named back. A session with
 several companies gives nothing to fill in and is refused: choosing the company is the
 session's job when the entry is wired. The importer's own tenant, company and right
 checks still run behind it (second layer). On the bench, switch-on test 06e previews and
@@ -653,14 +654,15 @@ engine). Capabilities come only from the trusted session; engine roles are never
   zero. No lock row, no import (`IMP-RECOVERY`, #952 Low 1). A batch id longer than the
   140 characters the store keeps is refused in the preview (`IMP-LIMIT`, field `batch_id`,
   #952 Low 3), and its failure row is kept without the id.
-- **Due dates (switch-on point 6).** Every AR and AP line states its own `due_date`, written
-  year-month-day exactly; a missing, blank or other spelling (another order, other digits, a
-  time, an impossible day) is refused in the preview with `IMP-DUE-DATE`, list, row and field
-  `due_date`, in one file and in parts. No date is ever filled in (partner, 2026-12-31: "A as
+- **Due dates (switch-on point 6).** Every AR and AP line states its own `due_date`, a
+  Gregorian date written year-month-day exactly; a missing, blank or other spelling (another
+  order, other digits, a time, an impossible day, a space around it, or a Hijri year such as
+  1447-09-15, recognised by the pre-validation's own date check) is refused in the preview
+  with `IMP-DUE-DATE`, list, row and field `due_date`, in one file and in parts. No date is ever filled in (partner, 2026-12-31: "A as
   recommended for all opened cards", #950 comment 8253059538). The date counts in the plan
   hash. Each opening invoice gets its line's date; before the commit the invoice and its live
-  payment ledger rows are read back and must hold exactly that date (`IMP-RECONCILE`, list,
-  rows, field `due_date`). The engine clears payment terms on an opening invoice
+  payment ledger rows are read back and must hold exactly that date (`IMP-DUE-DATE-KEPT`,
+  list, rows, field `due_date`; nothing is posted). The engine clears payment terms on an opening invoice
   (`accounts_controller.py:780-788`, `:2898-2901`), so a customer's default terms do not move
   it (switch-on test 06d). A due date before the opening date is refused with
   `IMP-DUE-DATE-EARLY`: the engine refuses an invoice due before its posting date
@@ -813,6 +815,10 @@ they showed is in the ERP-013 session logs in `docs/log/` (the live adapter of 2
    two when the batch is already booked (#1024 N3), measured as the limit times the waits (see Busy books).
 6. Due dates per invoice: done (see Due dates; switch-on test 06d). Owed in ERP-052: a path for a company in the
    UAE, and the accountant's word on overdue opening balances and on one balance with several due dates.
+   Also owed in ERP-052, found in our own read and not fixed yet: a customer or supplier line of 0.00 has no
+   ledger row on the live engine, so the read-back would refuse the whole file. The preview shows no due dates,
+   so the owner confirms dates they cannot see. An old one-file batch that is already booked answers with the
+   missing due date, not with "already applied" (offline store only).
 7. The accountant confirms Q-550, Q-551 and the start in the middle of a year, and answers an open question: may
    opening invoices be booked without tax rows, as the importer books them today? We found no recorded decision on
    it in `docs/decisions`, `docs/compliance`, `docs/research`, `docs/open-questions.md` or the plan row.
@@ -820,10 +826,12 @@ they showed is in the ERP-013 session logs in `docs/log/` (the live adapter of 2
    are owed in ERP-052.
 9. The operator's step for very large openings, and jobs or caches that survive a rollback (ERP-052).
 10. The entry point takes tenant, company and the person from the trusted session only (Q-303): done (see Engine
-    entry point; switch-on test 06e). Owed in ERP-052: a native reader for the Arabic, and, for the opening stock
-    reads and for the checks on new masters, the caller's create and read rights are checked before the first system
-    read that can refuse; settled with the role mapping (ADR-0039; the reviews for Eldon's side of #1223 and #1226, Low 2). The live import stays
-    off until then.
+    entry point; switch-on test 06e). Owed in ERP-052: a native reader for the Arabic, and the caller's rights are
+    settled with the role mapping before the import is switched on (ADR-0039; the reviews for Eldon's side of #1223
+    and #1226). Also owed in ERP-052: a route that calls `entry.call` (none does yet), something that builds the
+    session and maps roles to the import rights, and every later route pinned to `entry.call`, the only place that
+    keeps the session rule. Q-946 (which look-alike codes and names the importer refuses) is answered before the
+    importer is wired. The live import stays off until then.
 11. The switch as its own Tier 3 PR.
 
 Also left (not conditions of the switch): showing our customer code in the customer picker (#967
@@ -832,6 +840,7 @@ item 15; the engine's search-fields setting, site setup outside the importer, se
 answers on item 7 (similar names in different parts are not compared) and item 56 (what
 withdraw may do and who may do it); and the founders' answer on whether an opening may hold stock
 worth 0.00 (refused until then, `IMP-STOCK-ZERO`, #1045 L5).
+ERP-052 carries these once ERP-013 is done.
 
 Run from the repository root:
 

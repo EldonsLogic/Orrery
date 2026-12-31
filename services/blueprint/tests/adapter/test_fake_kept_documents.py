@@ -2,7 +2,7 @@
 record which documents it counted, under the `auditId` of the run; without that record the run reports no number.
 
 An adapter that lists 0.5.0 has to pass the first case itself, through the harness. The others run on `WithCertified`, a build of the
-test adapter with the 0.5 pair in its lists that lets manufacturing through (module_build.py), whatever ADAPTER_HARNESS names."""
+test adapter that lets manufacturing through (module_build.py), whatever ADAPTER_HARNESS names."""
 import json
 
 import pytest

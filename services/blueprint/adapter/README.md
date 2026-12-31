@@ -1,6 +1,6 @@
 # Fake engine adapter and conformance suite (BPL-025)
 
-Status: draft. Owner: eldon. Contract: [contracts/engine-adapter.md](../../../contracts/engine-adapter.md) (sections 14 and 15); the fake lists contract versions 0.1 to 0.4 with artifact schemas 0.1.0 to 0.4.0. Decision: ADR-0028 (Accepted).
+Status: draft. Owner: eldon. Contract: [contracts/engine-adapter.md](../../../contracts/engine-adapter.md) (sections 14 and 15); the fake lists contract versions 0.1 to 0.5 with artifact schemas 0.1.0 to 0.5.0. Decisions: ADR-0028 (Accepted), ADR-0187 and ADR-0192 (Proposed).
 
 An in-memory fake of every adapter operation (`capabilities`, `provision_site`, `site_status`, `plan`, `preview`, `apply`, `rollback`, `export_config`, `sync_members`, `health`) and the pytest suite that holds any adapter to the contract. It models behaviour only; **nothing here is evidence about a real engine (UNVERIFIED until ERP-001 and BPL-012 run it on a bench).** Synthetic data only.
 
@@ -57,7 +57,7 @@ A green ADP-C-074 to ADP-C-076 proves the certification binding on the fake only
 | `fake_model.py` | Its lists, errors, pointers and the state of one site |
 | `fake_plan.py`, `fake_run.py` | `plan` and `preview`; `apply` and `rollback` with the undo |
 | `fake_backward.py` | Backward-only references and detached steps (artifact schema 0.4.0) |
-| `fake_modules.py`, `fake_mapping.py`, `fake_rights.py`, `fake_documents.py`, `fake_jobs.py` | Module steps, the mapping of each revision, and rights, documents and jobs while a module is off (artifact schema 0.5.0, which the fake does not list yet: the cases run on test builds, `../tests/adapter/module_build.py`) |
+| `fake_modules.py`, `fake_mapping.py`, `fake_rights.py`, `fake_documents.py`, `fake_jobs.py` | Module steps, the mapping of each revision, and rights, documents and jobs while a module is off (artifact schema 0.5.0). The fake blocks what the contract leaves to a certified component (`manufacturing`, `projects` that bills hours); the cases on those run on a test build that lets them through, `../tests/adapter/module_build.py` |
 | `contract.py` | Canonical JSON, hashes, schema loading (shared by fake and suite) |
 | `harness.py` | `AdapterHarness`, `FakeHarness`, `make_harness` |
 | `testkit.py` | Contexts, sealed artifacts, an initial-build artifact, derived artifacts, call helpers |

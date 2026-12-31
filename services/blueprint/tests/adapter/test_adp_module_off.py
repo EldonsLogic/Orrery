@@ -3,8 +3,8 @@ that is on the site and whose mapping entry went with the module. What a role lo
 module is on, and the undo of a step, also in a rollback, gives back exactly what that step took.
 
 The compiler makes the artifacts. An adapter that lists 0.5.0 has to pass ADP-C-085 itself, with the mapping that the harness gives it
-and the right read through `right_probe` (harness.py); the test adapter does not list it yet, so the cases run on `WithCertified`
-(module_build.py), and ADP-C-085 is red on it without the mapping that names the module."""
+and the right read through `right_probe` (harness.py); the test adapter itself blocks `manufacturing`, so the
+whole way runs on `WithCertified` (module_build.py), and ADP-C-085 is red on it without the mapping that names the module."""
 import copy
 
 import pytest

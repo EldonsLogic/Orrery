@@ -188,7 +188,7 @@ def test_a_bound_compile_round_trips_through_the_fake_adapter(newest):
     from compiler import compile_blueprint
     h, tk, adapter_id = _fake()
     caps = h.call("capabilities", tk.ctx("platform"), {})["result"]
-    assert caps["artifactSchemaVersions"][-1] == "0.4.0"
+    assert newest in caps["artifactSchemaVersions"]
     given = {"artifact_schemas": [v for v in caps["artifactSchemaVersions"] if v <= newest], "adapter_features": caps["features"]}
     base, mp = H.blueprint(), H.mapping()
     base["meta"]["engineTarget"]["adapter"] = mp["engine"]["adapter"] = adapter_id

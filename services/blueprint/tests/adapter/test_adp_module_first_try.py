@@ -7,7 +7,8 @@ import copy
 import pytest
 
 from adapter import testkit as t
-from module_build import M, Speaks05, apply, compiled, judged, next_plan, plan, revision, rollback, send, through
+from adapter.fake import FakeAdapter
+from module_build import M, apply, compiled, judged, next_plan, plan, revision, rollback, send, through
 
 CONFLICT = "definition_conflict"
 
@@ -46,7 +47,7 @@ def _blocked(h, art, key="crm"):
 
 
 @pytest.mark.parametrize("key", ["crm", "projects"])
-@pytest.mark.parametrize("build", [None, Speaks05])
+@pytest.mark.parametrize("build", [None, FakeAdapter])
 def test_adp_c_088_a_first_switch_on_that_was_undone_comes_on_with_corrected_settings(key, build):
     h, off, on, _ = _undone(key, adapter=build and build())
     before = t.export(h)["export"]

@@ -2,15 +2,16 @@
 is refused when it has a key or value the adapter does not know, or a setting that only a certified component writes; an
 artifact is refused before anything else happens when its flags or its undo do not fit its module nodes.
 
-On `Speaks05`, a build of the test adapter with the 0.5 pair in its lists (module_build.py). Synthetic data only."""
+On the test adapter as it is. Synthetic data only."""
 import copy
 
 import pytest
 
 from adapter import testkit as t
+from adapter.fake import FakeAdapter
 from adapter.fake_modules import exactly_undone
 from conftest import assert_no_effect
-from module_build import KEYS, M, Speaks05, apply, compiled, modules, plan, reasons, revision, rollback, rollback_call, sample, send, site_on
+from module_build import KEYS, M, apply, compiled, modules, plan, reasons, revision, rollback, rollback_call, sample, send, site_on
 from compiler.modules import irreversible_reason  # noqa: E402  (module_build puts the compiler on the path)
 
 UNKNOWN = ("blocked", "unsupported_value_type")
@@ -33,7 +34,7 @@ def on_base(name, art, edit=lambda node: None, adapter=None):
     for step in art["steps"]:
         if step["kind"].startswith("module.") and step["subject"]["id"] in base.get("modules", {}):
             edit(base["modules"][step["subject"]["id"]])
-    return site_on(base, art, adapter or Speaks05())
+    return site_on(base, art, adapter or FakeAdapter())
 
 
 def refused(h, art, code):
@@ -102,7 +103,7 @@ def test_adp_c_079_manufacturing_waits_for_its_certified_component():
     assert reasons(h, art) == [UNKNOWN, ("gated", "storage_not_additive")]  # projects alone could come on
     node = copy.deepcopy(M._example()["modules"]["manufacturing"])
     least = {k: node[k] for k in ("component", "entities", "roles", "warehouses", "provenance")}
-    assert Speaks05.certified_only("manufacturing", least)
+    assert FakeAdapter.certified_only("manufacturing", least)
 
 
 def _bills(node):
@@ -116,7 +117,7 @@ def _bills(node):
 def test_adp_c_079_projects_that_bills_hours_waits_and_other_projects_do_not(edit, blocked):
     node = copy.deepcopy(M._example()["modules"]["projects"])
     edit(node)
-    assert Speaks05.certified_only("projects", node) is blocked
+    assert FakeAdapter.certified_only("projects", node) is blocked
 
 
 def test_adp_c_079_a_plan_that_starts_to_bill_hours_is_refused():
@@ -126,14 +127,14 @@ def test_adp_c_079_a_plan_that_starts_to_bill_hours_is_refused():
     for part in (art, art["inverse"]):
         part["risk"].update(touchesLedgerOrTax=True, requiresTeamReview=True)  # 9.5, as the compiler sets them
     t.seal(art)
-    refused(site_on(base, art, Speaks05()), art, UNKNOWN)
+    refused(site_on(base, art, FakeAdapter()), art, UNKNOWN)
 
 
 def test_adp_c_079_the_modules_it_can_build_go_all_the_way():
     """crm, marketing and projects that bills nothing, on the adapter with every check of this file in force."""
     off, on = revision((), 1), revision(("crm", "marketing", "projects"), 2)
     art = compiled(on, off)
-    h = site_on(off, art, Speaks05())
+    h = site_on(off, art, FakeAdapter())
     before = t.export(h)["exportHash"]
     assert apply(h, art)["status"] == "applied" and set(modules(h)) == {"crm", "marketing", "projects"}
     assert rollback(h, art)["status"] == "applied" and t.export(h)["exportHash"] == before
@@ -198,7 +199,7 @@ def test_adp_c_079_an_undo_on_its_own_is_checked_too():
     """A stand-alone inverse has no undo to compare; its own flags are still read."""
     art = sample("configure")["inverse"]
     base, target = M.revisions("configure")
-    h = site_on(target, sample("configure"), Speaks05(), applied=True)
+    h = site_on(target, sample("configure"), FakeAdapter(), applied=True)
     assert reasons(h, art) == [("gated", "storage_not_additive")]
     art["steps"][0]["reversible"] = False
     r = send(h, "plan", t.seal(art))
@@ -212,7 +213,7 @@ def test_adp_c_079_a_change_that_cannot_be_undone_exactly_is_applied_and_not_rol
     status["engineStatus"] = "pending_review"
     art = compiled(target, base)
     assert [(s["pointer"], s["reversible"]) for s in art["steps"]] == [("/modules/crm", True), ("/modules/projects", False)]
-    h = site_on(base, art, Speaks05())
+    h = site_on(base, art, FakeAdapter())
     assert apply(h, art)["status"] == "applied"
     out = rollback(h, art)
     assert out["status"] == "rejected" and out["error"]["details"]["reasonCode"] == "irreversible_step"
@@ -226,7 +227,7 @@ def test_adp_c_079_a_step_that_cannot_be_undone_stops_the_rollback_whatever_the_
     art = compiled(target, base)
     assert art["risk"]["irreversibleSteps"] == 1
     art["risk"]["irreversibleSteps"] = 0
-    h = site_on(base, t.seal(art), Speaks05())
+    h = site_on(base, t.seal(art), FakeAdapter())
     assert apply(h, art)["status"] == "applied"
     before = t.snapshot(h)
     out = rollback(h, art)

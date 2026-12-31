@@ -1,13 +1,13 @@
-"""What the module cases share: a build of the test adapter that lists artifact schema 0.5.0, a site that stands on a
-Blueprint revision, and calls that state the contract version of their artifact. The adapter itself lists 0.5.0 only when
-every duty of engine-adapter.md 9.4 item 8 is there; until then these cases say nothing about any other adapter."""
+"""What the module cases share: a build of the test adapter that lets the settings of a certified component through, a site
+that stands on a Blueprint revision, and calls that state the contract version of their artifact. Cases on them say nothing
+about any other adapter: what each adapter that lists 0.5.0 has to pass goes through the harness."""
 import copy
 import json
 import sys
 from pathlib import Path
 
 from adapter import testkit as t
-from adapter.fake import ARTIFACT_SCHEMA_VERSIONS, CONTRACT_VERSIONS, SECTION_OF, FakeAdapter
+from adapter.fake import SECTION_OF, FakeAdapter
 from adapter.harness import FakeHarness
 from conftest import CheckedHarness, optional
 
@@ -17,11 +17,6 @@ import cmp_helpers as H  # noqa: E402
 from compiler import compile_blueprint  # noqa: E402
 
 KEYS = ("crm", "manufacturing", "marketing", "projects")
-
-
-class Speaks05(FakeAdapter):
-    contract_versions = [*CONTRACT_VERSIONS, "0.5.0"]
-    artifact_schemas = [*ARTIFACT_SCHEMA_VERSIONS, "0.5.0"]
 
 
 def revision(on, number):
@@ -48,7 +43,7 @@ def compiled(target, base=None, mapping=None):
     return r.artifact
 
 
-class WithCertified(Speaks05):
+class WithCertified(FakeAdapter):
     """Lets the settings of a certified component through, which the contract blocks until BPL-057 and BPL-058: the only way to
     run what it says of `manufacturing`, and of documents in it."""
     certified_only = staticmethod(lambda key, node: False)

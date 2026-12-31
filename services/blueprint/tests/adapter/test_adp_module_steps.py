@@ -1,7 +1,7 @@
 """ADP-C-079 (since 0.5.0, engine-adapter.md 9.4 item 8), first part: the three module steps in plan, preview, apply, export
 and rollback, what cannot run, the one way to compare two nodes, the read-back and the undo of a failed run.
 
-On builds of the test adapter with the 0.5 pair in its lists (module_build.py); most let `manufacturing` through. Synthetic data only."""
+On the test adapter; most cases take a build of it that lets `manufacturing` through (module_build.py). Synthetic data only."""
 import copy
 import itertools
 import json
@@ -9,12 +9,13 @@ import json
 import pytest
 
 from adapter import testkit as t
+from adapter.fake import FakeAdapter
 from adapter.contract import canon
 from adapter.fake_backward import named, names_what_is_missing
 from adapter.fake_modules import EXPORTED_MODULE, after, bare, refusal
 from adapter.harness import FakeHarness
 from conftest import CheckedHarness, assert_no_effect
-from module_build import KEYS, M, Speaks05, WithCertified, apply, compiled, modules, plan, reasons, revision, rollback, sample, send, site_on
+from module_build import KEYS, M, WithCertified, apply, compiled, modules, plan, reasons, revision, rollback, sample, send, site_on
 from compiler.backward import step_references  # noqa: E402  (module_build puts the compiler on the path)
 
 SETS = [c for n in range(5) for c in itertools.combinations(KEYS, n) if "marketing" not in c or "crm" in c]  # BP-MOD-019
@@ -48,7 +49,7 @@ def test_adp_c_079_the_module_kinds_and_key_are_listed_with_the_version_and_only
                 kinds, caps["exportedProperties"].get("module"))
     schema, contract, kinds, key = listed(h)
     assert schema == contract == bool(kinds) == (key is not None)
-    assert listed(CheckedHarness(FakeHarness(Speaks05()))) == (
+    assert listed(CheckedHarness(FakeHarness(FakeAdapter()))) == (
         True, True, {f"module.{k}": "gated" for k in ("enable", "configure", "disable")}, EXPORTED_MODULE)
 
 
@@ -99,7 +100,7 @@ def test_adp_c_079_the_initial_build_and_the_next_plans_through_the_adapter_alon
     off, on = revision((), 1), revision(("crm", "projects"), 2)
     less, again = revision(("projects",), 3), revision(("crm", "projects"), 4)
     build = compiled(off)
-    h = CheckedHarness(FakeHarness(Speaks05()))
+    h = CheckedHarness(FakeHarness(FakeAdapter()))
     assert t.provision(h, site_class="sandbox", target=build["engineTarget"], blueprint_id=build["blueprint"]["id"])["ok"]
     assert apply(h, build)["status"] == "applied" and modules(h) is None
     for base, target in ((off, on), (on, less), (less, again)):
@@ -115,7 +116,7 @@ def test_adp_c_079_a_first_build_that_has_modules_is_undone_without_a_stored_inv
     """5.6.2: base null has no inverse, so what the run switched on is switched off from the journal."""
     build = compiled(revision(("crm",), 1))
     assert build["inverse"] is None and "module.enable" in [s["kind"] for s in build["steps"]]
-    h = CheckedHarness(FakeHarness(Speaks05()))
+    h = CheckedHarness(FakeHarness(FakeAdapter()))
     assert t.provision(h, site_class="sandbox", target=build["engineTarget"], blueprint_id=build["blueprint"]["id"])["ok"]
     before = t.export(h)["exportHash"]
     h.fault("reconcile")

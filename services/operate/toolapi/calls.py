@@ -16,11 +16,12 @@ hold):
 - Reads: the tool the port gets holds only the caller's roles; the port applies their `requires.scopes_by_role` to every
   read. Rows outside it refuse the whole answer here.
 - Writes: every write to a stored record checks, atomically with the write, that the record is still inside the caller's
-  scope and at the call's `expected_version`. A record can leave the scope between the last check here and the write.
+  scope, at the call's `expected_version` and in a state in which the plan allows this. A record can leave the scope between
+  the last check here and the write.
 - Moves: a move also needs the record to be in the move's `from` state (the narrowed `transitions[0]["from"]`), in the
   same atomic check. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.
 A check that fails writes nothing and raises `EngineRefused`: `not_found` for a record that is gone or outside the scope,
-`conflict` for another version or state.
+`conflict` for another version, `guard_failed` for a state in which this cannot be done.
 
 Taint on a move (Q-919, interim): judged on the riskier of the move and its tool, as contract section 4.1 names tools."""
 from __future__ import annotations
@@ -49,11 +50,13 @@ _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 
 class EngineRefused(Exception):
     """An engine port raises this only when it can prove that nothing was written; every other failure on a write is
-    unknown. `code` reaches the caller, `reason` nobody but the person who reads the code."""
+    unknown. `code` reaches the caller; `reason` is one closed word for the audit record, never a text of the engine."""
+    REASONS = frozenset({"refused", "unreadable", "not_built", "record", "linked_record", "version", "changed", "state"})
 
     def __init__(self, reason: str = "refused", code: str = "engine_error"):
         super().__init__(reason)
-        self.code = code if code in ("engine_error", "not_found", "conflict") else "engine_error"
+        self.reason = reason if reason in self.REASONS else "refused"
+        self.code = code if code in ("engine_error", "not_found", "conflict", "guard_failed") else "engine_error"
 
 
 @dataclass(frozen=True)
@@ -394,8 +397,7 @@ class ToolCallService:
         try:
             result = self._engine.execute(req.tenant_id, req.user_id, copy.deepcopy(allowed.tool), copy.deepcopy(req.arguments))
         except EngineRefused as refused:  # provably nothing written: a plain failure
-            if refused.code == "not_found":
-                seen["denied_by"] = "record"  # the authorizer's word for the same check
+            seen["denied_by"] = refused.reason
             return _err(refused.code)
         except Exception:
             # a timeout or any other failure on a write may have posted: unknown, stored, never re-sent, no engine text

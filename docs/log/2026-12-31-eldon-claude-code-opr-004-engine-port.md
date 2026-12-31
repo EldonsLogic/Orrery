@@ -26,3 +26,11 @@ Unknown.
 
 ## Next step
 OPR-004 stays `doing`. Next without an answer: duty (d), then the plan loader with the flag, then the chat's tool port. Nothing here is switched on: no real record store exists.
+
+## Correction and fix round 1 (same day, after the review by Claude Sonnet 5.6)
+- The line above, "Every guard of the port was removed once and a test failed", was wrong: the review found 8 of 44 removals that no test noticed, two of them real gaps. Both have a test now.
+- The port also judges the state for edits, deletes, submits and cancels (from the plan; an edit where the plan says nothing only in the initial state), the records named in a field and the plan's revision. A wrong state answers `guard_failed`, which is not retryable. The audit record keeps the reason of a refusal.
+- `services/operate/toolapi/authorize.py`: a call that names a file in an attachment field is refused until the check of the file's owner exists (Eldon by button, 2026-12-31; the partner's answer is open).
+- `services/operate/README.md`: the full list of what the real record store owes.
+- Port duty (b) is built on our side against a made-up store. It is met when a real store keeps that list on the bench.
+- Guards again: 58 removals and changes, one at a time, in `engine_port.py`, `authorize.py` (the two new lines) and `calls.py`; a test failed each time, and the unchanged control passed. Six checks that others already covered were taken out.

@@ -28,7 +28,7 @@ from gateway.spool import (  # noqa: E402
     AdmissionRefused, RecordRefused, SpoolFile, SpoolFull, SpoolNotServing, SpoolStartRefused, StartInterrupted,
     rotate_keys,
 )
-from gateway.spool import admission, aggregates, security, stops  # noqa: E402
+from gateway.spool import admission, aggregates, constants, security, stops  # noqa: E402
 
 FIELDS, ROUTE, TS, MIB, OK, WAIT = base.INTENT_FIELDS, slice2a.ROUTE, base.TS, 1024**2, {"status": 200}, slice2b2.WAIT
 SECOND, CODE = 10**9, "caller_mismatch"
@@ -258,7 +258,7 @@ class CallerContractTests(Case):
         self.check(s, "record_refused", audit_id="w1")  # Q-910: the id has an intent
         s._ledger.refused.clear()
         s._ledger.sources.clear()
-        self.check(s, "record_refused", code="cross_tenant")  # Q-911: no such code yet
+        self.check(s, "record_refused", code="cross_tenant")  # not a code (Q-911 named cross_tenant_refused)
         s._conn = slice2a._FailingConn(real, "COMMIT", slice2a.IOERR)
         self.check(s, "not_serving")  # an I/O error on COMMIT fails the file closed
         self.assertEqual(s.state, "failed_closed")
@@ -565,13 +565,15 @@ class AggregateTests(Case):
             s._run_flusher()
 
     def test_they_are_written_while_the_flush_fails(self) -> None:
-        """#870 review M1 (5.2 step 5): below 16 MiB neither TX9 nor TX4 writes; from 16 MiB both do (Q-915 (b): TX9 has
-        its own floor, 16 MiB, while path R keeps 64 MiB)."""
+        """#870 review M1 (5.2 step 5): below 16 MiB neither TX9 nor TX4 writes; from 16 MiB TX4 does, and from TX9's
+        own floor (about 59 MiB, Q-915, after the partner's answer of 2026-12-30) TX9 too, while path R keeps 64 MiB."""
         s = self.start()
         self.assertIs(self.put(s, "waiting"), True)
         s._ledger.refused[("t1", "R", "tenant_limit")] += 2
         s.record_security_refusal("x", "t1", "no_such_code", {"token_id": "a"}, lambda c: None)
-        for free, written, left in ((16 * MIB - 1, 0, 1), (16 * MIB, 2, 0), (64 * MIB - 1, 2, 0)):
+        floor = constants.VOLUME_FLOOR_BYTES["TX9"]
+        for free, written, left in ((16 * MIB - 1, 0, 1), (16 * MIB, 2, 1), (floor - 1, 2, 1), (floor, 2, 0),
+                                    (64 * MIB - 1, 2, 0)):
             with self.subTest(free=free), mock.patch.object(admission, "_measure", return_value=(0, free)):
                 self.flusher_ticks(s, 1, 60)
                 self.assertEqual(len(self.aggregates()), written)

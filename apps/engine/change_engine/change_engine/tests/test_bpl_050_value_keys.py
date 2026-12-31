@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from change_engine.adapter import frappe_backend as engine_backend
-from change_engine.adapter.engine import _MISSING, ChangeEngineAdapter, _element_key, _segs, _walk
+from change_engine.adapter.engine import _MISSING, ChangeEngineAdapter, _RestoreConflict, _element_key, _segs, _walk
 from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeRuntimeBackend, FrappeSiteResolver
 from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
 from change_engine.adapter.harness import make_frappe_adapter
@@ -76,7 +76,13 @@ def test_exec_option_add_quarantine_and_restore_keep_value_keys_and_the_former_i
     # a new option is appended; the quarantined one is put back at its former index (ADR-0072 item 5)
     run(_opt_step("option.add", definition={"value": "box"}, ptr="/entities/item/fields/unit/options/box"))
     assert _vals(site) == ["piece", "pallet", "box"]
-    run(_opt_step("option.add", definition={"value": "carton"}, ptr="/entities/item/fields/unit/options/carton"))
+    # a restore gives the definition held (contract 5.6 restore rule; the compiler copies the Blueprint node verbatim,
+    # ADR-0072 item 5): another one, here the value alone, is refused before any write and leaves the option aside
+    with pytest.raises(_RestoreConflict):
+        run(_opt_step("option.add", definition={"value": "carton"}, ptr="/entities/item/fields/unit/options/carton"))
+    assert _vals(site) == ["piece", "pallet", "box"] and list(site.retained) == ["/entities/item/fields/unit/options/carton"]
+    run(_opt_step("option.add", definition=copy.deepcopy(held["definition"]),
+                  ptr="/entities/item/fields/unit/options/carton"))
     assert _vals(site) == ["piece", "carton", "pallet", "box"] and site.retained == {}
     # adding a value that is already active replaces it in place, by value
     run(_opt_step("option.add", definition={"value": "pallet", "labels": {"en": "P"}},

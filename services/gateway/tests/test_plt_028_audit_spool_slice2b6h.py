@@ -432,7 +432,7 @@ class Fix1Tests(Case):
                 s.local_snapshot()
         self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
         self.assertEqual([event for event, _ in s.pages].count("fenced"), 1)
-        self.no_marker()
+        self.replaced_marker()  # card 2
 
 
 if __name__ == "__main__":

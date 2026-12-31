@@ -36,7 +36,11 @@ def key() -> str:
 
 def in_a_fork(call) -> bool:
     """Whether `call` returns True in a forked process, within ten seconds."""
-    pid = os.fork()
+    try:
+        pid = os.fork()
+    except OSError as e:  # each thread that an earlier test left behind reserves a whole stack
+        e.add_note(f"{threading.active_count()} threads in this process")
+        raise
     if not pid:
         good = False
         try:

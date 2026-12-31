@@ -617,6 +617,7 @@ class ReviewRound1Tests(Case):
                          "VALUES (999, 'outcome', 'w1', 't1', 'k1', 'write_through', zeroblob(32), ?)", (body,))
         finally:
             conn.close()
+        self.outside_write_done()  # the look's own comparison is tested here; the plant itself, README 20 (a)
 
     def test_a_planted_row_in_the_stopped_file_never_makes_the_held_outcome_vanish(self) -> None:
         """M1 (probe P9): another result, the same result with another identity field, or bytes that are no body: the

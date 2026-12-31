@@ -847,8 +847,10 @@ class TestOlderSiteRollsBackATypeTheEngineHolds(UndoSite):
     def setUp(self) -> None:
         super().setUp()
         self.legacy_site([[entity_add({**entity("customer", ("vat_number", "string"))})]], old_code=False)
-        back = type_and_label("string", "x", type_before="text", label_before="y")
-        self.old = artifact(type_and_label("text", "y"), base=revision(self.revision), target=self.revision + 1,
+        # c402: the label steps go from and back to the label the site holds, so the rollback is whole (contract 5.7)
+        back = type_and_label("string", "vat_number", type_before="text", label_before="y")
+        self.old = artifact(type_and_label("text", "y", label_before="vat_number"), base=revision(self.revision),
+                            target=self.revision + 1,
                             inverse=artifact(back, kind="inverse", base=revision(self.revision + 1), target=self.revision))
         with OLD_CODE, older_engine_takes_type():
             self.assertEqual(self.run_artifact(self.old, "idemp_bpl033_s2_old_type")["status"], "applied")
@@ -860,9 +862,9 @@ class TestOlderSiteRollsBackATypeTheEngineHolds(UndoSite):
         out = rollback(self, self.old, "idemp_bpl033_s2_old_type_rb")
         self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
         held = self.eng.get_meta(FIELD[0]).get_field(FIELD[1])
-        self.assertEqual((held.fieldtype, held.label), ("Data", "x"))
+        self.assertEqual((held.fieldtype, held.label), ("Data", "vat_number"))
         self.assertEqual((record_field(self, "customer", "vat_number")["type"],
-                          record_field(self, "customer", "vat_number")["labels"]["en"]), ("string", "x"))
+                          record_field(self, "customer", "vat_number")["labels"]["en"]), ("string", "vat_number"))
 
     def test_a_later_failing_step_compensates_without_writing_the_type(self) -> None:
         """The held step wrote nothing, so its undo puts back the record alone; the site ends compensated and ready."""

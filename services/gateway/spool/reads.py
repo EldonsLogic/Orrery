@@ -25,7 +25,7 @@ from .constants import (
 from .crypto import key_id_ok
 from .errors import EpochFenced, MainFileUnseen, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
 from .recovery import VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, _check_record_binding, strict_text, verify_file
-from .rows import check_tenant_id
+from .rows import CLOSES_WRITE_ARGS, CLOSES_WRITE_SQL, check_tenant_id
 from .store import read_snapshot
 
 _BUSY_TIMEOUT = {name: value for name, value, _ in PRAGMAS}["busy_timeout"]
@@ -118,19 +118,31 @@ class ReadCalls:
     def _main_file_replaced(self) -> NoReturn:
         """Another file is at the path (device and inode). It is never opened: SQLite would take it for another database
         on the same `-shm`, and cut that `-shm` while the writer has it mapped, which can end the process. This writer
-        stops as in TX0 fencing, without a marker, which would stop the file at the path (Q-927 (5))."""
+        stops as the check of every write does (`_stop_for`: `fenced` with the marker of card 2, behind the lock-file
+        check); during the start, before its first write, without a marker, as the start's own look does."""
         with self._writer_lock:
-            if self._lock_fd is not None and self.state in (STATE_STARTING, STATE_SERVING, STATE_KEY_MISSING):
+            if self._lock_fd is not None and self.state == STATE_STARTING:
                 self._stop_writer(STATE_FENCED, "main_file_replaced")
+            elif self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
+                self._stop_for("replaced")
         raise EpochFenced(f"{self.stream}: another file is at the path of this writer's file")
 
     def _check_owner(self, conn: sqlite3.Connection) -> None:
         """A read opens the file by its path, and the writer keeps the one it opened first. If another file is there
-        now, this writer stops as in TX0 fencing: without a marker, which would stop that file's owner."""
+        now, this writer stops as in TX0 fencing: without a marker, which would stop that file's owner. Low 1 of the
+        first read of #1191: this file's own owner row with a lower epoch is an older copy written over it in place
+        (each start raises the epoch), so a running file stops as the check of every write does: `corrupt`,
+        `main_file_rewritten`, with the marker behind the lock-file check (`_stop_for`)."""
         owner = conn.execute("SELECT instance_id, stream, epoch FROM owner WHERE one = 1").fetchone()
         if owner == (self.instance_id, self.stream, self.epoch):
             return
+        older = owner is not None and tuple(owner[:2]) == (self.instance_id, self.stream) \
+            and isinstance(owner[2], int) and owner[2] < self.epoch
         with self._writer_lock:
+            if older and self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
+                self._stop_for("rewritten")  # `_epoch_moved` on the writer's own connection may still say fenced
+                raise (EpochFenced if self.state == STATE_FENCED else SpoolCorrupt)(
+                    f"{self.stream}: an older copy of this writer's file is at its path")
             if self._lock_fd is not None and self.state in (STATE_STARTING, STATE_SERVING, STATE_KEY_MISSING):
                 self._stop_writer(STATE_FENCED, "read_owner_differs")
         raise EpochFenced(f"{self.stream}: the file that was read is not this writer's")
@@ -150,7 +162,7 @@ class ReadCalls:
             with self._writer_lock:
                 if self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
                     if isinstance(exc, _Corrupt):
-                        self._stop_writer(STATE_CORRUPT, f"{name}:{exc}")
+                        self._stop_damaged(f"{name}:{exc}")
                     else:
                         self._start_failed(name, exc)
             raise SpoolNotServing(f"{self.stream} spool is {self.state}") from exc
@@ -311,7 +323,9 @@ class ReadCalls:
         it: ask `buffered_units` first, and one that is flushed in between counts twice, never not at all."""
         def count(conn: sqlite3.Connection) -> dict[tuple[str, str], int]:
             (kept,) = conn.execute("SELECT (SELECT head_seq - pruned_through FROM checkpoint)").fetchone()
-            rows = conn.execute("SELECT tenant_id, audit_class, count(*) FROM records GROUP BY 1, 2").fetchall()
+            rows = conn.execute(  # Q-910 (a), fix round 1: a write's `security` outcome counts in `write_through`
+                f"SELECT tenant_id, CASE WHEN audit_class = 'security' AND {CLOSES_WRITE_SQL} THEN 'write_through' "
+                "ELSE audit_class END, count(*) FROM records GROUP BY 1, 2", CLOSES_WRITE_ARGS).fetchall()
             if sum(n for _, _, n in rows) != kept:
                 raise _Fail("seq_not_contiguous_with_checkpoint")  # as in step 4
             units: Counter[tuple[str, str]] = Counter()
@@ -392,9 +406,11 @@ class ReadCalls:
         with self._read_lock, self._writer_lock:  # no read connection is open
             if self.state != STATE_SERVING or self._conn is None or self._stopping:  # others stay as found (7.3, 7.4)
                 raise SpoolNotServing(f"{self.stream} spool is {'closing' if self._stopping else self.state}")
+            version = self._carried_version("truncate_wal")  # (`_checkpointed`)
             why = self._truncate_check()
             if why is not None:
                 return why
+            self._seen = None  # README 20 (a): an own write; the look after it records the files again
             try:
                 self._conn.execute(f"PRAGMA busy_timeout={WAL_TRUNCATE_BUSY_TIMEOUT_MS}")
                 try:
@@ -403,11 +419,17 @@ class ReadCalls:
                     self._conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT}")
             except sqlite3.Error as exc:
                 name = getattr(exc, "sqlite_errorname", type(exc).__name__)
+                self._resee("truncate_wal")  # a checkpoint that failed may have moved pages already
                 if is_corrupt(exc):
-                    self._stop_writer(STATE_CORRUPT, f"truncate_wal:{name}")
+                    self._stop_damaged(f"truncate_wal:{name}")
                     raise SpoolCorrupt(f"truncate_wal: {name}") from exc
                 return name
             why = self._truncate_check()
+            how = self._checkpointed(version, "truncate_wal") if why is None and version is not None else None
+            if how is not None:  # an outside commit since the last own write: stops as the look after it would
+                self._stop_for(how)
+                raise (EpochFenced if self.state == STATE_FENCED else SpoolCorrupt)(
+                    f"{self.stream}: truncate_wal: the file at the path is {how}")
         return why if why is not None or (busy, log) == (0, 0) else f"busy = {busy}, log = {log}"
 
     def _truncate_check(self) -> str | None:

@@ -17,7 +17,9 @@ A field rule counts on the record and on the rows inside it (`lines.unit_price`)
 stays hidden, whichever role gives the tool, also when that role may not read the record or the chat may not act for it.
 What code makes out of something hidden (a total, a margin) is hidden with it, and so is what the plan does not explain.
 `made_of.py` answers this once over the whole plan. The item list is shared: whoever may read items reads all of them
-(`SHARED`). What a caller does not get of a record stays out of the rows of a document made of it too."""
+(`SHARED`). What a caller does not get of a record stays out of the rows of a document made of it too.
+
+An agent works with one role of its person. It gets what that role alone gives, less whatever its person does not get."""
 from __future__ import annotations
 
 import copy
@@ -153,26 +155,33 @@ class ToolAuthorizer:
         held = None
         try:
             held = self._access.role_ids(req)
-            only = None if req.agent_class is False else self._access.agent_role(req, held)
+            role = None if req.agent_class is False else self._access.agent_role(req, held)
             plan = self._plans(req.tenant_id)
             if type(plan) is not AppliedPlan or plan.tenant_id != req.tenant_id:
                 raise Denied("plan_unreadable")
-            return _Check(req, plan, held, self._records, only).run(tool, stored)
+            person = _Check(req, plan, held, self._records)
+            return person.run(tool, stored) if role is None else self._agent(person, role, tool, stored)
         except Denied as d:
             d.role_ids = d.role_ids if held is None else held
             raise
         except Exception:
             raise Denied("check_failed", role_ids=held) from None  # a store that is down, a shape we cannot read, a bug
 
+    @staticmethod
+    def _agent(person: _Check, role: str, tool, stored) -> Allowed:
+        """An agent gets what its one role gives to somebody who holds nothing else, less whatever its person does not get.
+        So the whole question is asked two times, by the same rules: for that role alone, whose answer makes the tool for the
+        engine, and for the person with all their roles, which can only take away."""
+        own = _Check(person.req, person.plan, (role,), person.records).run(tool, stored)
+        whole = person.run(tool, stored)
+        return Allowed(own.tool, person.held, lambda result: own.disclose(whole.disclose(result)))
+
 
 class _Check:
     """One decision. Nothing here outlives the call."""
 
-    def __init__(self, req, plan, held, records, only: str | None = None):
-        """`only`: the one role an agent works with. It has to give every tool the call needs, and it is the only one that
-        goes on. The other roles of the person still count against the call: what they hide stays hidden, and roles with
-        different scopes deny, so an agent never gets more than its person."""
-        self.req, self.plan, self.held, self.records, self.only = req, plan, held, records, only
+    def __init__(self, req, plan, held, records):
+        self.req, self.plan, self.held, self.records = req, plan, held, records
         self.places = {loc["id"]: loc for loc in plan.locations}
         self.linked: dict = {}  # entity -> the scope in which this caller may name its records
 
@@ -191,7 +200,6 @@ class _Check:
         else:
             hidden = self.check_fields(mine, roles, args)
             self.check_records(mine, scope, hidden, args, stored)
-        roles = roles if self.only is None else (self.only,)
         cut, given = copy.deepcopy(mine), mine["requires"]["scopes_by_role"]
         cut["requires"]["roles"] = list(roles)
         cut["requires"]["scopes_by_role"] = {r: {"type": "company"} if self.shared(mine) else given[r] for r in roles}
@@ -216,7 +224,7 @@ class _Check:
         elif by_value is not None:
             names &= set(by_value["roles"][self.req.arguments[by_value["argument"]]])
         roles = tuple(r for r in self.held if r in names)
-        if not roles or (self.only is not None and self.only not in roles):
+        if not roles:
             raise Denied("role")
         return roles
 

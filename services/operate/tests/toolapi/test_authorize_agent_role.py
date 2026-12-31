@@ -7,7 +7,7 @@ import pytest
 from authz_world import World, code
 from test_authorize_agents import switch
 
-from toolapi.authorize import AppliedPlan, Denied, ToolAuthorizer, _Check
+from toolapi.authorize import AppliedPlan, Denied, ToolAuthorizer
 from toolapi.controlplane import AgentTask, ControlPlaneAccess
 
 AGENT = dict(agent_class=True, agent_id="agent-1")
@@ -115,12 +115,18 @@ def test_a_field_that_another_role_of_the_person_hides_stays_hidden_from_the_age
 
 
 def test_a_record_named_in_a_field_is_read_with_that_role_too(w):
-    """The keeper's role does not read the customer; that the person's other role does is no help to the agent."""
-    req, both = w.req("rep", "customer.get", {"id": "MINE"}, **AGENT), ("owner", "warehouse_keeper")
-    links = [("customer", "MINE", "/customer")]
-    _Check(req, w.plans["t-a"], both, w.data).check_links(links)
+    """This role changes quotes and does not read customers; that the person's other role does is no help to the agent."""
+    reader = next(t for t in w.plans["t-a"].tools if t["name"] == "customer.get")
+    reader["requires"]["roles"] = ["owner"]
+    w.member("rep", "sales_rep", "owner")
+    tool, args = w.tool("sales_quote.update"), {"id": "MINE", "expected_version": 1, "customer": "MINE"}
+    for entity in ("customer", "sales_quote"):  # one scope for both roles, so that only the reading differs
+        for t in (*w.plans["t-a"].tools, tool):
+            if t["entity"] == entity:
+                t["requires"]["scopes_by_role"] = {r: {"type": "own_records"} for r in t["requires"]["scopes_by_role"]}
+    assert w.authorizer.authorize_call(w.req("rep", tool["name"], args), tool)
     with pytest.raises(Denied) as e:
-        _Check(req, w.plans["t-a"], both, w.data, "warehouse_keeper").check_links(links)
+        w.authorizer.authorize_call(w.req("rep", tool["name"], args, **AGENT), tool)
     assert e.value.reason == "linked_record"
 
 

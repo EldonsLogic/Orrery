@@ -30,3 +30,10 @@ OPR-004 stays `doing`. A scheduled run has no session of its person, so its call
 ## Later the same day: the engine port's fix round merged in
 - `opr-004-engine-port` is merged into this branch. `tests/toolapi/test_engine_port_agent.py` (new) holds both together: an agent's write reaches the store with its one role, and a record named in a field is judged with that role too, also when it moves before the write.
 - Merged code, local, Python 3.12: `tests/toolapi` 2430 passed, `tests/agentdefs` and `tests/agui` 957 (22 skipped), `test_redact.py`, `test_practice_plan_tools.py` and the blueprint engine guard 483, `marketing_guards` 1581. The store behind the port is still a made-up one.
+
+## 2027-01-01: fix round after the second review by Claude Sonnet 5.6
+- `services/operate/toolapi/authorize.py`: for an agent the whole question is asked for its one role alone and for its person with all roles; both have to allow, the answer passes both, and the engine gets the tool of the role alone.
+- `tests/toolapi/test_authorize_agent_view.py` (new) compares every tool for every pair of roles on three plans, and reads, lists, refusals and the audit through the call service. `tests/agentdefs/test_pilot_authorizer.py`: a pilot run reads and drafts the same when its person has a second role.
+- `services/operate/README.md`: an agent's stop switch, grant and role are named among what is asked right before a write and not in the same step.
+- ADR-0153 (Proposed): a part of its own, A1 to A4, on the one role of an agent and what is needed before its call can pass.
+- Local, Python 3.12, final code: `tests/toolapi` 2441 passed, `tests/agentdefs` and `tests/agui` 960 (22 skipped).

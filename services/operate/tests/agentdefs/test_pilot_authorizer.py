@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolapi"))
 import authz_world  # noqa: E402
-from pilot_world import A, BLUEPRINT, TOOLS, World, customer, invoice  # noqa: E402
+from pilot_world import A, BLUEPRINT, TOOLS, WHO, World, customer, invoice  # noqa: E402
 
 from identity import TenantState  # noqa: E402
 from runtime.kill_switch import FakeKillSwitch  # noqa: E402
@@ -33,16 +33,23 @@ class Records:
 
 class Service:
     def __init__(self, inner, claims):
-        self.inner, self.claims, self.sent, self.before = inner, claims, [], lambda n: None
+        self.inner, self.claims, self.sent, self.before, self.told = inner, claims, [], lambda n: None, []
 
     def call(self, req):
         self.sent.append(req)
         self.before(len(self.sent))
-        return self.inner.call(dataclasses.replace(req, claims=self.claims))
+        said = self.inner.call(dataclasses.replace(req, claims=self.claims))
+        self.told.append({k: v for k, v in said.items() if k != "audit_id"})
+        return said
 
 
 @pytest.fixture
 def w(tmp_path):
+    return pilot_world(tmp_path)
+
+
+def pilot_world(tmp_path, *more):
+    """`more`: roles the person holds beside the accountant's, with which the agent works."""
     world = World(tmp_path, copy.deepcopy(BOOKS))
     bp = json.loads(BLUEPRINT.read_text(encoding="utf-8"))
     (tmp_path / "authz").mkdir()
@@ -50,7 +57,7 @@ def w(tmp_path):
                             agent_task=lambda t, a: AgentTask(t, a, "u_owner", "accountant"))
     ids.clock.t = int(world.t)
     ids.repo.put_tenant(TenantState(A))
-    claims = ids.member("u_owner", "accountant", tenant=A)
+    claims = ids.member("u_owner", "accountant", *more, tenant=A)
     world.rights = ToolAuthorizer(access=ids.access, records=Records(),
                                   plans=lambda t: AppliedPlan(t, TOOLS, bp["locations"]))
     world.live, world.door = ids.resolver.roles, Service(world.service(A), claims)
@@ -77,6 +84,21 @@ def test_the_authorizer_stops_the_run_by_itself_when_the_role_goes(w, left):
     assert w.roles[ME] == ("accountant",) and len(w.door.sent) == 2
     assert len({a[2] for a in w.engine.asked}) == 1  # only what the first call read
     assert w.audit[-1]["status"] == "error" and w.audit[-1]["denied_by"] in ("agent_role_lost", "caller")
+
+
+@pytest.mark.parametrize("more", ["owner", "general_manager", "auditor"])
+def test_a_run_reads_and_drafts_the_same_when_its_person_has_a_second_role(tmp_path, more):
+    ran = []
+    for held in ((), (more,)):
+        folder = tmp_path / f"held-{len(held)}"
+        folder.mkdir()
+        world = pilot_world(folder, *held)
+        world.roles[ME] = ("accountant", *held)
+        sch = world.pilot()
+        world.host.tick()
+        ran.append(([(t["status"], t.get("result")) for t in world.door.told],
+                    [{k: v for k, v in d.items() if sch.id not in str(v)} for d in world.host.drafts(WHO, sch.id)]))
+    assert ran[0] == ran[1] and ran[0][0] and ran[0][1]
 
 
 def test_the_desks_own_look_stops_the_call_before_it_goes_out(w):

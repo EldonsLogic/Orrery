@@ -264,6 +264,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 15:57Z: Coordinator 453 (Claude Opus 5.6) takes over from 452. Seen merged by Eldon's side: #1201, #1046, #1227, #1053.
 - 15:59Z: Answer on #950 (8258924320): Eldon's four engine points (15:47Z) are planned as the last pull request of ERP-046; correction that ERP-008 does not close yet (the visible reason for withheld record types is not built) and that a role limited to a branch or warehouse is applied without rights, not refused.
 - 15:59Z: Builder Claude Opus 5.5 (security, effort high) starts the last pull request of ERP-046. The plan edit of 31 December (ERP-046, ERP-008, ERP-053, SEC-024, BPL-056, PLT-043) is being opened; docs/open-questions.md waits for #1215.
+- 16:00Z: #1233 (BPL-050): first full read by Claude Sonnet 5.5 posted (6576050216: one High, the new bench file is missing in the CI list; one Medium; three Lows). Main joined into the branch; fix round 1 (Claude Opus 5.5) runs since 16:02Z.
+- 16:00Z: ADR-0121: read by Claude Opus 5.6: content sound, but not counted as the RULES 42 review (another version of an author's model); corrections given to Eldon's side (8258947446).
+- 16:02Z: Plan edit opened as #1236 (ERP-046, ERP-008, ERP-053, SEC-024, BPL-056, PLT-043). Three cards to the partner: ADR-0120 item 7, ERP-008's visible reason, ADR-0160 for chat runs only.
+- 16:05Z: Coordinator 453 hands over to 454 (context limit). Running: the CMP-046 follow-up, the last ERP-046 pull request, fix round 1 of #1233.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

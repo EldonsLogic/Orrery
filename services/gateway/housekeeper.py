@@ -1,9 +1,11 @@
 """The budget housekeeper (PLT-011 slice D, ADR-0138 decision 4): keeps each budget store clean on a schedule inside
 the gateway process, and raises an alarm when something it owes or has due grows old.
 
-Per store and pass, each step on its own, so one that fails never skips the next: `sweep()` (writes down the releases
-this process kept, retries written-down ones, prunes, ends holds past their TTL and charges sent ones their estimate,
-each charge owing its alert), then `router.deliver_owed(store)` for every tenant of the store, then `backlog()` for the
+Per store and pass, each step on its own, so one that fails never skips the next: `settle_all()` (writes down the
+charges this process kept and replays the due charges of every tenant of the store, with their own operation ids, so a
+due commit lands before the sweep could charge its hold's estimate), then `sweep()` (tries once to write down each
+release this process kept and charges nothing in a pass that leaves one kept, then retries written-down ones, prunes,
+ends holds past their TTL and charges sent ones their estimate, each charge owing its alert), then `router.deliver_owed(store)` for every tenant of the store, then `backlog()` for the
 alarm. It is off until it is configured and started: every value has to be given, and nothing runs before `start()`.
 It never raises into the gateway, and no call waits for it or for an outage it meets (a call may wait only for the
 sweep's short layer locks, as for any sweep): one daemon thread per store, so one region's outage or hanging alert sink
@@ -25,7 +27,7 @@ from typing import Callable, Mapping
 from .budget_store import Backlog, BudgetStore
 
 _log = logging.getLogger(__name__)
-STEPS = ("sweep", "deliver", "backlog")
+STEPS = ("settle", "sweep", "deliver", "backlog")
 
 
 @dataclass(frozen=True)
@@ -33,8 +35,10 @@ class HousekeeperConfig:
     """Every value is required; none is chosen here. Seconds unless the name says otherwise.
 
     `interval_s`: between passes of one store. `owed_alarm_s`: an owed event or alert older than this raises the
-    alarm. `release_alarm_s`: so does a written-down release still due. `stale_alarm_s`: so does a step that has not
-    succeeded for longer than this. `delivery_limit`: owed items sent per pass and store. `delivery_deadline_s`: no new
+    alarm. `release_alarm_s`: so does a written-down release still due. `charge_alarm_s`: so does an unsettled charge
+    still due, the charge or its usage event (one that waits for an administrator too). `stale_alarm_s`: so does a
+    step that has not succeeded for longer than this. `settle_limit`: tenants whose due charges are replayed per pass
+    and store (1 to 1000). `delivery_limit`: owed items sent per pass and store. `delivery_deadline_s`: no new
     item is claimed after this many seconds of a pass (a send that hangs is bounded only by the sink's own timeout,
     which must stay well under the store's `owed_lease_s`). `max_backoff_s`: the longest wait of a step after it failed
     (each step backs off on its own)."""
@@ -46,16 +50,21 @@ class HousekeeperConfig:
     delivery_limit: int
     delivery_deadline_s: float
     max_backoff_s: float
+    charge_alarm_s: float
+    settle_limit: int
 
     def __post_init__(self) -> None:
         for name in ("interval_s", "owed_alarm_s", "release_alarm_s", "stale_alarm_s", "delivery_deadline_s",
-                     "max_backoff_s"):
+                     "max_backoff_s", "charge_alarm_s"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be a positive number of seconds")
         if isinstance(self.delivery_limit, bool) or not isinstance(self.delivery_limit, int) or not (
                 1 <= self.delivery_limit <= 10_000):
             raise ValueError("delivery_limit must be a whole number from 1 to 10000")
+        if isinstance(self.settle_limit, bool) or not isinstance(self.settle_limit, int) or not (
+                1 <= self.settle_limit <= 1000):
+            raise ValueError("settle_limit must be a whole number from 1 to 1000")
         if self.max_backoff_s < self.interval_s:
             raise ValueError("max_backoff_s must be at least interval_s")
 
@@ -116,7 +125,9 @@ class BudgetHousekeeper:
                 break
             state.running_since, state.running = self._clock(), step
             try:
-                if step == "sweep":
+                if step == "settle":
+                    store.settle_all(cfg.settle_limit)
+                elif step == "sweep":
                     store.sweep()
                 elif step == "deliver":
                     self._router.deliver_owed(store, None, limit=cfg.delivery_limit,
@@ -144,7 +155,7 @@ class BudgetHousekeeper:
 
     def _alarm(self, region: str, backlog: Backlog) -> None:
         cfg = self._config
-        owed, release = backlog.oldest_owed, backlog.oldest_release
+        owed, release, charge = backlog.oldest_owed, backlog.oldest_release, backlog.oldest_charge
         if owed is not None and owed.age_s > cfg.owed_alarm_s:
             _log.error("budget housekeeping alarm: owed item old: region=%s owed_id=%s kind=%s tenant=%s age_s=%d "
                        "owed=%d", region, owed.item_id, owed.kind, owed.tenant_id, owed.age_s, backlog.owed)
@@ -152,6 +163,10 @@ class BudgetHousekeeper:
             _log.error("budget housekeeping alarm: release due old: region=%s op=%s hold=%s tenant=%s age_s=%d due=%d",
                        region, release.item_id, release.hold_id, release.tenant_id, release.age_s,
                        backlog.releases_due)
+        if charge is not None and charge.age_s > cfg.charge_alarm_s:
+            _log.error("budget housekeeping alarm: charge due old: region=%s charge=%s tenant=%s stage=%s age_s=%d "
+                       "due=%d", region, charge.item_id, charge.tenant_id, charge.kind, charge.age_s,
+                       backlog.charges_due)
 
     def check_running(self) -> None:
         """The watcher's check: a step still running for longer than `stale_alarm_s` (a sink or a database call that

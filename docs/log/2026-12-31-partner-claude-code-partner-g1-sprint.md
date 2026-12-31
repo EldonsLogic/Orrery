@@ -42,6 +42,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 02:45Z: ERP-008 S2 (#1207): fix round 2 by Claude Opus 5.5 ended (a failed commit now goes the way of a failed clear, the role write too); committed locally, not pushed: the change first follows section 5.9 of #1206. S4 (ADR-0191): first read by Claude Sonnet 5.5 at the local 1752cdd0: one Medium (a failing clean-up rolls a revoke back), a fix round by Claude Opus 5.5 runs before the first push.
 - 02:52Z: ERP-008: #1206 at 0c575107 joined into S2 (local d978f48e), a builder (Claude Opus 5.5) brings the member sync in line with section 5.9 of the adapter contract; S2's fix round 2 joined into S4 (local 7bf39d94, one conflict in the role write, 148 related tests green).
 - 03:08Z: ERP-008 S2 (#1207): the member sync follows section 5.9 of the adapter contract (Claude Opus 5.5; both adapter suite runs 432 passed, S2 file 55 tests); local commit 25825790 on #1206 at 0c575107, not pushed. Check of both new steps and RULES 42 by the same Claude Sonnet 5.5 reader started. Answers to Eldon's side on the failed cache clear, rights while a module is off, and the order of refusals: posted on #950.
+- 03:08Z: coordinator 427 takes over (automatic start 293 of 325).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

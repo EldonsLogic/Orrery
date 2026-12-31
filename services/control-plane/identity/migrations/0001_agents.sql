@@ -156,14 +156,15 @@ CREATE FUNCTION agents.end_open_runs(p_tenant text, p_grant text, p_schedule tex
     WHERE r.tenant_id = p_tenant AND r.status = 'running' AND (r.grant_id = p_grant OR r.schedule_id = p_schedule);
 $$;
 
--- The last stop of this agent that only a release ends, and its number.
+-- What a release of this agent has to know. The number is that of its last stop. The word is that of the hold whenever there
+-- is one: a release ends the hold too, so a suspension after a restore must not hide `agent_restored`.
 CREATE FUNCTION agents.stop_now(p_tenant text, p_agent text) RETURNS TABLE (why text, n bigint) LANGUAGE sql AS $$
-  SELECT x.why, x.n FROM (
+  SELECT x.why, max(x.n) OVER () FROM (
     SELECT 'agent_' || h.why, h.n FROM agents.agent_hold h WHERE h.tenant_id = p_tenant AND h.agent_id = p_agent
     UNION ALL
     SELECT 'grant_stopped', g.stopped FROM agents.agent_grant g WHERE g.tenant_id = p_tenant AND g.agent_id = p_agent
       AND g.state = 'suspended'
-  ) x (why, n) ORDER BY x.n DESC, x.why LIMIT 1;
+  ) x (why, n) ORDER BY x.why = 'grant_stopped' LIMIT 1;
 $$;
 
 CREATE FUNCTION agents.region() RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$

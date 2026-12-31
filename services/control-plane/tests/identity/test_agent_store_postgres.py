@@ -459,6 +459,18 @@ def probe_a_release_from_before_a_restore_is_stale(db):
     refused(lambda: store.put_grant(grant(grant_id="gr_2"), release=decided), "IDN-077", "release_stale")
 
 
+def probe_a_suspension_does_not_hide_a_restore(db):
+    store = reopened(db, lambda s: s.stop_grant("t-a", "gr_1", "killed"))
+    decided = contract.seen(store)
+    store.stop_grant("t-a", "gr_1", "suspended")
+    now = store.get_grant("t-a", "gr_1").version + 1
+    refused(lambda: store.put_grant(grant(version=now), release=decided), "IDN-077", "release_stale")
+    assert store.stop_of_agent("t-a", "agt_1").why == "agent_restored", "the restore is hidden"
+    refused(lambda: store.put_grant(grant(version=now)), "IDN-077", "agent_restored")
+    store.put_grant(grant(version=now), release=contract.seen(store))
+    assert store.stop_of_agent("t-a", "agt_1") is None
+
+
 def probe_a_lost_stop_of_a_schedule_is_asked_about(db):
     store = reopened(db, lambda s: s.stop_schedule("t-a", "s1"))
     now = store.get_grant("t-a", "gr_1").version + 1
@@ -594,6 +606,11 @@ RULES = {  # name: the probe, what is taken out, and how the probe fails then
     "a kill names the agent": (on_a_store(contract.test_a_kill_stops_the_agent_whichever_of_its_grants_is_named),
                                [(WHICH, "")], "the agent goes on"),
     "a lost kill": (probe_a_lost_kill_cannot_be_walked_around, [(RESTORED, "")], NOT_RAISED),
+    "a restore is not hidden": (probe_a_suspension_does_not_hide_a_restore,
+                                [("ORDER BY x.why = 'grant_stopped' LIMIT 1", "ORDER BY x.n DESC, x.why LIMIT 1")],
+                                "the restore is hidden"),
+    "a suspension after a restore counts": (probe_a_suspension_does_not_hide_a_restore,
+                                            [("SELECT x.why, max(x.n) OVER () FROM", "SELECT x.why, x.n FROM")], NOT_RAISED),
     "a lost stop of a schedule": (probe_a_lost_stop_of_a_schedule_is_asked_about, [("active = false, held = p_witness + 1,", "active = false,")],
                                   NOT_RAISED),
     "a schedule that others stopped": (on_a_store(contract.test_a_schedule_that_others_stopped_needs_a_release),

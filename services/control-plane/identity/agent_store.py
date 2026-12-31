@@ -53,8 +53,9 @@ class ConfirmedSchedule:
 
 @dataclass(frozen=True)
 class AgentStop:
-    """The last stop of an agent that only a release ends. `why` is the word of the refusal: agent_killed, agent_restored or
-    grant_stopped (suspended). `number` is what the release names."""
+    """What a release of this agent lifts. `why` is the word of the refusal: agent_killed or agent_restored while the agent
+    is held, also when its grant was suspended after that, otherwise grant_stopped (suspended). `number` is that of the last
+    stop: what the release names."""
     why: str
     number: int
 
@@ -198,9 +199,10 @@ class InMemoryAgentStore:
             was = self._states[key]
             if _RANKS.index(state) > _RANKS.index(was) or state == was and state in ("suspended", "killed"):
                 if state == "suspended":
-                    self._stops[(tenant_id, whom)] = ("grant_stopped", self._next())
-                elif was == "suspended" and state == "revoked":
-                    del self._stops[(tenant_id, whom)]  # a suspension ends with its grant, a kill does not
+                    why, _ = self._stops.get((tenant_id, whom), ("grant_stopped", 0))  # the word of a hold stays
+                    self._stops[(tenant_id, whom)] = (why, self._next())
+                elif was == "suspended" and state == "revoked" and self._stops[(tenant_id, whom)][0] == "grant_stopped":
+                    del self._stops[(tenant_id, whom)]  # a suspension ends with its grant, a hold does not
                 self._grants[key] = replace(self._grants[key], version=self._grants[key].version + 1)
                 self._states[key] = state
             self._end_open(tenant_id, grant_id=key[1])

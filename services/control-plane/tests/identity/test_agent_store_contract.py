@@ -494,3 +494,18 @@ def test_a_start_compares_the_owner_of_the_grant_in_the_fake_too():
     start = ready(store)
     store._grants[("t-a", "gr_1")] = replace(store._grants[("t-a", "gr_1")], owner_id="p-2")
     refused(start, "IDN-077", "grant_other")
+
+
+def test_a_suspension_does_not_hide_an_earlier_restore_in_the_fake_too():
+    """The fake has no restore, so its hold is set by hand; the rule on PostgreSQL is in test_agent_store_postgres.py."""
+    store = InMemoryAgentStore()
+    store.put_grant(grant())
+    store.stop_grant("t-a", "gr_1", "suspended")
+    store._stops[("t-a", "agt_1")] = ("agent_restored", decided := seen(store))
+    store.stop_grant("t-a", "gr_1", "suspended")
+    refused(lambda: store.put_grant(grant(version=4), release=decided), "IDN-077", "release_stale")
+    refused(lambda: store.put_grant(grant(version=4)), "IDN-077", "agent_restored")
+    store.stop_grant("t-a", "gr_1", "revoked")  # ends the suspension, not the hold
+    refused(lambda: store.put_grant(grant(grant_id="gr_2")), "IDN-077", "agent_restored")
+    store.put_grant(grant(grant_id="gr_2"), release=seen(store))
+    assert store.stop_of_agent("t-a", "agt_1") is None

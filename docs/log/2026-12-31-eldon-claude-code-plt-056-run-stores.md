@@ -18,7 +18,7 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - services/control-plane/tests/identity/: one contract test on fake and PostgreSQL, a PostgreSQL test, their harness; the run token tests got the new fields
 - .github/workflows/tests.yml: one step with a real server; .github/dependabot.yml: watches the new requirements.txt
 - services/control-plane/README.md, docs/decisions/ADR-0120-agent-run-tokens.md (stays Proposed), docs/PLAN.md, NOTICE.md, docs/legal/licence-register.md
-- contracts/model-call.md, words only: section 6 item 3 (a hold whose release is written down is not charged, Q-1040, checked against migration 0005 on main) and section 1 rule 2, section 3 and one description in model-call.schema.json (the tool grant comes from the grant store); docs/architecture/model-gateway.md, one row with the same fact; docs/open-questions.md: Eldon's answer to Q-1040, the row stays open for the partner
+- contracts/model-call.md, words only: section 6 item 3 (a hold whose release is written down is not charged, Q-1040, checked against migration 0005 on main) and section 1 rule 2, section 3 and one description in model-call.schema.json (the tool grant comes from the grant store); docs/architecture/model-gateway.md, one row with the same fact; docs/open-questions.md: Q-1040, answered by both founders
 
 ## Decisions
 - model-call.md is 0.8.0 (additive: two optional fields on the usage event), events.md 0.13.0.
@@ -54,6 +54,10 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 
 - Joined with main after #1053, #1215 and #1231. Conflicts: contracts/model-call.md (main's 0.7.0 text kept, this text on top as 0.8.0, with the sentence for #1231), docs/open-questions.md (main's rows, Q-1040 answered by both founders), test_agent_run_tokens.py (main's `_drop_membership`, this branch's `runs` argument)
 - The partner said yes to the content of ADR-0120 item 7 as of bf9b772f0 and to three later points; two more points of item 7, `hold_id` and the wider meaning of `estimate` are asked and open
+
+- Read of 7c17b508f (Claude Sonnet 5.6): approved, one new Low. Done here, tests first: after a restore a later suspension no longer hides `agent_restored` from the person who releases; the number is still that of the last stop. Two rules on PostgreSQL, one test on the fake
+- contracts/model-call.md section 6 item 3: one sentence on caps and bill after the hold's record is gone, asked for by the partner side's builder and checked against the gateway (it charges only what is above the held amount). It says "for that call in total", because the two amounts can fall on different days
+- Joined with main again after #1235 and #1240, no conflict
 
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.

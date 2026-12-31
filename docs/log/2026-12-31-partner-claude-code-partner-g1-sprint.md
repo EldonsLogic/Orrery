@@ -111,8 +111,16 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - BPL-033: the builder has built the one-step replacement of an approval rule; follow-up started so that the row can close with this one pull request.
 - 10:31Z coordinator 434 hands over to 435 (context limit).
 - 10:33Z the computer restarted. 434 checked the worktrees and the object store at 10:40Z: nothing lost, two empty remote references fetched again; the five running builders and readers were resumed. Test runs from before the restart do not count unless a result says they were run again.
-- 10:42Z coordinator 435 took over (Claude Opus 5.6, extra high effort). ERP-008, CMP-046, SEC-024, BPL-033 and ERP-025 are active (5 of 8).
-- 10:46Z ERP-008: the prepared approval text for #1208 now names all eight wording Lows of the final join read (Claude Sonnet 5.5) instead of four; the seven approvals (#1198, #1206, #1202, #1197, #1204, #1205, #1208) follow in that order, each when its eight required checks are green.
+- 10:42Z coordinator 435 took over (Claude Opus 5.6, extra high effort). ERP-008, CMP-046, SEC-024, BPL-033 and ERP-025 are active.
+- 10:43Z ERP-008: the prepared approval text for #1208 now names all eight wording Lows of the final join read (Claude Sonnet 5.5) instead of four; the seven approvals (#1198, #1206, #1202, #1197, #1204, #1205, #1208) follow in that order, each when its eight required checks are green.
+- 10:45Z CMP-046: first read of #1219 (Claude Sonnet 5.5) posted as 6573231398: no Blocker or High, two Mediums in the texts, RULES 42 FIX FIRST; fix round 1 given to Claude Opus 5.5, with two older points where the code does not yet do what the accepted ADR-0142 says.
+- 10:49Z SEC-024: fix round 1 of #1218 pushed (98826a7d, author Claude Opus 5.5); the fix-check, round 2 of 2, runs with Claude Sonnet 5.5.
+- 10:49Z A read-only re-check of eight waiting rows (BPL-050, ERP-046, ERP-013, PLT-011, PLT-003, BPL-027, PLT-043, SEC-021) runs with Claude Sonnet 5.5: three of eight places are free.
+- 10:53Z The re-check (Claude Sonnet 5.5, read only) says: PLT-011 and ERP-013 can start without a file clash, ERP-046 and BPL-050 wait for the adapter branches, SEC-021 and BPL-027 wait for other rows. PLT-011 (release retry, alert, schedule) and ERP-013 (importer findings, due dates, entry point) given to Claude Opus 5.5, one builder each. Active rows: 7 of 8.
+- 10:54Z ERP-025: #1221 opened at 657c0877 (a customer statement prints as PDF on the engine method, two limits, route still closed; author Claude Opus 5.5); first full read with the RULES 42 check given to Claude Sonnet 5.5.
+- 10:55Z CMP-046: Eldon's side asked for changes on #1219 (6573258156); their seven findings went to the builder of the running fix round.
+- 10:56Z QA-018: Eldon's side named the final head of #1200 (9fb2b48a, 8251921193); first full read given to Claude Sonnet 5.5.
+- 10:58Z coordinator 435 hands over to 436 (context limit).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

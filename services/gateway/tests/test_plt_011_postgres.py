@@ -823,7 +823,7 @@ class IsolationTests(PgCase):
                              "AS run FROM pg_proc p WHERE pronamespace = 'gateway_budget'::regnamespace", DB.user)
         port = {"reserve_unless_latched", "commit_owing", "charge_owing", "release_hold", "headroom", "sweep",
                 "attribution_of", "mark_sent", "record_unsettled", "settle_due", "event_written", "claim_owed",
-                "ack_owed", "release_owed", "owed_of"}
+                "ack_owed", "release_owed", "owed_of", "record_release"}
         self.assertEqual({f["proname"] for f in functions if f["run"]}, port)
         for f in functions:
             if f["run"]:

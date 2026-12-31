@@ -182,7 +182,7 @@ The abort (check 5) and `set_serving` compare more than the head, because a clos
 | The drift check's identity, grants and journal, and the drift counter. An entry published after the commit was never prepared, so there is nothing to abort | ADR-0185 | the drift check may read the attempt ids of the audit records; these records have their own rule in its list of tables (their hash chain) |
 | The form of the staff-access lines | ADR-0185, under ADR-0087 section 8 | the abort is one staff action for each company: `started` comes before the order in 3.6, `done` after the outcome. A missing `done` never reopens or repeats an abort: the log says what was closed |
 
-If the two ever differ on one case, the answer that closes the company holds until both founders decide. ADR-0087 stands above both.
+If the two ever differ on one case, the answer that closes the company holds until both founders decide; for a copied attempt id, where both close it, section 5 says which way out holds. ADR-0087 stands above both.
 
 ### 7. When no answer comes to a commit
 **Answered by both founders on 2026-12-30: (b), both sign, for now** (Answers on record). Both are asked again once it is measured how often this happens and a switch to a spare database has been practised. The case and the two options:

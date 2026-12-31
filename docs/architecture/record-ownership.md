@@ -147,7 +147,7 @@ For one tenant and one provider account, the job reads the provider's facts for 
 - Amounts are integer minor units with an explicit currency; presentment and settlement currency are kept apart, and the FX rate is the provider's fact (P1), never recomputed.
 - Each refund matches on the provider's refund id; the sum of refunds and chargebacks on a capture never exceeds the capture.
 - Each payout is reconciled as its lines from the provider's settlement report (gross captures less fees, refunds, chargebacks, reserves and FX), then the payout total against the bank statement line (P8) and the engine clearing account.
-- Windows overlap the previous run by at least the provider's settlement lag (after a restore too: the mark of ADR-0092 section 7.10 is the latest allowed start, never the earliest), in the provider's settlement time zone; "missing" is called only after the grace period. Both values are per provider and UNVERIFIED until the connector contract sources them.
+- Windows overlap the previous run by at least the provider's settlement lag (after a restore too: the mark of ADR-0092 section 7.10 is the latest start that leaves no gap, never the earliest), in the provider's settlement time zone; "missing" is called only after the grace period. Both values are per provider and UNVERIFIED until the connector contract sources them.
 
 ### 6.3 Journal, isolation and the kill
 - **Each job writes only its own journal and alerts, and asks the approval service (S2's writer) to open proposals.** No job writes to the engine, a provider, a submission attempt (S5), a catalogue copy or Seshna workflow state; the owner of the fact acts on a finding or a proposal (sections 5 rule 4, 6.4 and 6.5).

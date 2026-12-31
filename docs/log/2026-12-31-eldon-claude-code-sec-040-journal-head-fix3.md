@@ -18,6 +18,7 @@ Fix round 3 for PR #1208 after the read by Claude Sonnet 5.6 at d2399414 (four M
 - M-3: a run that starts late gets its head, which states the gap; the mark stays and an alert goes out. Money stops for it only after a restore.
 - M-4: ADR-0184 says which rule holds for a copied attempt id, and what is asked of the partner for ADR-0185.
 - L-1: `pending` is set only together with a raised epoch and the kind. L-2: heads set aside are read from the statements outside the store. L-3: the connector contract has to say how a provider shows a time it no longer keeps. L-5: at most one of the three named people can be barred.
+- After the read at af3bd66f (PASS, seven Low), words only: when a closed epoch is judged and for which accounts (7.10), the general sentence in ADR-0184 section 6, one clause each in 7.1, 7.6 and record-ownership.md 6.2. The other Lows are listed in the PR text for the build PR.
 
 ## Decisions
 - A provider that no longer shows the lost days (7.13 point 6, Q-1033 (5)): taken by Eldon's coordinator on his general word, not read by him ([comment](https://github.com/EldonsLogic/Orrery/pull/1208#issuecomment-8239014482)). The partner's answer is open.

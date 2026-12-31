@@ -110,10 +110,10 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
             self.assertEqual((after, journals), (0, 0), f"{doctype}: the draft is kept and nothing is posted")
 
     def test_02_stock_the_warehouse_held_before_the_opening_is_refused_and_nothing_posts(self):
-        """#967 Eldon M3 on the engine: the engine's own check of an opening stock document refuses first
-        (stock_reconciliation.py:1097-1144, any stock entry of the pair up to the opening's date and time), so the
-        answer is IMP-WRITE without a row, not IMP-STOCK-HELD (finding F1 of this run, importer/README.md). The
-        refusal as it is today, the engine's reason kept for the operator, and the all-or-nothing are asserted."""
+        """#967 Eldon M3 on the engine, finding F1 closed: the engine's own check of an opening stock document
+        (stock_reconciliation.py:1097-1144, any stock entry of the pair up to the opening's date and time) refused
+        first, with IMP-WRITE and no row. The importer now reads the same in the books before any opening document is
+        made: IMP-STOCK-HELD with the row and field. The answer and the all-or-nothing are asserted."""
         company, prefix = self._company("H")
         abbr = frappe.db.get_value("Company", company, "abbr")
         _erp037._ensure_fiscal_year("2025-12-15")
@@ -129,14 +129,11 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
                     "Stock": [{"item_code": f"{prefix}-SKU-000", "warehouse": f"{prefix} Main", "qty": "3",
                                "amount": "30.00"}]}
         answer = self._apply(company, f"{prefix}-opening", datasets)
-        error, text = _engine_reason(f"{prefix}-opening-{self.tag}")
         held = frappe.db.sql("SELECT CAST(SUM(actual_qty) AS CHAR), CAST(SUM(stock_value_difference) AS CHAR) FROM "
                              "`tabStock Ledger Entry` WHERE company=%s AND is_cancelled=0", (company,))[0]
-        print("ERP013-EVIDENCE point4 held stock", answer, "engine reason", error, text[:160], "ledger before (qty, "
-              "value)", held, _b._vouchers(company))
-        self.assertEqual(answer, ("IMP-WRITE", {"list": "Stock", "not_named": ["rows", "field"]}), "F1, as it is today")
-        self.assertEqual(error, "ValidationError")
-        self.assertIn("already have stock transactions", text, "the engine's own opening stock check refused")
+        print("ERP013-EVIDENCE point4 held stock", answer, "ledger before (qty, value)", held, _b._vouchers(company))
+        self.assertEqual(answer, ("IMP-STOCK-HELD", {"list": "Stock", "rows": [1], "field": "warehouse"}), "F1")
+        self.assertEqual(sum(_b._vouchers(company).values()), 0, "no opening document of any kind")
         self.assertEqual(tuple(Decimal(v) for v in held), (Decimal("2"), Decimal("14")), "only the receipt is left")
         self.assertEqual(frappe.db.count("Stock Reconciliation", {"company": company}), 0)
 
@@ -146,8 +143,9 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
         The setting offers blank and 2 to 9 (system_settings.json); with each, the stock ledger keeps at least 2
         places, so the preview's 2 is the rule and a 2-place quantity posts exactly. A value of 1 written directly
         (the form does not offer it) makes the engine keep 1 place: the posting guard refuses before anything posts.
-        The items take a unit that allows fractions (Kg); a fraction on a whole-number unit (Nos, the site's default
-        unit) is refused by the engine itself at posting (finding F2 of this run, importer/README.md).
+        The items take a unit that allows fractions (Kg). A fraction on a whole-number unit (Nos, the site's default
+        unit) was refused by the engine itself at posting with IMP-WRITE and no row (finding F2); the importer now
+        reads the unit in the books first: IMP-WHOLE-UNIT with the row and field, before any opening document.
         """
         from change_engine.importer import live_post
 
@@ -195,9 +193,9 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
             self.assertEqual([Decimal(q) for q in kept], [Decimal("1.25")], f"{value}: posted exactly")
         self.assertEqual(seen["1"][1:4], (1, ("IMP-NUMBER", {"list": "Stock", "rows": [1], "field": "qty"}), []))
         answer, kept, uom, error = seen["Nos, site default"]
-        self.assertEqual((answer, kept, uom), (("IMP-WRITE", {"list": "Stock", "not_named": ["rows", "field"]}), [],
-                                               "Nos"), "F2, as it is today: refused, nothing posted")
-        self.assertEqual(error, "UOMMustBeIntegerError", "the engine's own whole-number unit check refused")
+        self.assertEqual((answer, kept, uom), (("IMP-WHOLE-UNIT", {"list": "Stock", "rows": [1], "field": "qty"}), [],
+                                               "Nos"), "F2: refused with its row, nothing posted")
+        self.assertIsNone(error, "our own refusal: no engine error was caught")
 
     def test_04_no_tax_is_added_to_an_opening_of_a_company_with_default_tax_templates(self):
         """#952 Low 2: the opening tool's flag. On the server the engine adds a template's tax to an invoice when a

@@ -32,6 +32,7 @@ import { GrantsScreen } from './components/console/GrantsScreen';
 import { RequestDetail } from './components/factory/RequestDetail';
 import marketingCss from './components/marketing/Marketing.module.css';
 import { campaigns } from './components/marketing/fixture';
+import { SessionProvider } from './components/shell/SessionProvider';
 import { CampaignList } from './components/marketing/MarketingViews';
 import { AskPanel } from './components/practice/AskPanel';
 import { sendQuestion } from './components/practice/AskPort';
@@ -263,7 +264,7 @@ describe('W23: two marks beside each other', () => {
     const css = readFileSync(join(process.cwd(), 'app/src/components/marketing/Marketing.module.css'), 'utf8');
     expect(css).toMatch(/\n\.marks\s*\{[^}]*display:\s*flex;[^}]*gap:\s*var\(--space-1\)/);
     // The class of this very file: the page takes most of its look from another one, where the name means nothing.
-    const both = html(<CampaignList allowed rows={campaigns} />, 'en').querySelectorAll(`.${marketingCss.marks}`);
+    const both = html(<SessionProvider><CampaignList allowed rows={campaigns} /></SessionProvider>, 'en').querySelectorAll(`.${marketingCss.marks}`);
     expect([...both].map((x) => x.children.length)).toContain(2);
   });
 });

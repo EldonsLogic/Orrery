@@ -4,11 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../../../i18n';
-import { fixtureBlueprint } from '../../../blueprint/fixture';
 import { fixtureSession, type SessionClaims, type SessionState } from '../../../lib/session';
 import { SessionProvider } from '../../shell/SessionProvider';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
-import { canEditDocumentTemplates } from '../../../settings/documents/access';
 import { BUYER_SAMPLES, BUYER_VAT_CODES, DEFAULT_TEMPLATES, LOCKED_REGIONS, SAVE_REFUSALS, TEMPLATE_KINDS, checkBuyerVat, checkTemplate, createFakeDocumentTemplatesPort, toStored, type DocumentTemplatesPort, type SaveResult } from '../../../settings/documents/port';
 import { DocumentTemplatesEditor, DocumentTemplatesScreen } from './DocumentTemplatesScreen';
 
@@ -133,12 +131,7 @@ describe('document templates screen with a session', () => {
   });
 });
 
-describe('document templates access, port and controller', () => {
-  it('only an administrator role may edit (deny by default)', () => {
-    expect(canEditDocumentTemplates(fixtureBlueprint, { roleIds: ['owner'] })).toBe(true);
-    expect(canEditDocumentTemplates(fixtureBlueprint, { roleIds: ['sales_rep'] })).toBe(false);
-    expect(canEditDocumentTemplates(fixtureBlueprint, { roleIds: [] })).toBe(false);
-  });
+describe('document templates port and controller', () => {
   it('checkTemplate matches the contract: known position, boolean flag, bilingual plain footer', () => {
     expect(checkTemplate(DEFAULT_TEMPLATES)).toBe(true);
     expect(checkTemplate({ ...DEFAULT_TEMPLATES, footerText: { ar: 'مرحبا', en: 'Hello' } })).toBe(true);

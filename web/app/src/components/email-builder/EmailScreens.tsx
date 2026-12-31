@@ -4,9 +4,8 @@
 import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { callerOf } from '../../lib/session';
-import { useSession } from '../shell/SessionProvider';
+import { useOpens, useSession } from '../shell/SessionProvider';
 import { Alert, Spinner } from '../../ui';
-import { maySee } from '../marketing/fixture';
 import { SectionTabs } from '../marketing/MarketingViews';
 import { Builder } from './Builder';
 import { EmailPreview } from './EmailPreview';
@@ -60,10 +59,11 @@ export function Denied() {
 
 export function EmailScreen({ id }: { id?: string }) {
   const { session } = useSession();
+  const opens = useOpens();
   const t = useTranslations('emailBuilder');
   if (session.status !== 'ready') return <Spinner label={t('loading')} />;
   const { roleIds } = callerOf(session.claims);
-  const allowed = maySee(roleIds);
+  const allowed = opens('/marketing/email/');
   if (id === undefined) return <EmailLibrary allowed={allowed} rows={templates} />;
   const template = templates.find((x) => x.id === id);
   if (!allowed || !template) return <Denied />;

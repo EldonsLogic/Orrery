@@ -18,13 +18,13 @@ import { messages, type Locale } from '../i18n';
 import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
 import { HomeView } from '../components/shell/HomeView';
-import { SessionProvider } from '../components/shell/SessionProvider';
+import { SessionProvider, type PlanPort } from '../components/shell/SessionProvider';
+import { samplePlan } from '../access/sample';
 import type { DepartmentId } from '../departments/types';
 import { PHONE_QUERY } from '../lib/useMedia';
 import { dayText } from '../reports/format';
 import { reportMessages } from '../reports/messages';
 import { liveHome } from './fixture';
-import { fixtureHomePort } from './port';
 import { tablesOf } from './practiceParts';
 import answers from './practiceParts.fixture.json';
 
@@ -59,7 +59,7 @@ type Loose = any;
 const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const serve = (body: unknown) => fetched.mockImplementation(async () => answer(body));
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)));
-async function mount(node: ReactNode, locale: Locale = 'en', who = session) {
+async function mount(node: ReactNode, locale: Locale = 'en', who = session, planPort?: PlanPort) {
   act(() => root?.unmount());
   document.body.innerHTML = '';
   host = document.body.appendChild(document.createElement('div'));
@@ -67,7 +67,7 @@ async function mount(node: ReactNode, locale: Locale = 'en', who = session) {
   await act(async () =>
     root!.render(
       <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
-        <SessionProvider initial={who}>{node}</SessionProvider>
+        <SessionProvider initial={who} planPort={planPort}>{node}</SessionProvider>
       </NextIntlClientProvider>,
     ),
   );
@@ -825,12 +825,27 @@ it('only the columns the service can leave empty may be empty', () => {
   );
 });
 
-it('a role that may not see money gets none of the practice company, the cash included', async () => {
-  const seen = async (role: string) => (await fixtureHomePort.overview({ ...claims, roles: [role] }))!;
-  expect((await seen('owner')).cash).toMatchObject({ value: data.after.home.cash.value });
-  const other = await seen('sales_rep');
-  expect(other.cash).toBeUndefined();
-  expect([other.kpis, other.approvals]).toEqual([[], []]);
+it('a role that may not see money gets none of the practice company, the cash included, and nothing is asked for it', async () => {
+  serve(data.after);
+  const asked = () => fetched.mock.calls.filter((c) => c[0] === '/v1/demo/figures').length;
+  const as = (role: string) => mount(<HomeView />, 'en', { ...session, claims: { ...claims, roles: [role] } });
+  const { cash } = messages.en.practiceHome;
+  for (const role of ['sales_rep', 'warehouse_keeper', 'general_manager', 'nobody']) expect(await as(role), role).not.toContain(cash.title);
+  expect(asked()).toBe(0);
+  expect(await as('owner')).toContain(cash.title);
+  expect(asked()).toBe(1);
+});
+
+it('with one of the four figures closed the practice company is not asked for any, and the page lists what opens', async () => {
+  serve(data.after);
+  const without = (entity: string): PlanPort => ({ now: () => ({ ...samplePlan, roles: samplePlan.roles.map((r) => ({ ...r, permissions: r.permissions.filter((p) => p.entity !== entity) })) }) });
+  for (const entity of ['payment', 'credit_note', 'purchase_order']) {
+    const out = await mount(<HomeView />, 'en', session, without(entity));
+    expect(out, entity).toContain(messages.en.shell.home.intro);
+    expect(out, entity).not.toContain(messages.en.practiceHome.cash.title);
+  }
+  expect(fetched.mock.calls.filter((c) => c[0] === '/v1/demo/figures')).toHaveLength(0);
+  expect(await mount(<HomeView />, 'en', session, without('item'))).toContain(messages.en.practiceHome.cash.title);
 });
 
 describe('everywhere else', () => {

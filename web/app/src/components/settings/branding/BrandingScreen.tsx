@@ -3,7 +3,6 @@
 import { useEffect, useId, useMemo, useSyncExternalStore, type CSSProperties } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Icon, TextField, VisuallyHidden } from '../../../ui';
-import { canEditBranding } from '../../../settings/branding/access';
 import { DEFAULT_PRIMARY, derive, normHex, rawPairs, type Pair, type Theme } from '../../../settings/branding/colour';
 import { createBrandingController } from '../../../settings/branding/controller';
 import { createFakeBrandingPort, type BrandingPort, type BrandingSettings } from '../../../settings/branding/port';
@@ -14,8 +13,7 @@ import { plainText } from '../../../factory/text';
 import { cx } from '../../../ui/cx';
 import button from '../../../ui/Button.module.css';
 import { onlineDemo } from '../../../lib/live';
-import { callerOf } from '../../../lib/session';
-import { useSession } from '../../shell/SessionProvider';
+import { useOpens, useSession } from '../../shell/SessionProvider';
 import styles from './BrandingScreen.module.css';
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -24,16 +22,17 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 const tileVars = (theme: Theme) =>
   ({ '--color-primary': theme.vars['--color-primary'], '--color-primary-label': theme.vars['--color-primary-label'] }) as CSSProperties;
 
-/** Settings > Branding (WEB-007). The session decides who may edit; the data comes from a fake port until the gateway exists. */
+/** Settings > Branding (WEB-007). The table of pages says who may edit (access/pages.ts), and the gateway has to check the same on save; the data comes from a fake port until the gateway exists. */
 export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => BrandingPort }) {
   const { session } = useSession();
+  const opens = useOpens();
   const t = useTranslations('branding');
   const locale = useLocale();
   const tenantId = session.status === 'ready' ? session.claims.tenantId : null;
   // One port per workspace: nothing loaded or saved for one tenant can reach another.
   const port = useMemo(() => (tenantId === null ? null : (portFor ?? (() => createFakeBrandingPort()))(tenantId)), [tenantId, portFor]);
   if (session.status !== 'ready' || !port || tenantId === null) return null;
-  if (!canEditBranding(fixtureBlueprint, callerOf(session.claims))) {
+  if (!opens('/settings/branding/')) {
     return (
       <section aria-labelledby="branding-title" className={styles.page}>
         <h1 id="branding-title" className={styles.title}>{t('title')}</h1>

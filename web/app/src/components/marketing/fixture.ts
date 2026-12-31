@@ -115,9 +115,6 @@ export function consentState(records: readonly ConsentRecord[]) {
 /** Only a granted `marketing` consent covers a campaign; a `utility` one never does. */
 export const coversMarketing = (r: ConsentRecord): boolean => r.purpose === 'marketing' && r.state === 'granted';
 
-/** Deny by default: only the module's manage roles. The real check is the gateway's. */
-export const maySee = (roleIds: ReadonlyArray<string>): boolean => marketing.roles.manage.some((r) => roleIds.includes(r));
-
 /** A role outside a segment's list never sees it; an empty list means nobody does. */
 export const segmentsFor = (roleIds: ReadonlyArray<string>, segments: readonly Segment[] = marketing.segments): Segment[] =>
   segments.filter((s) => s.visibleToRoles.some((r) => roleIds.includes(r)));

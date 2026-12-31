@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Card, Table, type BadgeTone } from '../../ui';
+import { useOpens } from '../shell/SessionProvider';
 import { StatusBadge } from '../records/StatusBadge';
 import { dayText, figureText } from '../../reports/format';
 import {
@@ -82,10 +83,11 @@ type FrameProps = { section: Section; title: ReactNode; subtitle: ReactNode; rec
 /** `record` pages repeat the sample notice; a list gives it as its subtitle. */
 function Frame({ section, title, subtitle, record, status, children }: FrameProps) {
   const { t } = useText();
+  const opens = useOpens();
   return (
     <div className={styles.page}>
       <nav aria-label={t('nav.label')} className={styles.tabs}>
-        {(Object.keys(SECTIONS) as Section[]).map((id) => (
+        {(Object.keys(SECTIONS) as Section[]).filter((id) => opens(SECTIONS[id])).map((id) => (
           <Link key={id} href={SECTIONS[id]} className={styles.tab} aria-current={id === section ? (record ? 'true' : 'page') : undefined}>
             {t(`nav.${id}`)}
           </Link>

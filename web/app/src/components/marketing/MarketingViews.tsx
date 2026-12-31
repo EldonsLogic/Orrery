@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Card, Table } from '../../ui';
+import { useOpens } from '../shell/SessionProvider';
 import { StatusBadge } from '../records/StatusBadge';
 import { dayText } from '../../reports/format';
 import {
@@ -44,9 +45,10 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
 /** A record page sits inside its section, so its tab is marked 'true' and the current page is left unclaimed. */
 export function SectionTabs({ current, record }: { current: Section; record?: boolean }) {
   const { t } = useText();
+  const opens = useOpens();
   return (
     <nav aria-label={t('nav.label')} className={`${styles.tabs} ${own.sections}`}>
-      {sections.map(([id, href]) => (
+      {sections.filter(([, href]) => opens(href)).map(([id, href]) => (
         <Link key={id} href={href} className={styles.tab} aria-current={id === current ? (record ? 'true' : 'page') : undefined}>
           {t(`nav.${id}`)}
         </Link>

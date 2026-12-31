@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
-import { boms, items, manufacturing, maySee, operations, workOrders, workOrderStatuses, workstations } from './fixture';
+import { boms, items, manufacturing, operations, workOrders, workOrderStatuses, workstations } from './fixture';
 import { BomList, BomRecord, WorkOrderList, WorkOrderRecord } from './ManufacturingViews';
 import { ManufacturingScreen } from './ManufacturingScreens';
 import { SessionProvider } from '../shell/SessionProvider';
@@ -24,7 +24,7 @@ const table = boms.find((b) => b.lines.some((l) => l.bomId))!;
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={{ manufacturing: locale === 'ar' ? ar.manufacturing : en.manufacturing }} timeZone="UTC" onError={(e) => { throw e; }}>
-      {el}
+      <SessionProvider>{el}</SessionProvider>
     </NextIntlClientProvider>,
   );
 const entries = (o: unknown, p = ''): Array<[string, string]> =>
@@ -41,7 +41,7 @@ function mountedErrors(el: ReactElement) {
   const root = createRoot(document.createElement('div'));
   act(() => root.render(
     <NextIntlClientProvider locale="en" messages={{ manufacturing: en.manufacturing }} timeZone="UTC">
-      {el}
+      <SessionProvider>{el}</SessionProvider>
     </NextIntlClientProvider>,
   ));
   const calls = [...spy.mock.calls];
@@ -74,11 +74,6 @@ describe('manufacturing fixture follows the BPL-054 contract', () => {
     const keys = new Set<string>();
     JSON.stringify({ items, boms, workOrders }, (k, v) => (keys.add(k), v));
     for (const k of keys) expect(k).not.toMatch(/cost|rate|amount|price|valuation|account|tax/i);
-  });
-  it('lets only the module roles in', () => {
-    expect(maySee(['owner'])).toBe(true);
-    expect(maySee(['sales_rep'])).toBe(false);
-    expect(maySee([])).toBe(false);
   });
 });
 

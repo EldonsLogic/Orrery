@@ -42,7 +42,7 @@ async function mounted(locale: 'ar' | 'en', lines: Line[], stated: Partial<Run> 
   root = createRoot(host);
   await act(async () => root!.render(
     <NextIntlClientProvider locale={locale} messages={{ payroll: locale === 'ar' ? ar.payroll : en.payroll }} timeZone="UTC" onError={(e) => { throw e; }}>
-      <RunRecord access={accessFor(['owner'])} id={run.id} rows={[{ ...stating(lines), ...stated }]} />
+      <RunRecord access={accessFor(() => true, ['owner'])} id={run.id} rows={[{ ...stating(lines), ...stated }]} />
     </NextIntlClientProvider>,
   ));
   const t = (locale === 'ar' ? ar : en).payroll.approval;
@@ -132,14 +132,14 @@ describe.each(['en', 'ar'] as const)('payroll run record (%s)', (locale) => {
   const figure = (v: string) => figureText(v, locale, 'latn');
 
   it('puts the decision after the totals and the warnings, before the people', () => {
-    const doc = page(locale, <RunRecord access={accessFor(['owner'])} id={run.id} />);
+    const doc = page(locale, <RunRecord access={accessFor(() => true, ['owner'])} id={run.id} />);
     const at = (title: string) => [...doc.querySelectorAll('h2')].find((h) => h.textContent === title)!;
     const inOrder = [doc.querySelector('dl')!, at(t.issues.title), at(t.approval.title), doc.querySelector('table')!];
     inOrder.slice(1).forEach((next, i) => expect(inOrder[i]!.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
   });
 
   it("gives every person's amounts and payslip under the name, as the columns give them", () => {
-    const rows = [...page(locale, <RunRecord access={accessFor(['owner'])} id={run.id} />).querySelectorAll('tbody tr')];
+    const rows = [...page(locale, <RunRecord access={accessFor(() => true, ['owner'])} id={run.id} />).querySelectorAll('tbody tr')];
     expect(rows).toHaveLength(run.lines.length);
     run.lines.forEach((line, i) => {
       const under = rows[i]!.querySelector('th [class*="phoneOnly"]')!;
@@ -156,7 +156,7 @@ describe.each(['en', 'ar'] as const)('payroll run record (%s)', (locale) => {
   });
 
   it('puts no amount and no payslip under a name for a role without salary access', () => {
-    const doc = page(locale, <RunRecord access={accessFor(['accountant'])} id={run.id} />);
+    const doc = page(locale, <RunRecord access={accessFor((a) => a === '/payroll/', ['accountant'])} id={run.id} />);
     expect(doc.querySelectorAll('[class*="phoneOnly"], a[href*="payslips"]')).toHaveLength(0);
     expect(doc.body.textContent).not.toContain(figure(run.lines[0]!.pay!.net));
   });
@@ -227,7 +227,7 @@ describe('who may approve', () => {
   it('never lets a role without salary access approve, even one listed as an approver', () => {
     payrollRoles.approve.push('accountant');
     try {
-      expect(accessFor(['accountant'])).toEqual({ view: true, salaries: false, approve: false });
+      expect(accessFor((a) => a === '/payroll/', ['accountant'])).toEqual({ view: true, salaries: false, approve: false });
     } finally {
       payrollRoles.approve.pop();
     }

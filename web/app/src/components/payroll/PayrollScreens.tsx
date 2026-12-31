@@ -1,9 +1,9 @@
 'use client';
 
-// Host side of the payroll screens: the caller comes from the session claims, as on the record screens.
+// Host side of the payroll screens: the table of pages says who opens one (access/pages.ts).
 import { useTranslations } from 'next-intl';
 import { callerOf } from '../../lib/session';
-import { useSession } from '../shell/SessionProvider';
+import { useOpens, useSession } from '../shell/SessionProvider';
 import { Spinner } from '../../ui';
 import { accessFor } from './access';
 import { runs } from './fixture';
@@ -18,9 +18,10 @@ export type PayrollScreenProps =
 
 export function PayrollScreen(props: PayrollScreenProps) {
   const { session } = useSession();
+  const opens = useOpens();
   const t = useTranslations('payroll');
   if (session.status !== 'ready') return <Spinner label={t('loading')} />;
-  const access = accessFor(callerOf(session.claims).roleIds);
+  const access = accessFor(opens, callerOf(session.claims).roleIds);
   switch (props.view) {
     case 'runs':
       return <RunList access={access} rows={runs} />;

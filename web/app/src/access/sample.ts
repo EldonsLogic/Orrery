@@ -20,10 +20,10 @@ const modules: Record<string, PlanModule> = {
   manufacturing: { entities: same('work_order', 'bom'), roles: manufacturing.roles },
   marketing: { entities: same('campaign', 'email_campaign'), roles: marketing.roles },
   inbox: { entities: same('conversation'), roles: { manage: ['owner'] } },
-  payroll: { entities: same('payroll_run'), roles: { view: payrollRoles.view } },
+  payroll: { entities: same('payroll_run'), roles: { manage: payrollRoles.approve, work: payrollRoles.salaries, view: payrollRoles.view } },
 };
-/** What the server's figures count besides the invoices (metrics/registry.py). The sample Blueprint has neither, and without them nobody would get a figure. */
-const COUNTED = ['credit_note', 'payment'];
+/** What the server's figures count besides the invoices (metrics/registry.py), and what the start page shows besides. The sample Blueprint has none of them, and without them nobody would get a figure or see what waits. */
+const COUNTED = ['credit_note', 'payment', 'purchase_order', 'purchase_invoice'];
 const readsOf = (roleId: string) => [...(['owner', 'accountant'].includes(roleId) ? COUNTED : []), ...moduleReads(roleId)];
 const moduleReads = (roleId: string) =>
   Object.values(modules).filter((m) => Object.values(m.roles).some((ids) => ids.includes(roleId))).flatMap((m) => Object.values(m.entities));

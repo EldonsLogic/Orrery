@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
-import { consentRecords, consentState, coversMarketing, fieldLabels, marketing, maySee, sampleFor, segmentsFor, type ConsentRecord, type FilterOp } from './fixture';
+import { consentRecords, consentState, coversMarketing, fieldLabels, marketing, sampleFor, segmentsFor, type ConsentRecord, type FilterOp } from './fixture';
 import { CampaignList, CampaignRecord, Consent, SegmentList } from './MarketingViews';
 import { MarketingScreen } from './MarketingScreens';
 import { SessionProvider } from '../shell/SessionProvider';
@@ -22,7 +22,7 @@ import { fixtureSession } from '../../lib/session';
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={{ marketing: locale === 'ar' ? ar.marketing : en.marketing }} timeZone="UTC" onError={(e) => { throw e; }}>
-      {el}
+      <SessionProvider>{el}</SessionProvider>
     </NextIntlClientProvider>,
   );
 
@@ -34,7 +34,7 @@ function mountedErrors(el: ReactElement) {
   const root = createRoot(document.createElement('div'));
   act(() => root.render(
     <NextIntlClientProvider locale="en" messages={{ marketing: en.marketing }} timeZone="UTC">
-      {el}
+      <SessionProvider>{el}</SessionProvider>
     </NextIntlClientProvider>,
   ));
   const calls = [...spy.mock.calls];
@@ -60,10 +60,7 @@ describe('marketing fixture follows the BPL-055 contract', () => {
       expect(entity(target).fields.find((f) => f.id === path.at(-1))?.labels).toEqual(labels);
     }
   });
-  it('lets only the module roles in, and shows a segment only to its own roles', () => {
-    expect(maySee(['owner'])).toBe(true);
-    expect(maySee(['sales_rep'])).toBe(false);
-    expect(maySee([])).toBe(false);
+  it('shows a segment only to its own roles', () => {
     expect(segmentsFor(['owner'])).toHaveLength(marketing.segments.length);
     expect(segmentsFor(['sales_rep'])).toEqual([]);
     expect(segmentsFor(['owner'], [{ ...marketing.segments[0], visibleToRoles: [] }])).toEqual([]);

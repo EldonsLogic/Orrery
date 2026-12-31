@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../i18n';
-import { accessGivers, mayOpen, menuFor, METRICS, opensOverview, opensReport, pageOf, PAGES, waitsForLimit } from './pages';
+import { accessGivers, homeParts, mayOpen, menuFor, METRICS, openTools, opensOverview, opensReport, pageOf, PAGES, viewsOf, waitsForLimit } from './pages';
 import { readAnswer, readPlan, type AccessPlan, type KnownPlan } from './plan';
 import { samplePlan } from './sample';
 
@@ -40,12 +40,12 @@ const EXPECTED: Record<string, Array<[address: string, roles: ReadonlyArray<stri
   'manufacturing/work-orders/[id]': [['/manufacturing/work-orders/w1/', OWNER]],
   'payroll': [['/payroll/', FIN]],
   'payroll/runs/[id]': [['/payroll/runs/r1/', FIN]],
-  'payroll/runs/[id]/payslips/[employee]': [['/payroll/runs/r1/payslips/e1/', FIN]],
-  'payroll/exports': [['/payroll/exports/', FIN]],
-  'payroll/exports/egypt-forms': [['/payroll/exports/egypt-forms/', FIN]],
-  'payroll/exports/qatar-wps': [['/payroll/exports/qatar-wps/', FIN]],
-  'payroll/exports/saudi-mudad': [['/payroll/exports/saudi-mudad/', FIN]],
-  'payroll/exports/uae-wps': [['/payroll/exports/uae-wps/', FIN]],
+  'payroll/runs/[id]/payslips/[employee]': [['/payroll/runs/r1/payslips/e1/', OWNER]],
+  'payroll/exports': [['/payroll/exports/', OWNER]],
+  'payroll/exports/egypt-forms': [['/payroll/exports/egypt-forms/', OWNER]],
+  'payroll/exports/qatar-wps': [['/payroll/exports/qatar-wps/', OWNER]],
+  'payroll/exports/saudi-mudad': [['/payroll/exports/saudi-mudad/', OWNER]],
+  'payroll/exports/uae-wps': [['/payroll/exports/uae-wps/', OWNER]],
   'blueprint': [['/blueprint/', ALL]],
   'approval': [['/approval/', OWNER]],
   'approval/blocked': [['/approval/blocked/', OWNER]],
@@ -281,6 +281,90 @@ describe('the rules of the server for figures, exports and the approval', () => 
   });
 });
 
+describe('the rules that came from the screens', () => {
+  const reads = (...entities: string[]) => entities.map((entity) => ({ entity, actions: ['read'] }));
+  const lists = (key: string, roles: object) => ({ modules: { ...plan.modules, [key]: { ...plan.modules[key]!, roles } } });
+  const reader = (...entities: string[]) => plan.roles.map((r) => (r.id === 'accountant' ? { ...r, permissions: reads(...entities) } : r));
+  it.each([
+    ['crm', { view: ['accountant'] }, ['/crm/', '/crm/leads/'], false], ['crm', { work: ['accountant'] }, ['/crm/', '/crm/leads/'], true],
+    ['marketing', { work: ['accountant'], view: ['accountant'] }, ['/marketing/', '/marketing/consent/', '/marketing/email/'], false], ['marketing', { manage: ['accountant'] }, ['/marketing/', '/marketing/email/'], true],
+    ['manufacturing', { view: ['accountant'] }, ['/manufacturing/', '/manufacturing/boms/'], true],
+    ['inbox', { manage: ['accountant'] }, ['/inbox/', '/inbox/c1/'], false],
+    ['payroll', { view: ['accountant'] }, ['/payroll/exports/', '/payroll/exports/uae-wps/', '/payroll/runs/r1/payslips/e1/'], false], ['payroll', { work: ['accountant'] }, ['/payroll/', '/payroll/exports/', '/payroll/runs/r1/payslips/e1/'], true],
+  ] as const)('%s with %j opens %j: %s', (key, roles, addresses, opens) => {
+    const p = change({ ...lists(key, roles), roles: reader(...Object.values(plan.modules[key]!.entities)) });
+    for (const a of addresses) expect(open(['accountant'], a, p), a).toBe(opens);
+  });
+  it('branding and documents follow isAdmin alone, whatever the role is called or does', () => {
+    for (const a of ['/settings/branding/', '/settings/documents/']) {
+      expect([open(['owner'], a), open(['owner'], a, only('owner', { isAdmin: false })), open(['general_manager'], a)], a).toEqual([true, false, false]);
+      const delegated = only('sales_rep', { isAdmin: true });
+      expect([open(['sales_rep'], a, delegated), open(['accountant', 'sales_rep'], a, delegated), open(['accountant'], a, delegated)], a).toEqual([true, true, false]);
+    }
+  });
+  it('the people open for an owner or an administrator, by a role for the whole company', () => {
+    const a = '/settings/users/';
+    expect([open(['owner'], a, only('owner', { isAdmin: false })), open(['accountant'], a, only('accountant', { isAdmin: true })), open(['accountant', 'general_manager'], a)]).toEqual([true, true, false]);
+    for (const type of ['branch', 'warehouse', 'department', 'own_records', 'assigned_records']) expect(open(['owner'], a, only('owner', { isAdmin: true, scope: { type, values: [] } })), type).toBe(false);
+  });
+  describe('the parts of the overview', () => {
+    const FIGURES_AND_CASH = ['sales_month', 'receivables', 'cash', 'awaiting_approval', 'today', 'invoice_paid', 'approved', 'drafted'];
+    const ALL_PARTS = [...FIGURES_AND_CASH, 'stock_low', 'order_created'];
+    const own = plan.roles.find((r) => r.id === 'owner')!;
+    it('are open to the owner, and to the accountant but for the items, which that role does not read', () => {
+      expect(homeParts(plan, ['owner'])).toEqual(ALL_PARTS);
+      expect(homeParts(plan, ['accountant'])).toEqual([...FIGURES_AND_CASH, 'order_created']);
+    });
+    it('close with the right to read what they hold, one by one', () => {
+      const closed = (entity: string) => { const still: string[] = homeParts(permit('owner', (p) => (p.entity === entity ? null : p)), ['owner']); return ALL_PARTS.filter((x) => !still.includes(x)); };
+      expect(closed('item')).toEqual(['stock_low']);
+      expect(closed('purchase_order')).toEqual(['awaiting_approval', 'approved', 'drafted']);
+      expect(closed('purchase_invoice')).toEqual(['awaiting_approval', 'today', 'approved', 'drafted']);
+      expect(closed('credit_note')).toEqual(['sales_month', 'receivables', 'awaiting_approval', 'approved', 'drafted']);
+      expect(closed('sales_order')).toEqual(['awaiting_approval', 'today', 'approved', 'drafted', 'order_created']);
+      expect(closed('sales_invoice')).toEqual(['sales_month', 'receivables', 'awaiting_approval', 'today', 'invoice_paid', 'approved', 'drafted']);
+      expect(closed('payment')).toEqual(['receivables', 'cash', 'awaiting_approval', 'today', 'invoice_paid', 'approved', 'drafted']);
+      const listOnly = permit('owner', (p) => ({ ...p, actions: p.actions.filter((a) => a !== 'read') }));
+      for (const p of [listOnly, only('owner', { permissions: [] })]) expect([homeParts(p, ['owner']), opensOverview(p, ['owner'])]).toEqual([[], false]);
+    });
+    it.each([['owner', 'second_owner'], ['accounting', 'finance_lead']])('do not open by the function "%s" of a role with another id, with and without the right to read', (fn, id) => {
+      for (const permissions of [[], own.permissions]) {
+        const p = change({ roles: [...plan.roles, { ...own, id, function: fn, permissions }] });
+        expect([homeParts(p, [id]), opensOverview(p, [id])]).toEqual([[], false]);
+      }
+    });
+    it('are not added up from two roles', () => {
+      const half = (keep: (entity: string) => boolean) => own.permissions.filter((p) => keep(p.entity));
+      const p = change({ roles: plan.roles.map((r) => (r.id === 'owner' ? { ...r, permissions: half((e) => e !== 'payment') } : r.id === 'accountant' ? { ...r, permissions: half((e) => e === 'payment') } : r)) });
+      expect(homeParts(p, ['owner', 'accountant'])).toEqual(['sales_month', 'cash', 'stock_low', 'order_created']);
+    });
+    it('are closed with an unknown role, without a role, without a plan and without the overview in the plan', () => {
+      for (const [p, roles] of [[plan, ['left_over']], [plan, ['owner', 'left_over']], [plan, []], [null, OWNER], ['first_owner', OWNER], [only('owner', { homeView: { layout: 'worklist' } }), OWNER], [only('general_manager', { homeView: { layout: 'owner_overview' } }), ['general_manager']]] as const) expect(homeParts(p, roles)).toEqual([]);
+    });
+  });
+  it('shows a view only to its own roles, and none by default', () => {
+    expect(viewsOf(plan, ['owner'], 'projects')).toHaveLength(3);
+    expect(viewsOf(plan, ['sales_rep'], 'projects')).toHaveLength(2);
+    for (const [p, roles, key] of [[plan, ['accountant'], 'projects'], [plan, [], 'projects'], [null, OWNER, 'projects'], ['first_owner', OWNER, 'projects'], [plan, OWNER, 'crm'], [plan, OWNER, 'constructor']] as const) expect(viewsOf(p, roles, key)).toEqual([]);
+  });
+  it('leaves only the tools whose page opens', () => {
+    const left = (...roles: string[]) => openTools(plan, roles, plan.tools).filter((t) => t.entity !== null).map((t) => t.name);
+    expect(left('nobody')).toEqual([]);
+    expect(left('warehouse_keeper')).toEqual([]);
+    expect(left('sales_rep')).toEqual(expect.arrayContaining(['customer.list', 'customer.get', 'customer.create', 'item.get']));
+    expect(left('sales_rep')).not.toContain('item.create');
+    expect(left('sales_rep').some((n) => n.startsWith('sales_invoice.'))).toBe(false);
+    expect(left('owner')).toContain('sales_invoice.export');
+    expect(left('owner', 'sales_rep')).toContain('sales_invoice.get'); // a field is hidden from the seller, so there is no export
+    expect(left('owner', 'sales_rep')).not.toContain('sales_invoice.export');
+    // Two roles with different scopes on the customers: the invoice opens, and the way from it to the customer is gone.
+    expect(left('accountant', 'sales_rep')).toContain('sales_invoice.get');
+    expect(left('accountant', 'sales_rep')).not.toContain('customer.get');
+    // A new customer would lead back to a list and on to a page that are both closed.
+    expect(left('accountant', 'sales_rep')).not.toContain('customer.create');
+  });
+});
+
 describe('the plan', () => {
   const role = samplePlan.roles[0]!;
   it.each<[string, unknown]>([
@@ -343,7 +427,7 @@ describe('the server checks that the table names', () => {
   });
   it('names a check for these pages and says "none yet" for the others that hold company data', () => {
     expect(PAGES.filter((p) => p.menu && !p.check).map((p) => p.path)).toEqual([
-      '/home/', '/onboarding/', '/crm/', '/crm/leads/', '/inbox/', '/marketing/', '/marketing/email/', '/projects/', '/manufacturing/', '/manufacturing/boms/', '/payroll/', '/blueprint/', '/settings/branding/',
+      '/home/', '/onboarding/', '/crm/', '/crm/leads/', '/inbox/', '/marketing/', '/marketing/email/', '/projects/', '/manufacturing/', '/manufacturing/boms/', '/payroll/', '/payroll/exports/', '/blueprint/', '/settings/branding/',
     ]);
   });
   it('is asked by the layout of the signed-in area, around every page', () => {

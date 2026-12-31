@@ -6,7 +6,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { describe, expect, it } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
-import { accessFor, exportRun, maySee, runFor } from './access';
+import { accessFor, exportRun, runFor } from './access';
 import { employees, runs } from './fixture';
 import { EgyptForms, ExportIndex, QatarWps, SaudiMudad, UaeWps } from './ExportViews';
 import { Payslip } from './Payslip';
@@ -27,10 +27,10 @@ const entries = (o: unknown, p = ''): Array<[string, string]> =>
     typeof v === 'object' && v !== null ? entries(v, `${p}${k}.`) : [[`${p}${k}`, String(v)] as [string, string]],
   );
 
-const owner = accessFor(['owner']);
-const officer = accessFor(['payroll_officer']);
-const accountant = accessFor(['accountant']);
-const nobody = accessFor(['sales_rep']);
+const owner = accessFor(() => true, ['owner']);
+const officer = accessFor(() => true, ['payroll_officer']);
+const accountant = accessFor((a) => a === '/payroll/', ['accountant']);
+const nobody = accessFor(() => false, ['sales_rep']);
 /** Every stored amount, as it would be printed. */
 const figures = [...new Set(runs.flatMap((r) => r.lines.flatMap((l) => [l.pay!.net, l.pay!.gross])).concat(runs.flatMap((r) => [r.totals!.net, r.totals!.gross])))].map((v) =>
   new Intl.NumberFormat('en', { minimumFractionDigits: 2 }).format(Number(v)),
@@ -42,11 +42,11 @@ const noFigures = (out: string) => {
 describe('payroll access', () => {
   it('denies by default and separates seeing runs, seeing salaries and approving', () => {
     expect(nobody).toEqual({ view: false, salaries: false, approve: false });
-    expect(accessFor([])).toEqual(nobody);
+    expect(accessFor(() => false, [])).toEqual(nobody);
     expect(accountant).toEqual({ view: true, salaries: false, approve: false });
     expect(officer).toEqual({ view: true, salaries: true, approve: false });
     expect(owner).toEqual({ view: true, salaries: true, approve: true });
-    expect(maySee(['sales_rep'])).toBe(false);
+    expect(accessFor((a) => a === '/payroll/exports/', ['owner'])).toEqual(nobody);
   });
   it('removes every amount from the data of a caller without salary access', () => {
     for (const r of runs) expect(JSON.stringify(runFor(r, accountant))).not.toMatch(/\d+\.\d{2}|"pay"|"totals"/);

@@ -15,6 +15,7 @@ import RecordPage from '../../app/(app)/records/[entity]/[id]/page';
 import ExportPage from '../../app/(app)/records/[entity]/export/page';
 import ImportPage from '../../app/(app)/records/[entity]/import/page';
 import OnboardingPage from '../../app/(app)/onboarding/page';
+import { liveHome } from '../../home/fixture';
 import { messages, type Locale } from '../../i18n';
 import { fixtureSession, NEW_COMPANY, type SessionState } from '../../lib/session';
 import { LiveUpdates } from '../../updates/LiveUpdates';
@@ -24,7 +25,6 @@ import { HomeView } from './HomeView';
 import { PageGate } from './PageGate';
 import { DepartmentPage } from '../departments/DepartmentPage';
 import { departmentMessages } from '../../departments/messages';
-import { liveHome } from '../../home/fixture';
 import { SessionProvider, useSession, type PlanPort } from './SessionProvider';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
@@ -174,6 +174,57 @@ describe('the start page', () => {
     act(() => root!.unmount());
     await at('/home/', as('owner'), undefined, 'en', <HomeView port={{ overview }} />);
     expect(overview).toHaveBeenCalledTimes(1);
+  });
+  describe('shows a part of the overview only with the right to read it', () => {
+    const own = samplePlan.roles.find((r) => r.id === 'owner')!;
+    const without = (...gone: string[]) => ({ now: () => ({ ...samplePlan, roles: samplePlan.roles.map((r) => (r.id === 'owner' ? { ...r, permissions: r.permissions.filter((p) => !gone.includes(p.entity)) } : r)) }) });
+    const t = messages.en.home;
+    const MONEY = ['1,204,880', '482,350', '216,480', '38,400', t.approvals.title, t.today.title, t.activity.title];
+    const home = async (session: SessionState, port?: PlanPort) => (await at('/home/', session, port, 'en', <HomeView />)).querySelector('main')!.textContent!;
+    it('all of it for the owner', async () => {
+      const text = await home(as('owner'));
+      for (const words of MONEY) expect(text).toContain(words);
+    });
+    it.each([
+      ['an owner by function under another id', 'second_owner', 'owner', []], ['an accountant by function under another id', 'finance_lead', 'accounting', []],
+      ['the same with every right of the owner', 'second_owner', 'owner', own.permissions], ['the id "owner" without a right to read', 'owner', 'owner', []],
+    ])('nothing for %s', async (_who, id, fn, permissions) => {
+      const roles = [...samplePlan.roles.filter((r) => r.id !== id), { ...own, id, function: fn, permissions }];
+      const text = await home(as(id), { now: () => ({ ...samplePlan, roles }) });
+      for (const words of MONEY) expect(text).not.toContain(words);
+    });
+    it('nothing for a role the plan does not have, alone or beside the owner', async () => {
+      for (const session of [as('left_over'), as('owner', 'left_over')]) {
+        const text = await home(session);
+        for (const words of MONEY) expect(text).not.toContain(words);
+        act(() => root!.unmount());
+      }
+    });
+    it('the rest without the payments: no cash, nothing about what waits, and no word that nothing waits', async () => {
+      const text = await home(as('owner'), without('payment'));
+      expect(text).toContain('482,350');
+      expect(text).toContain('24,600'); // a new sales order
+      for (const words of ['1,204,880', '216,480', '18,200', t.approvals.title, t.approvals.empty, t.today.title, t.kpis.awaiting_approval]) expect(text).not.toContain(words);
+    });
+    it('the list of pages when the open parts have nothing to show', async () => {
+      const onlyItems = without(...own.permissions.map((p) => p.entity).filter((e) => e !== 'item'));
+      const page = (activity: typeof liveHome.activity) => at('/home/', as('owner'), onlyItems, 'en', <HomeView port={{ overview: async () => ({ ...liveHome, activity }) }} />);
+      const start = messages.en.shell.home.intro;
+      const full = (await page(liveHome.activity)).querySelector('main')!.textContent!;
+      expect(full).toContain('Olive oil');
+      expect(full).not.toContain(start);
+      act(() => root!.unmount());
+      const none = (await page(liveHome.activity.filter((a) => a.kind !== 'stock_low'))).querySelector('main')!;
+      expect(none.textContent).toContain(start);
+      expect(none.querySelector('a[href^="/blueprint"]')).not.toBeNull();
+      expect(none.querySelector('#ask-input')).toBeNull();
+    });
+    it('a figure, an approval or an event of an unknown kind for nobody', async () => {
+      const odd = { ...liveHome, kpis: [...liveHome.kpis, { ...liveHome.kpis[0]!, id: 'salaries' as never, value: { amount: 777001, currency: 'SAR' } }], approvals: [{ ...liveHome.approvals[0]!, id: 'x', kind: 'salary_run', amount: { amount: 777002, currency: 'SAR' } }, ...liveHome.approvals], activity: [{ ...liveHome.activity[0]!, id: 'y', kind: 'salary_paid' as never, amount: { amount: 777003, currency: 'SAR' } }, ...liveHome.activity] };
+      const text = (await at('/home/', as('owner'), undefined, 'en', <HomeView port={{ overview: async () => odd }} />)).querySelector('main')!.textContent!;
+      expect(text).toContain('1,204,880');
+      expect(text).not.toContain('777,00');
+    });
   });
   it('says that there is nothing and who can give access, for a role the plan does not have', async () => {
     const host = await at('/home/', as('nobody'), undefined, 'en', <HomeView />);

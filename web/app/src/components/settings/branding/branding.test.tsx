@@ -5,13 +5,10 @@ import { NextIntlClientProvider } from 'next-intl';
 import data from '../../../settings/branding/colour.data.json';
 import { DEFAULT_PRIMARY } from '../../../settings/branding/colour';
 import { messages } from '../../../i18n';
-import { fixtureBlueprint } from '../../../blueprint/fixture';
-import type { Blueprint } from '../../../blueprint/types';
 import { createBrandingController } from '../../../settings/branding/controller';
 import { fixtureSession, type SessionState } from '../../../lib/session';
 import { SessionProvider } from '../../shell/SessionProvider';
 import type { BrandingPort, BrandingSettings } from '../../../settings/branding/port';
-import { canEditBranding } from '../../../settings/branding/access';
 import { checkLogo, createFakeBrandingPort } from '../../../settings/branding/port';
 import { BrandingEditor, BrandingScreen } from './BrandingScreen';
 
@@ -90,29 +87,7 @@ describe('branding design fixes (WEB-029)', () => {
   });
 });
 
-describe('branding access and port', () => {
-  const withRoles = (patch: Record<string, { isAdmin?: boolean }>): Blueprint => ({
-    ...fixtureBlueprint,
-    roles: fixtureBlueprint.roles.map((r) => ({ ...r, ...(patch[r.id] ?? {}) })),
-  });
-  it('a general manager without isAdmin cannot edit, even though the role sees everything', () => {
-    expect(fixtureBlueprint.roles.find((r) => r.id === 'general_manager')?.isAdmin).not.toBe(true);
-    expect(canEditBranding(fixtureBlueprint, { roleIds: ['general_manager'] })).toBe(false);
-    expect(canEditBranding(withRoles({ general_manager: { isAdmin: false } }), { roleIds: ['general_manager'] })).toBe(false);
-  });
-  it('a delegated admin with a different role may edit; an unrelated role and a mixed caller follow isAdmin', () => {
-    const bp = withRoles({ sales_rep: { isAdmin: true } });
-    expect(canEditBranding(bp, { roleIds: ['sales_rep'] })).toBe(true);
-    expect(canEditBranding(bp, { roleIds: ['accountant', 'sales_rep'] })).toBe(true);
-    expect(canEditBranding(bp, { roleIds: ['accountant'] })).toBe(false);
-    expect(canEditBranding(withRoles({ owner: { isAdmin: false } }), { roleIds: ['owner'] })).toBe(false);
-  });
-  it('only roles with isAdmin may edit (deny by default)', () => {
-    expect(canEditBranding(fixtureBlueprint, { roleIds: ['owner'] })).toBe(true);
-    expect(canEditBranding(fixtureBlueprint, { roleIds: ['sales_rep'] })).toBe(false);
-    expect(canEditBranding(fixtureBlueprint, { roleIds: [] })).toBe(false);
-    expect(canEditBranding(fixtureBlueprint, { roleIds: ['made_up_role'] })).toBe(false);
-  });
+describe('branding port', () => {
   it('refuses SVG and oversize logos, accepts PNG as pending scan', async () => {
     expect(checkLogo({ fileName: 'a.svg', mediaType: 'image/svg+xml', sizeBytes: 100 })).toBe('type');
     expect(checkLogo({ fileName: 'a.png', mediaType: 'image/png', sizeBytes: 3 * 1024 * 1024 })).toBe('size');

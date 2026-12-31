@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Checkbox, Select, Stack, TextField, VisuallyHidden } from '../../../ui';
-import { canEditDocumentTemplates } from '../../../settings/documents/access';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
 import { shownFooter } from '../../../settings/documents/footer';
 import { createHttpDocumentTemplatesPort } from '../../../settings/documents/httpPort';
@@ -24,27 +23,28 @@ import {
   type LogoPlacement,
   type TemplateKind,
 } from '../../../settings/documents/port';
-import { fixtureBlueprint } from '../../../blueprint/fixture';
 import { onlineDemo } from '../../../lib/live';
 import { identityOf, liveDataEnabled } from '../../../lib/liveData';
-import { callerOf, type SessionClaims } from '../../../lib/session';
-import { useSession } from '../../shell/SessionProvider';
+import type { SessionClaims } from '../../../lib/session';
+import { useOpens, useSession } from '../../shell/SessionProvider';
 import styles from './DocumentTemplatesScreen.module.css';
 
-type PortFor = (claims: SessionClaims) => DocumentTemplatesPort;
+/** `mayChange`: what the made-up port answers. The real one says it itself, on every read and every save. */
+type PortFor = (claims: SessionClaims, mayChange: boolean) => DocumentTemplatesPort;
 /** Made-up settings unless the build turns live data on (contracts/document-templates.md). */
-const defaultPort: PortFor = (claims) =>
-  liveDataEnabled() ? createHttpDocumentTemplatesPort() : createFakeDocumentTemplatesPort(undefined, canEditDocumentTemplates(fixtureBlueprint, callerOf(claims)));
+const defaultPort: PortFor = (_claims, mayChange) =>
+  liveDataEnabled() ? createHttpDocumentTemplatesPort() : createFakeDocumentTemplatesPort(undefined, mayChange);
 
 /** Settings > Document templates (WEB-009). Every member of the company sees them; the port says who may change them. */
 export function DocumentTemplatesScreen({ portFor = defaultPort }: { portFor?: PortFor }) {
   const { session } = useSession();
+  const mayChange = useOpens()('/settings/documents/');
   // The key throws the port and the editor's state away when the workspace, the person or the roles change.
-  return session.status === 'ready' ? <Page key={identityOf(session.claims)} claims={session.claims} portFor={portFor} /> : null;
+  return session.status === 'ready' ? <Page key={`${identityOf(session.claims)}${mayChange}`} port={() => portFor(session.claims, mayChange)} /> : null;
 }
 
-function Page({ claims, portFor }: { claims: SessionClaims; portFor: PortFor }) {
-  const [port] = useState(() => portFor(claims));
+function Page({ port: open }: { port: () => DocumentTemplatesPort }) {
+  const [port] = useState(open);
   return <DocumentTemplatesEditor port={port} initial={null} />;
 }
 

@@ -16,7 +16,7 @@ export type PlanTool = { name: string; entity: string | null; requires: { roles:
 export type PlanModule = {
   entities: Readonly<Record<string, string>>;
   roles: Readonly<Partial<Record<'manage' | 'work' | 'view', ReadonlyArray<string>>>>;
-  views?: ReadonlyArray<{ concept: string; visibleToRoles: ReadonlyArray<string> }>;
+  views?: ReadonlyArray<{ id: string; concept: string; visibleToRoles: ReadonlyArray<string> }>;
 };
 export type AccessPlan = {
   roles: ReadonlyArray<PlanRole>;
@@ -60,7 +60,7 @@ const isEntity = (e: Obj) =>
 const isModule = (m: unknown) =>
   isObj(m) && isObj(m.entities) && Object.values(m.entities).every(isText) &&
   isObj(m.roles) && Object.values(m.roles).every(isTexts) &&
-  optional(m.views, (v) => list(v, (x) => isText(x.concept) && isTexts(x.visibleToRoles)));
+  optional(m.views, (v) => list(v, (x) => isText(x.id) && isText(x.concept) && isTexts(x.visibleToRoles)));
 const once = (v: unknown, key: string) => new Set((v as Obj[]).map((x) => x[key])).size === (v as Obj[]).length;
 
 /** The plan, or null when any part of it is missing, has another shape or names a role, a record type or a tool twice. */

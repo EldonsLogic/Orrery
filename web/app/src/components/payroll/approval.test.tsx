@@ -22,7 +22,7 @@ async function mount(locale: Locale) {
   root = createRoot(host);
   await act(async () => root!.render(
     <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
-      <RunRecord access={accessFor(['owner'])} id="qa-2026-12" />
+      <RunRecord access={accessFor(() => true, ['owner'])} id="qa-2026-12" />
     </NextIntlClientProvider>,
   ));
 }

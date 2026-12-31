@@ -148,7 +148,3 @@ const fieldAccess: Record<'lead' | 'opportunity', NonNullable<ToolDef['field_acc
 };
 export const hiddenFor = (entity: keyof typeof fieldAccess, roleIds: ReadonlyArray<string>): FieldSet =>
   hiddenFields([{ field_access: fieldAccess[entity] } as ToolDef], { roleIds });
-
-/** Deny by default: only the module's manage and work roles. The real check is the gateway's. */
-export const maySee = (roleIds: ReadonlyArray<string>): boolean =>
-  [...crm.roles.manage, ...crm.roles.work].some((r) => roleIds.includes(r));

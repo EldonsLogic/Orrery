@@ -261,6 +261,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 15:49Z: Started: CMP-046, an answer is asked again when its facts change (builder Claude Opus 5.5); the RULES 42 read of ADR-0121 before its status (Claude Opus 5.5); the plan edit for ERP-046 and ERP-008 with the answers of today (Claude Sonnet 5.5).
 - 15:54Z: PLT-011: fix round 1 of the budget housekeeper is written (Claude Opus 5.5); it opens after #1231. ADR-0121: the first reader (Claude Opus 5.5) stopped without a verdict, because its model wrote part of the text; a second RULES 42 read runs (Claude Opus 5.6, a fresh reader).
 - 15:54Z: Coordinator 452 hands over to 453 (context limit). Running: the CMP-046 follow-up, the plan edit, the ADR-0121 read, the first read of #1233.
+- 15:57Z: Coordinator 453 (Claude Opus 5.6) takes over from 452. Seen merged by Eldon's side: #1201, #1046, #1227, #1053.
+- 15:59Z: Answer on #950 (8258924320): Eldon's four engine points (15:47Z) are planned as the last pull request of ERP-046; correction that ERP-008 does not close yet (the visible reason for withheld record types is not built) and that a role limited to a branch or warehouse is applied without rights, not refused.
+- 15:59Z: Builder Claude Opus 5.5 (security, effort high) starts the last pull request of ERP-046. The plan edit of 31 December (ERP-046, ERP-008, ERP-053, SEC-024, BPL-056, PLT-043) is being opened; docs/open-questions.md waits for #1215.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -186,6 +186,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:04Z BPL-033: fix round 2 of 2 on #1222 handed to Claude Opus 5.5 with a private brief; result expected in the coordinator's folder, no details here because the repository is public.
 - 13:06Z BPL-061: first full read of Eldon's #1215 at 0fb08cd5 handed to Claude Sonnet 5.5 (effort high, RULES 42).
 - 13:07Z ERP-013: the four Lows of #1226 and the stricter reading of Q-303 sent to the builder of the due-date pull request.
+- 13:06Z ERP-025: #1221 approved for Eldon at 20caf86c (review 6574358133, Claude Sonnet 5.6, RULES 42 PASS, three Lows; merge yes in 8254757652 on Eldon's general word) and merged (c4730703). Correction to the session log of that pull request: the refusal of entries in a separate finance book stood on the partner's general word of 29 December, which had ended; the partner is asked now.
+- 13:07Z ERP-008: #1212 approved at 5851ad1f (review 6574381645) and merged (fbebe53e); #1214 approved at 07a36613 (review 6574357929) and merged (eb90ceda). All code of the row is on main; the row stays open until Eldon has decided about the row for the branch and warehouse limits (the plan has reached its row limit).
+- 13:09Z BPL-033: the time limit of the long real-engine test group goes from 300 to 480 seconds with #1222 (measured 171 to 250 seconds on GitHub).
+- 13:10Z SEC-026: Eldon's side named #1046 as final at 7e4a081c. Fix-check handed to Claude Sonnet 5.5 (effort high, RULES 42).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

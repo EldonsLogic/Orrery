@@ -29,10 +29,15 @@ COLLECTION = {"field": "fields", "relation": "relations"}  # the subjects whose 
 @dataclass
 class Plans:
     """`artifacts`: every plan of the change in the order in which they run, one or two; with two, the first one cannot be undone
-    and `between` is the revision it leads to. With `errors` there is none of them."""
+    and `between` is the revision it leads to. With `errors` there is none of them.
+    `ahead`, only with two: what the second plan does, compiled from the base. The site is on the base before the first yes, so its
+    `plan` can judge this one then; the second plan itself it cannot. It is a question and is never applied. When that does not
+    compile there is none, and `unasked` says why."""
 
     artifacts: tuple[dict, ...] = ()
     between: dict | None = None
+    ahead: dict | None = None
+    unasked: list[Issue] = field(default_factory=list)
     errors: list[Issue] = field(default_factory=list)
 
     @property
@@ -95,7 +100,18 @@ def compile_plans(base: Any, target: Any, registry: Any, engine_mapping: Any, *,
         if not one.ok:
             return Plans(errors=[Issue(i.code, i.path, f"{name} plan: {i.message}") for i in one.errors])
         found.append(one.artifact)
-    return Plans(tuple(found), split.blueprint)
+    ahead = made(base, _ahead(base, target), base_mapping, engine_mapping)
+    return Plans(tuple(found), split.blueprint, ahead.artifact if ahead.ok else None, [] if ahead.ok else ahead.errors)
+
+
+def _ahead(base: dict, target: dict) -> dict:
+    """`target` without the changes that go first."""
+    forward, inverse, _ = _both_ways(base, target)
+    first, doc = {_key(s) for s in _first(forward, inverse)}, copy.deepcopy(target)
+    for step in inverse:
+        if _key(step) in first:
+            _carry(doc, step)
+    return doc
 
 
 def revision_between(base: Any, target: Any, registry: Any) -> Between:
@@ -116,11 +132,9 @@ def _between(base: Any, target: Any, registry: Any) -> Between:
     was, now = base["meta"], target["meta"]
     if was["id"] != now["id"]:
         return Between(errors=[Issue("CMP-INC-001", "/meta/id", "base and target are different Blueprints")])
-    d = bpdiff.diff(base, target)
-    forward, _, issues = steps_from_diff(d, base, target, backward=True, with_modules=True)
-    inverse, _, more = steps_from_diff(bpdiff.invert(d), target, base, restores=True, backward=True, with_modules=True)
-    if issues or more:
-        return Between(errors=sort_issues(issues + more))
+    forward, inverse, issues = _both_ways(base, target)
+    if issues:
+        return Between(errors=sort_issues(issues))
     first = _first(forward, inverse)
     if not first:
         return Between()
@@ -129,6 +143,13 @@ def _between(base: Any, target: Any, registry: Any) -> Between:
                                                                       "a number after that of the revision in between")])
     doc, issues = _sorted_out(base, first, registry)
     return Between(doc) if doc is not None else Between(errors=sort_issues(issues))
+
+
+def _both_ways(base: dict, target: dict) -> tuple[list[dict], list[dict], list[Issue]]:
+    d = bpdiff.diff(base, target)
+    forward, _, issues = steps_from_diff(d, base, target, backward=True, with_modules=True)
+    inverse, _, more = steps_from_diff(bpdiff.invert(d), target, base, restores=True, backward=True, with_modules=True)
+    return forward, inverse, issues + more
 
 
 def _sorted_out(base: dict, first: list[dict], registry: Any) -> tuple[dict | None, list[Issue]]:

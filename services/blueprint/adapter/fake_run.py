@@ -17,6 +17,12 @@ def undone_exactly(artifact: dict) -> bool:
                for part in (artifact, artifact["inverse"] or artifact))
 
 
+def has_members(site: _Site, step: dict) -> bool:
+    """Whether this step disables a role that an active member has. Asked by a plan and by the forward part of a run."""
+    return step["kind"] == "role.disable" and any(_segs(step["pointer"])[1] in m["roleIds"] and m["status"] == "active"
+                                                  for m in site.members.values())
+
+
 class Running:
     # ---------------------------------------------------------------- step execution
     def _exec(self, site: _Site, step: dict) -> None:
@@ -130,7 +136,7 @@ class Running:
             stages.append({"stage": "inspect", "status": "done"})
             self._execute_all(site, artifact, steps, pcs, stages, finish, pre_hash, timed_out, operation,
                               forward if operation == "rollback" else artifact.get("inverse"),
-                              lambda journal: self._keep_documents(site, audit["auditId"], op_id, journal))
+                              lambda journal, undone: self._keep_documents(site, audit["auditId"], op_id, journal, undone))
         if site.lock == op_id:
             site.lock = None
             if site.state == "applying":
@@ -239,7 +245,7 @@ class Running:
             if fault:
                 entry["status"], failure, comp_fault = "failed", AdapterError("engine_unavailable", {"stepSeq": seq}, stage="execute"), fault["comp"]
                 break
-            if fake_documents.in_use(site, step):  # somebody opened it after `inspect` had asked
+            if fake_documents.in_use(site, step) or has_members(site, step):  # opened, or given to somebody, after `inspect` had asked
                 entry["status"], failure = "failed", AdapterError("plan_rejected", {"stepSeq": seq, "reasonCode": "subject_in_use"}, stage="execute")
                 break
             self._exec_log.append({"artifactId": artifact["artifactId"], "seq": seq, "phase": "execute"})
@@ -262,6 +268,11 @@ class Running:
                     comp_fault = bool(fail_pc and fail_pc["comp"])
             if failure is None and (lost := fake_modules.not_as_ordered(site, artifact["steps"])):
                 failure = AdapterError("postcondition_failed", {"stepSeq": lost["seq"], "pointer": lost["pointer"]}, stage="reconcile")
+            if failure is None:
+                try:  # one more look after the last step (5.6.6); without the record the run does not stand
+                    kept = keep(journal, False)
+                except Exception:  # noqa: BLE001 (whatever kept the record from being written)
+                    failure = AdapterError("engine_unavailable", stage="reconcile")
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
         if failure:
             site.built = fake_mapping.undone(site.built, (now, site.config)) if now else site.built
@@ -272,14 +283,16 @@ class Running:
                 site.tried = {k: found for k, found in nodes.items() if found}
             else:  # a person repairs the site: what the run took off it stays known as gone (5.6.6, "An entity that comes back")
                 site.left = left_with(site.left, roles, entities - {e["id"] for e in site.config["entities"]}, site.config)
+                fake_jobs.settle(site, modules, self.now)
             return
         site.waiting.clear()  # every step ran, so whatever a restored entity waited for is active again
         before_left, gone = site.left, entities - {e["id"] for e in site.config["entities"]}
         site.left = left_with(site.left, roles, gone, site.config)  # also when the run ends for a person below
         if self._take_fault("finalize"):
             site.state = "recovery_required"
+            fake_jobs.settle(site, modules, self.now)
             stages.append({"stage": "finalize", "status": "failed"})
-            finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error())
+            finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error(), kept=kept)
             return
         if operation == "rollback":
             site.left = site.undo.get(counterpart["artifactId"], {}).get("left", site.left)  # exactly as before the run undone
@@ -297,7 +310,7 @@ class Running:
         site.applied_ids.add(artifact["artifactId"])
         fake_jobs.settle(site, modules, self.now)
         stages.append({"stage": "finalize", "status": "done"})
-        finish("applied", None, sha(self._export(site)))
+        finish("applied", None, sha(self._export(site)), kept)
 
     @staticmethod
     def _read_prop(site: _Site, step: dict):
@@ -338,7 +351,7 @@ class Running:
     def _compensate(self, site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep):
         """Undo the journaled steps newest first by running their inverse steps; then check the active export equals the
         pre-apply export. Quarantined leftovers of compensated additions stay in `retained` (section 5.6). Last, `keep`
-        records and counts the documents that stay in a module this undo switched off (5.6.6)."""
+        records and counts the documents that stay in what this undo ended (5.6.6)."""
         used: set = set()
         made = {e["step"]["pointer"] for e in journal if e["executed"] and e["step"]["kind"] == "entity.add"}
         try:
@@ -360,7 +373,7 @@ class Running:
                     status["status"] = "failed"  # the failing step never took effect in the fake
             if sha(self._export(site)) != pre_hash:
                 raise RuntimeError("compensated state differs from the pre-apply export")
-            kept = keep(journal)
+            kept = keep(journal, True)
         except Exception:  # a failed undo leaves a partial state, a failed record a number nobody can back: a human must look
             site.state = "recovery_required"
             stages.append({"stage": "compensate", "status": "failed"})
@@ -369,11 +382,11 @@ class Running:
         stages.append({"stage": "compensate", "status": "done"})
         finish("compensated", failure.to_error(), pre_hash, kept)
 
-    def _keep_documents(self, site: _Site, audit_id: str, op_id: str, journal: list[dict]) -> dict[str, int]:
-        """5.6.6: the unfinished documents of each module that this undo switched off, by the adapter's own ids. The record
-        is written first and the numbers are taken from it, so a run never reports a number that nobody can back."""
-        left = fake_documents.left_behind(site, {e["step"]["subject"]["id"]: e["step"]["params"]["definition"] for e in journal
-                                                 if e["executed"] and e["step"]["kind"] == "module.enable"})
+    def _keep_documents(self, site: _Site, audit_id: str, op_id: str, journal: list[dict], undone: bool) -> dict[str, int]:
+        """5.6.6: the unfinished documents of each module that this run left off, and the unbilled hours when it ended the billing, by
+        the adapter's own ids. The record is written first and the numbers are taken from it, so a run never reports a number that
+        nobody can back."""
+        left = fake_documents.left_behind(site, fake_documents.ended([e["step"] for e in journal if e["executed"]], undone))
         if left:
             self._write_kept(audit_id, {"operationId": op_id, "documents": left})
         return {module: len(ids) for module, ids in left.items()}

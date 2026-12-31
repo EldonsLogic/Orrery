@@ -338,3 +338,38 @@ def test_the_same_question_gives_the_same_two_plans_and_leaves_its_input_alone()
     base, target = pair(**ONCE["several"][0])
     kept = copy.deepcopy((base, target))
     assert H.canonical(list(plans(base, target).artifacts)) == H.canonical(list(plans(base, target).artifacts)) and (base, target) == kept
+
+
+# --- what the site can be asked before the first yes (9.5)
+@pytest.mark.parametrize("name", ONCE)
+def test_the_question_holds_what_the_second_plan_does_and_starts_where_the_site_is(name):
+    base, target = pair(**ONCE[name][0])
+    r = plans(base, target)
+    assert r.ahead["blueprint"]["base"] == r.artifacts[0]["blueprint"]["base"] and r.unasked == []
+    assert [(s["kind"], s["pointer"]) for s in r.ahead["steps"]] == [(s["kind"], s["pointer"]) for s in r.artifacts[1]["steps"]]
+    assert all(s["reversible"] for part in (r.ahead, r.ahead["inverse"]) for s in part["steps"])
+
+
+def test_the_question_leaves_a_module_step_that_cannot_be_undone_out():
+    """`projects` gives a task status another meaning, and another module comes on."""
+    edits = length()
+    base, target = pair(lambda bp: (_status(bp), edits["edit"](bp)), was=("projects",), on=("projects", "manufacturing"), before=edits["before"])
+    r = plans(base, target)
+    assert r.ok and [s["pointer"] for s in r.artifacts[0]["steps"]] == [LONGER, "/modules/projects"]
+    assert [s["pointer"] for s in r.ahead["steps"]] == [s["pointer"] for s in r.artifacts[1]["steps"]] == ["/modules/manufacturing"]
+
+
+@pytest.mark.parametrize("name", ONE_PLAN)
+def test_one_plan_is_its_own_question(name):
+    """The site can judge the only plan of a change as it is."""
+    base, target = ONE_PLAN[name]()
+    r = plans(base, target)
+    assert r.ok and r.ahead is None and r.unasked == []
+
+
+def test_a_question_that_does_not_compile_says_why_and_takes_no_plan_away(monkeypatch):
+    base, target = pair(**length())
+    real = split._ahead
+    monkeypatch.setattr(split, "_ahead", lambda *a: {**real(*a), "roles": []})
+    r = plans(base, target)
+    assert r.ok and len(r.artifacts) == 2 and r.ahead is None and r.unasked

@@ -106,9 +106,12 @@ def test_adp_c_086_a_plan_that_cannot_be_undone_says_so_before_anybody_approves(
     assert plan(h, compiled(first))["cannotBeUndone"] is True
 
 
-def test_adp_c_086_an_older_version_has_no_word_for_it():
+def test_adp_c_086_a_plan_at_an_older_version_says_it_too():
+    """The first plan of two has no module step, so it is at 0.4.0, and it is the one that stays for good."""
     h, art = _longer(())
-    assert art["artifactSchema"] == "0.4.0" and "cannotBeUndone" not in plan(h, art)
+    assert art["artifactSchema"] == "0.4.0" and plan(h, art)["cannotBeUndone"] is True
+    h, off = _off()
+    assert "cannotBeUndone" not in plan(h, _next(h, off, _changed(off, _set(actions=["read"]))))
 
 
 # ------------------------------------------------------------------ an undo that lacks a step (ADP-C-087)

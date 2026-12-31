@@ -11,7 +11,7 @@ import pytest
 from adapter import testkit as t
 from adapter.fake_documents import MODULE_OF
 from conftest import assert_no_effect
-from module_build import M, apply, apply_call, plan, reasons, rollback, send, site_on
+from module_build import M, WithCertified, apply, apply_call, plan, reasons, rollback, rollback_call, send, site_on
 
 IN_USE, GATED = ("blocked", "subject_in_use"), ("gated", "storage_not_additive")
 WORK_ORDER, TASK = ("work_order", "not_started"), ("task", "working")
@@ -170,7 +170,7 @@ WAYS = {"not billable": lambda n: n["timesheets"].update(billable=False),
         "no block": lambda n: n.pop("timesheets")}
 
 
-def _billing(way="not billable", on=False):
+def _billing(way="not billable", on=False, adapter=None):
     """(site, artifact): `projects` stops billing hours, or starts with `on`. By hand, as the example has no certified component for it."""
     base, target = M._with(("projects",), 1), M._with(("projects",), 2)
     for bp in (base, target):
@@ -180,7 +180,7 @@ def _billing(way="not billable", on=False):
     for part in (art, art["inverse"]):
         part["risk"].update(touchesLedgerOrTax=True, requiresTeamReview=True)
     assert [s["kind"] for s in art["steps"]] == ["module.configure"]
-    return site_on(base, t.seal(art)), art
+    return site_on(base, t.seal(art), adapter), art
 
 
 @pytest.mark.parametrize("way", WAYS)
@@ -312,3 +312,122 @@ def test_adp_c_081_a_document_of_a_kind_nobody_knows_cannot_be_opened():
     h = site_on(*switched((), ("crm",))[::2])
     with pytest.raises(ValueError):
         h.adapter.open_document("t_alpha", "invoice", "X-1", "draft")
+
+
+# ------------------------------------------------------------------ what stays when the run ends `applied`
+class Between(WithCertified):
+    """People go on working: `then` runs right after a module step of the run did, so after the last look before it."""
+    then = None
+
+    def _exec(self, site, step):
+        super()._exec(site, step)
+        if self.then and site is self.sites["t_alpha"] and step["kind"].startswith("module."):
+            now, self.then = self.then, None
+            now()
+
+
+ONLY_COUNTED = [("projects", TASK, ("task", "completed")), ("crm", ("opportunity", "open"), ("opportunity", "won")),
+                ("marketing", ("send", "approved"), ("send", "sent"))]
+
+
+@pytest.mark.parametrize("module,stays,done", ONLY_COUNTED, ids=[m for m, *_ in ONLY_COUNTED])
+@pytest.mark.parametrize("how", ["apply", "rollback"])
+def test_adp_c_083_a_run_that_switches_a_module_off_says_what_stays_in_it(how, module, stays, done):
+    """A switch-off by a plan, and by the rollback of a switch-on. An approved send that has not gone out needs a new approval."""
+    (h, art), (h2, on) = off_and_on(module)
+    if how == "rollback":
+        h, art = h2, on
+        assert apply(h, on)["status"] == "applied"
+    opens(h, stays, done)
+    resp = (apply_call if how == "apply" else rollback_call)(h, art)
+    assert (resp["result"]["status"], resp["result"]["keptDocuments"]) == ("applied", {module: 1})
+    assert h.adapter.kept_record(resp["auditId"]) == {"operationId": resp["result"]["operationId"], "documents": {module: ["DOC-1"]}}
+
+
+@pytest.mark.parametrize("module,stays,done", ONLY_COUNTED, ids=[m for m, *_ in ONLY_COUNTED])
+def test_adp_c_083_a_run_that_switches_a_module_off_with_nothing_open_says_nothing(module, stays, done):
+    (h, off), (h2, on) = off_and_on(module)
+    opens(h, done)
+    opens(h2, stays)
+    for resp in (apply_call(h, off), apply_call(h2, on)):  # the second run switches it on, and the work goes on
+        assert resp["result"]["status"] == "applied" and "keptDocuments" not in resp["result"]
+
+
+def test_adp_c_083_work_opened_after_the_last_look_before_the_switch_off_is_counted():
+    base, _, off = switched(("manufacturing", "projects"), (), bills=True)
+    h = site_on(base, off, Between())
+    h.adapter.then = lambda: opens(h, WORK_ORDER)
+    out = apply(h, off)
+    assert out["status"] == "applied" and out["keptDocuments"] == {"manufacturing": 1}
+
+
+@pytest.mark.parametrize("how", ["apply", "rollback"])
+def test_adp_c_083_hours_booked_after_the_last_look_before_the_billing_went_off_are_counted(how):
+    """`projects` stays on, so its tasks are not counted: only the timesheets whose hours nobody bills any more."""
+    h, art = _billing(on=how == "rollback", adapter=Between())
+    if how == "rollback":
+        assert apply(h, art)["status"] == "applied"
+    h.adapter.then = lambda: opens(h, UNBILLED, TASK, sheet((True, True)), sheet((False, False)))
+    resp = (apply_call if how == "apply" else rollback_call)(h, art)
+    assert (resp["result"]["status"], resp["result"]["keptDocuments"]) == ("applied", {"projects": 1})
+    assert h.adapter.kept_record(resp["auditId"])["documents"] == {"projects": ["DOC-1"]}
+
+
+def test_adp_c_083_the_undo_of_a_failed_billing_on_counts_the_hours_booked_in_between():
+    h, art = _billing(on=True)
+    h.on_lock_held(lambda: opens(h, UNBILLED, TASK))
+    h.fault("reconcile")
+    resp = apply_call(h, art)
+    assert (resp["result"]["status"], resp["result"]["keptDocuments"]) == ("compensated", {"projects": 1})
+    assert h.adapter.kept_record(resp["auditId"])["documents"] == {"projects": ["DOC-1"]}
+
+
+def test_adp_c_083_a_switch_off_that_a_person_has_to_finish_says_what_stays_too():
+    (h, off), _ = off_and_on("crm")
+    opens(h, ("opportunity", "open"))
+    h.fault("finalize")
+    out = apply(h, off)
+    assert out["status"] == "recovery_required" and out["keptDocuments"] == {"crm": 1}
+
+
+@pytest.mark.parametrize("how", ["apply", "rollback"])
+def test_adp_c_083_a_switch_off_whose_record_cannot_be_written_does_not_stand(how):
+    """No number without the record: the run undoes itself, the module is on again, and it can be tried again."""
+    class NoSpace(WithCertified):
+        broken = True
+
+        def _write_kept(self, audit_id, record):
+            if self.broken:
+                raise OSError("no space left")
+            super()._write_kept(audit_id, record)
+    frm, to = (("crm",), ()) if how == "apply" else ((), ("crm",))
+    base, _, art = switched(frm, to)
+    h = site_on(base, art, NoSpace())
+    if how == "rollback":
+        assert apply(h, art)["status"] == "applied"
+    before = t.export(h)["exportHash"]
+    opens(h, ("opportunity", "open"))
+    call = apply_call if how == "apply" else rollback_call
+    out = call(h, art)["result"]
+    assert (out["status"], out["error"]["code"], out["error"]["stage"]) == ("compensated", "engine_unavailable", "reconcile")
+    assert "keptDocuments" not in out and t.export(h)["exportHash"] == before and t.status(h)["state"] == "ready"
+    h.adapter.broken = False
+    assert call(h, art)["result"]["keptDocuments"] == {"crm": 1}
+
+
+# ------------------------------------------------------------------ a role that somebody got in between
+def test_adp_c_081_a_role_that_somebody_got_while_the_run_goes_is_not_disabled():
+    """The same last look as for documents, right before the step."""
+    base, target = M._with((), 1), M._with((), 2)
+    extra = copy.deepcopy(base["roles"][1])
+    extra.update(id="helper")
+    base["roles"].append(extra)
+    art = M.between(base, target)
+    assert [s["kind"] for s in art["steps"]] == ["role.disable"]
+    h = site_on(base, art)
+    before = t.export(h)["exportHash"]
+    member = {"memberRef": "m_aaaaaaaa", "roleIds": ["helper"], "status": "active"}
+    h.on_lock_held(lambda: h.adapter.sites["t_alpha"].members.update({"m_aaaaaaaa": member}))
+    out = apply(h, art)
+    assert _refused(out) == ("compensated", "plan_rejected", "subject_in_use") and out["error"]["stage"] == "execute"
+    assert t.export(h)["exportHash"] == before

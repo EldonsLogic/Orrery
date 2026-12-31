@@ -49,10 +49,13 @@ def test_the_first_plan_stays_and_the_second_can_be_rolled_back(was, on):
 
 
 def test_the_owner_can_be_told_before_the_first_approval():
-    """The first plan has no module step, so its answer has no `cannotBeUndone` (5.3): the artifact says it."""
+    """The first plan has no module step and an older version, and yet the site says that it cannot be undone (5.3)."""
     base, target = _pair()
-    first = _in_two(base, target)[1]
+    h, _ = through(base)
+    between, first, _ = _in_two(base, target)
+    gives_mapping(h, between)
     assert first["artifactSchema"] == "0.4.0" and first["inverse"]["risk"]["irreversibleSteps"] == 1
+    assert plan(h, first)["cannotBeUndone"] is True
 
 
 # --- the site can still refuse the second plan
@@ -64,10 +67,14 @@ def _wanted():
     return h, base, target
 
 
+def _plans(base, target):
+    return compile_plans(base, target, REGISTRY, M.mapping_for(target), environment="sandbox", base_mapping=M.mapping_for(base),
+                         artifact_schemas=["0.3.0", "0.4.0", "0.5.0"], adapter_features={"splitLinkCycles": True})
+
+
 def test_the_second_plan_can_be_refused_when_the_first_has_run_and_the_first_stays_for_good():
     h, base, target = _wanted()
-    r = compile_plans(base, target, REGISTRY, M.mapping_for(target), environment="sandbox", base_mapping=M.mapping_for(base),
-                      artifact_schemas=["0.3.0", "0.4.0", "0.5.0"], adapter_features={"splitLinkCycles": True})
+    r = _plans(base, target)
     first, second = r.artifacts
     gives_mapping(h, r.between), gives_mapping(h, target)
     assert apply(h, first)["status"] == "applied"
@@ -77,15 +84,28 @@ def test_the_second_plan_can_be_refused_when_the_first_has_run_and_the_first_sta
 
 
 def test_open_work_can_be_asked_for_before_the_first_yes():
-    """9.5: the module change alone, compiled from the revision the site is on, goes to `plan` and nowhere else."""
+    """9.5: `ahead`, what the second plan holds, compiled from the revision the site is on, goes to `plan` and nowhere else."""
     h, base, target = _wanted()
-    alone = copy.deepcopy(base)
-    alone["meta"]["revision"] = target["meta"]["revision"]
-    alone.pop("modules")
-    gives_mapping(h, alone)
+    ahead = _plans(base, target).ahead
+    gives_mapping(h, target)
     before = t.snapshot(h)
-    assert judged(h, compiled(alone, base)) == {("module.disable", "/modules/manufacturing"): "subject_in_use"}
+    assert judged(h, ahead) == {("module.disable", "/modules/manufacturing"): "subject_in_use"}
     assert t.snapshot(h) == before
+
+
+def test_the_question_before_the_first_yes_is_about_the_whole_second_plan():
+    """A role that goes with the module, and that somebody has: the refusal is known before the plan that stays for good."""
+    base, target = _pair((), ("projects",))
+    target["roles"] = [r for r in target["roles"] if r["id"] != "sales_rep"]
+    h, _ = through(base)
+    r = _plans(base, target)
+    assert r.ok, r.errors
+    first, second = r.artifacts
+    gives_mapping(h, r.between), gives_mapping(h, target)
+    h.adapter.sites["t_alpha"].members["m_aaaaaaaa"] = {"memberRef": "m_aaaaaaaa", "roleIds": ["sales_rep"], "status": "active"}
+    in_use = {("role.disable", "/roles/sales_rep"): "subject_in_use"}
+    assert judged(h, r.ahead) == in_use
+    assert apply(h, first)["status"] == "applied" and judged(h, second) == in_use  # and this is what would have come after it
 
 
 # --- any change: the same site at the end, and a module step can always go back

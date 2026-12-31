@@ -1,5 +1,5 @@
 """Documents of a module in the in-memory fake adapter (contracts/engine-adapter.md 5.6.6): which unfinished ones block a switch-off,
-and which ones an undo that leaves their module off counts for a person. Nothing here changes or removes a document."""
+and which ones a run that leaves their module off counts for a person. Nothing here changes or removes a document."""
 from __future__ import annotations
 
 from .fake_model import _Site
@@ -43,10 +43,28 @@ def any_of(site: _Site, module: str) -> bool:
     return any(MODULE_OF[kind] == module for kind, _ in site.documents)
 
 
-def left_behind(site: _Site, off: dict) -> dict[str, list[str]]:
-    """module -> the ids of its unfinished documents. `off`: the modules that the undo switched off, each as the run had it on."""
+def ended(steps: list[dict], undone: bool) -> dict[str, tuple[dict, bool]]:
+    """What these steps ended: module -> (its node while it was on, whether the module itself is off now). False: `projects` stays on
+    and only its billing ended. `undone`: the steps were turned back."""
+    out = {}
+    for step in steps:
+        key, params = step["subject"]["id"], step["params"]
+        if step["kind"] == ("module.enable" if undone else "module.disable"):
+            out[key] = params["definition"], True
+        elif step["kind"] == "module.configure" and key == "projects":
+            was, now = (params["after"], params["before"]) if undone else (params["before"], params["after"])
+            if _bills(was) and not _bills(now):
+                out[key] = was, False
+    return out
+
+
+def left_behind(site: _Site, over: dict[str, tuple[dict, bool]]) -> dict[str, list[str]]:
+    """module -> the ids of the documents that stay in what is over (`ended`): the unfinished ones of a module that is off, and of
+    `projects` without its billing the timesheets with hours that nobody bills any more."""
     left: dict[str, list[str]] = {}
+    on = {key: node for key, (node, _) in over.items()}
     for (kind, document_id), document in sorted(site.documents.items()):
-        if MODULE_OF[kind] in off and _unfinished(document, off):
-            left.setdefault(MODULE_OF[kind], []).append(document_id)
+        module = MODULE_OF[kind]
+        if module in over and (_unfinished if over[module][1] else blocks)(document, on):
+            left.setdefault(module, []).append(document_id)
     return left

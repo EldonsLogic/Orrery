@@ -9,7 +9,7 @@ from .contract import sha
 from .fake_backward import BEFORE_MODULES, INLINE_SCHEMAS, detached, names_what_is_missing, restorable
 from .fake_model import (PLAN_TOKEN_TTL, PROTECTED_ENTITIES, SEMANTIC_PROPS, SETTINGS, STEP_KINDS, AdapterError, _cfg_segs, _key,
                          _MISSING, _segs, _Site, _walk)
-from .fake_run import undone_exactly
+from .fake_run import has_members, undone_exactly
 
 
 def _statements(step: dict) -> list[str]:
@@ -140,7 +140,7 @@ class Planning:
         elif kind.endswith((".quarantine", ".disable")):
             if elem is _MISSING:
                 return "blocked", "subject_missing", ddl
-            if kind == "role.disable" and any(segs[1] in m["roleIds"] and m["status"] == "active" for m in site.members.values()):
+            if has_members(site, step):
                 return "blocked", "subject_in_use", ddl
         elif kind != "settings.set" and elem is _MISSING:
             return "blocked", "subject_missing", ddl
@@ -174,13 +174,13 @@ class Planning:
         site.tokens[token] = self.now
         evidence = "evd_" + hashlib.sha256(token.encode()).hexdigest()[:24]
         site.evidence[evidence] = [stmt for step in artifact["steps"] for stmt in _statements(step)]
-        # Both fields are new in contract 0.5.0, so an answer at an older version has neither (5.3, 5.7).
+        # `carriedOutBy` waits for a 0.5 request. `cannotBeUndone` does not: the plan that stays for good is often at an older version (5.3).
         says = {}
-        if artifact["artifactSchema"] not in BEFORE_MODULES:
-            if stored_undo(site, artifact):
+        if stored_undo(site, artifact):
+            if artifact["artifactSchema"] not in BEFORE_MODULES:
                 says["carriedOutBy"] = "rollback"
-            elif artifact["kind"] != "inverse" and not (artifact["inverse"] and undone_exactly(artifact)):
-                says["cannotBeUndone"] = True
+        elif artifact["kind"] != "inverse" and not (artifact["inverse"] and undone_exactly(artifact)):
+            says["cannotBeUndone"] = True
         return {**says, "planToken": token, "artifactId": artifact["artifactId"], "siteConfigHash": config_hash,
                 "verdict": result["verdict"], "steps": result["steps"], "storage": result["storage"],
                 "evidenceRef": evidence, "expiresInSeconds": PLAN_TOKEN_TTL}, False

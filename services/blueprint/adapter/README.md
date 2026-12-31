@@ -39,7 +39,7 @@ Asked only of an adapter that lists artifact schema 0.5.0; the base class says "
 
 | Extension | Used by | Meaning |
 |---|---|---|
-| `use_mapping(mapping, revision)` | 080, 083, 085 | the engine mapping that fits this Blueprint revision and each later one, until a later one has its own |
+| `use_mapping(mapping, revision)` | 080, 083, 085 | the engine mapping that fits this Blueprint revision and each later one, until a later one has its own. The test adapter has one set of mappings for all its sites; an adapter whose sites differ gives each its own |
 | `right_probe(role, entity)` | 085 | what a role reaches on the records of an entity, read on the site: `actions`, `closed`, `scope`, or None |
 | `open_document(kind, id, status, hours)` | 081, 083 | somebody opens a document, or brings it into another status |
 | `kept_record(audit_id)` | 083 | the adapter's own record of the documents that a run counted |

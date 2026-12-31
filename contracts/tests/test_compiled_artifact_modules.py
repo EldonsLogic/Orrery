@@ -421,9 +421,9 @@ def test_what_stays_is_counted_by_module_and_not_named(kept, ok):
     assert adapter("apply", "outcome").is_valid(out) is ok
 
 
-@pytest.mark.parametrize("status,ok", [("compensated", True), ("recovery_required", True), ("in_progress", False), ("applied", False),
+@pytest.mark.parametrize("status,ok", [("compensated", True), ("recovery_required", True), ("in_progress", False), ("applied", True),
                                        ("already_applied", False), ("rejected", False), ("failed_clean", False)])
-def test_only_a_run_that_was_undone_counts_documents(status, ok):
+def test_only_a_run_that_came_to_its_end_counts_documents(status, ok):
     out = load(KEPT_SAMPLE)["result"]
     out["status"] = status
     if status in ("in_progress", "applied", "already_applied"):

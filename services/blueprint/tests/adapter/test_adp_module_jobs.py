@@ -3,6 +3,8 @@ and one that already waits in the queue ends without effect. From the switch-on,
 
 An adapter that lists 0.5.0 has to pass the first case itself, through the harness; the others run on `WithCertified`
 (module_build.py), whatever ADAPTER_HARNESS names. Synthetic data only."""
+import copy
+
 import pytest
 
 from adapter import testkit as t
@@ -165,3 +167,21 @@ def test_adp_c_080_a_harness_that_predates_the_module_cases_still_loads():
     for name in new:
         with pytest.raises(NotImplementedError):
             getattr(AdapterHarness, name)(None, *[None] * {"use_mapping": 1, "right_probe": 2, "open_document": 3, "kept_record": 1, "add_job": 2}.get(name, 0))
+
+
+@pytest.mark.parametrize("fault", ["finalize", "compensate"])
+def test_adp_c_080_a_job_from_before_the_switch_on_ends_also_when_a_person_has_to_finish_the_run(fault):
+    """crm came on and the run ended `recovery_required`. A person releases the site with it on: what waited is still from before."""
+    h, bp = _on("projects")
+    h.add_job("crm", "waiting")
+    h.add_job("projects", "goes on")
+    h.add_job("crm", "later", 60)
+    h.fault("finalize") if fault == "finalize" else h.fault("reconcile", during_compensation=True)
+    art = next_plan(h, bp, revision(("crm", "projects"), 2))
+    assert apply(h, art)["status"] == "recovery_required"
+    site = h.adapter.sites["t_alpha"]
+    assert "crm" in site.config["modules"]
+    site.state, site.applied = "ready", {"artifactId": art["artifactId"], "revision": copy.deepcopy(art["blueprint"]["target"])}
+    h.advance_time(60)
+    h.run_jobs()
+    assert h.jobs() == {"waiting": "ended", "goes on": "done", "later": "done"}

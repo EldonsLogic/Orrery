@@ -5,7 +5,8 @@ Owner: eldon
 Approved by: pending. No founder has read this text. It says what the two coordinators agreed in comments on
 [PR #950](https://github.com/EldonsLogic/Orrery/pull/950). For points 1 to 8 that was Eldon's side on his general word of
 2026-12-30 and the partner's side as its technical view. Points 9 and 10 have the partner's own answer (below, 2026-12-31).
-Eldon has not read any of the ten. Tier 3 (`/contracts`): both founders accept, and a security review by
+Point 11 is new and nobody has agreed to its text yet.
+Eldon has not read any of the eleven. Tier 3 (`/contracts`): both founders accept, and a security review by
 a different model (RULES 42).
 
 ## Context
@@ -21,13 +22,14 @@ it in the points named here.
    plan is judged like the rollback and says `carriedOutBy: rollback`. Any other undo is refused with `undo_not_current`, and
    `apply` refuses every undo.
 3. **An undo step that is not reversible refuses the rollback** (amends decision 5, which speaks of the forward step). The
-   plan of the forward artifact says `cannotBeUndone` before anybody approves.
+   plan of the forward artifact says `cannotBeUndone` before anybody approves, at every version that such an adapter speaks.
 4. **What cannot be undone goes first, in a plan of its own,** when the change also has a module step that can go back. This is
    a duty of the compiler. It refuses the one plan and names each such step (`CMP-ART-010`). A pure function gives both plans
    compiled, with the Blueprint revision in between, or neither (`compile_plans`). Each plan has its own approval, and the
    revision in between is approved and stored like any other. The site can still refuse the second plan when the first has run
    (open work, a value the adapter cannot build). The first one then stays, for good. So the owner is told that before the
-   first approval, and the site is asked before it what it can already answer (engine-adapter.md 9.5). What was agreed names the switch-on only; a switch-off and
+   first approval, and the site is asked before it what it can already answer: `compile_plans` gives a question for that beside
+   the plans (`ahead`, engine-adapter.md 9.5). What was agreed names the switch-on only; a switch-off and
    a changed setting are treated the same, because their rollback is worth as much. A step that needs the rest of the change
    cannot go first and is refused (`CMP-ART-011`); it goes last, and the module change can then no longer be rolled back. A step
    beside it that stands on its own still goes first.
@@ -50,6 +52,12 @@ it in the points named here.
 10. **Team review without a module change** (ADR-0187 open point 2, answer (a); amends its decisions 3 and 6). While
     `manufacturing` is on, a plan that reaches one of its entities asks for a team review, whatever its version. So such a
     plan does not keep its exact bytes: the two flags change, and with them its hash. Every other plan keeps its bytes.
+
+11. **What stays is counted at the end of every run that leaves a module off** (goes further than ADR-0187 open point 4, which
+    names the undo of a failed run). `keptDocuments` is there for a plan and a rollback that ended `applied` too, and for the
+    unbilled hours when the billing of `projects` ended. A run that cannot write the record of them does not stand. Asked for by
+    the partner's side in its review of [#1215](https://github.com/EldonsLogic/Orrery/pull/1215#pullrequestreview-6574558800)
+    (findings 1 to 3, with the version rule in point 3 and the question in point 4). The wording is the author's; no founder has read it.
 
 Who said yes to points 9 and 10: the partner, typed by the partner on 2026-12-31, "A as recommended for all"
 ([comment 8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667), cards 44 and 74). For Eldon's side
@@ -84,8 +92,11 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
   and which ranges a role had since an entity was removed.
 - A rollback of a plan that only makes a text field longer, which passed at the gate before, is refused by such an adapter at every
   version. A person handles it.
-- `carriedOutBy` and `cannotBeUndone` are in answers at 0.5 only. A plan without a module change keeps its older version, so
-  whoever shows it reads the artifact: its `kind`, and `risk.irreversibleSteps` of it and of its inverse.
+- `carriedOutBy` is in answers at 0.5 only. A plan without a module change keeps its older version, so whoever shows its undo
+  goes by the `kind` of the artifact. An adapter without 0.5 says neither field; there `risk.irreversibleSteps` of the artifact
+  and of its inverse tells it.
+- A caller that states an older version gets the field `cannotBeUndone` from an adapter that lists 0.5.0. Every caller in this
+  repository checks answers against the one schema file that has it.
 - A change that compiled as one plan before, with a module step and a step that cannot be undone, is refused now. No screen can
   make one today: Studio edits neither fields nor modules, and the publisher compiles first builds only. Whoever builds
   that screen shows the two plans, asks for both approvals, and says before the first that it cannot be undone and that the
@@ -93,7 +104,13 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
 - An adapter still judges an artifact that has both, because nothing proves to it who made it: `cannotBeUndone`, and no rollback.
 
 ## Open
+All of these are to be answered before an adapter for a real engine lists 0.5.0. None can happen today.
 - Are e-invoices that are already signed still sent while a site is being changed ([Q-1039](../open-questions.md))?
+- A credit note reverses the invoice of a billed hour. Is the hour unbilled again, and does it then hold the billing on? Today it
+  counts as billed, because its invoice is submitted.
+- A field setting that opens a field, such as `readOnly` taken away, passes while the module of its entity is off. 5.6.6 speaks
+  of role steps only, and a role that may change the record can then change that field as well. Should it wait like a right?
+- Can a real engine hold or end the jobs of one site (5.6.7)? UNVERIFIED.
 
 ## Supersedes
 none (amends ADR-0187, Proposed, in the points named above)

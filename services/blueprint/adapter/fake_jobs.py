@@ -21,13 +21,14 @@ def work(site: _Site, now: int) -> None:
         return
     for job in site.jobs.values():
         if _waits(job, now):
-            job["state"] = "done" if job["module"] in site.config["modules"] else "ended"
+            job["state"] = "done" if job["module"] in site.config["modules"] and not job.get("over") else "ended"
 
 
 def settle(site: _Site, before: dict, now: int) -> None:
-    """A run ended `applied`. What still waits for a module that it switched on is from the time before and ends: only jobs that
-    fall due from then on run. `before`: the modules as the run found them. After any other end nothing changes."""
+    """A run ended and left a module on that it had found off, `applied` or for a person to look at. What still waits for that module is
+    from the time before and ends: only jobs that fall due from then on run. On a site that a person has to look at first it is held like
+    every job (5.6.7) and ends when the worker comes. `before`: the modules as the run found them."""
     came_on = site.config["modules"].keys() - before.keys()
     for job in site.jobs.values():
         if job["module"] in came_on and _waits(job, now):
-            job["state"] = "ended"
+            job.update({"over": True} if site.state == "recovery_required" else {"state": "ended"})

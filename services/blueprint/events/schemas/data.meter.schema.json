@@ -50,11 +50,11 @@
           "type": "boolean"
         },
         "estimate": {
-          "description": "true: charged after the time limit of the hold, without a reply; absent on every other event",
+          "description": "true: the cost is the held amount, because no usage came back from the provider; absent on every other event",
           "const": true
         },
         "hold_id": {
-          "description": "the budget hold of this charge; one estimate and one real event may name the same one",
+          "description": "the budget hold of this charge; of several events that name the same one, one counts",
           "type": "string",
           "minLength": 1,
           "maxLength": 256

@@ -50,7 +50,7 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
   - in words: a stop of a schedule holds for its id only. There is no stable key for "the same schedule" (random ids, the work is not in the confirmation, the start can move by a second); the way out is to suspend the grant or kill the agent
   - README restore step 4: a confirmation needs the release as well
 
-- Contract only, asked for by the coordinator for PLT-011: `estimate` and `hold_id` on `meter.ai_usage` (contracts/events.md 0.13.0, its data schema, two examples, tests, model-call.md section 8, ADR-0054 item 12). Eldon and the partner said yes to the mark; `hold_id` was added so that a late reply is not counted twice. The gateway code is the partner's
+- Contract only, asked for by the coordinator for PLT-011: `estimate` and `hold_id` on `meter.ai_usage` (contracts/events.md 0.13.0, its data schema, three examples, tests, model-call.md section 8, ADR-0054 item 12). Eldon and the partner said yes to the mark; `hold_id` was added so that a charge with an estimate and a real cost is not counted twice. The mark stands on every charge at the held amount without usable usage: no reply after sending, unreadable usage, a hold past its time limit. The gateway code is the partner's
 
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.

@@ -1,0 +1,40 @@
+{
+  "event_id": "01J8ZK3V5N7Q9R1T3W5X7Y9Z1A",
+  "type": "meter.ai_usage",
+  "schema_version": 1,
+  "occurred_at": "2026-12-02T09:05:00.000Z",
+  "recorded_at": "2026-12-02T09:05:00.000Z",
+  "tenant_id": "t_example",
+  "sequence": 10236,
+  "actor": {
+    "kind": "agent",
+    "id": "agt_1",
+    "role_ids": [
+      "sales_rep"
+    ],
+    "on_behalf_of": "u_123"
+  },
+  "source": {
+    "service": "gateway"
+  },
+  "correlation_id": "run_8841",
+  "causation_id": null,
+  "subject": null,
+  "data": {
+    "model_id": "model_x",
+    "tier": "mid",
+    "input_tokens": 4000,
+    "output_tokens": 1000,
+    "cached_tokens": 0,
+    "cost_micro_usd": 27000,
+    "estimate": true,
+    "purpose": "agent",
+    "agent_id": "agt_1",
+    "hold_id": "hold_91be77"
+  },
+  "data_class": "operational",
+  "trace": {
+    "model_id": "model_x",
+    "prompt_version": "pv_12"
+  }
+}

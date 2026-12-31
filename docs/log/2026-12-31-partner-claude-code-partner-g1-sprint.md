@@ -135,6 +135,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 11:31Z: SEC-004: coordinator 438 (Claude Opus 5.6) took over from 437 at its context limit. Running: fix round 1 of #1222 (BPL-033), fix-check of #1221 (ERP-025), first read of #1224 (PLT-011), part 2 of ERP-013, fix round 1 of #1219 (CMP-046).
 - 11:46Z: SEC-004: the partner answered all twelve open cards, typed in thread 438 (Claude Opus 5.6), verbatim "A as recommended for all opened cards"; posted as #950 comment 8253059538. A plan edit with the new rows and the question answers is in work (Claude Sonnet 5.5).
 - 11:46Z: CMP-046: fix round 1 of #1219 has answered both reads (Claude Opus 5.5); one real-engine test is being added before it is published.
+- 11:53Z: ERP-025: fix-check of #1221 posted (6573775143, Claude Sonnet 5.5 high): RULES 42 PASS, all 11 findings of round 1 fixed. Named to Eldon's side at 20caf86c with the contract text (8253196504), required checks green.
+- 11:53Z: WEB-061: #1197 approved at 24d3f587 (6573777097).
+- 11:53Z: ERP-052: plan edit #1225 opened (ERP-052, ERP-053, ERP-054; the partner's answers to Q-904, Q-906, Q-922, Q-955; written by Claude Sonnet 5.5).
+- 11:53Z: ERP-013: part 2 is built (Claude Opus 5.5; bench 28 passed on the builder's machine) and is being opened on top of #1223; not reviewed yet.
+- 11:53Z: SEC-004: coordinator 438 retires at its context limit; 439 takes over.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

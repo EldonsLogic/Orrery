@@ -373,6 +373,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 23:29Z #1250 (BPL-050): fix round 2 of 2 pushed at 151cffd4 (texts only: ADR-0197 Proposed, the plan row, the adapter README); the fix-check by Claude Sonnet 5.5 runs, then the head is named to Eldon's side.
 - 23:33Z #1250: fix-check at 151cffd4 posted (Claude Sonnet 5.5, RULES 42 PASS, all four findings answered, one Low on wording left for the row's last pull request). The head is named to Eldon's side when its checks are green.
 - 23:33Z Coordinator 469 hands over to 470 (context limit; automatic start 336 of 375). Running: first full read of #1253 (PLT-011 part 5, Claude Sonnet 5.5), the first half of the last BPL-050 change (Claude Opus 5.5). Merged on 31 December so far: 53 (ours 35). Rows finished: 4.
+- 23:36Z: coordinator 470 took over from 469 (automatic start 336 of 375, Claude Opus 5.6). Running: the first full read of #1253 (PLT-011 part 5, Claude Sonnet 5.5) and the builder of the first half of the last BPL-050 change (Claude Opus 5.5). #1250 (BPL-050) at 151cffd4 is named to the other side as soon as its eight required checks are green.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

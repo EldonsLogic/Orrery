@@ -10,9 +10,13 @@ what the offline suites can only assume (#1182 review Low 2):
   with the record (``uae_supplier_trn_not_current``); saving the draft again lets it post with the record's TRN;
 - a line whose amount the engine rounds half a fils the other way from the plain page (1.5 x 0.29) warns the draft
   of a company without a TRN, and posting still goes ahead (PR 1186 review Low 2).
+- the site has the dirham's smallest fraction (0.01) from our install, so AED 105.35 stays 105.35 and posts; with
+  the fraction blank the engine rounds it to 105.00, the draft is warned and posting is refused in our words; once
+  the fraction is set again a save gives the exact total and it posts (ADR-0188).
 
 The company, its addresses, the customer, the items and the invoices are made here and removed at the end, except
-the company, which stays as other bench classes' companies do; its default tax templates are default again at the end.
+the company, which stays as other bench classes' companies do; its default tax templates are default again at the end,
+and the dirham's fraction is what it was.
 The end runs also when the set-up fails, and each removal is tried and committed on its own (PR 1193 review Low 5).
 All data is synthetic and the CI site is throwaway.
 """
@@ -26,6 +30,7 @@ try:
 except ImportError:
     frappe = None
 
+from change_engine.patches import cmp_046_exact_totals as exact
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_party_facts as parties
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS
@@ -41,11 +46,20 @@ DAY = "2026-12-20"
 TRN, NEW_TRN, SENT_TRN = "100000000000003", "100000000000011", "100000000000099"
 STALE = DOCUMENT_LABELS[parties.TRN_NOT_CURRENT][1]
 HALF_FILS = DOCUMENT_LABELS["uae_plain_invoice_line_amount_disagrees"][1]
+ROUNDED = DOCUMENT_LABELS[facts.ROUNDED_TOTAL_NOT_POSTABLE][1]
+FRACTION = "smallest_currency_fraction_value"
 
 
 def _set_trn(value: str) -> None:
     frappe.db.set_value("Company", CO["company"], "tax_id", value)
     frappe.db.commit()
+
+
+def _set_aed_fraction(value) -> None:
+    frappe.db.set_value("Currency", "AED", FRACTION, value)
+    frappe.db.commit()
+    frappe.clear_cache(doctype="Currency")
+    frappe.db.value_cache.clear()  # the engine reads the fraction with this connection's own cache
 
 
 def _messages() -> list[str]:
@@ -61,12 +75,13 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
 
     _created: list = []
     _defaults: list = []
+    _fraction = None
     _seller = _buyer = ""
 
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        cls._created, cls._defaults = [], []
+        cls._created, cls._defaults, cls._fraction = [], [], None
         try:
             cls._set_up()
         except BaseException:
@@ -121,6 +136,8 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
         steps += [(f"make {template} default again", frappe.db.set_value,
                    ("Sales Taxes and Charges Template", template, "is_default", 1)) for template in cls._defaults]
         steps.append(("clear the company TRN", _set_trn, ("",)))
+        if cls._fraction is not None:
+            steps.append(("give the dirham its fraction back", _set_aed_fraction, (cls._fraction,)))
         failed = []
         for what, step, args in steps:
             try:
@@ -214,3 +231,33 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
         posted = self._reloaded(doc)
         self.assertEqual(posted.docstatus, 1)
         self.assertFalse(json.loads(posted.get(parties.PARTY_FACTS_FIELD))["seller"]["vat_number"])
+
+    def test_04_the_dirham_has_its_fraction_so_a_total_stays_exact_and_a_rounded_one_does_not_post(self) -> None:
+        _set_trn("")
+        type(self)._fraction = frappe.db.get_value("Currency", "AED", FRACTION)
+        self.assertEqual(Decimal(str(self._fraction or 0)), Decimal("0.01"), "set by our install (ADR-0188)")
+        exact_doc = self._draft(lines=((ITEM, 1, 105.35),))
+        self.assertEqual((Decimal(str(exact_doc.rounded_total)), Decimal(str(exact_doc.rounding_adjustment))),
+                         (Decimal("105.35"), Decimal("0")))
+        self._reloaded(exact_doc).submit()
+        frappe.db.commit()
+        self.assertEqual(self._reloaded(exact_doc).docstatus, 1)
+
+        _set_aed_fraction(0)  # as a new site had it before ADR-0188
+        frappe.local.message_log = []
+        doc = self._draft(lines=((ITEM, 1, 105.35),))
+        self.assertEqual((Decimal(str(doc.rounded_total)), Decimal(str(doc.rounding_adjustment))),
+                         (Decimal("105"), Decimal("-0.35")))
+        self.assertTrue(any(ROUNDED in message for message in _messages()), _messages())
+        self.assertIn(ROUNDED, self._refused(self._reloaded(doc)))
+
+        self.assertEqual(exact.apply_exact_totals(frappe), ({"AED": "0.01"}, []))
+        frappe.db.commit()
+        frappe.db.value_cache.clear()
+        again = self._reloaded(doc)
+        again.save(ignore_permissions=True)  # the draft takes the exact total at its next save
+        again = self._reloaded(doc)
+        self.assertEqual(Decimal(str(again.rounding_adjustment)), Decimal("0"))
+        again.submit()
+        frappe.db.commit()
+        self.assertEqual(self._reloaded(doc).docstatus, 1)

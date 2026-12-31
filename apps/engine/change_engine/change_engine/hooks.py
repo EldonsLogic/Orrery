@@ -50,6 +50,7 @@ after_install = [
     "change_engine.patches.erp_009_create_event_outbox.execute",
     "change_engine.patches.erp_025_create_act_as_nonce_table.execute",  # ERP-025 7b: spent proofs (ADR-0145 1.6)
     "change_engine.patches.erp_030_net_total_discount.execute",
+    "change_engine.patches.cmp_046_exact_totals.execute",  # ADR-0188: totals not rounded to whole units
     "change_engine.patches.cmp_046_uae_invoice_facts.execute",
     "change_engine.importer.live_schema.ensure_tables",
     "change_engine.outgoing_mail.enforce_settings",  # ERP-025 slice 8d: mail names no engine (ADR-0016)
@@ -73,6 +74,7 @@ never_skip_patches = [
     "change_engine.patches.cmp_046_uae_invoice_facts",
     "change_engine.patches.cmp_046_uae_profit_margin",  # ADR-0142 point 7
     "change_engine.patches.cmp_046_uae_party_facts",  # ADR-0142 point 8
+    "change_engine.patches.cmp_046_exact_totals",  # ADR-0188
 ]
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal

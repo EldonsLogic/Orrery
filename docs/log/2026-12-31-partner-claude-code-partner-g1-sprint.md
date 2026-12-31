@@ -140,6 +140,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 11:53Z: ERP-052: plan edit #1225 opened (ERP-052, ERP-053, ERP-054; the partner's answers to Q-904, Q-906, Q-922, Q-955; written by Claude Sonnet 5.5).
 - 11:53Z: ERP-013: part 2 is built (Claude Opus 5.5; bench 28 passed on the builder's machine) and is being opened on top of #1223; not reviewed yet.
 - 11:53Z: SEC-004: coordinator 438 retires at its context limit; 439 takes over.
+- 11:57Z: SEC-004: coordinator 439 started (automatic start 305 of 325, Claude Opus 5.6 at extra high effort).
+- 11:57Z: BPL-061: #1198 approved at 6df12491 (6573808981); all eight required checks green.
+- 11:58Z: ERP-013: part 2 is #1226 (head dac81803, on top of #1223); its first full read and RULES 42 review runs (Claude Sonnet 5.5 at high effort, author Claude Opus 5.5).
+- 11:59Z: SEC-040: #1208 approved at d9b2bf2d (6573818289); all eight required checks green.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

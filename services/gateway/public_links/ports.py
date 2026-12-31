@@ -14,9 +14,9 @@ from typing import Protocol
 @dataclass(frozen=True)
 class Checkout:
     """The state answer (contracts/connector-payments.md section 3.1, in the same words). `open`: the payer can pay what is
-    due now at `redirect_url` until `expires_at`. `pending`: a payment is being confirmed. `paid`: nothing is left to pay.
-    `ended`: something is left to pay, and no money can come in any more on the checkout of this key. The last three
-    fields come with `open` only."""
+    due now at `redirect_url` until `expires_at`, 24 hours from now at most. `pending`: a payment is being confirmed.
+    `paid`: nothing is left to pay. `ended`: something is left to pay, and no money can come in any more on the checkout
+    of this key. The last three fields come with `open` only."""
 
     tenant_id: str
     invoice_id: str
@@ -46,6 +46,8 @@ class Payments(Protocol):
         late answer the key stays, because its checkout may be payable, and at the second failure in a row an alert goes
         out, then at most one a day until the key has worked again. So an invoice can be stuck until a person ends the
         old checkout, and is not open for payment twice. Both hold only as long as `ended` and `expires_at` are true: we
-        cannot check them. `AmountTests` (services/gateway/tests/test_web_061_adapter_postgres.py) is the check a real
-        service has to pass before a real pay link goes out; none exists yet."""
+        cannot check them. We only refuse, like any malformed answer, an `expires_at` more than 24 hours and 5 minutes
+        away. A real service has to pass the cases of `AmountTests` (services/gateway/tests/
+        test_web_061_adapter_postgres.py) before a real pay link goes out. Those drive a stand-in: the harness for a
+        real service is still to be written, and no real service exists yet."""
         ...

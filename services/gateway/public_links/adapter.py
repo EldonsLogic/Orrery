@@ -20,7 +20,7 @@ at every such call; whatever brings them to a person puts those with the same na
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import logging
 import re
 import threading
@@ -207,9 +207,14 @@ class PublicLinks:
             raise PublicLinksUnavailable("an alert could not be raised")
 
 
+# A checkout lives 24 hours at most (contracts/connector-payments.md section 3.1), and the clocks may be 5 minutes apart.
+_MOST_LIFE = timedelta(hours=24, minutes=5)
+
+
 def _well_formed(got: Checkout) -> bool:
     if got.state in ("paid", "pending", "ended"):
         return True
     return (got.state == "open" and _match(r"[!-~]{1,128}")(got.checkout_id)
             and _match(r"https://[!-~]{1,2040}")(got.redirect_url)
-            and isinstance(got.expires_at, datetime) and got.expires_at.tzinfo is not None)
+            and isinstance(got.expires_at, datetime) and got.expires_at.tzinfo is not None
+            and got.expires_at <= datetime.now(timezone.utc) + _MOST_LIFE)

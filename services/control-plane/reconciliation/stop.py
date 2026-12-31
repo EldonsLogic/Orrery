@@ -4,8 +4,13 @@ wherever that is, and the exception alone can get lost or come at a bad moment:
 - raised inside `Condition.wait` or `Thread.start` it can turn into a RuntimeError, and a store or an alert channel may
   turn it into an error of its own, which then looks like a job that failed;
 - raised while a lease is taken or given back it would leave the lease held.
-So the request is kept in `STOP` as well: every wait of the host is cut into slices with a `check` after each, every
-error is checked before it counts as one, and `held` puts the exception off until the lease call is over.
+So the request is kept in `STOP` as well. Every wait of the host is cut into slices with a `check` after each. An error
+is asked whether the stop `caused` it before it counts as one; any other error is a real failure and is reported also
+beside a stop. `held` puts the exception off while a lease is taken or given back and while a failure is recorded and
+reported.
+Apart from that report no alert is started after a stop. Those not sent come at the next start: `check_missed` alerts on every missed job
+again, and a job that was cut off runs once more and alerts on all it finds. Cut off in that second run too, it is
+alerted as missed (`run_missed`), and its next slot alerts on what is still open.
 One per process, like the signal handlers it belongs to: for a process whose runs are all in the main thread, as `serve`
 has it."""
 from __future__ import annotations
@@ -27,6 +32,16 @@ class Stop:
     def check(self) -> None:
         if self.asked and not self.held:
             raise KeyboardInterrupt
+
+    def caused(self, exc: BaseException | None) -> bool:
+        """The error comes from the stop: Python keeps the exception that was being handled when another was raised."""
+        seen: set[int] = set()
+        while self.asked and exc is not None and id(exc) not in seen:
+            if isinstance(exc, KeyboardInterrupt):
+                return True
+            seen.add(id(exc))
+            exc = exc.__context__
+        return False
 
 
 STOP = Stop()

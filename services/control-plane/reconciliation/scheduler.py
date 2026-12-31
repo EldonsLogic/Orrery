@@ -67,7 +67,7 @@ Required before real collectors are connected:
 - every job enrolled with its `provider`;
 - stores and an alert channel that give up by themselves (they are called in the tick's thread without a limit here,
   because a write given up from outside could still land later), and well within the time that the supervisor leaves
-  between SIGTERM and SIGKILL, because a stop waits for the lease call under way (`stop.py`);
+  between SIGTERM and SIGKILL, because a stop waits for a lease call and for the report of a failure (`stop.py`);
 - in every collector: its own connection, session and client; a total time limit of its own that ends its thread (a
   limit per network call does not stop endless paging or a slow drip); an error when it could not read everything; no
   call that keeps Python's lock (for example a slow regular expression on provider text), because it stops the tick
@@ -218,6 +218,7 @@ class FencedJournal:
         return self._j.verify(tenant_id, account)
 
     def check(self) -> None:
+        STOP.check()  # a store may have swallowed the stop
         if not self._lease.holds(self._bound[0], self._bound[1], self._token, self._clock()):
             raise ReconcileError("lease lost: the run writes nothing further")
 
@@ -288,6 +289,7 @@ class Scheduler:
         return now
 
     def _alert(self, kind: str, detail: dict) -> bool:
+        STOP.check()  # an alert channel may have swallowed the stop
         return self._sent(self._on_alert, kind, detail)
 
     def _sent(self, channel: Callable, *message: object) -> bool:
@@ -296,7 +298,9 @@ class Scheduler:
             return True
         except KeyboardInterrupt:
             raise
-        except BaseException:
+        except BaseException as exc:
+            if STOP.caused(exc):
+                raise KeyboardInterrupt from None
             return False
 
     def enrol(self, tenant_id: str, account: str, module: str, collect: Collector,
@@ -416,9 +420,16 @@ class Scheduler:
         except KeyboardInterrupt:
             raise  # an operator stop; the run's lease is already released
         except BaseException as exc:  # SystemExit from a collector included: contained per job
-            if isinstance(exc, CollectorTimeout):
-                hung.setdefault(self._providers.get(key), set()).add(key[0])
-            return FAILED if self._alert("job_failed", {**detail, "error": type(exc).__name__}) else FAILED_ALERT_LOST
+            STOP.held = True  # a real failure is reported, also beside a stop
+            try:
+                if STOP.caused(exc):
+                    raise KeyboardInterrupt from None
+                if isinstance(exc, CollectorTimeout):
+                    hung.setdefault(self._providers.get(key), set()).add(key[0])
+                sent = self._alert("job_failed", {**detail, "error": type(exc).__name__})
+                return FAILED if sent else FAILED_ALERT_LOST
+            finally:
+                STOP.held = False
 
     def _refuse_start(self, key: tuple[str, str, str], hung: dict[str | None, set[str]]) -> None:
         cfg, provider = self.config, self._providers.get(key)
@@ -462,12 +473,13 @@ class Scheduler:
                 self._reconcile(key, slot_now, now, token, person_id)
             except KeyboardInterrupt:
                 raise  # cut off, as by a kill: the attempt stays open
-            except BaseException:
-                STOP.check()  # the stop itself, turned into another error
-                try:
-                    self.ledger.close_attempt(key)  # failed is an end too: the job is due again in the next slot
-                except Exception:
-                    pass  # it stays open and runs once more; the alert names the first error
+            except BaseException as exc:
+                STOP.held = True  # until `_contained` has reported it
+                if not STOP.caused(exc):  # else it was cut off too
+                    try:
+                        self.ledger.close_attempt(key)  # failed is an end too: the job is due again in the next slot
+                    except Exception:
+                        pass  # it stays open and runs once more; the alert names the first error
                 raise
             return OK
         finally:
@@ -528,9 +540,9 @@ class Scheduler:
             self._running.add(key)
             try:
                 threading.Thread(target=work, name="reconcile-collector", daemon=True).start()
-            except Exception:  # no thread to be had; after an operator stop the thread may run, so the job stays
-                STOP.check()
-                self._running.discard(key)
+            except Exception as exc:  # no thread to be had; after a stop the thread may run, so the job stays
+                if not STOP.caused(exc):
+                    self._running.discard(key)
                 raise
             while not out and (left := until - monotonic()) > 0:
                 self._turn.wait_for(lambda: out, min(left, SLICE_SECONDS))
@@ -570,6 +582,7 @@ class Scheduler:
                 if not self._alert("run_missed", {"tenant_id": key[0], "account": key[1], "module": key[2],
                                                   "since": since if type(since) is int else None}):
                     self.alert_lost.append(key)
+        STOP.check()
         if not self.alert_lost:
             self._sent(self._on_alive, "check_missed", now)  # a sign that is lost makes its receiver alert
         return missed

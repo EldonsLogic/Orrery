@@ -7,6 +7,7 @@ place where the processes run, the watch for missed runs among them. Plan row GT
 from __future__ import annotations
 
 import signal
+import threading
 import time
 from typing import Callable, Iterable, Mapping
 
@@ -40,6 +41,8 @@ def serve(step: Callable[[], object], on_alert: Callable[[str, dict], None],
     and its job runs once more after the restart (`Scheduler`, "cut off"). It returns within about `SLICE_SECONDS`, or
     once the store or alert call that is under way ends (`stop.py`). A step that fails is an alert, and the next one
     still runs. Call it in the main thread: Python hands signals to no other."""
+    if threading.current_thread() is not threading.main_thread():
+        raise ValueError("serve runs in the main thread only")
     before = {signal.SIGTERM: signal.getsignal(signal.SIGTERM)}
     if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:  # a shell's background program: Ctrl-C is not for it
         before[signal.SIGINT] = signal.getsignal(signal.SIGINT)
@@ -51,11 +54,14 @@ def serve(step: Callable[[], object], on_alert: Callable[[str, dict], None],
             try:
                 step()
             except Exception as exc:
-                STOP.check()  # the stop itself, turned into another error
+                STOP.held = True
                 try:
-                    on_alert("host_step_failed", {"error": type(exc).__name__})
+                    if not STOP.caused(exc):
+                        on_alert("host_step_failed", {"error": type(exc).__name__})
                 except Exception:
                     pass  # the sign of life that stays away tells it (`check_missed`)
+                finally:
+                    STOP.held = False
             STOP.check()
             left = wait_seconds
             while left > 0:

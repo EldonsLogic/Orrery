@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from test_scheduler import Alerts, Clock, sc
+from test_scheduler import DAY, Alerts, Clock, _findings, sc
 
 from reconciliation import host  # noqa: E402
 from reconciliation.fakes import FakeApprovals, FakeJournal, FakeLease, FakeRunLedger  # noqa: E402
@@ -93,20 +93,21 @@ def stopped_with_the_lock_given_back(condition):
     condition._release_save = release_save
 
 
+class StoppedInStart(threading.Thread):
+    def start(self):
+        super().start()
+        started = threading.Condition(threading.Lock())  # what `start` itself waits on
+        stopped_with_the_lock_given_back(started)
+        with started:
+            started.wait(0)
+
+
 @pytest.mark.parametrize("where", ["the wait for the answer", "the start of the thread"])
 def test_a_stop_that_turns_into_another_error_is_still_a_stop(where, monkeypatch):
     go = threading.Event()
     s, alerts, later = program(lambda ctx: go.wait(60) and [])
-
-    class Thread(threading.Thread):
-        def start(self):
-            super().start()
-            started = threading.Condition(threading.Lock())  # what `start` itself waits on
-            stopped_with_the_lock_given_back(started)
-            with started:
-                started.wait(0)
     if where == "the start of the thread":
-        monkeypatch.setattr(sc.threading, "Thread", Thread)
+        monkeypatch.setattr(sc.threading, "Thread", StoppedInStart)
     else:
         stopped_with_the_lock_given_back(s._turn)
     try:
@@ -115,6 +116,38 @@ def test_a_stop_that_turns_into_another_error_is_still_a_stop(where, monkeypatch
         go.set()
     assert later == [] and alerts == [] and s.lease._held == {}
     assert s.ledger.attempt_open(FIRST) and s.ledger.last_success(FIRST) is None, "cut off, neither failed nor done"
+
+
+def test_a_stop_in_the_start_of_the_ledger_reader_is_no_failed_step(monkeypatch):
+    s, alerts, _ = program()
+    monkeypatch.setattr(sc.threading, "Thread", StoppedInStart)
+    serve_once(s.check_missed, alerts)
+    assert alerts == []
+
+
+def turned(real=lambda *_: None):
+    """A store or channel that turns the stop into an error of its own."""
+    def call(*args):
+        try:
+            stop()
+        except BaseException:
+            raise OSError from None
+        return real(*args)
+    return call
+
+
+@pytest.mark.parametrize("call", ["last_attempt", "record_attempt", "close_attempt"])
+def test_a_ledger_error_that_the_stop_caused_is_no_failed_job(call, monkeypatch):
+    s, alerts, later = program()
+    if call == "close_attempt":
+        s.ledger.record_attempt(FIRST, 1_000_000)  # a run that was cut off before: its second run closes it first
+    real = getattr(s.ledger, call)
+    with monkeypatch.context() as m:
+        m.setattr(s.ledger, call, lambda *a: (turned(real) if s.lease._held else real)(*a))  # under the lease
+        serve_once(s.tick, alerts)
+    before = call == "close_attempt"  # a job that was cut off before runs last in its tick
+    assert alerts == [] and later == [1] * before and s.lease._held == {}
+    assert s.tick() == {FIRST: "ok", **({} if before else {SECOND: "ok"})}, "after the restart"
 
 
 def test_a_stop_swallowed_by_the_alert_channel_starts_no_further_job():
@@ -134,6 +167,154 @@ def test_a_stop_swallowed_by_the_alert_channel_starts_no_further_job():
     serve_once(s.tick, channel)
     assert sent == [("job_failed", "OSError")] and later == [] and s.lease._held == {}
     assert not s.ledger.attempt_open(FIRST), "it had failed before the stop came"
+
+
+# --- alerts ------------------------------------------------------------------------------------------------------
+def stopping_channel(sent, turns):
+    """An alert channel that swallows the stop, or turns it into an error of its own."""
+    def channel(kind, detail):
+        sent.append(kind)
+        if turns:
+            turned()()
+        try:
+            stop()
+        except BaseException:
+            pass
+    return channel
+
+
+@pytest.mark.parametrize("turns", [False, True])
+def test_after_a_stop_no_further_missed_job_is_alerted_and_the_next_start_alerts_them_all(turns):
+    s, alerts, _ = program()
+    s._clock.t += 2 * DAY
+    sent, alive = [], []
+    s._on_alert, s._on_alive = stopping_channel(sent, turns), lambda *a: alive.append(a)
+    serve_once(s.check_missed, Alerts())
+    assert sent == ["run_missed"] and alive == []
+    s._on_alert = alerts
+    assert s.check_missed() == [FIRST, SECOND] and alerts.kinds() == ["run_missed"] * 2 and len(alive) == 1
+
+
+@pytest.mark.parametrize("turns", [False, True])
+def test_after_a_stop_a_job_alerts_no_further_and_the_next_start_alerts_on_all_it_finds(turns):
+    results = ["mismatch"] * 3
+    s, alerts, later = program(_findings(results)[0])
+    sent = []
+    s._on_alert = stopping_channel(sent, turns)
+    serve_once(s.tick, alerts)
+    assert sent == ["mismatch"] and alerts == [] and later == [] and s.lease._held == {}
+    assert s.ledger.attempt_open(FIRST) and s.ledger.last_success(FIRST) is None
+    s._on_alert = alerts
+    assert s.tick() == {FIRST: "ok", SECOND: "ok"} and alerts.kinds("t1") == results
+
+
+@pytest.mark.parametrize("turns", [False, True])
+def test_a_stop_in_the_last_alert_of_a_check_gives_no_sign_of_life(turns):
+    s, _, _ = program()
+    s._clock.t += DAY
+    s.ledger.record_success(SECOND, s._clock.t)
+    alive, sent = [], []
+    s._on_alert, s._on_alive = stopping_channel(sent, turns), lambda *a: alive.append(a)
+    serve_once(s.check_missed, Alerts())
+    assert sent == ["run_missed"] and alive == []
+
+
+def test_an_alert_that_the_stop_broke_off_comes_again_also_when_it_was_the_last():
+    s, alerts, _ = program(_findings(["mismatch"])[0])
+    s._on_alert = stopping_channel([], True)
+    serve_once(s.tick, alerts)
+    s._on_alert = alerts
+    assert s.tick()[FIRST] == "ok" and alerts.kinds("t1") == ["mismatch"]
+
+
+def test_a_stop_swallowed_by_the_journal_writes_no_further_finding():
+    s, alerts, _ = program(_findings(["matched"] * 3)[0])
+    real, written = s.journal.append, []
+
+    def append(*args):
+        try:
+            stop()
+        except KeyboardInterrupt:
+            pass
+        written.append(1)
+        return real(*args)
+    s.journal.append = append
+    serve_once(s.tick, alerts)
+    assert written == [1] and alerts == [] and s.ledger.attempt_open(FIRST) and s.lease._held == {}
+
+
+def test_a_job_cut_off_twice_is_reported_as_missed_and_alerts_on_its_findings_the_next_night():
+    s, alerts, _ = program(_findings(["mismatch"] * 3)[0])
+    s._clock.t += DAY  # enrolled the day before
+    s._on_alert = stopping_channel([], False)
+    serve_once(s.tick, alerts)
+    serve_once(s.tick, alerts)
+    s._on_alert = alerts
+    assert s.tick() == {} and alerts == [], "no third run in one night"
+    assert s.check_missed() == [FIRST] and alerts.kinds("t1") == ["run_missed"]
+    s._clock.t += DAY
+    assert s.tick()[FIRST] == "ok" and alerts.kinds("t1") == ["run_missed"] + ["mismatch"] * 3
+
+
+# --- a real failure beside the stop --------------------------------------------------------------------------------
+@pytest.mark.parametrize("where", ["close_attempt", "release", "the alert"])
+def test_a_job_that_failed_before_the_stop_is_still_reported(where):
+    def broken(_):
+        raise OSError
+    s, alerts, later = program(broken)
+
+    def stopped(real):
+        return lambda *a: (stop(), real(*a))[1]
+    owner, name = {"close_attempt": (s.ledger, where), "release": (s.lease, where)}.get(where, (s, "_on_alert"))
+    setattr(owner, name, stopped(getattr(owner, name)))
+    serve_once(s.tick, alerts)
+    assert [(k, d["error"]) for k, d in alerts] == [("job_failed", "OSError")] and later == []
+    assert not s.ledger.attempt_open(FIRST) and s.lease._held == {}
+
+
+def test_a_step_that_failed_before_the_stop_is_still_reported():
+    alerts = Alerts()
+
+    def step():
+        raise OSError
+
+    def channel(kind, detail):
+        stop()
+        alerts(kind, detail)
+    serve_once(step, channel)
+    assert alerts == [("host_step_failed", {"error": "OSError"})]
+
+
+def test_a_failure_after_a_stop_that_a_store_swallowed_is_still_reported():
+    """The error does not come from the stop, so it is a failure of its own."""
+    s, alerts, later = program()
+
+    def verify(*_):
+        try:
+            stop()
+        except KeyboardInterrupt:
+            pass
+        raise OSError
+    s.journal.verify = verify
+    serve_once(s.tick, alerts)
+    assert [(k, d["error"]) for k, d in alerts] == [("job_failed", "OSError")] and later == []
+
+
+# --- a call under way ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("where", ["journal", "alert channel"])
+def test_a_stop_interrupts_the_call_under_way(where):
+    def slow(*_):
+        stop()
+        time.sleep(LONG)
+    s, alerts, later = program(_findings(["mismatch"])[0])
+    if where == "journal":
+        s.journal.verify = slow
+    else:
+        s._on_alert = slow
+    began = time.monotonic()
+    serve_once(s.tick, alerts)
+    assert time.monotonic() - began < LONG / 2
+    assert alerts == [] and later == [] and s.lease._held == {} and s.ledger.attempt_open(FIRST)
 
 
 # --- the lease ----------------------------------------------------------------------------------------------------
@@ -192,3 +373,21 @@ def test_an_interrupt_that_the_shell_ignores_stays_ignored():
         assert seen == [1] and signal.getsignal(signal.SIGINT) is signal.SIG_IGN
     finally:
         signal.signal(signal.SIGINT, before)
+
+
+def test_outside_the_main_thread_it_refuses_and_changes_nothing():
+    got = []
+
+    def other():
+        try:
+            host.serve(lambda: got.append("step"), Alerts())
+        except ValueError:
+            got.append((host.STOP.asked, host.STOP.held))
+    host.STOP.asked = host.STOP.held = True  # as if the main thread were in a lease call with a stop waiting
+    try:
+        t = threading.Thread(target=other)
+        t.start()
+        t.join(30)
+    finally:
+        host.STOP.asked = host.STOP.held = False
+    assert got == [(True, True)]

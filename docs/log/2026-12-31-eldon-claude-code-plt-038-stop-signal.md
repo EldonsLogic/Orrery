@@ -22,11 +22,19 @@ A stop signal no longer gets lost in the check host: it leaves within about a se
 - services/control-plane/tests/reconciliation/test_host_stop.py: new; the signal is put into each gap on purpose
 - services/control-plane/tests/reconciliation/test_host.py: the test of the wait between two steps adds up the slices
 - docs/architecture/record-ownership.md: how soon the host stops
+- docs/PLAN.md: one clause in the GTM-006 row
 
 ## Evidence after the fix
 - The same loop: 10,000 stops, no hang, slowest 1.05 seconds. Random moments: 3,000 stops, no hang, no lease held.
 - 13 of the 16 new tests are red on the old code; each part of the fix taken out alone turns a test red.
 - Reconciliation suite three times: 370 passed each. The other control-plane suites pass.
+
+## Second round (review 6568685160 at 5d7fead9: approve, three Lows, two Infos; all fixed)
+- Low 1: an error that the stop caused is told apart by its chain (`STOP.caused`), so a ledger error of that kind is no `job_failed`. Any other error is a real failure: it is recorded and reported also beside a stop.
+- Low 2: after a stop no further alert is started, apart from that report. Those not sent come at the next start: `check_missed` alerts on every missed job again, a job that was cut off runs once more and alerts on all it finds; cut off twice, it is alerted as missed.
+- Low 3: tests for a stop inside the thread start of `check_missed` and for a stop that interrupts a call under way.
+- Info: the GTM-006 row names the time limit of the lease store; `serve` outside the main thread refuses before it changes anything.
+- Evidence: 37 stop tests, each of 20 removals of a part of the fix turns a test red; reconciliation suite 391 passed, twice; 4,000 stops and 1,500 at random moments: no hang, no lease held.
 
 ## Decisions
 - None. `packupgrade/scheduler.py` has a similar name and is not affected: it has no thread, wait, signal or lease.

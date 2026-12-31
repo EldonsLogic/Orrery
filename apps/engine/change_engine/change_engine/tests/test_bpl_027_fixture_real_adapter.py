@@ -2177,6 +2177,27 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                     with self.assertRaises(Exception) as refused:
                         self.adapter._execute_as_caller(TENANT, bad, items)
                     self.assertEqual((getattr(refused.exception, "code", None), len(seen)), ("permission_denied", ran))
+            # ERP-008 S2 (#1207): a user the engine kept while the store lost the write (written here by the backend
+            # alone, as when the store's commit fails after the engine commit) is switched off, with no role, by the next
+            # `full` call that leaves it out. This also runs the one-query read of every shadow user on MariaDB.
+            lost = "m_bpl033a_lost"
+            self.adapter.frappe_backend.sync_members(TENANT, [{"memberRef": lost}], "delta",
+                                                     {lost: {"status": "active", "roleIds": ["sales_rep"]}})
+            self.assertEqual(self.adapter._execute_as_caller(TENANT, as_member(lost), lambda f: f.session.user),
+                             shadow_user_email(lost), "the engine kept the user the store does not know")
+            res = self.adapter.call("sync_members", identity, {
+                "idempotencyKey": "idemp_erp008_gap_sync_members", "mode": "full", "syncVersion": 2, "members": [
+                    {"memberRef": self.REP, "status": "active", "roleIds": ["sales_rep"]},
+                    {"memberRef": self.AUD, "status": "active", "roleIds": ["auditor"]},
+                    {"memberRef": self.OFF, "status": "disabled", "roleIds": ["sales_rep"]}]})
+            self.assertTrue(res["ok"], res)
+            with site_db() as f:
+                user = f.get_doc("User", shadow_user_email(lost))
+                self.assertEqual((int(user.enabled), [r.role for r in user.roles]), (0, []))
+                self.assertEqual(int(f.get_doc("User", aud).enabled), 1)  # allowed control
+            with self.assertRaises(Exception) as refused:
+                self.adapter._execute_as_caller(TENANT, as_member(lost), items)
+            self.assertEqual(getattr(refused.exception, "code", None), "permission_denied")
         finally:
             with site_db() as f:
                 for code in (self.ITEM_OWN, self.ITEM_ADMIN):

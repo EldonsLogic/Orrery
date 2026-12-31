@@ -472,6 +472,96 @@ class GrantsAndUsersInTheEngine(_Base):
         again = self.sync(listed)  # the same call again brings everybody back
         self.assertEqual({again[shadow_user_email(r)][0] for r in listed}, {1})
 
+    # #1207 (contract 5.9, "`full` mode disables every shadow user not listed"): also a shadow user the store never knew
+    def put_users(self, users):
+        rows = self.engine.current_site_db().rows["tabUser"]
+        for name, (enabled, roles) in users.items():
+            rows[name] = {"doctype": "User", "name": name, "email": name, "enabled": enabled,
+                          "roles": [{"role": r} for r in roles]}
+
+    def shadow_case(self):
+        self.upsert(role("sales_rep", [grant("customer", "read")]))
+        hexes = "0123456789abcdef"
+        lost = {f"mem_{c * 16}@shadow.internal.invalid": state for c, state in
+                (("a", (1, ["bp-sales_rep"])), ("b", (0, ["bp-sales_rep"])), ("c", (0, [])), ("d", (1, [])))}
+        others = {name: (1, ["bp-sales_rep"]) for name in (
+            "Administrator", "Guest", "owner@example.com", "agent_ops@example.com",
+            f"memx{hexes}@shadow.internal.invalid", f"mem_{hexes[:15]}@shadow.internal.invalid",
+            f"mem_{hexes}0@shadow.internal.invalid", f"mem_{hexes[:15]}g@shadow.internal.invalid",
+            f"MEM_{hexes.upper()}@SHADOW.INTERNAL.INVALID", f"mem_{hexes}@shadow.internal.invalid.example.com",
+            f"xmem_{hexes}@shadow.internal.invalid")}
+        self.put_users({**lost, **others})
+        return lost, others
+
+    def test_a_full_sync_disables_every_shadow_user_it_does_not_list_and_no_other_user(self):
+        lost, others = self.shadow_case()
+        site = self.engine.current_site_db()
+        site.cleared_caches.clear()
+        users = self.sync({"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}}, mode="full")
+        self.assertEqual({n: users[n] for n in lost}, dict.fromkeys(lost, (0, [])), "disabled, no role")
+        self.assertEqual({n: users[n] for n in others}, {n: (1, [{"role": "bp-sales_rep"}]) for n in others})
+        self.assertEqual(users[shadow_user_email("m_rep00001")], (1, [{"role": "bp-sales_rep"}]))  # allowed control
+        self.assertEqual(sorted(c for c in site.cleared_caches if "@" in str(c)),
+                         sorted([*lost, shadow_user_email("m_rep00001")]), "every one cleared, a clean one too")
+
+    def test_a_delta_sync_leaves_every_shadow_user_it_does_not_list(self):
+        lost, _others = self.shadow_case()
+        before = {u["name"]: (u["enabled"], u["roles"]) for u in self.engine.rows("User")}
+        users = self.sync({"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}})
+        self.assertEqual({n: users[n] for n in lost}, {n: before[n] for n in lost})
+
+    def test_the_shadow_users_are_read_in_one_query_for_1000_members(self):
+        self.shadow_case()
+        listed = {f"m_{i:08d}": {"status": "active", "roleIds": ["sales_rep"]} for i in range(1000)}
+        real, reads = self.engine.db.sql, []
+
+        def sql(query, *args, **kwargs):
+            reads.append("tabHas Role" in query)
+            return real(query, *args, **kwargs)
+        with mock.patch.object(self.engine.db, "sql", sql):
+            users = self.sync(listed, mode="full")
+            self.assertEqual(reads.count(True), 1)
+            self.sync(listed)
+        self.assertEqual(reads.count(True), 1, "a delta reads none")
+        self.assertEqual(sum(1 for e, _r in users.values() if e), 1000 + 11)
+
+    def test_a_failed_read_of_the_shadow_users_fails_the_full_sync_with_nothing_written(self):
+        lost, _others = self.shadow_case()
+        real = self.engine.db.sql
+
+        def sql(query, *args, **kwargs):
+            if "tabHas Role" in query:
+                raise RuntimeError("read failed")
+            return real(query, *args, **kwargs)
+        with mock.patch.object(self.engine.db, "sql", sql):
+            with self.assertRaises(FrappeBackendError) as err:
+                self.sync({"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}}, mode="full")
+            self.assertEqual(err.exception.code, "engine_unavailable")
+            with self.assertRaises(FrappeBackendError) as err:  # the order stays: an unknown role is refused first
+                self.sync({"m_rep00001": {"status": "active", "roleIds": ["no_such_role"]}}, mode="full")
+            self.assertEqual(err.exception.code, "unknown_role")
+        users = {u["name"]: (u["enabled"], u["roles"]) for u in self.engine.rows("User")}
+        self.assertNotIn(shadow_user_email("m_rep00001"), users, "nothing written")
+        self.assertEqual(users[next(iter(lost))], (1, [{"role": "bp-sales_rep"}]))
+
+    def test_a_failed_clear_of_a_shadow_user_is_cleared_again_by_the_next_full(self):
+        lost, _others = self.shadow_case()
+        clean = "mem_" + "c" * 16 + "@shadow.internal.invalid"  # already disabled with no role: never saved
+        site, real = self.engine.current_site_db(), self.engine.clear_cache
+
+        def failing(user=None, doctype=None):
+            if user == clean:
+                raise RuntimeError("cache down")
+            return real(user, doctype)
+        member = {"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}}
+        with mock.patch.object(self.engine, "clear_cache", failing), self.assertRaises(FrappeBackendError):
+            self.sync(member, mode="full")
+        users = {u["name"]: int(u["enabled"]) for u in self.engine.rows("User")}
+        self.assertEqual({users[n] for n in lost}, {0})
+        site.cleared_caches.clear()
+        self.sync(member, mode="full")
+        self.assertIn(clean, site.cleared_caches)
+
     def test_the_allowlist_check_refuses_a_type_this_adapter_did_not_make(self):
         self.backend.check_role_grants(TENANT, {"clerk": ["customer", "supplier"]})  # allowed control
         for entity in ("employee", "company", "warehouse", "general_ledger", 7):
@@ -821,6 +911,17 @@ class FailedRoleCommitOnATransactionalEngine(_Base):
         self.assertEqual((self.granted("bp-clerk", "Customer"), self.granted("bp-clerk", "Item")),
                          ({"read", "create"}, {"read"}))
 
+    def test_the_zeroing_touches_only_the_failed_role(self):
+        # #1207 check, Low: another managed role on the same types keeps every rule row (a zeroing of every role fails)
+        self.upsert(role("viewer", [grant("customer", "read"), grant("item", "read")]))
+        before = self.rules("bp-viewer")
+        self.fault = "after"
+        with self.assertRaises(Exception):
+            self.upsert(self.wider)
+        self.assertEqual(set().union(*self.kept_rules().values()), set(), "the failed role is zeroed")
+        self.assertEqual(self.rules("bp-viewer"), before)
+        self.assertEqual((self.granted("bp-viewer", "Customer"), self.granted("bp-viewer", "Item")), ({"read"}, {"read"}))
+
     def test_a_failed_type_clear_after_the_commit_leaves_the_role_with_no_right(self):
         self.fault = "clear"  # the commit keeps the wider rows, then every clear of Customer fails
         self.engine.log.clear()
@@ -937,6 +1038,81 @@ class FailedClearAtTheAdapter(unittest.TestCase):
         # no result was stored under the failed call's key: it is free for another input
         out = self.sync("sync_erp008_m1_00002", 4, ["m_old00001"])
         self.assertEqual((out["ok"], out["replayed"]), (True, False), out)
+
+
+class LostStoreWriteAtTheAdapter(unittest.TestCase):
+    """#1207 (check point 4): the engine commits a new member, then the store's own commit fails (or the worker stops), so
+    the store never records the member. The next `full` call that leaves the member out switches the user off, takes its
+    roles off and clears its cache (contract 5.9: "`full` mode disables every shadow user not listed"); a `delta` call
+    leaves it. The answer counts only members the store knows, so a retry of the same call answers the same."""
+
+    setUp = FailedClearAtTheAdapter.setUp
+    sync = FailedClearAtTheAdapter.sync
+    enabled = FailedClearAtTheAdapter.enabled
+    acts = FailedClearAtTheAdapter.acts
+    NEW, OLD = "m_new00001", "m_old00001"
+
+    def lose_the_store_write(self):
+        """The backend writes and commits the users, then an error inside the store's transaction rolls the store back:
+        the same state as a store commit that fails after the engine commit."""
+        backend = self.adapter.frappe_backend
+        real = backend.sync_members
+
+        def then_fail(*args, **kwargs):
+            real(*args, **kwargs)
+            raise RuntimeError("store commit lost")
+        with mock.patch.object(backend, "sync_members", then_fail):
+            self.assertFalse(self.sync("sync_erp008_gap_00002", 2, [self.NEW, self.OLD])["ok"])
+        self.assertNotIn(self.NEW, self.adapter.store.get_members("t_alpha"))
+        self.assertEqual((self.enabled(self.NEW), self.acts(self.NEW)), (1, True), "the engine kept the new user")
+
+    def user(self, ref):
+        row = self.sim.sites["t-alpha.localhost"].rows["tabUser"][shadow_user_email(ref)]
+        return int(row["enabled"]), row["roles"]
+
+    def test_the_next_full_that_leaves_the_member_out_switches_it_off(self):
+        self.lose_the_store_write()
+        cleared = self.sim.sites["t-alpha.localhost"].cleared_caches
+        cleared.clear()
+        inp = ("sync_erp008_gap_00003", 2, [self.OLD])
+        out = self.sync(*inp)
+        self.assertEqual(out["result"], {"syncVersion": 2, "created": 0, "updated": 0, "disabled": 0, "unchanged": 1}, out)
+        self.assertEqual((self.user(self.NEW), self.acts(self.NEW)), ((0, []), False))
+        self.assertIn(shadow_user_email(self.NEW), cleared)
+        self.assertTrue(self.acts(self.OLD))  # allowed control
+        again = self.sync(*inp)
+        self.assertEqual((again["replayed"], again["result"]), (True, out["result"]), "a retry answers the same")
+
+    def test_a_delta_leaves_the_member_and_a_later_full_switches_it_off(self):
+        self.lose_the_store_write()
+        self.assertTrue(self.adapter.call("sync_members", _ctx("t_alpha", service="identity"), {
+            "idempotencyKey": "sync_erp008_gap_00003", "mode": "delta", "syncVersion": 2,
+            "members": [{"memberRef": self.OLD, "status": "active", "roleIds": ["sales_rep"]}]})["ok"])
+        self.assertTrue(self.acts(self.NEW), "a delta touches only listed members (5.9)")
+        self.assertTrue(self.sync("sync_erp008_gap_00004", 3, [self.OLD])["ok"])
+        self.assertEqual((self.user(self.NEW), self.acts(self.NEW)), ((0, []), False))
+
+    def test_a_full_that_lists_the_member_again_lets_it_act(self):
+        self.lose_the_store_write()
+        self.assertTrue(self.sync("sync_erp008_gap_00003", 2, [self.OLD])["ok"])
+        out = self.sync("sync_erp008_gap_00004", 3, [self.NEW, self.OLD])
+        self.assertEqual(out["result"]["created"], 1, out)
+        self.assertEqual((self.user(self.NEW)[0], self.acts(self.NEW)), (1, True))
+
+    def test_a_failed_read_of_the_shadow_users_leaves_the_version_unused_and_the_same_call_then_works(self):
+        self.lose_the_store_write()
+        real = self.sim.db.sql
+
+        def sql(query, *args, **kwargs):
+            if "tabHas Role" in query:
+                raise RuntimeError("read failed")
+            return real(query, *args, **kwargs)
+        with mock.patch.object(self.sim.db, "sql", sql):
+            out = self.sync("sync_erp008_gap_00003", 2, [self.OLD])
+        self.assertEqual((out["error"]["code"], out["error"]["retryable"]), ("engine_unavailable", True), out)
+        self.assertEqual(self.adapter.store.get_site("t_alpha").sync_version, 1)
+        self.assertTrue(self.sync("sync_erp008_gap_00003", 2, [self.OLD])["ok"])
+        self.assertFalse(self.acts(self.NEW))
 
 
 class InMemoryActionProbe(unittest.TestCase):

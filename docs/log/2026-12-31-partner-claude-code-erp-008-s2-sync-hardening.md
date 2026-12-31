@@ -82,3 +82,12 @@ Written at 03:00Z (`date -u`), in the order the work was done.
 - Other runs: role scopes, BPL-012 and ERP-012 51 passed; SEC-022 role files, BPL-068 child grants and ERP-046 452 passed; the other files that call `sync_members` (BPL-033 nothing ignored, ERP-022 site state, ERP-026 PR 126 fixes, SEC-004, ERP-008 scope bench offline part) 122 passed, 27 skipped (bench only); BPL-027 offline part 9 passed; adapter suite 432 passed with each harness. Docs, hygiene, secret and import checks clean.
 - The response schema gives `disabled` no description and 5.9 does not say whether such accounts count, so the counts were not changed.
 - Mapping document: RM-007, RM-010 and RM-015 corrected ("until the next successful update" only for calls that list them; the garbled path list; the allowlist refusal comes after `scope_conflict`; the zeroing touches only its role; a save that fails before the commit switches nobody off).
+
+## It stands on #1206 (written by the coordinator, Claude Opus 5.6)
+#1206 at `767fa66c` (which holds #1198 at `69a1d1a9`) is merged into this branch without a conflict.
+
+Cross-lane: approved by eldon (Eldon's side, on Eldon's general word of 2026-12-30, not read by him, #950 comment 8244486079: #1207 and the branches on it carry #1198 and #1206 unchanged; no edit of ours in that lane)
+
+- Proof: `python3 scripts/check_lanes.py --base 767fa66cd0b8ee4fa9ee8e621dca65266aecceb5 --actor sayegh9` says "Lane check OK (partner: no edits in the other founder's lane)."
+- Limits of that agreement: a conflict or a needed change in one of Eldon's files goes to Eldon's side; #1198 and #1206 reach `main` first; it ends when both are on `main` and is no precedent.
+- After the join: adapter suite 438 passed and 1 expected failure (ADP-C-085) with each harness, S2 files 89 passed.

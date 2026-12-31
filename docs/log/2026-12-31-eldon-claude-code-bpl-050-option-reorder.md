@@ -20,7 +20,8 @@ Taking one choice out of a list now carries its reorder in both directions, so a
 ## Findings
 - Before the change 29 of the first 80 new cases were red, all of them with a list that loses one single option. Every other change of an option list already had its reorder in both directions.
 - The output of the compiler before and after was compared for 23 changes in four versions: only the plans in which a list loses one single option differ. No snapshot, sample artifact or golden hash changes.
-- Field lists have the same gap on the engine: the undo of a single field removal leaves the field out of the Blueprint order until the next order write (engine adapter README, #985 H2). Not changed here; open in ADR-0196.
+- Field lists have the same gap on the engine: the undo of a single field removal leaves the field out of the Blueprint order until the next order write (engine adapter README, #985 H2). Not changed here. Eldon answered "Yes, same rule" (comment 8260880749 on #950), the partner's answer is open, and the engine adapter has to change first (ADR-0196).
+- The read of 549234ca (Claude Sonnet 5.6) approved with one Low and three Infos; all four are settled in the texts.
 
 ## Tests
 See the pull request.

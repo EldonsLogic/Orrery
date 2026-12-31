@@ -36,7 +36,8 @@ class FakeStore:
         self.answers = {"claim_request": True, "note_refusal": None, "unsubscribe": "ok", "accept": "ok",
                         "accept_document": {"status": "ok", "title": "Terms", "version": "rev-1"}, "storefront": "ok",
                         "pay_begin": {"status": "begun", "tenant_id": "t_a", "invoice_id": "INV-1",
-                                      "idempotency_key": KEY, "asked_before": False}, "pay_finish": "ok", **answers}
+                                      "idempotency_key": KEY}, "pay_finish": "ok", "pay_failed": False, "pay_told": None,
+                        **answers}
 
     def __getattr__(self, name):
         def call(*args, **kw):
@@ -66,6 +67,10 @@ class AdapterCase(unittest.TestCase):
     def setUp(self) -> None:
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
+
+    @staticmethod
+    def broken_alert(event, ref):
+        raise OSError("pager down")
 
     def make(self, store=None, payments=None, **kw):
         self.store, self.payments, self.alerts = store or FakeStore(), payments or FakePayments(), []
@@ -211,7 +216,7 @@ class AdapterCase(unittest.TestCase):
                 with self.assertRaises(PublicLinksUnavailable) as caught:
                     self.call("pay-start")
                 self.assertNotIn("pay.internal", str(caught.exception))
-                self.assertEqual(self.store.names(), ["claim_request", "pay_begin", "note_refusal"])
+                self.assertEqual(self.store.names(), ["claim_request", "pay_begin", "pay_failed"])
 
     def test_only_so_many_calls_wait_for_the_payments_service_at_once(self):
         inside, go = threading.Event(), threading.Event()
@@ -222,9 +227,7 @@ class AdapterCase(unittest.TestCase):
                     inside.set()
                     go.wait(10)
                 return super().checkout(**kw)
-        store = FakeStore()
-        store.answers["pay_begin"]["asked_before"] = True
-        self.make(store, Slow(), most_waiting=1)
+        self.make(FakeStore(pay_failed=True), Slow(), most_waiting=1)
         with ThreadPoolExecutor(1) as pool:
             first = pool.submit(self.call, "pay-start")
             try:
@@ -232,7 +235,8 @@ class AdapterCase(unittest.TestCase):
                 with self.assertRaises(PublicLinksUnavailable):
                     self.call("pay-start")
                 self.assertIn(("note_refusal", RID, "pay-start", "payments_unavailable", REF), self.store.calls)
-                self.assertEqual(self.alerts, [])  # payments was not asked, so the checkout is not known to be stuck
+                self.assertNotIn("pay_failed", self.store.names())  # not asked, so it does not count as a failure
+                self.assertEqual(self.alerts, [])
                 self.assertEqual(self.call("unsubscribe"), {"status": "ok"})
             finally:
                 go.set()
@@ -268,21 +272,20 @@ class AdapterCase(unittest.TestCase):
                 self.assertEqual(self.alerts, [("public_links_payments_mismatch", REF)])
                 self.assertEqual(self.store.calls[-1], ("note_refusal", RID, "pay-start", "payments_other_answer", REF))
 
-    def test_a_checkout_that_fails_again_reaches_a_person_and_a_first_failure_does_not(self):
-        begun = FakeStore().answers["pay_begin"]
+    def test_a_failed_checkout_reaches_a_person_when_the_store_says_so(self):
+        """Which failure that is, is the store's to say: test_web_061_adapter_postgres.py."""
         for answer, note in ((TimeoutError(), "payments_unavailable"), (None, "payments_unavailable"),
                              (paying(redirect_url="http://x"), "payments_bad_answer")):
-            for before in (False, True):
-                for down in (False, True):  # also when it cannot be written down
-                    with self.subTest(answer=answer, before=before, down=down):
-                        store = FakeStore(pay_begin={**begun, "asked_before": before},
-                                          note_refusal=PublicLinksUnavailable("down") if down else None)
-                        self.make(store)
+            for tell in (False, True, PublicLinksUnavailable("down")):
+                for broken in (False, True):
+                    with self.subTest(answer=answer, tell=tell, broken=broken):
+                        self.make(FakeStore(pay_failed=tell), **({"alert": self.broken_alert} if broken else {}))
                         self.payments.answer = answer
                         with self.assertRaises(PublicLinksUnavailable):
                             self.call("pay-start")
-                        self.assertEqual(self.store.calls[-1], ("note_refusal", RID, "pay-start", note, REF))
-                        self.assertEqual(self.alerts, [("public_links_checkout_stuck", REF)] if before else [])
+                        told = [("pay_told", RID, REF, str(KEY))] if tell is True and not broken else []
+                        self.assertEqual(self.store.calls[2:], [("pay_failed", RID, REF, str(KEY), note)] + told)
+                        self.assertEqual(self.alerts, [("public_links_checkout_stuck", REF)] if told else [])
 
     def test_an_ended_checkout_is_replaced_once_and_a_second_one_reaches_a_person(self):
         self.make(FakeStore(pay_finish="expired"), FakePayments(Checkout("t_a", "INV-1", "ended")))

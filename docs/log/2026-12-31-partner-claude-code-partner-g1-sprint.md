@@ -355,6 +355,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 21:31Z #1245 (PLT-011 part 4): fix-check posted (review 6578889006, Claude Sonnet 5.5, high, 2 advisor calls): approve, RULES 42 PASS, three Lows for part 5; eight required checks green; named to Eldon's side at 721bb5b5 (8265909229).
 - 21:16Z three answers of Eldon by button read (8265414629, 8265414999) and his side's 8265423766 answered (8265630324): two new cards to the partner (Q-796, attached files), eighteen open. #1251: real-bench-tests passed at 42f0cec9.
 - 21:33Z coordinator 466 hands over to 467 (context limit). Running: fix round of #1250, fix-check of #1251.
+- 21:35Z coordinator 467 (Claude Opus 5.6, extra high effort) takes over from 466: automatic start 333 of 375. No new founder answer in the last two coordinator threads; eighteen cards stay open.
+- 21:36Z the computer switched itself off a third time on 31 December, at a load of 40 to 48. Both running children (fix round of #1250, fix-check of #1251) went on by themselves; their files were intact, the shared test environment is linked again. New limit for our children: six test workers together, wait over load 25.
+- 21:42Z damage found and repaired, nothing of it reached GitHub: the fix-check child had run a test file that makes its own git repositories with GIT_DIR set to our real one. That put 70 empty commits on the local branch of #1251 and a dead core.worktree into the shared git settings. The branch is back at its reviewed head 42f0cec9, the setting is removed, the store passed git fsck; new rule for every child: no GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE in a test run. That run is not counted as evidence.
+- 21:43Z #1251 (CMP-046): fix-check posted (6579027348, round 2 of 2, Claude Sonnet 5.5, two advisor calls: approve, RULES 42 PASS, no new finding) and named to Eldon's side.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

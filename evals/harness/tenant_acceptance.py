@@ -4,8 +4,9 @@ Each tenant in evals/sets/tenant_acceptance/tenants.json carries scripted transa
 balance and stock, all written by hand in integer minor units from the golden path spec (BPL-028). A ledger port
 receives the transactions; the runner compares status, every posting row in order, the trial balance and the stock.
 Offline, deterministic, no model, no floats. `ReferencePort` is a pure-Decimal reference ledger (half away from
-zero, moving average) that stands in for the engine until an engine adapter implements the same two methods
-(`submit`, `snapshot`). It is no evidence about the real engine; seeded faults prove the runner catches drift.
+zero, moving average) that stands in for the engine offline. It is no evidence about the real engine; seeded faults
+prove the runner catches drift. The real engine answers the same two methods (`submit`, `snapshot`) in
+evals/harness/tenant_bench, which runs in CI.
 
   python3 -m evals.harness.tenant_acceptance   # prints the report as JSON; exit 1 on any failure
 """
@@ -73,7 +74,8 @@ class ReferencePort:
         if qty <= 0 or cost < 0:
             raise ValueError("bad")
         value = round_minor(qty * cost * self.scale, self.fault)
-        self.stock[(t["item"], t["warehouse"])] = [qty, value]
+        held = self.stock.setdefault((t["item"], t["warehouse"]), [Decimal(0), 0])
+        held[0], held[1] = held[0] + qty, held[1] + value  # a later lot joins the first: one average cost
         self._post(t["key"], [("Inventory", value, 0), ("Opening equity", 0, value)])
         return "posted"
 

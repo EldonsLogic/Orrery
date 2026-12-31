@@ -169,10 +169,17 @@ def stock_held_before(f, cutoff, rows):
     Mirrors the pinned engine's own check of an opening stock document (erpnext 15.129.2, `validate_opening_stock`
     and `get_existing_ledger_entries`, stock_reconciliation.py:1097-1144: any uncancelled entry of the pair with
     `posting_datetime` up to the document's date and time), which otherwise refuses inside the submit with no row.
-    One difference, on purpose stricter: the engine leaves out entries of an older opening stock document; those
-    are refused here too (an opening entered by hand is refused earlier, IMP-OPENING-MANUAL, and an older import of
-    the pair would end in IMP-STOCK-HELD at the read-back, check_stock_ledger). Exact pairs, so an item held in
-    another warehouse never holds this row. `rows` holds (row, item, warehouse) engine names. A movement after
+    Two differences, both on purpose stricter (the safe direction). (1) The engine leaves out entries of an older
+    opening stock document; those are refused here too (an opening entered by hand is refused earlier,
+    IMP-OPENING-MANUAL, and an older import of the pair would end in IMP-STOCK-HELD at the read-back,
+    check_stock_ledger). (2) The engine drops a row equal to the pair's current quantity and rate before its own
+    check (`remove_items_with_no_change`, stock_reconciliation.py:537); such a row holds stock already, so it is
+    refused here too (before, the read-back missed the pair and refused with IMP-RECONCILE). Exact pairs: the query
+    returns the held pairs of the whole batch and only the last line maps them back to rows, so an item held in
+    another warehouse never holds this row (#1223 read L1: two tests pin it).
+
+    The second layer for this read is the read-back after posting (check_stock_ledger; by reading the pinned source).
+    hand_opening (IMP-OPENING-MANUAL) covers opening documents only. `rows` holds (row, item, warehouse) engine names. A movement after
     the opening's time is IMP-STOCK-LATER's case (check_item_reposts), not this one.
     """
     if not rows:

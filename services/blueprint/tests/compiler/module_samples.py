@@ -1,10 +1,10 @@
 """The four 0.5.0 samples (contracts/examples/compiled-artifact-v0-5-module-*.json), built from Blueprint revisions
-with bpdiff and the compiler's own validation, component gate, checks and sealing (ADR-0187). Only the module steps and
-the `concepts` of a new entity are written out here, because the compiler has no rule for them yet; when it has, its output for `revisions(name)` must equal
-these files. The mapping gate is left out: it holds one mapping against both revisions, so it refuses a module that is on
-in only one of them (CMP-MAP-010; test_cmp_module_samples.py pins that).
-Below the samples, three rules as code for the compiler and the test adapter to take over: one mapping for each revision
-(ADR-0187 open point 1), the undo of a failed run, and concepts that agree both ways (engine-adapter.md 9.4 item 8).
+with bpdiff and the compiler's own validation, component gate, checks and sealing (ADR-0187). The module steps and the
+`concepts` of a new entity are written out here a second time, apart from `compiler/modules.py`: the compiler's output
+for `revisions(name)` must equal these files, and its steps for every other pair must equal these
+(test_cmp_modules.py). The ledger flag here is only as wide as the samples need.
+Below the samples: the example mapping as each revision needs it, and the undo of a failed run (engine-adapter.md 9.4
+item 8) for the test adapter to take over.
 
 Data: contracts/examples/blueprint-modules-minimal.json and its mapping, the fixture registry, and synthetic manifests
 for the three module components the registry has none for. Nothing here is a real company or component.
@@ -14,8 +14,6 @@ from __future__ import annotations
 import copy
 import hashlib
 
-from jsonschema import Draft202012Validator
-
 import bpdiff
 import cmp_helpers as H
 from compiler import artifact as art
@@ -23,6 +21,7 @@ from compiler.components import resolve_components
 from compiler.core import _ref
 from compiler.backward import phase
 from compiler.incremental import _SEVERITY, ledger_or_tax, steps_from_diff
+from compiler.mapping import can_stay
 from compiler.steps import post_conditions, risk
 from validator import ValidationContext, validate
 
@@ -129,9 +128,6 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
     steps = sorted(rest + own, key=lambda s: s["phase"])  # stable: each part is in its own order already
     for i, s in enumerate(steps, 1):
         s["seq"] = i
-    checks = [{k: v for k, v in c.items() if k != "id"} for c in post_conditions(steps, to)]
-    checks.append({"check": "count_equals", "pointer": "/modules", "expected": len(to.get("modules", {}))})
-    checks.sort(key=lambda c: (c["pointer"], c["check"]))
     ledger = "manufacturing" in keys or ledger_or_tax(steps, both, frm, to)
     a = {"artifactSchema": "0.5.0", "artifactId": "", "kind": "inverse" if inverse is None else "forward",
          "compiler": dict(art.COMPILER),
@@ -140,7 +136,7 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
          "engineTarget": dict(to["meta"]["engineTarget"]), "components": art.component_entries(resolved, True),
          "steps": steps,
          "skippedOps": [{"pointer": o["pointer"], "reason": "meta"} for o in d["ops"] if o["path"][0] == "meta"],
-         "postConditions": [{"id": f"pc_{i:03d}", **c} for i, c in enumerate(checks, 1)],
+         "postConditions": post_conditions(steps, to),
          "risk": risk(d["risk"], steps, ledger), "inverse": inverse, "integrity": {}}
     return art.seal(a)
 
@@ -164,21 +160,11 @@ def between(base: dict, target: dict) -> dict:
     return _side(d, base, target, now, both, _side(bpdiff.invert(d), target, base, was, both, None))
 
 
-# --- one mapping for each revision (ADR-0187 open point 1 (a)); the compiler takes this over
-FILE_KEYS = {"$schema", "version", "mappingId", "status", "verification", "blueprintRef"}  # they describe the file
-_ENTRY = Draft202012Validator({"$ref": "#/$defs/entityMapping",
-                               "$defs": H.load(H.REPO / "contracts" / "engine-mapping.schema.json")["$defs"]})
-
-
-def can_stay(entry: dict) -> bool:
-    """The mapping schema takes this entry without its concepts: one engine record and at least one mapped field."""
-    return _ENTRY.is_valid({k: v for k, v in entry.items() if k != "concepts"})
-
-
 def mapping_for(bp: dict) -> dict:
-    """The example mapping as this revision needs it: the concepts it binds, and no entry that cannot stay without one,
-    nor what names such an entry."""
-    m = mapping()
+    """The example mapping as this revision needs it: the concepts it binds, and no entry for an entity it lacks or that
+    cannot stay without a concept, nor what names such an entry."""
+    m, there = mapping(), {e["id"] for e in bp["entities"]}
+    m["entities"] = [e for e in m["entities"] if e["blueprintEntity"] in there]
     for e in m["entities"]:
         e["concepts"] = concepts(bp, e["blueprintEntity"])
     m["entities"] = [e for e in m["entities"] if e["concepts"] or can_stay(e)]
@@ -187,6 +173,8 @@ def mapping_for(bp: dict) -> dict:
             del e["concepts"]
     kept = {e["blueprintEntity"] for e in m["entities"]}
     m["operations"] = [o for o in m["operations"] if o["toEntity"] in kept]
+    for r in m["roles"]:
+        r["grants"] = [g for g in r["grants"] if g["blueprintEntity"] in kept]
     m["unmapped"] = [u for u in m["unmapped"] if u["blueprintEntity"] in kept]
     on = bp.get("modules", {})
     m["moduleSettings"] = [s for s in m["moduleSettings"] if s["setting"].split(".")[0] in on]
@@ -195,69 +183,153 @@ def mapping_for(bp: dict) -> dict:
     return m
 
 
-def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[str]:
-    """What both revisions have and the two mappings do not map the same, concepts apart. An entry may be in one mapping
-    only when every concept it carries belongs to a module that the other revision does not have, and the mapping schema
-    does not take the entry without a concept."""
-    fields = [{e["id"]: {f["id"] for f in e.get("fields", [])} for e in bp["entities"]} for bp in (base, target)]
-    entries = [{e["blueprintEntity"]: e for e in m["entities"]} for m in (was, now)]
-    one_sided = {e for e in fields[0].keys() & fields[1].keys() if (e in entries[0]) != (e in entries[1])}
-    modules = [set(bp.get("modules", {})) for bp in (base, target)]
+def returned_conflicts(built: tuple[dict, dict], base: tuple[dict, dict], target: tuple[dict, dict]) -> list[str]:
+    """9.4 item 8: what has changed in the modules, and in the entries, that come back in this plan. Each argument is a
+    mapping with its Blueprint revision: the one the records were built on, the one without the modules, and the one that
+    brings them back. The adapter's check: the compiler has no `built`."""
+    (held, first), (was, off), (back, now) = built, base, target
+    on = [set(bp.get("modules", {})) for bp in (first, off, now)]
+    returned, stayed = (on[0] - on[1]) & on[2], {e["blueprintEntity"] for e in was["entities"]}
+    # an entry comes back with a module that it had, or under another one
+    names = {n for k in returned for n in first["modules"][k]["entities"].values()}
+    names |= {n for k in on[2] for n in now["modules"][k]["entities"].values()}
+    names &= {e["blueprintEntity"] for e in held["entities"]} - stayed
+    fields = [{e["id"]: {f["id"] for f in e["fields"]} for e in bp["entities"]} for bp in (first, now)]
     out = []
-    for name in one_sided:
-        side = 0 if name in entries[0] else 1
-        entry = entries[side][name]
-        if can_stay(entry) or {c.split(".")[0] for c in entry["concepts"]} & modules[1 - side]:
-            out.append(f"entity {name}")
-    both = {e: fields[0][e] & fields[1][e] for e in fields[0].keys() & fields[1].keys() - one_sided}
-    roles = {r["id"] for r in base["roles"]} & {r["id"] for r in target["roles"]}
-
-    def shared(m: dict) -> dict:
-        part = {f"file {k}": v for k, v in m.items() if k not in FILE_KEYS | {
-            "entities", "roles", "operations", "moduleSettings", "marketingAudience", "unmapped"}}
-        for e in m["entities"]:
-            if (name := e["blueprintEntity"]) in both:
-                part[f"entity {name}"] = {k: v for k, v in e.items() if k not in ("concepts", "fields")}
-                part.update({f"field {name}.{f['blueprintField']}": f for f in e["fields"] if f["blueprintField"] in both[name]})
-        for u in m.get("unmapped", []):
-            if u["blueprintField"] in both.get(u["blueprintEntity"], ()):
-                part[f"unmapped {u['blueprintEntity']}.{u['blueprintField']}"] = True
-        for r in m["roles"]:
-            if r["blueprintRole"] in roles:
-                part[f"role {r['blueprintRole']}"] = r["engineRole"]
-                part.update({f"grant {r['blueprintRole']}.{g['blueprintEntity']}": g for g in r["grants"] if g["blueprintEntity"] in both})
-        part.update({f"operation {o['id']}": o for o in m["operations"]
-                     if all(o[k] in both for k in ("fromEntity", "toEntity") if k in o)})
-        part.update({f"setting {s['setting']}": s for s in m.get("moduleSettings", [])
-                     if s["setting"].split(".")[0] in modules[0] & modules[1]})
-        if "marketing" not in modules[0] ^ modules[1]:
-            part["marketingAudience"] = m.get("marketingAudience")
-        return part
-
-    a, b = shared(was), shared(now)
-    return sorted(out + [k for k in a.keys() | b.keys() if a.get(k) != b.get(k)])
+    for name in sorted(names & fields[0].keys() & fields[1].keys()):
+        same = fields[0][name] & fields[1][name]  # also what was removed meanwhile and is added again: its values were kept
+        out += _differ(_entry_parts(held, name, same), _entry_parts(back, name, same))
+        roles = sorted({r["blueprintRole"] for m in (held, back) for r in m["roles"]})
+        out += [f"grant {role}.{name}" for role in roles if _grant_conflict((held, first), (back, now), role, name, same)]
+    return sorted(out + _differ(_module_parts(held, first, returned), _module_parts(back, now, returned)))
 
 
-def returned_conflicts(held: dict, back: dict, base: dict, target: dict, name: str) -> list[str]:
-    """9.4 item 8: what has changed in an entry, or in an operation on it, that comes back with its module. `held` is the mapping the records were built
-    on. A field counts when the entity has it before and after this plan. The adapter's check: the compiler has no `held`."""
-    same = set.intersection(*({f["id"] for e in bp["entities"] if e["id"] == name for f in e["fields"]} for bp in (base, target)))
+def _differ(a: list[tuple], b: list[tuple]) -> list[str]:
+    """The names that two lists of (name, value) do not say the same of; what is given twice counts twice."""
+    said: tuple[dict, dict] = ({}, {})
+    for side, pairs in zip(said, (a, b)):
+        for name, value in pairs:
+            side.setdefault(name, []).append(H.canonical(value))  # 1 and true are two values
+    return [k for k in said[0].keys() | said[1].keys() if said[0].get(k) != said[1].get(k)]
 
-    def parts(m: dict) -> dict:
-        entry = next(e for e in m["entities"] if e["blueprintEntity"] == name)
-        part = {k: v for k, v in entry.items() if k not in ("concepts", "fields")}
-        part.update({f"field {f['blueprintField']}": f for f in entry["fields"] if f["blueprintField"] in same})
-        part.update({f"operation {o['id']}": o for o in m["operations"] if name in (o.get("fromEntity"), o.get("toEntity"))})
-        return part
 
-    a, b = parts(held), parts(back)
-    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+def _entry_parts(m: dict, name: str, same: set) -> list[tuple]:
+    """The entry without its grants. A field counts when it is in `same`; the reason of an `unmapped` line is a remark."""
+    entries = [e for e in m["entities"] if e["blueprintEntity"] == name]
+    return ([(f"{name} {k}", v) for e in entries for k, v in e.items() if k not in ("concepts", "fields")]
+            + [(f"field {name}.{f['blueprintField']}", f) for e in entries for f in e["fields"] if f["blueprintField"] in same]
+            + [(f"operation {o['id']}", o) for o in m["operations"] if name in (o.get("fromEntity"), o.get("toEntity"))]
+            + [(f"unmapped {name}.{f}", None) for f in sorted({u["blueprintField"] for u in m.get("unmapped", [])
+                                                                if u["blueprintEntity"] == name} & same)])
+
+
+def _module_parts(m: dict, bp: dict, keys: set) -> list[tuple]:
+    return ([(f"module {k}", _without_provenance(bp["modules"][k])) for k in keys]
+            + [(f"setting {s['setting']}", s) for s in m.get("moduleSettings", []) if s["setting"].split(".")[0] in keys]
+            + [("marketingAudience", m.get("marketingAudience"))] * ("marketing" in keys))
+
+
+def _without_provenance(node: dict) -> dict:
+    return {k: [{n: v for n, v in e.items() if n != "provenance"} for e in part] if k in ("emailTemplates", "abTests") else part
+            for k, part in node.items() if k != "provenance"}
+
+
+CLOSED = {None: 0, "read": 1, "none": 2}  # how closed a field is for a role: open, read-only, hidden
+
+
+def _role_right(bp: dict, role: str, name: str) -> tuple[set, dict | None]:
+    return _right(next((r for r in bp["roles"] if r["id"] == role), None), name)
+
+
+def _right(role: dict | None, name: str) -> tuple[set, dict | None]:
+    """(actions, field -> how closed) that a Blueprint role has on an entity; no row for it: no action, every field hidden."""
+    row = next((p for p in (role or {}).get("permissions", []) if p["entity"] == name), None)
+    if row is None:
+        return set(), None
+    return set(row["actions"]), {**{f: 1 for f in row.get("readOnlyFields", [])}, **{f: 2 for f in row.get("hiddenFields", [])}}
+
+
+def _granted(m: dict, role: str, name: str) -> tuple[set, list[dict]]:
+    """(actions, the masks of each grant) that a mapping gives; what is given twice counts together."""
+    grants = [g for r in m["roles"] if r["blueprintRole"] == role for g in r["grants"] if g["blueprintEntity"] == name]
+    return {a for g in grants for a in g["actions"]}, [
+        {f["blueprintField"]: CLOSED[f["access"]] for f in g.get("fieldMasks", [])} for g in grants]
+
+
+def _grant_conflict(built: tuple, target: tuple, role: str, name: str, same: set) -> bool:
+    """What the Blueprint did not change in the role comes back as it was. What it did change since the records were built,
+    an action or how closed a field is, comes back no wider than the role says now."""
+    (acts, masks), (again, now_masks) = _granted(built[0], role, name), _granted(target[0], role, name)
+    (may, closed), (may_now, closed_now) = _role_right(built[1], role, name), _role_right(target[1], role, name)
+    for action in acts | again:
+        if (action in again) != (action in acts) if (action in may) == (action in may_now) else action in again - may_now:
+            return True
+    for field in {f["id"] for e in target[1]["entities"] if e["id"] == name for f in e["fields"]}:
+        before, after = (2 if c is None else c.get(field, 0) for c in (closed, closed_now))
+        mask, now = (min((g.get(field, 0) for g in given), default=2) for given in (masks, now_masks))
+        if now != mask if field in same and before == after else now < after:
+            return True
+    return False
+
+
+# --- a role step while a module is off (engine-adapter.md 5.6.6); the test adapter takes this over
+def gone_entries(built: dict, now: dict) -> dict[str, str]:
+    """Each entity whose mapping entry went with a module, and the (first) module that brings it back."""
+    here = {e["blueprintEntity"] for e in now["entities"]}
+    return {e["blueprintEntity"]: min(e["concepts"]).split(".")[0] for e in built["entities"] if e["blueprintEntity"] not in here}
+
+
+def role_change(before: dict | None, after: dict, name: str) -> tuple[set, set]:
+    """(what a `role.upsert` takes away on the records of this entity, what it adds): actions, fields, and "records", the
+    range that the role's `scope` gives. Fields and range count only while the role has a permission on both sides."""
+    (had, closed), (has, closed_now) = _right(before, name), _right(after, name)
+    takes, adds = {f"action {a}" for a in had - has}, {f"action {a}" for a in has - had}
+    if closed is None or closed_now is None:
+        return takes, adds
+    for f in closed.keys() | closed_now.keys():
+        was, now = closed.get(f, 0), closed_now.get(f, 0)
+        if was != now:
+            (takes if now > was else adds).add(f"field {f}")
+    less, more = _range_change(before["scope"], after["scope"])
+    return takes | ({"records"} if less else set()), adds | ({"records"} if more else set())
+
+
+def _range_change(was: dict, now: dict) -> tuple[bool, bool]:
+    """(takes records away, adds records). Every range lies inside `company`, and fewer locations of one kind inside more of
+    them. Of any other two ranges neither lies inside the other for sure, so that change counts as both."""
+    if was["type"] != now["type"]:
+        return now["type"] != "company", was["type"] != "company"
+    a, b = set(was.get("values", [])), set(now.get("values", []))
+    return bool(a - b), bool(b - a)
+
+
+def role_refusal(before: dict | None, after: dict, gone: dict[str, str], undo_of: tuple | None = None) -> tuple[str, list] | None:
+    """What a role step adds on an entity whose entry is gone is blocked, and the step with it. The one exception is the undo
+    of a step (`undo_of`: its role before and after), which gives back exactly what that step took. With the reason code comes what a person has to know: `moduleOff` of the plan."""
+    if undo_of and undo_of == (after, before):
+        return None
+    waits = [{"role": after["id"], "entity": name, "module": gone[name]} for name in sorted(gone) if role_change(before, after, name)[1]]
+    return ("module_off", waits) if waits else None
+
+
+# --- documents while a module goes off (engine-adapter.md 5.6.6, ADR-0187 open point 4); the test adapter takes this over
+MODULE_OF = {"work_order": "manufacturing", "timesheet": "projects", "task": "projects", "opportunity": "crm", "send": "marketing"}
+OPEN = {"task": {"open", "working", "pending_review"}, "opportunity": {"open"}, "send": {"approved"}}  # counted, and nothing more
+
+
+def blocks(document: dict, on: dict) -> bool:
+    """An open work order, or a timesheet with a billable hour that is not billed yet, while `projects` bills hours."""
+    if document["kind"] == "work_order":
+        return document["status"] not in ("draft", "completed", "stopped", "closed", "cancelled")
+    bills = (on.get("projects", {}).get("timesheets") or {}).get("billable") is True
+    return document["kind"] == "timesheet" and bills and document["status"] != "cancelled" and any(
+        h["billable"] and not h["billed"] for h in document["hours"])
 
 
 # --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over
 def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None) -> str | None:
     """The reason code of "Refuses what cannot run", for the part that is about the modules themselves, and of the check for
-    unfinished documents (ADR-0187 open point 4). `opened`: document to the module it is a document of."""
+    documents that block (ADR-0187 open point 4). `opened`: id to document."""
     key, kind = step["subject"]["id"], step["kind"]
     if kind == "module.enable":
         return "subject_exists" if key in on else "subject_missing" if key == "marketing" and "crm" not in on else None
@@ -265,7 +337,8 @@ def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None)
         return "subject_missing"
     off = {s["subject"]["id"] for s in steps if s["kind"] == "module.disable"}
     needed = key == "crm" and "marketing" in on and "marketing" not in off
-    return "subject_in_use" if kind == "module.disable" and (needed or key in (opened or {}).values()) else None
+    return "subject_in_use" if kind == "module.disable" and (
+        needed or any(MODULE_OF[d["kind"]] == key and blocks(d, on) for d in (opened or {}).values())) else None
 
 
 def after(on: dict, step: dict) -> dict:
@@ -273,28 +346,26 @@ def after(on: dict, step: dict) -> dict:
     return rest if step["kind"] == "module.disable" else {**rest, step["subject"]["id"]: p.get("after", p.get("definition"))}
 
 
-def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: dict | None = None) -> tuple[str, list, list]:
+def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: dict | None = None) -> tuple[str, list, dict | None]:
     """A run that fails after `ran` steps, while people opened these documents: how it ends, the reason codes that its undo
-    steps would get in a plan, and the documents to name for a person because the undo left their module off. Neither stops
+    steps would get in a plan, and the outcome's `keptDocuments`, because the undo left their module off. Neither stops
     the undo: what counts is that the site is on its base again at the end (9.4 item 8)."""
     now, by_pointer, codes = on, {s["pointer"]: s for s in undo}, []
+    nodes = dict(on)  # each module as it last was: whether it bills hours is read there
     for s in steps[:ran]:
         assert refusal(now, s, steps) is None
         now = after(now, s)
+        nodes.update(now)
     for s in reversed(steps[:ran]):
         s = by_pointer[s["pointer"]]
         codes += [c for c in [refusal(now, s, undo, opened)] if c]
         now = after(now, s)
-    left = sorted(d for d, module in (opened or {}).items() if module not in now)
-    return ("compensated" if now == on else "recovery_required"), codes, left
+    return ("compensated" if now == on else "recovery_required"), codes, kept_documents(opened or {}, nodes, now)
 
 
-def concept_conflicts(steps: list[dict]) -> list[str]:
-    """The new entities whose `params.concepts` differ from what the module steps of the same artifact bind."""
-    bound: dict[str, set] = {}
-    for s in steps:
-        if s["kind"] in ("module.enable", "module.configure"):
-            for concept, entity in s["params"].get("after", s["params"].get("definition"))["entities"].items():
-                bound.setdefault(entity, set()).add(f"{s['subject']['id']}.{concept}")
-    return sorted(s["subject"]["id"] for s in steps if s["kind"] == "entity.add"
-                  and sorted(bound.get(s["subject"]["id"], [])) != s["params"].get("concepts", []))
+def kept_documents(opened: dict, was: dict, on: dict) -> dict | None:
+    """5.6.6: how many documents stay in each module that is off now: what blocks, and what is only counted. `was`: the
+    modules as they were. None: the field is left out."""
+    left = [MODULE_OF[d["kind"]] for d in opened.values() if MODULE_OF[d["kind"]] not in on
+            and (blocks(d, was) or d["status"] in OPEN.get(d["kind"], ()))]
+    return {module: left.count(module) for module in sorted(set(left))} or None

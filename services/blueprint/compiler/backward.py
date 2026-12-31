@@ -122,7 +122,7 @@ def step_references(step: dict) -> list[str]:
     """plan.references plus what a 0.4.0 step adds: the target of a link field.add or relation.add, the component of a
     binding.add, the entity a field or relation retarget (set_property /target) names, the component a
     binding.set_property /component names, the workflow an entity.set_property /workflow names and the e-invoicing component a compliance
-    settings.set names. A role's homeView (reports, transitions) is not listed: no adapter persists it (5.1)."""
+    settings.set names. What a module step names (0.5.0) is in modules.references, through plan.references. A role's homeView (reports, transitions) is not listed: no adapter persists it (5.1)."""
     refs = set(references(step))
     kind, params = step["kind"], step["params"]
     d = params.get("definition")

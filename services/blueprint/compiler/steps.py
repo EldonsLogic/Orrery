@@ -63,12 +63,18 @@ def _step(kind: str, subject: dict, pointer: str, impact: str, params: dict, sou
             "params": params, "sourceOps": [source]}
 
 
-def steps_from_ops(ops: list[dict], *, backward: bool = False) -> tuple[list[dict], list[dict], list[Issue]]:
+def steps_from_ops(ops: list[dict], *, backward: bool = False,
+                   with_modules: dict | None = None) -> tuple[list[dict], list[dict], list[Issue]]:
     """(steps sorted and numbered, skippedOps sorted, issues for ops no rule covers). `backward`: the 0.4.0 order with
-    backward references only (backward.py, ADR-0115)."""
+    backward references only (backward.py, ADR-0115). `with_modules`: the target Blueprint, when its modules compile to
+    0.5.0 steps (modules.py, ADR-0187)."""
+    from . import modules
     steps, skipped, issues = [], [], []
+    own, more, refused = modules.steps_from_ops(ops, {}, with_modules) if with_modules else ([], [], [])
     for op in ops:
         path, pointer = op["path"], op["pointer"]
+        if with_modules and path[:1] == ["modules"]:
+            continue
         head = path[0] if path else None
         if op["op"] != "add":
             issues.append(Issue("CMP-ART-001", pointer, f"an initial build cannot contain a '{op['op']}' operation"))
@@ -93,7 +99,10 @@ def steps_from_ops(ops: list[dict], *, backward: bool = False) -> tuple[list[dic
     steps.sort(key=lambda s: (s["phase"], s["pointer"], s["kind"],
                               s["params"]["property"] if s["kind"] == "settings.set" else ""))
     steps, cycles = order_by_links(steps, backward=backward)
-    issues += cycles
+    issues += cycles + refused
+    skipped += more
+    if with_modules:
+        steps = modules.weave(steps, own, with_modules)
     for i, s in enumerate(steps, 1):
         s["seq"] = i
     skipped.sort(key=lambda s: s["pointer"])
@@ -358,6 +367,9 @@ def post_conditions(steps: list[dict], target: dict) -> list[dict]:
         if any(s["pointer"].startswith("/" + section + "/") for s in steps):
             rows[("/" + section, "count_equals")] = {"check": "count_equals", "pointer": "/" + section,
                                                      "expected": len(target[section])}
+    if any(s["subject"]["kind"] == "module" for s in steps):
+        rows[("/modules", "count_equals")] = {"check": "count_equals", "pointer": "/modules",
+                                              "expected": len(target.get("modules", {}))}
     for section, child in ORDER_CHECKS:
         for node in target.get(section, []):
             keys = [c["id"] for c in node.get(child, [])]

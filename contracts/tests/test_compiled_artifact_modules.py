@@ -385,3 +385,116 @@ def test_an_export_holds_active_modules_by_key(modules, ok):
     if modules is not None:
         doc["sections"]["modules"] = copy.deepcopy(modules)
     assert adapter("export-config", "export").is_valid(doc) is ok
+
+
+# --- documents that stay after an undo (engine-adapter.md 5.6.6)
+KEPT_SAMPLE = "engine-adapter-apply-compensated-kept-documents.json"
+
+
+@pytest.mark.parametrize("name", ["apply", "rollback"])
+def test_the_sample_of_an_undone_switch_on_counts_the_documents_that_stay(name):
+    answer, art = load(KEPT_SAMPLE), sample("enable")
+    whole = Draft202012Validator({"$ref": f"urn:platform:contract:engine-adapter:{name}:0.1.0"}, registry=_REG)
+    answer["result"]["operation"] = name
+    assert not list(whole.iter_errors(answer))
+    out = answer["result"]
+    assert out["artifactId"] == art["artifactId"] and out["site"]["applied"]["revision"] == art["blueprint"]["base"]
+    assert out["keptDocuments"] == {"manufacturing": 2, "projects": 1}
+
+
+@pytest.mark.parametrize("kept,ok", [
+    ({"manufacturing": 1}, True),
+    ({"crm": 1, "manufacturing": 2500, "marketing": 1, "projects": 7}, True),
+    ({}, False),  # nothing stays: the field is left out
+    ({"manufacturing": 0}, False),
+    ({"manufacturing": -1}, False),
+    ({"manufacturing": "2"}, False),
+    ({"stock": 1}, False),
+    # a number for each module, and no place for an id, a title or a name
+    ({"manufacturing": ["MFG-WO-2026-00001"]}, False),
+    ({"manufacturing": {"count": 1, "ids": ["Huda-Ali"]}}, False),
+    ({"manufacturing": 1, "documents": [{"id": "doc_1"}]}, False),
+])
+def test_what_stays_is_counted_by_module_and_not_named(kept, ok):
+    out = load(KEPT_SAMPLE)["result"]
+    out["keptDocuments"] = kept
+    assert adapter("apply", "outcome").is_valid(out) is ok
+
+
+@pytest.mark.parametrize("status,ok", [("compensated", True), ("recovery_required", True), ("in_progress", False), ("applied", False),
+                                       ("already_applied", False), ("rejected", False), ("failed_clean", False)])
+def test_only_a_run_that_was_undone_counts_documents(status, ok):
+    out = load(KEPT_SAMPLE)["result"]
+    out["status"] = status
+    if status in ("in_progress", "applied", "already_applied"):
+        del out["error"]
+    assert adapter("apply", "outcome").is_valid(out) is ok
+    del out["keptDocuments"]
+    assert adapter("apply", "outcome").is_valid(out)
+
+
+# --- the ranges of a member's roles (engine-adapter.md 5.9, ADR-0039 item 24)
+CONFLICT = {"memberRef": "m_bbbbbbbb", "entities": ["customer", "sales_order"]}
+
+
+@pytest.mark.parametrize("change,ok", [
+    ({}, True),
+    ({"retryable": True}, False),
+    ({"details": {"fields": ["/members/roleIds"]}}, False),  # it does not say who
+    ({"details": {"conflicts": []}}, False),
+    ({"details": {"conflicts": [{"memberRef": "m_bbbbbbbb"}]}}, False),
+    ({"details": {"conflicts": [{"memberRef": "m_bbbbbbbb", "entities": []}]}}, False),
+    ({"details": {"conflicts": [{**CONFLICT, "memberRef": "huda@example.test"}]}}, False),
+    ({"details": {"conflicts": [{**CONFLICT, "displayName": "Huda"}]}}, False),
+    ({"details": {"conflicts": [{**CONFLICT, "entities": ["Sales Order"]}]}}, False),
+    ({"code": "unknown_role", "messageKey": "errors.adapter.unknown_role"}, False),  # no other code names members
+])
+def test_scope_conflict_names_the_members_and_a_retry_does_not_mend_it(change, ok):
+    error = Draft202012Validator({"$ref": "urn:platform:contract:engine-adapter:error:0.1.0"}, registry=_REG)
+    body = {"code": "scope_conflict", "messageKey": "errors.adapter.scope_conflict", "retryable": False,
+            "details": {"fields": ["/members/roleIds"], "conflicts": [CONFLICT]}, **change}
+    assert error.is_valid(body) is ok
+    assert adapter("sync-members", "response").is_valid({"ok": False, "auditId": "aud_example00000001", "error": body}) is ok
+
+
+def test_every_error_code_has_a_row_in_the_table_and_the_table_no_other():
+    schema = json.loads((C / "engine-adapter/error.schema.json").read_text(encoding="utf-8"))
+    text = (C / "engine-adapter.md").read_text(encoding="utf-8")
+    rows = [line.split("|") for line in text[text.index("| Code | When | Retryable |"):].split("\n\n")[0].splitlines()[2:]]
+    table = {r[1].strip(" `"): r[-2].strip() for r in rows}
+    assert set(table) == set(schema["properties"]["code"]["enum"])
+    assert table["scope_conflict"] == "no"
+
+
+# --- why a role step waits for a module (engine-adapter.md 5.6.6)
+OFF = {"role": "sales_rep", "entity": "crm_activity", "module": "crm"}
+
+
+@pytest.mark.parametrize("more,ok", [
+    ({"reasonCode": "module_off", "moduleOff": [OFF]}, True),
+    ({"reasonCode": "module_off", "moduleOff": [OFF, {**OFF, "entity": "bom", "module": "manufacturing"}]}, True),
+    ({"reasonCode": "module_off"}, False),  # the code alone does not tell a person what to do
+    ({"reasonCode": "module_off", "moduleOff": []}, False),
+    ({"reasonCode": "module_off", "moduleOff": [OFF], "disposition": "gated"}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{k: v for k, v in OFF.items() if k != "role"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{k: v for k, v in OFF.items() if k != "entity"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{k: v for k, v in OFF.items() if k != "module"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{**OFF, "note": "x"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{**OFF, "entity": "CRM Activity"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{**OFF, "module": "stock"}]}, False),
+    ({"reasonCode": "unsupported_value_type", "moduleOff": [OFF]}, False),
+    ({"moduleOff": [OFF], "disposition": "ok"}, False),
+    ({"reasonCode": "unsupported_value_type"}, True),
+])
+def test_a_step_that_waits_for_a_module_names_role_entity_and_module(more, ok):
+    plan = {"planToken": "pln_example000000000001", "artifactId": sample("enable")["artifactId"], "siteConfigHash": "sha256:" + "0" * 64,
+            "verdict": "rejected", "steps": [{"seq": 1, "disposition": "blocked", "ddlImpact": "none", **more}],
+            "storage": {"additive": 0, "semantic": 0, "statementCount": 0}, "evidenceRef": "evd_example01", "expiresInSeconds": 900}
+    assert adapter("plan", "plan").is_valid(plan) is ok
+
+
+def test_the_plan_reason_codes_of_the_text_are_those_of_the_schema():
+    codes = json.loads((C / "engine-adapter/plan.schema.json").read_text(encoding="utf-8"))["$defs"]["reasonCode"]["enum"]
+    text = (C / "engine-adapter.md").read_text(encoding="utf-8")
+    line = text[text.index("### 5.4 Plan reason codes"):].splitlines()[1]
+    assert {c for c in codes if f"`{c}`" in line} == set(codes) and "module_off" in codes

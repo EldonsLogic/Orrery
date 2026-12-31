@@ -72,7 +72,8 @@ class AguiRuntimeAdapter:
                          hash_salt=self.hash_salt_for(p.tenant_id) if self.hash_salt_for else None)
         caller = Caller(p.tenant_id, p.subject, tuple(p.role_ids), p.session_id)
         taint = self.taint_for(ctx) if self.taint_for else None
-        for ev in loop.stream(caller=caller, run_id=ctx.run_id, correlation_id=ctx.correlation_id, user_text=ctx.user_text,
+        for ev in loop.stream(caller=caller, run_id=ctx.run_id, correlation_id=ctx.correlation_id,
+                              audit_run_id=ctx.audit_run_id, user_text=ctx.user_text,
                               instructions=self.instructions_for(ctx.locale), locale=ctx.locale, taint=taint):
             d = ev.data
             if ev.kind == "text":

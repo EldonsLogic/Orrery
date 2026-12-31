@@ -13,7 +13,7 @@ import threading
 from typing import Iterator, Optional
 
 from agui import events as wire
-from agui.ports import Principal, RuntimeContext, new_audit_id
+from agui.ports import Principal, RuntimeContext, client_ref, new_audit_id
 from runtime import CancelToken, RateLimited, RateLimiter
 
 from . import errors, language
@@ -206,7 +206,7 @@ class ChatService:
                                                                                lang.locale)))
         self.store.save_session(Session(**{**session.__dict__, "locale": lang.locale, "last_active": self.clock()}))
         self._audit(p, "chat.message_received", {
-            "session_id": session.session_id, "message_id": message_id, "run_id": run_id,
+            "session_id": session.session_id, "message_id": client_ref(message_id), "run_id": run_id,
             "text_sha256": _audit_hash(thash), "text_len": len(text), "locale": lang.locale, "mixed": lang.mixed,
             "mode": mode}, {"audit_id": cid})
         log.info("chat message session=%s len=%d locale=%s mode=%s", session.session_id, len(text), lang.locale, mode)
@@ -260,7 +260,8 @@ class ChatService:
         final["assistant_id"] = aid if reply else ""
         outcome = final["status"]
         self._audit(p, "chat.message_sent", {
-            "session_id": session.session_id, "message_id": aid, "in_reply_to": message_id, "run_id": run_id,
+            "session_id": session.session_id, "message_id": aid, "in_reply_to": client_ref(message_id),
+            "run_id": run_id,
             "text_sha256": _audit_hash(_sha(reply)), "text_len": len(reply), "locale": lang.locale, "outcome": outcome},
             {"audit_id": cid})
         self._audit(p, "chat.turn_completed", {

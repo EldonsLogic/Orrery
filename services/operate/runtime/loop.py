@@ -96,7 +96,7 @@ class AgentLoop:
                  "prompt_version": str(getattr(self.model, "prompt_version", "unversioned"))[:256],
                  **({"audit_id": self.correlation_id} if self.correlation_id else {})}
         try:
-            self.events.emit(self.c.tenant_id, self.c.user_id, type_, {"run_id": self.run_id, **data}, trace)
+            self.events.emit(self.c.tenant_id, self.c.user_id, type_, {"run_id": self.audit_run_id, **data}, trace)
         except Exception:
             log.exception("runtime event sink failed")
 
@@ -141,10 +141,12 @@ class AgentLoop:
 
     def stream(self, *, caller: Caller, run_id: str, user_text: str, instructions: str = "",
                locale: str = "en", taint: Optional[TaintState] = None,
-               correlation_id: Optional[str] = None) -> Iterator[RunEvent]:
+               correlation_id: Optional[str] = None, audit_run_id: str = "") -> Iterator[RunEvent]:
         """`taint` is the session's taint carried in from earlier turns (OPR-010 persists `RunResult.taint_state`).
-        `correlation_id` is the server's audit id of the run: on every span, and `trace.audit_id` of every event."""
+        `correlation_id` is the server's audit id of the run: on every span, and `trace.audit_id` of every event.
+        `audit_run_id` is `data.run_id` of every event when a client chose `run_id`; else the events carry `run_id`."""
         self.c, self.run_id, self.correlation_id, self._t0 = caller, run_id, correlation_id, self.clock()
+        self.audit_run_id = audit_run_id or run_id
         self.steps = self.dispatched = self.tokens = self.cost = self.refusals = self.needs_count = 0
         self.max_step_cost = 0
         self.taint = taint if isinstance(taint, TaintState) else TaintState()

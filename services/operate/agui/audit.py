@@ -1,6 +1,7 @@
 """Audit and metering through the Event stream (ADR-0044 item 4). The server writes these as they happen;
 a wire event is never the source of an audit or billing fact. Failures here are logged, never sent.
-`correlation_id` is the server's audit id of the run; the client's run id stands in `data.run_id` only (Q-906)."""
+`correlation_id` is the server's audit id of the run; `data.run_id` names the run, a client's id in the form
+`client_ref` gives it (Q-906). A refused write is logged with the event and the code only: the error quotes the value."""
 from __future__ import annotations
 
 import logging
@@ -28,8 +29,8 @@ class Auditor:
         try:
             self.store.append(build_event(ctx, type, data, trace=trace))
             return True
-        except Exception:  # never let an audit fault leak to the caller; the run itself fails closed elsewhere
-            log.exception("agui audit write failed type=%s", type)
+        except Exception as exc:  # never let an audit fault leak to the caller; the run itself fails closed elsewhere
+            log.error("agui audit write failed type=%s code=%s", type, getattr(exc, "code", exc.__class__.__name__))
             return False
 
     def run_event(self, p: Principal, run_id: str, kind: str, error_code: str | None = None, *,

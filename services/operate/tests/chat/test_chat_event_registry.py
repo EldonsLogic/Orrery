@@ -1,6 +1,8 @@
 """Every event the chat writes goes through the real event registry and into the real store (events.md section 3)."""
 import hashlib
+import json
 import logging
+import random
 import re
 import sys
 from pathlib import Path
@@ -12,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "change"))
 from chat_helpers import ALICE, Factory, collect, text_events  # noqa: E402
 from helpers import LABEL, OWNER, make as make_change  # noqa: E402
 
+from agui.ports import client_ref  # noqa: E402
 from chat import ChatFailure, ChatService, MemoryChatStore  # noqa: E402
 from chat.models import MODES  # noqa: E402
 from chat.router import IntentRouterAdapter  # noqa: E402
@@ -81,11 +84,19 @@ def test_the_registry_takes_a_cancelled_turn():
     assert took_all(h, TURN)[1]["data"]["outcome"] == "cancelled"
 
 
-@pytest.mark.parametrize("message_id", ["0" * 128, "0501234567", "784199012345671", "m:a-b_c.d"])
+_ANY = random.Random(1231)
+IDS = ["0" * 128, "0501234567", "784199012345671", "m:a-b_c.d", "t_acme_1", "t_another", "t_" + "9" * 62, "T_ANOTHER",
+       "SA0380000000608010167519", "aud_" + "a" * 32, "client:" + "0" * 48, "........"] + [
+    "".join(_ANY.choices("abcXYZ019_-:.", k=_ANY.randint(8, 128))) for _ in range(20)]
+
+
+@pytest.mark.parametrize("message_id", IDS)
 def test_the_registry_takes_every_message_id_the_chat_accepts(message_id):
     h = Host()
     h.say(message_id=message_id)
-    assert took_all(h, TURN)[0]["data"]["message_id"] == message_id
+    received, sent, _ = took_all(h, TURN)
+    assert received["data"]["message_id"] == sent["data"]["in_reply_to"] == client_ref(message_id)
+    assert message_id not in json.dumps([received, sent])
 
 
 def test_the_registry_takes_a_turn_that_the_change_service_answers():

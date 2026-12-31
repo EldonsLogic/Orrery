@@ -11,6 +11,7 @@ from runtime.gateway_port import gateway_model_for
 from agui import Dependencies, Principal
 from agui.audit import Auditor
 from agui.core import handle_request
+from agui.ports import client_ref
 from evstream import MemoryStore
 from gateway import GatewayMeter, MeteredGatewayRouter, ModelRoute, ProviderResponse
 
@@ -62,7 +63,7 @@ class Host:
         return [e for e in list(self.store.read(tenant)) + self.usage if e["tenant_id"] == tenant]
 
     def run_lines(self, tenant):
-        """The correlation id of every started run of a company, with the run id the client gave."""
+        """The correlation id of every started run of a company, with the name of the run."""
         return [(e["correlation_id"], e["data"]["run_id"]) for e in self.events(tenant) if e["type"] == "agent.run_started"]
 
 
@@ -70,7 +71,7 @@ def test_one_server_made_id_is_on_every_line_of_the_run():
     h = Host()
     status, frames, raw = h.post("client-run")
     [(cid, run)] = h.run_lines("t_acme")
-    assert status == 200 and frames[-1]["type"] == "RUN_FINISHED" and run == "client-run"
+    assert status == 200 and frames[-1]["type"] == "RUN_FINISHED" and run == client_ref("client-run")
     assert AUDIT_ID.fullmatch(cid)
     lines = h.events("t_acme")
     assert {"agent.run_started", "agent.run_completed", "meter.ai_usage"} <= {e["type"] for e in lines}
@@ -89,7 +90,7 @@ def test_two_run_ids_give_two_audit_ids_and_neither_holds_what_was_sent():
     h = Host()
     h.post("r_one"), h.post("r_two")
     (a, one), (b, two) = h.run_lines("t_acme")
-    assert (one, two) == ("r_one", "r_two") and a != b
+    assert (one, two) == (client_ref("r_one"), client_ref("r_two")) and a != b
     assert AUDIT_ID.fullmatch(a) and AUDIT_ID.fullmatch(b)
 
 
@@ -97,7 +98,7 @@ def test_a_repeated_run_id_is_a_new_audit_id_each_time():
     h = Host()
     h.post("r1"), h.post("r1")
     runs = h.run_lines("t_acme")
-    assert [r for _, r in runs] == ["r1", "r1"] and len({c for c, _ in runs}) == 2
+    assert [r for _, r in runs] == [client_ref("r1")] * 2 and len({c for c, _ in runs}) == 2
     for cid, _ in runs:  # each run keeps its own start, end and two usage lines
         types = [e["type"] for e in h.events("t_acme") if e["correlation_id"] == cid]
         assert types.count("agent.run_started") == types.count("agent.run_completed") == 1
@@ -130,7 +131,7 @@ def test_a_failed_run_keeps_its_audit_id():
     _, frames, _ = h.post("r1")
     [(cid, _)] = h.run_lines("t_acme")
     failed = [e for e in h.events("t_acme") if e["type"] == "agent.run_failed"]
-    assert frames[-1]["type"] == "RUN_ERROR" and [(e["correlation_id"], e["data"]["run_id"]) for e in failed] == [(cid, "r1")]
+    assert frames[-1]["type"] == "RUN_ERROR" and [(e["correlation_id"], e["data"]["run_id"]) for e in failed] == [(cid, client_ref("r1"))]
 
 
 def test_an_event_without_an_audit_id_never_takes_the_run_id_for_one():

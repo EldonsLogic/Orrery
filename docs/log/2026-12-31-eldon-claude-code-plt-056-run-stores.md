@@ -57,7 +57,7 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 
 - Read of 7c17b508f (Claude Sonnet 5.6): approved, one new Low. Done here, tests first: after a restore a later suspension no longer hides `agent_restored` from the person who releases; the number is still that of the last stop. Two rules on PostgreSQL, one test on the fake
 - contracts/model-call.md section 6 item 3: one sentence on caps and bill after the hold's record is gone, asked for by the partner side's builder and checked against the gateway (it charges only what is above the held amount). It says "for that call in total", because the two amounts can fall on different days
-- Joined with main again after #1235 and #1240, no conflict
+- Joined with main again after #1235, #1240 and #1241, no conflict
 
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.

@@ -623,5 +623,52 @@ class FixRoundOneTests(base.PgCase):
         self.assertEqual(seen, [0.3])
 
 
+
+class KeptReleaseIdTests(base.PgCase):
+    """Two behaviours of `release` that had no test (review of #1224, owed point 3)."""
+
+    def sent(self, store):
+        hold = self.hold(store)
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        return hold
+
+    def test_a_release_whose_answer_was_lost_is_written_down_at_once_with_its_own_operation_id(self) -> None:
+        # The release lands and its answer is lost; the first write-down succeeds. With a new operation id the retry
+        # would meet a hold already released by another operation and end 'ended'; with its own it ends 'released'.
+        store = self.open()
+        hold = self.sent(store)
+        real, sent_ops = store._db.call, []
+
+        def lost_answer(op, sql, args, deadline_s):
+            if op == "release":
+                sent_ops.append(args[3])
+                real(op, sql, args, deadline_s)
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(op, sql, args, deadline_s)
+        store._db.call = lost_answer
+        with self.assertRaises(BudgetStoreUnavailable):
+            store.release(hold.hold_id, tenant_id="t_a")
+        self.assertEqual(store._releases, {})  # written down on the first try, nothing kept in memory
+        self.assertEqual(releases(), [("t_a", hold.hold_id, False, "released")])
+        self.assertEqual(rows("SELECT charge_id FROM gateway_budget.unsettled"), [(sent_ops[0],)])
+        self.assertEqual(hold_state(hold.hold_id), ("released", sent_ops[0]))
+
+    def test_an_odd_answer_to_a_release_is_written_down_and_lands(self) -> None:
+        store = self.open()
+        hold = self.sent(store)
+        real, sent_ops = store._db.call, []
+
+        def odd(op, sql, args, deadline_s):
+            if op == "release":
+                sent_ops.append(args[3])
+                return [{"released": None}]  # not an answer the gateway can trust: the outcome is unknown
+            return real(op, sql, args, deadline_s)
+        store._db.call = odd
+        with self.assertLogs("gateway.budget_postgres", logging.ERROR), self.assertRaises(BudgetStoreUnavailable):
+            store.release(hold.hold_id, tenant_id="t_a")
+        self.assertEqual(releases(), [("t_a", hold.hold_id, False, "released")])  # it landed by the written record
+        self.assertEqual(hold_state(hold.hold_id), ("released", sent_ops[0]))
+
+
 if __name__ == "__main__":
     unittest.main()

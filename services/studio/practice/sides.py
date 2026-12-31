@@ -31,7 +31,7 @@ WORDS = {
     "ما": "(ما |ما هي |أي |كم |)", "هل لدينا": "(هل |)(لدينا |عندنا |لدي |عندي |هناك |فيه |يوجد |توجد )(أي |)", "لدينا": "( لدينا| عندنا|)", "الآن": "( الآن| حاليا| اليوم| الحين| دلوقتي|)", "الشهر": "( هذا الشهر| الشهر| لهذا الشهر| هالشهر| الشهر ده|)",
     "late payers": "(slow to pay|slow in paying|slow at paying|behind on payment|behind on payments|behind on their payments|behind with payment|behind with payments|behind with their payments)",
     "in paying": "(في الدفع|في السداد|عن الدفع|عن السداد|بالدفع|بالسداد)",
-    "I": "(i|we)", "things": "( product| products| item| items| goods| stock|)", "again": "(reorder|restock|order again|buy again|order soon|buy soon|order again soon|buy again soon|reorder soon|restock soon|order next|buy next|order more of|buy more of)",
+    "I": "(i|we)", "things": "( product| products| item| items| goods| stock|)", "again": "(reorder|restock|order again|buy again|order soon|buy soon|order again soon|buy again soon|reorder soon|restock soon|order next|buy next)",
     "sign": "(sign|sign off|sign today|sign now|sign off today|sign this month)", "my yes": "(my|our) (signature|ok|okay|approval|sign off|go ahead|permission|yes)", "today": "( today| now| right now| at the moment|)",
     "ما الذي": "(ما الذي|ماذا|ايه|ايه اللي|وش|وش اللي|ايش|ايش اللي|شو|شو اللي)", "الأصناف": "(ما|أي|ما هي|وش|ايش|شو|ايه) (الأصناف|أصناف|المنتجات|منتجات|البضاعة|بضاعة|صنف|منتج)( التي| اللي|)",
     "لازم": "(لازم|يجب أن|يجب|نحتاج أن|نحتاج|محتاجين|المفروض)", "نطلب": "(نطلب|نطلبه|نطلبها|اطلب|اطلبه|نشتري|نشتريه|نشتريها|اشتري|اشتريه)", "من جديد": "(من جديد|مرة أخرى|مرة ثانية|مرة تانية|مجددا|تاني|ثاني|قريبا)",
@@ -375,6 +375,7 @@ HINTS = (
                             r"\bتجاوز\w*\b.*\bموعد\w*\b|\bفات\w* (?:ال)?موعد\w*\b|\b[يت]ماطل\w*\b", rf"{_WE_PAY}|\b{_WHEN}\b"),
     ("vat_month", r"\btax\w*\b|\bvat\b|\b(?:ال|لل)?ضرائب\b|\b(?:ال)?ضريبة\b|\bالزكاة\b", r"\b(?:before|without|excluding|including|with|قبل|بدون|شامل\w*|مع|sales|purchases|مبيعات|المبيعات|مشتريات|المشتريات)\b"),
     # goods
+    ("low_stock best_item", r"\b(?:order|buy) more of\b", ""),   # what runs low, or what sells well
     ("low_stock", rf"\b(?:re ?order|re ?stock|replenish|refill|top up|stock up)\w*\b|\b(?:order|buy|purchase|get)\b.*\b{_AGAIN}\b|\brun(?:s|ning)? (?:out|short|low)\b|\bran out\b|\b(?:nearly|almost|close to|about to be|soon)\b.*\b(?:gone|finished|out|empty|sold out)\b|"
                   r"\bsold out\b|\bshort (?:on|of)\b|\b(?:shopping|purchase|buying|order) list\b|\bnext (?:order|purchase)\b|\b[يتبهح]*خلصت?\b|\bس?[ينت]نفد\w*\b|\bنفدت?\b|\benough (?:of|stock|goods)\b|\bmissing\b|\blow on\b|\b(?:ال)?ناقص\w*\b|\bنقص\b|\b(?:القليل|قليل|قليلة)\b|\bنوفر\w*\b|\bنواقص\b|\bقرب\w* [يت]نتهي\b|"
                   rf"\b{_WE_BUY}\b(?=.*\b{_AGAIN}\b)|\b(?:لازم|نحتاج|محتاج\w*) {_WE_BUY}\b", rf"\b(?:{_BUYER}|{_SUPPLIER}|cash|money|فلوس|كاش)\b"),

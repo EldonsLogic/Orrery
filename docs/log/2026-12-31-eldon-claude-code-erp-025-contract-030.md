@@ -48,9 +48,15 @@ the screen texts.
 
 ## Review round 1 (still local)
 A read by Claude Sonnet 5.6 at the first commit: FIX FIRST, RULES 42 PASS, one Medium, two Lows. All three are fixed in
-the text; the fixes have not been read again.
+the text; the second read is below.
 - Medium: ADR-0195 now says that two exchange journals that cancel each other out print today with both left off, what
   that does to the figures, and that an accountant and a founder decide. Compared with `_ledger_statement`,
   `_ledger_balance` and the renderer's sum checks; the engine's report source was not read.
 - Low 1: the contract's header says that ADR-0195 holds for the three codes and the two limits.
 - Low 2: ADR-0195 no longer counts slices 7b and 7c and the hidden-field refusal as open.
+
+## Review round 2 (still local)
+The same reader at the second commit: PASS, RULES 42 PASS, one Low, closed here. ADR-0195 now says for which exchange
+journals the statement is refused and for which it prints, reversals included, and its open list names the
+accountant's check and both founders' yes. This time the engine's public source was read too (version 15.129.2: the
+report's list of left-out journals, and the reversal, which keeps the journal's type).

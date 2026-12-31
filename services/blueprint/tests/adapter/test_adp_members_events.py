@@ -5,7 +5,7 @@ import re
 import pytest
 
 from adapter import testkit as t
-from conftest import event_types, optional
+from conftest import event_types, optional, states_member_rules
 
 A, B, C = "m_aaaaaaaa", "m_bbbbbbbb", "m_cccccccc"
 
@@ -21,7 +21,7 @@ def sync(h, members, mode="full", version=1, key=None, tenant="t_alpha"):
 
 def test_adp_c_061_full_sync(h):
     t.site_at_rev1(h)
-    first = sync(h, [member(A), member(B, ["sales_rep", "accountant"])])["result"]
+    first = sync(h, [member(A), member(B, ["owner", "accountant"])])["result"]
     assert first == {"syncVersion": 1, "created": 2, "updated": 0, "disabled": 0, "unchanged": 0}
     assert optional(h.action_probe, A)["allowed"] and h.action_probe(B)["allowed"]
     second = sync(h, [member(A), member(C, ["owner"])], version=2)["result"]
@@ -69,6 +69,153 @@ def test_adp_c_064_inactive_role_and_role_in_use(h):
     assert plan["verdict"] == "needs_gate_approval"
     assert t.apply_artifact(h, disable)["result"]["status"] == "applied"
     assert t.code_of(sync(h, [member(A, ["accountant"])], version=3)) == "unknown_role"
+
+
+def _ranges(h, entities=("customer", "customer"), **scopes):
+    """Give each of two roles a range and a read right on one entity only, in one applied change."""
+    second = {**t.blueprint()["locations"][-1], "id": "second_warehouse"}
+    steps = [t.make_step("location.upsert", "/locations/second_warehouse", "location", "second_warehouse", {"definition": second})]
+    for (role, scope), entity in zip(scopes.items(), entities):
+        step = t.role_step("role.upsert", role)
+        step["params"]["definition"].update(scope=scope, permissions=[{"entity": entity, "actions": ["read"]}])
+        steps.append(step)
+    assert t.apply_artifact(h, t.variant(steps))["result"]["status"] == "applied"
+
+
+WH, OTHER = ({"type": "warehouse", "values": [v]} for v in ("main_warehouse", "second_warehouse"))
+BOTH, TURNED = ({"type": "warehouse", "values": v} for v in (["main_warehouse", "second_warehouse"], ["second_warehouse", "main_warehouse"]))
+COMPANY, OWN = {"type": "company"}, {"type": "own_records"}
+
+
+def shared(one="sales_rep", other="accountant"):
+    """The entities on which both roles of the fixture have a permission."""
+    has = {r["id"]: {p["entity"] for p in r["permissions"]} for r in t.blueprint()["roles"]}
+    return sorted(has[one] & has[other])
+
+
+@pytest.mark.usefixtures("member_rules")
+def test_adp_c_082_two_ranges_on_one_entity_change_no_member(h):
+    t.site_at_rev1(h)
+    sync(h, [member(A)])
+    mixed = member(B, ["sales_rep", "accountant"])  # own records and the whole company, both on customer
+    resp = sync(h, [member(A, ["accountant"]), member(C), mixed], version=2)
+    assert t.code_of(resp) == "scope_conflict"
+    assert resp["error"]["retryable"] is False
+    assert resp["error"]["details"] == {"fields": ["/members/roleIds"], "conflicts": [{"memberRef": B, "entities": shared()}]}
+    assert not optional(h.action_probe, B)["allowed"] and not h.action_probe(C)["allowed"], "nobody was changed"
+    out = sync(h, [member(A), member(C)], version=2)  # and the refused version number was not consumed
+    assert out["ok"] and out["result"]["unchanged"] == 1
+    # a removal or a pause is never blocked, and one role alone never conflicts
+    assert sync(h, [{**mixed, "status": "disabled"}, member(A, []), member(C, ["sales_rep"])], version=3)["ok"]
+    assert t.code_of(sync(h, [mixed], mode="delta", version=4)) == "scope_conflict"
+
+
+@pytest.mark.parametrize("one,other", [(COMPANY, COMPANY), (OWN, OWN), (WH, WH), (BOTH, TURNED)])
+def test_adp_c_082_the_same_range_on_both_roles_passes(h, one, other):
+    t.site_at_rev1(h)
+    _ranges(h, sales_rep=one, accountant=other)
+    assert sync(h, [member(B, ["sales_rep", "accountant"])])["ok"]
+
+
+@pytest.mark.usefixtures("member_rules")
+@pytest.mark.parametrize("one,other", [(OWN, COMPANY), (WH, COMPANY), (WH, OWN), (WH, OTHER), (WH, BOTH)])
+def test_adp_c_082_two_different_ranges_are_refused(h, one, other):
+    t.site_at_rev1(h)
+    _ranges(h, sales_rep=one, accountant=other)
+    assert t.code_of(sync(h, [member(B, ["sales_rep", "accountant"])])) == "scope_conflict"
+
+
+MIXED = ["sales_rep", "accountant"]
+
+
+@pytest.mark.usefixtures("member_rules")
+@pytest.mark.parametrize("mode,members", [("delta", [member(A, status="disabled"), member(B, MIXED)]), ("full", [member(B, MIXED)])])
+def test_adp_c_082_a_removal_in_the_same_call_waits_with_it_and_goes_through_in_a_call_of_its_own(h, mode, members):
+    """5.9: a call is all or nothing. How a removal gets through when the refusal stays is open (Q-1036)."""
+    t.site_at_rev1(h)
+    sync(h, [member(A), member(B, ["accountant"])])
+    assert t.code_of(sync(h, members, mode=mode, version=2)) == "scope_conflict"
+    assert optional(h.action_probe, A)["allowed"], "A was removed although the call was refused"
+    assert sync(h, [member(A, status="disabled")], mode="delta", version=2)["result"]["disabled"] == 1
+    assert not h.action_probe(A)["allowed"]
+    # a later call that is refused does not undo it
+    assert t.code_of(sync(h, members, mode=mode, version=3)) == "scope_conflict"
+    assert not h.action_probe(A)["allowed"] and h.action_probe(B)["allowed"]
+    # and with the named member as before, the rest of it goes through
+    assert sync(h, [member(B, ["accountant"]), member(C)], version=3)["ok"] and h.action_probe(C)["allowed"]
+
+
+@pytest.mark.usefixtures("member_rules")
+def test_adp_c_082_an_apply_can_create_the_conflict_and_the_member_is_held_until_it_is_solved(h):
+    t.site_at_rev1(h)
+    two = ["accountant", "owner"]  # both for the whole company
+    assert sync(h, [member(A), member(B, two)])["ok"]
+    _ranges(h, accountant=OWN)  # applied: neither plan nor apply judges the members
+    refusal = sync(h, [member(B, two)], version=2)  # A is removed in the same call
+    assert t.code_of(refusal) == "scope_conflict" and optional(h.action_probe, A)["allowed"]
+    named = refusal["error"]["details"]["conflicts"]
+    assert named == [{"memberRef": B, "entities": ["customer"]}]
+    # a call that names no role for B passes: A goes, and B has no right
+    first = [member(A, status="disabled"), *(member(c["memberRef"], []) for c in named)]
+    assert sync(h, first, mode="delta", version=2)["ok"]
+    assert not h.action_probe(A)["allowed"] and not h.action_probe(B)["allowed"]
+    assert sync(h, [member(B, []), member(C)], version=3)["ok"] and not h.action_probe(B)["allowed"]
+    assert sync(h, [member(B, ["owner"]), member(C)], version=4)["ok"] and h.action_probe(B)["allowed"]  # solved
+
+
+@pytest.mark.usefixtures("member_rules")
+def test_adp_c_082_every_member_with_a_conflict_is_named(h):
+    t.site_at_rev1(h)
+    resp = sync(h, [member(C, MIXED), member(A), member(B, MIXED)])
+    assert [c["memberRef"] for c in resp["error"]["details"]["conflicts"]] == [B, C]
+
+
+def test_adp_c_082_different_ranges_on_entities_that_the_roles_do_not_share_pass(h):
+    t.site_at_rev1(h)
+    _ranges(h, entities=("customer", "sales_order"), sales_rep=OWN, accountant=COMPANY)
+    assert sync(h, [member(B, ["sales_rep", "accountant"])])["ok"]
+
+
+KEEPS = member(A, ["accountant"])
+TWICE = {  # what the two entries for A say
+    "a removal, then active again": [member(A, status="disabled"), KEEPS],
+    "no role, then a role": [member(A, []), member(A)],
+    "two ranges, then one": [member(A, MIXED), KEEPS],
+    "one range, then two": [KEEPS, member(A, MIXED)],
+    "the same entry twice": [KEEPS, KEEPS],
+    "an unknown role as well": [member(A, ["ghost_role"]), KEEPS],
+}
+
+
+@pytest.mark.usefixtures("member_rules")
+@pytest.mark.parametrize("mode", ["delta", "full"])
+@pytest.mark.parametrize("entries", TWICE.values(), ids=TWICE)
+def test_adp_c_084_a_member_listed_twice_is_refused_before_anything_is_written(h, mode, entries):
+    t.site_at_rev1(h)
+    assert sync(h, [KEEPS, member(B)])["ok"]
+    events, key = len(h.events()), t.key()
+    # C is new and B is paused in the same call; the other entry stands apart from the first
+    resp = sync(h, [entries[0], member(C), member(B, status="disabled"), entries[1]], mode=mode, version=2, key=key)
+    assert t.code_of(resp) == "invalid_request" and resp["error"]["retryable"] is False
+    assert resp["error"]["details"] == {"fields": ["/members/memberRef"]}
+    assert optional(h.action_probe, A)["allowed"] and h.action_probe(B)["allowed"] and not h.action_probe(C)["allowed"]
+    assert not optional(h.auth_probe, C)["exists"] and len(h.events()) == events
+    # neither the version number nor the key was used up, and the roles of A are the ones from before
+    out = sync(h, [KEEPS, member(B)], mode=mode, version=2, key=key)
+    assert out["ok"] and not out["replayed"] and out["result"]["unchanged"] == 2
+
+
+@pytest.mark.usefixtures("member_rules")
+def test_adp_c_084_it_comes_before_the_version_number(h):
+    t.site_at_rev1(h)
+    assert sync(h, [KEEPS], version=5)["ok"]
+    assert t.code_of(sync(h, [KEEPS, KEEPS], version=5)) == "invalid_request"
+
+
+def test_an_adapter_that_lists_0_5_states_the_member_rules(h):
+    """15.1: from then on ADP-C-082 and ADP-C-084 run on the adapter itself, whatever its harness says today."""
+    listed = h.call("capabilities", t.ctx("platform"), {})["result"]["contractVersions"]
+    assert states_member_rules(h.inner) or not [v for v in listed if tuple(map(int, v.split(".")[:2])) >= (0, 5)]
 
 
 def test_adp_c_065_shadow_users_cannot_authenticate(h):

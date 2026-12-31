@@ -99,7 +99,7 @@ EXPORTED = {
 }
 CHILDREN = {"entity": {"fields": "field", "relations": "relation"}, "workflow": {"states": "state", "transitions": "transition"}}
 ORDERED = {"fields", "options", "states", "steps", "metrics"}  # order-significant collections (5.8)
-FORBIDDEN_DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported"}
+FORBIDDEN_DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported", "conflicts"}
 
 
 _ULID = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -247,6 +247,7 @@ class _Site:
         self.retained: dict[str, dict] = {}
         self.data: dict[str, Any] = {}
         self.members: dict[str, dict] = {}
+        self.documents: dict[tuple[str, str], bool] = {}  # (module, id) of a document opened on the site -> finished
         self.sync_version = 0
         self.tokens: dict[str, int] = {}
         self.idem: dict[tuple, tuple[str, dict]] = {}
@@ -272,6 +273,7 @@ class FakeAdapter:
         self._lock_hook: Callable[[], None] | None = None
         self.dropped_data: list[str] = []  # nothing ever appends: the fake never removes stored data (ADP-C-050)
         self._exec_log: list[dict] = []  # every step run, forward or compensating, in order: independent execution evidence (ADP-C-047)
+        self._kept: dict[str, dict] = {}  # auditId of a run -> the documents its `keptDocuments` counted (5.6.6); internal
 
     # ---------------------------------------------------------------- test hooks
     def _need_hooks(self):
@@ -320,7 +322,17 @@ class FakeAdapter:
     def action_probe(self, tenant_id, member_ref):
         self._need_hooks()
         member = self.sites[tenant_id].members.get(member_ref)
-        return {"allowed": bool(member and member["status"] == "active")}
+        return {"allowed": bool(member and member["status"] == "active" and member["roleIds"])}
+
+    def open_document(self, tenant_id, module, document_id, finished=False):
+        """Someone opens a document of a module on the site, or finishes it (5.6.6). `document_id` is the adapter's own."""
+        self._need_hooks()
+        self.sites[tenant_id].documents[(module, document_id)] = finished
+
+    def kept_record(self, audit_id):
+        """The adapter's own record of the documents that a run counted (5.6.6). Never part of a response."""
+        self._need_hooks()
+        return copy.deepcopy(self._kept.get(audit_id))
 
     def events(self) -> list[dict]:
         return copy.deepcopy(self._events)
@@ -813,14 +825,14 @@ class FakeAdapter:
         stages: list[dict] = []
         steps = [{"seq": s["seq"], "status": "not_run"} for s in artifact["steps"]]
         pcs: list[dict] = []
-        state = {"status": None, "error": None, "export_hash": None}
+        state = {"status": None, "error": None, "export_hash": None, "kept": None}
         timed_out = {"v": False}
         if site.state == "ready":
             site.lock, site.state = op_id, "applying"
         stages.append({"stage": "acquire", "status": "done"})
 
-        def finish(status, error=None, hash_after=None):
-            state.update(status=status, error=error, export_hash=hash_after)
+        def finish(status, error=None, hash_after=None, kept=None):
+            state.update(status=status, error=error, export_hash=hash_after, kept=kept)
 
         pre_hash = sha(self._export(site))
         try:
@@ -833,7 +845,8 @@ class FakeAdapter:
         else:
             stages.append({"stage": "inspect", "status": "done"})
             self._execute_all(site, artifact, steps, pcs, stages, finish, pre_hash, timed_out, operation,
-                              forward if operation == "rollback" else artifact.get("inverse"))
+                              forward if operation == "rollback" else artifact.get("inverse"),
+                              lambda journal: self._keep_documents(site, audit["auditId"], op_id, journal))
         if site.lock == op_id:
             site.lock = None
             if site.state == "applying":
@@ -844,6 +857,8 @@ class FakeAdapter:
                    "stages": stages, "steps": steps, "postConditions": pcs, "site": site.status()}
         if state["export_hash"]:
             outcome["exportHash"] = state["export_hash"]
+        if state["kept"]:
+            outcome["keptDocuments"] = state["kept"]
         if error:
             outcome["error"] = error
         if status != "already_applied":
@@ -902,7 +917,7 @@ class FakeAdapter:
         if issued is None or token != expected or self.now - issued > PLAN_TOKEN_TTL:
             reject("plan_token_invalid")
 
-    def _execute_all(self, site, artifact, steps, pcs, stages, finish, pre_hash, timed_out, operation="apply", counterpart=None):
+    def _execute_all(self, site, artifact, steps, pcs, stages, finish, pre_hash, timed_out, operation, counterpart, keep):
         if self._take_fault("prepare"):
             stages.append({"stage": "prepare", "status": "failed"})
             finish("failed_clean", AdapterError("engine_unavailable", stage="prepare").to_error())
@@ -944,7 +959,7 @@ class FakeAdapter:
                     comp_fault = bool(fail_pc and fail_pc["comp"])
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
         if failure:
-            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart)
+            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep)
             return
         if self._take_fault("finalize"):
             site.state = "recovery_required"
@@ -997,9 +1012,10 @@ class FakeAdapter:
             return {**step, "kind": kind.rsplit(".", 1)[0] + ".disable"}
         raise RuntimeError("no stored inverse for " + kind)
 
-    def _compensate(self, site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart):
+    def _compensate(self, site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep):
         """Undo the journaled steps newest first by running their inverse steps; then check the active export equals the
-        pre-apply export. Quarantined leftovers of compensated additions stay in `retained` (section 5.6)."""
+        pre-apply export. Quarantined leftovers of compensated additions stay in `retained` (section 5.6). Last, `keep`
+        records and counts the documents that stay in a module this undo switched off (5.6.6)."""
         used: set = set()
         made = {e["step"]["pointer"] + "/" for e in journal if e["executed"] and e["step"]["kind"] == "entity.add"}
         try:
@@ -1020,16 +1036,35 @@ class FakeAdapter:
                     status["status"] = "failed"  # the failing step never took effect in the fake
             if sha(self._export(site)) != pre_hash:
                 raise RuntimeError("compensated state differs from the pre-apply export")
-        except Exception:  # any failed undo leaves a partial state a human must resolve
+            kept = keep(journal)
+        except Exception:  # a failed undo leaves a partial state, a failed record a number nobody can back: a human must look
             site.state = "recovery_required"
             stages.append({"stage": "compensate", "status": "failed"})
             finish("recovery_required", AdapterError("recovery_required", stage="compensate").to_error())
             return
         stages.append({"stage": "compensate", "status": "done"})
-        finish("compensated", failure.to_error(), pre_hash)
+        finish("compensated", failure.to_error(), pre_hash, kept)
+
+    def _keep_documents(self, site: _Site, audit_id: str, op_id: str, journal: list[dict]) -> dict[str, int]:
+        """5.6.6: the unfinished documents of each module that this undo switched off, by the adapter's own ids. The record
+        is written first and the numbers are taken from it, so a run never reports a number that nobody can back."""
+        off = {e["step"]["subject"]["id"] for e in journal if e["executed"] and e["step"]["kind"] == "module.enable"}
+        left: dict[str, list[str]] = {}
+        for (module, document_id), finished in sorted(site.documents.items()):
+            if module in off and not finished:
+                left.setdefault(module, []).append(document_id)
+        if left:
+            self._write_kept(audit_id, {"operationId": op_id, "documents": left})
+        return {module: len(ids) for module, ids in left.items()}
+
+    def _write_kept(self, audit_id: str, record: dict) -> None:
+        self._kept[audit_id] = copy.deepcopy(record)
 
     # ---------------------------------------------------------------- members
     def _op_sync_members(self, context, inp, site, audit):
+        refs = [m["memberRef"] for m in inp["members"]]
+        if len(refs) != len(set(refs)):  # 5.9: which entry counts must not depend on their order; a schema cannot say it
+            raise AdapterError("invalid_request", {"fields": ["/members/memberRef"]})
         site = self._need_site(site)
         stored = self._idem_lookup(site, "sync_members", inp)
         if stored is not None:
@@ -1040,6 +1075,10 @@ class FakeAdapter:
         unknown = sorted({r for m in inp["members"] for r in m["roleIds"] if r not in active_roles})
         if unknown:
             raise AdapterError("unknown_role", {"fields": ["/members/roleIds"]})
+        mixed = {m["memberRef"]: _mixed_ranges(site.config, m["roleIds"]) for m in inp["members"] if m["status"] == "active"}
+        if any(mixed.values()):
+            raise AdapterError("scope_conflict", {"fields": ["/members/roleIds"], "conflicts": [
+                {"memberRef": ref, "entities": mixed[ref][:100]} for ref in sorted(mixed) if mixed[ref]]})
         created = updated = disabled = unchanged = 0
         listed = set()
         for m in inp["members"]:
@@ -1063,6 +1102,16 @@ class FakeAdapter:
         result = {"syncVersion": site.sync_version, "created": created, "updated": updated, "disabled": disabled, "unchanged": unchanged}
         self._idem_store(site, "sync_members", inp, result)
         return result, False
+
+
+def _mixed_ranges(config: dict, role_ids: list) -> list[str]:
+    """The entities on which two of these roles give different ranges (5.9): the union of both would let the wider one win."""
+    ranges, mixed = {}, set()
+    for role in config["roles"]:
+        if role["id"] in role_ids:
+            own = (role["scope"]["type"], frozenset(role["scope"].get("values", [])))
+            mixed |= {p["entity"] for p in role["permissions"] if ranges.setdefault(p["entity"], own) != own}
+    return sorted(mixed)
 
 
 def _split_view(artifact: dict) -> tuple[dict, set]:

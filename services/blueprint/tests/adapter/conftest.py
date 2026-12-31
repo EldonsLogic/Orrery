@@ -11,12 +11,12 @@ import re
 import pytest
 
 from adapter.contract import canon, response_validator
-from adapter.harness import make_harness
+from adapter.harness import FakeHarness, make_harness
 
 DENYLIST = [r"(?i)frappe|erpnext", r"Traceback", r"(?i)\b(alter|drop|create)\s+table\b", r"(?i)\bselect\s.+\bfrom\b",
             r"\.py\b", r"/home/", r"/var/"]
 RETRYABLE = {"site_not_ready", "plan_token_invalid", "concurrent_change", "timeout", "engine_unavailable"}  # section 6
-DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported"}
+DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported", "conflicts"}
 
 
 def scrub(value):
@@ -62,6 +62,15 @@ class CheckedHarness:
         return resp
 
 
+NOT_YET = "ADP-C-082 and ADP-C-084: this adapter's harness does not state member_rules() (contract 15.1)"
+
+
+def states_member_rules(harness) -> bool:
+    """15.1 `member_rules()`: the adapter follows ADP-C-082 and ADP-C-084. The test adapter always does; a harness without
+    the method says no."""
+    return isinstance(harness, FakeHarness) or bool(getattr(harness, "member_rules", lambda: False)())
+
+
 @pytest.fixture
 def h():
     harness = CheckedHarness(make_harness())
@@ -70,6 +79,14 @@ def h():
         assert not leaks(event), event
         assert "tenant" not in json.dumps(event["data"]).lower()
     harness.reset()
+
+
+@pytest.fixture
+def member_rules(h, request):
+    """For each case that an adapter without the member rules fails. It runs on that adapter and shows as expected to fail;
+    strict, so the run turns red as soon as the adapter follows a rule and its harness does not state it."""
+    if not states_member_rules(h.inner):
+        request.node.add_marker(pytest.mark.xfail(strict=True, raises=(AssertionError, KeyError), reason=NOT_YET))
 
 
 def optional(fn, *args, **kwargs):
@@ -86,6 +103,8 @@ _skipped: list[str] = []
 
 
 def pytest_runtest_logreport(report):
+    if NOT_YET in getattr(report, "wasxfail", ""):
+        return  # shown as xfailed, never as passed
     if report.skipped and "adapter/" in report.nodeid.replace("\\", "/"):
         _skipped.append(report.nodeid)
 

@@ -64,7 +64,10 @@ class Hold:
 @dataclass(frozen=True)
 class OverrunAlert:
     """`overrun` for every commit above its hold (or after a TTL release); `platform_over_cap` once when an
-    overrunning commit takes the platform layer from at or under its cap to above it (contract section 6.4)."""
+    overrunning commit takes the platform layer from at or under its cap to above it (contract section 6.4);
+    `estimate_charged` once when `sweep` charges a sent hold its estimate after its TTL (a crash charge, migration
+    0006): its amounts are the estimate charged, not an overrun, and `late` is True. A late reply after a crash charge
+    raises its own `overrun` as well; the two come in any order and their amounts are never added together."""
 
     kind: str
     tenant_id: str
@@ -148,8 +151,9 @@ class BudgetStore(ABC):
 
     @abstractmethod
     def sweep(self) -> tuple[str, ...]:
-        """End holds past their TTL: an unsent one ends free, a sent one is charged its estimate once. Returns their
-        ids. Caps do not depend on it: a sent hold counts at its estimate until it is charged or committed."""
+        """End holds past their TTL: an unsent one ends free, a sent one is charged its estimate once and owes one
+        unclaimed `estimate_charged` alert in the same step (`OwedItem`). Returns their ids. Caps do not depend on it:
+        a sent hold counts at its estimate until it is charged or committed."""
 
     @abstractmethod
     def attribution(self, tenant_id: str) -> AttributionSummary: ...
@@ -594,6 +598,12 @@ class LocalBudgetStore(BudgetStore):
                 spent[1] += hs.hold.tokens
             self._attribute(self._committed, hs.hold.tenant_id, hs.attribution, hs.hold.cost_micro_usd,
                             hs.hold.tokens)
+            # One alert per crash charge, in the same step and unclaimed, as migration 0006's sweep (any caller
+            # delivers it). Not in `self.alerts`, which lists what commits answered.
+            alert = OverrunAlert("estimate_charged", hs.hold.tenant_id, hold_id, hs.hold.cost_micro_usd, hs.hold.tokens,
+                                 True)
+            self._owed.setdefault((hold_id, alert.kind), [OwedItem(hold_id, alert.kind, alert.tenant_id, alert=alert),
+                                                         None, None])
             self._released[hold_id] = now
             expired.append(hold_id)
         while self._released:
@@ -710,8 +720,9 @@ class UnsettledCharge:
 @dataclass(frozen=True)
 class OwedItem:
     """A usage event or alert owed for a charge (migration 0004): `owed_id` is the hold id, or the charge id of a
-    charge without a hold; `kind` is `event`, `overrun` or `platform_over_cap`. Delivered at least once: the event
-    keeps its `event_id`, and an alert its hold id and kind, so a receiver drops a repeat."""
+    charge without a hold; `kind` is `event`, `overrun`, `platform_over_cap` or `estimate_charged` (migration 0006).
+    Delivered at least once: the event keeps its `event_id`, and an alert its hold id and kind, so a receiver drops a
+    repeat."""
 
     owed_id: str
     kind: str

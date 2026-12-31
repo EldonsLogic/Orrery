@@ -16,7 +16,7 @@ from test_plt_011_budget_store import (  # noqa: E402
     FakeClock, StoreHooks, _ctx, _layer, _regional, _regional_meter, _req, _transport)
 from test_plt_011_shared_latch import WHO, owed  # noqa: E402
 from gateway import BudgetRefusedError, BudgetStoreUnavailable, LocalBudgetStore  # noqa: E402
-from gateway.budget_store import TenantLatched, new_op_id  # noqa: E402
+from gateway.budget_store import OverrunAlert, TenantLatched, new_op_id  # noqa: E402
 
 CAPPED = (_layer("platform", "platform", cost=100), _layer("tenant", "t_a", cost=1000))
 
@@ -261,9 +261,6 @@ class OwedRouterTests(StoreHooks, unittest.TestCase):
         self.assertEqual(router.deliver_owed(store, "t_a"), 2)  # the event, and the replay's overrun alert
         self.assertEqual(([a.kind for a in alerts], len(events), router.deliver_owed(store)), (["overrun"], 1, 0))
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class OwedRoundOneTests(StoreHooks, unittest.TestCase):
@@ -567,3 +564,88 @@ class OwedRoundOneTests(StoreHooks, unittest.TestCase):
         self.assertEqual(({e["data"]["model_id"] for e in owed_events}, len({e["event_id"] for e in owed_events})),
                          ({"synthetic-mid", "synthetic-mid-b"}, 2))
         self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [20, 20])  # the hold, then the reply
+
+
+class CrashChargeAlertTests(StoreHooks, unittest.TestCase):
+    """Slice C1b (migration 0006): a sent hold that `sweep` charges its estimate after its TTL owes one alert of that
+    estimate, in the same step and claimed by nobody, so any process sends it; nothing else owes one."""
+
+    def sent(self, store, cost: int = 40, tokens: int = 4):
+        hold = store.reserve("t_a", layers(), cost_micro_usd=cost, tokens=tokens, attribution=WHO, ttl_s=60)
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        return hold
+
+    def crash_alerts(self, store) -> list:
+        return [(i.owed_id, i.alert) for i in store.owed("t_a") if i.kind == "estimate_charged"]
+
+    def test_a_crash_charge_owes_one_alert_of_its_estimate_that_any_claim_may_send_once(self) -> None:
+        clock = FakeClock()
+        store = self.store(clock=clock)
+        crashed = self.sent(store)
+        unsent = store.reserve("t_a", layers(), cost_micro_usd=7, tokens=1, attribution=WHO, ttl_s=60)
+        released = self.sent(store, cost=8)
+        self.assertTrue(store.release(released.hold_id, tenant_id="t_a"))
+        committed = self.sent(store, cost=9)
+        store.commit(committed.hold_id, tenant_id="t_a", cost_micro_usd=9, tokens=4)
+        clock.now += 61
+        self.assertEqual(set(store.sweep()), {crashed.hold_id, unsent.hold_id})
+        store.sweep()  # a second sweep charges nothing more, so owes nothing more
+        self.assertEqual(self.crash_alerts(store), [
+            (crashed.hold_id, OverrunAlert("estimate_charged", "t_a", crashed.hold_id, 40, 4, True))])
+        self.assertEqual([i.key for i in store.owed("t_a")], [(crashed.hold_id, "estimate_charged")])
+        (item,) = store.claim_owed("t_a", claim="c_1")  # unclaimed: the first claimer takes it
+        self.assertEqual((item.key, item.tries), ((crashed.hold_id, "estimate_charged"), 1))
+        self.assertEqual(store.claim_owed("t_a", claim="c_2"), ())
+        self.assertEqual(store.ack_owed("t_a", "c_2", (item.key,)), 0)  # fenced by the claim
+        self.assertEqual(store.ack_owed("t_b", "c_1", (item.key,)), 0)  # and by the tenant
+        end_claims(store)
+        (again,) = store.claim_owed("t_a", claim="c_3")  # a claimer that died is replaced when its lease ends
+        self.assertEqual((again.key, again.tries), (item.key, 2))
+        self.assertEqual(store.ack_owed("t_a", "c_1", (item.key,)), 0)  # the old claim clears nothing
+        self.assertEqual(store.ack_owed("t_a", "c_3", (item.key,)), 1)
+        self.assertEqual(store.owed("t_a"), ())
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [49, 8])  # the estimate once, the commit
+
+    def test_a_late_reply_after_a_crash_charge_owes_its_own_overrun_and_never_holds_the_crash_alert(self) -> None:
+        clock = FakeClock()
+        store = self.store(clock=clock)
+        hold = self.sent(store)
+        clock.now += 61
+        store.sweep()
+        outcome = store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=50, tokens=4, event=event(),
+                               owed_by="c_1")
+        self.assertEqual([(a.kind, a.overrun_cost_micro_usd, a.late) for a in outcome.alerts], [("overrun", 10, True)])
+        self.assertTrue(outcome.owed_backlog)  # the crash alert is free, so this call sends it
+        self.assertEqual(sorted(i.key[1] for i in store.owed("t_a")), ["estimate_charged", "event", "overrun"])
+        (free,) = store.claim_owed("t_a", claim="c_2")  # the commit holds only its own items
+        self.assertEqual((free.kind, free.alert.overrun_cost_micro_usd), ("estimate_charged", 40))
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [50, 4])  # corrected, never added
+
+    def test_the_router_sends_a_crash_charge_alert_through_its_alert_sink_once(self) -> None:
+        clock = FakeClock()
+        store = self.store(clock=clock)
+        hold = self.sent(store)
+        clock.now += 61
+        store.sweep()
+        events, alerts = [], []
+        router = _regional(_regional_meter(events), store, _transport(1, 1), alerts=alerts)
+        self.assertEqual(router.deliver_owed(store, "t_a", events_only=True), 0)  # an alert is not an event
+        self.assertEqual(router.deliver_owed(store), 1)
+        self.assertEqual((alerts, events), ([OverrunAlert("estimate_charged", "t_a", hold.hold_id, 40, 4, True)], []))
+        self.assertEqual((router.deliver_owed(store), store.owed("t_a")), (0, ()))
+
+    def test_an_alert_sink_that_fails_keeps_the_crash_alert_owed(self) -> None:
+        clock = FakeClock()
+        store = self.store(clock=clock)
+        hold = self.sent(store)
+        clock.now += 61
+        store.sweep()
+        router = _regional(_regional_meter([]), store, _transport(1, 1))
+        router._alert_sink = lambda alert: (_ for _ in ()).throw(ConnectionError("alert sink down"))
+        self.assertEqual(router.deliver_owed(store), 0)
+        self.assertEqual([i.key for i in store.owed("t_a")], [(hold.hold_id, "estimate_charged")])
+        self.assertEqual([a.kind for a in router.undelivered_alerts()], ["estimate_charged"])
+
+
+if __name__ == "__main__":
+    unittest.main()

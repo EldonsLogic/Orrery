@@ -13,7 +13,7 @@ import threading
 from typing import Iterator, Optional
 
 from agui import events as wire
-from agui.ports import Principal, RuntimeContext
+from agui.ports import Principal, RuntimeContext, new_audit_id
 from runtime import CancelToken, RateLimited, RateLimiter
 
 from . import errors, language
@@ -187,7 +187,7 @@ class ChatService:
         yield wire.run_finished(session.thread_id, rec.run_id or "replay")
 
     def _run(self, p, session, message_id, text, thash, lang, run_id, token, final):
-        lim = self.limits
+        lim, cid = self.limits, new_audit_id()  # one audit id for the lines of this turn and its model calls
         t0 = self.clock()
         pend = self.pending.get(p.tenant_id, p.subject, session.session_id) if self.change is not None else None
         routed = safe_route(self.router, RouteRequest(p.tenant_id, p.subject, tuple(p.role_ids), session.session_id,
@@ -202,12 +202,12 @@ class ChatService:
         self.store.save_session(Session(**{**session.__dict__, "locale": lang.locale, "last_active": self.clock()}))
         self._audit(p, "chat.message_received", {
             "session_id": session.session_id, "message_id": message_id, "run_id": run_id, "text_sha256": thash,
-            "text_len": len(text), "locale": lang.locale, "mixed": lang.mixed, "mode": mode})
+            "text_len": len(text), "locale": lang.locale, "mixed": lang.mixed, "mode": mode}, {"audit_id": cid})
         log.info("chat message session=%s len=%d locale=%s mode=%s", session.session_id, len(text), lang.locale, mode)
         runtime = None if direct is not None else self.factory(RunSetup(window, mode, lang.locale, token))
         ctx = RuntimeContext(principal=p, thread_id=session.thread_id, run_id=run_id, user_text=text,
                              server_state={"mode": mode, "numbers": language.extract_numbers(text, lim.max_numbers)},
-                             locale=lang.locale)
+                             locale=lang.locale, correlation_id=cid)
         yield wire.run_started(session.thread_id, run_id)
         yield {"type": "STATE_SNAPSHOT", "snapshot": {"chat": {"sessionId": session.session_id, "mode": mode,
                                                                 "locale": lang.locale, "dir": lang.direction}}}
@@ -255,12 +255,13 @@ class ChatService:
         outcome = final["status"]
         self._audit(p, "chat.message_sent", {
             "session_id": session.session_id, "message_id": aid, "in_reply_to": message_id, "run_id": run_id,
-            "text_sha256": _sha(reply), "text_len": len(reply), "locale": lang.locale, "outcome": outcome})
+            "text_sha256": _sha(reply), "text_len": len(reply), "locale": lang.locale, "outcome": outcome},
+            {"audit_id": cid})
         self._audit(p, "chat.turn_completed", {
             "mode": mode, "latency_ms": max(0, int(round((self.clock() - t0) * 1000))),
             "input_tokens": usage[0], "output_tokens": usage[1]},
             {"model_id": str(getattr(runtime, "model_id", "change-service" if direct is not None else "unknown"))[:256],
-             "prompt_version": str(getattr(runtime, "prompt_version", "unversioned"))[:256]})
+             "prompt_version": str(getattr(runtime, "prompt_version", "unversioned"))[:256], "audit_id": cid})
         if cancelled:
             e = errors.render("chat_cancelled", lang.locale)
             yield wire.run_error(e["message"], "cancelled")

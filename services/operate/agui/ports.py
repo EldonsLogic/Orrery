@@ -2,8 +2,15 @@
 and the agent runtime; tests inject fakes. Nothing here can approve anything (ADR-0044 item 2)."""
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Protocol
+
+
+def new_audit_id() -> str:
+    """The audit id of one run (contracts/model-call.md section 1 rule 2): made here, never taken from a client. It has
+    the shape of the platform's other audit ids."""
+    return "aud_" + uuid.uuid4().hex
 
 
 @dataclass(frozen=True)
@@ -38,7 +45,8 @@ class RuntimeUsage:
 
 @dataclass(frozen=True)
 class RuntimeContext:
-    """All the runtime gets. There is no client state, no client tools and no client roles in here."""
+    """All the runtime gets. There is no client state, no client tools and no client roles in here. `run_id` is the
+    stream's name for the run and an AG-UI client chooses it; `correlation_id` is the server's audit id of the run."""
     principal: Principal
     thread_id: str
     run_id: str
@@ -46,6 +54,7 @@ class RuntimeContext:
     server_state: dict = field(default_factory=dict)
     locale: str = "en"
     run_approvals: list = field(default_factory=list)  # approval ids this run created (runtime appends; M7)
+    correlation_id: str = field(default_factory=new_audit_id)
 
 
 class TokenVerifier(Protocol):

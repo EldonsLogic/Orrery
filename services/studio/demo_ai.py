@@ -179,6 +179,11 @@ class DemoAI:
         self.router = MeteredGatewayRouter(meter=self.meter, transport=send, input_framing_tokens=1000,
                                            routes={"frontier": ModelRoute("frontier", MODEL, "configured")})
 
+    def _context(self) -> GatewayContext:
+        """Each call has its own audit id, made here."""
+        return GatewayContext(tenant_id=self.tenant, actor_kind="user", actor_id=self.subject,
+                              correlation_id="aud_" + uuid.uuid4().hex)
+
     def extract(self, request: dict) -> dict:
         questions = request["questions"]
         asked = request["asked"] if request["asked"] in {q["id"] for q in questions} else None
@@ -186,10 +191,10 @@ class DemoAI:
         message = hide_registration(self.mask(request["untrusted_text"]), request["asked"])
         user = json.dumps({"questions": [{k: q[k] for k in ("id", "text", "type", "options")} for q in questions],
                            "asked": asked, "message": message}, ensure_ascii=False)
+        ctx = self._context()
         result = self.router.execute(
-            GatewayContext(tenant_id=self.tenant, actor_kind="user", actor_id=self.subject,
-                           correlation_id=uuid.uuid4().hex),
-            ModelCallRequest(tier="frontier", purpose="chat", prompt_version=PROMPT_VERSION,
+            ctx,
+            ModelCallRequest(tier="frontier", purpose="chat", prompt_version=PROMPT_VERSION, audit_id=ctx.correlation_id,
                              payload={"system": SYSTEM, "user": user, "schema": _schema([q["id"] for q in questions])},
                              max_output_tokens=MAX_OUTPUT, min_output_tokens=MIN_OUTPUT))
         if result.output is None:
@@ -199,9 +204,11 @@ class DemoAI:
     def choose(self, request: dict) -> str:
         """The reply to a small fixed request (`practice.ask.choice_request`), as text. The model thinks before it answers and
         both count toward the output limit, so the limit is wider than the one id it writes."""
+        ctx = self._context()
         result = self.router.execute(
-            GatewayContext(tenant_id=self.tenant, actor_kind="user", actor_id=self.subject, correlation_id=uuid.uuid4().hex),
+            ctx,
             ModelCallRequest(tier="frontier", purpose="chat", prompt_version=CHOICE_VERSION, payload=request,
+                             audit_id=ctx.correlation_id,
                              max_output_tokens=CHOICE_OUTPUT, min_output_tokens=CHOICE_OUTPUT))
         if result.output is None:
             raise ValueError("no complete reply")

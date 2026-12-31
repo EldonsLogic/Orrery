@@ -61,10 +61,13 @@ class TickClock:
 
 
 class StoreEventSink:
-    """EventSink over an evstream store. A write fault is logged and swallowed: auditing never breaks a run."""
+    """EventSink over an evstream store. A write fault is logged and swallowed: auditing never breaks a run. The
+    correlation id of an event is `trace.audit_id`; without one the event gets its own, never the run id."""
 
     def __init__(self, store, ids, clock_dt=None, service: str = "operate.runtime", build_event=None, context=None):
-        from evstream import Context, build_event as _be  # lazy: path set by the host
+        from agui.ports import new_audit_id  # lazy, as below: path set by the host
+        from evstream import Context, build_event as _be
+        self._new_audit_id = new_audit_id
         self._store, self._ids, self._service = store, ids, service
         self._Context, self._build = context or Context, build_event or _be
         self._clock_dt = clock_dt
@@ -72,7 +75,7 @@ class StoreEventSink:
     def emit(self, tenant_id, subject, type, data, trace) -> None:
         try:
             ctx = self._Context(tenant_id=tenant_id, actor_kind="user", actor_id=subject, service=self._service,
-                            correlation_id=str(data.get("run_id", "")) or None)
+                            correlation_id=(trace or {}).get("audit_id") or self._new_audit_id())
             kw = {"event_id": self._ids.new_ulid()}
             if self._clock_dt:
                 kw["clock"] = self._clock_dt

@@ -15,7 +15,7 @@ Two things were left open there: how the model-call contract names such an item,
 3. **All or nothing.** When one conversation item of a call is a `placeholder` item, every conversation item of that call is a `placeholder` or a `redact` item. Otherwise a text that skipped the step could hold `[[ID_1]]`, the model could repeat it, and the restore would put a real value there. The label `redact` alone is not enough: in such a call every `redact` item must pass the check of the redaction step, otherwise the call is refused. A real output of that step cannot hold a placeholder. The schema states the rule for the labels and refuses a square bracket in the text of such a `redact` item; the rest is for the gateway's own check (see Consequences).
 4. **Refused until both founders accept this record.** Every request with `contract_version` `0.7.0` is refused (`invalid_request`, `schema`), under every market policy. The gateway of today does this already, because it supports 0.3.0 and 0.4.0 only. Operate's stand-in for tests (`services/operate/runtime/model_call_fake.py`) does the same. After a yes the item still counts as PD.
 
-## Founder question 1 (open): how may the gateway accept a placeholder item?
+## Founder question 1 (answered 2026-12-30): how may the gateway accept a placeholder item?
 The gateway holds neither the map nor the hidden values. It can see that the text holds no long number and no IBAN. It cannot see a salary, a passport number with a letter, or a diagnosis that the caller forgot to hide. Q-881 refused a caller's bare `pd_none` for this reason, so this needs a knowing yes.
 
 | Option | What it gives | What it does not give |
@@ -26,12 +26,16 @@ The gateway holds neither the map nor the hidden values. It can see that the tex
 
 Recommendation: A. The gap of A and B is the same, and it is closed in Operate, before the wiring: one place builds every placeholder item, the values come from the tagged fields of the records in the call, and a test proves that no conversation item gets past that place.
 
+**Both founders said yes to this (option A) on 2026-12-30:**
+- Eldon, by button, asked "Before an AI request leaves Egypt, our program swaps sensitive details for codes. Names stay, and it can't prove that none was missed. May the request still be sent (#1053)?", answered "Yes, after own checks (Recommended)" ([#1053](https://github.com/EldonsLogic/Orrery/pull/1053#issuecomment-8230222575)). The comment adds: Egypt only, from our chat only, and Eldon was told that a missed salary could leave the country.
+- The partner answered "A" to the same question ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)).
+
 ## Founder question 2 (answered 2026-12-30): which data class may take this route?
 **The law is not confirmed.** Whether such a text is still personal data under Law 151/2020, and whether this route is allowed, is UNVERIFIED (CMP-019, LEG-022). For model calls only, the [real-data checklist](../compliance/real-data-and-live-posting-checklists.md) (EG-RD1, O9) lets both founders record that they accept the legal risk before counsel answers. Both chose that on 2026-12-30, against the advice given with the question (wait for a lawyer):
 - Eldon, by button, asked "May company records and chat messages go abroad this way only after a lawyer confirms that Egypt's law allows it, or now at your own legal risk (#1053)?", answered "Now, we take the risk" ([#1053](https://github.com/EldonsLogic/Orrery/pull/1053#issuecomment-8230235225)).
 - The partner answered "B", which stood for: accept the risk now, in writing, together with Eldon ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)).
 
-It covers AI model calls after the placeholder step only; uploaded files, scans and inbound customer messages stay out. The partner's comment names C3 as the highest class; Eldon was asked about company records and chat messages. Nothing is switched on by this, and neither answer accepts this record as a whole. EG-RD1 and O9 do not name the acceptance yet.
+It covers AI model calls after the placeholder step only; uploaded files, scans and inbound customer messages stay out. The partner's comment names C3 as the highest class; Eldon was asked about company records and chat messages. Nothing is switched on by this, and the answers to both questions do not accept this record as a whole. EG-RD1 and O9 of the checklist name the acceptance.
 
 Recommendation: up to C3, in the same policy entry. The four hidden kinds of values are C3 themselves ([data-classification](../security/data-classification.md)), and mixed content takes the highest class, so a limit of C2 would leave the route without use.
 
@@ -46,10 +50,12 @@ Both are words of `contracts/model-call.md` in the same version 0.7.0. The gatew
 
 Both are also the least work. Who decided: the partner, 2026-12-31, "A as recommended for all opened cards" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8253059538)); for Eldon's side the coordinator (an AI model), on Eldon's general word of 2026-12-30 ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8253665247)). Eldon has not read them.
 
-Limits to know:
-- **Sentence 2 does not reach its goal yet.** Operate fills the `correlation_id` of the verified session with the run id (`services/operate/runtime/gateway_port.py`), and the client sends that run id (`services/operate/agui/request.py`). The gateway cannot see this. Operate has to give the session an id that the client does not choose.
-- The router also copies `ModelCallRequest.audit_id`, a field that the calling code may fill, to `trace.audit_id` of the usage event. The contract has no such field in the body, and Operate does not fill it today.
-- The fake port (`services/operate/runtime/model_call_fake.py`) still lowers the limit on the platform layer and still puts the body's `correlation_id` on the usage event.
+How our side meets them (2026-12-31):
+- Operate makes one audit id for each run (`new_audit_id` in `services/operate/agui/ports.py`) and builds the verified context with it. The run id that an AG-UI client sends stays the stream's name of the run and stands in `data.run_id`; the event `agent.run_started` holds both, so it joins a run with its audit lines, its spans and its usage events. A repeated run id gets a new audit id.
+- A scheduled run has the run id that the scheduler makes as its audit id; no client sends one.
+- The fake port (`services/operate/runtime/model_call_fake.py`) follows both sentences.
+
+Open for the partner (gateway): the router copies `trace.audit_id` of the usage event from `ModelCallRequest.audit_id`, a field that the calling code fills. Operate and the demo host fill it with the id of the verified context. The gateway should take it from that context itself, so that no caller can leave it out or send another.
 
 ## Alternatives rejected
 - Clear the PD tag after the swap (`pd_none`): names stay in the text, so the label would be false.

@@ -17,8 +17,8 @@ from .bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, ROLE_GRANT, ROLE_REMOVE, S
 from .errors import IdentityError
 from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, TenantChange,
                      TenantState, TenantStatus)
-from .policy import (RoleInfo, defined_roles, is_company_owner, is_company_owner_or_admin, is_owner, resolve_roles,
-                     role_requires_mfa, well_formed)
+from .policy import (RoleInfo, defined_roles, has_admin_rights, is_company_owner, is_company_owner_or_admin, is_owner,
+                     resolve_roles, role_requires_mfa, well_formed)
 from .reason import MAX_REASON_LEN, reason_ok
 from .repository import AUDITED
 from .tokens import own_tenant
@@ -172,10 +172,17 @@ class Revocation:
         return self._pay(check, caller, ticket, action, person_id, member_act_digest(action, tenant_id, person_id))
 
     # -- roles in a tenant: asked right before the tenant's role store is written ----------------
-    # An owner or an admin of the whole company starts; the second person approves in the role store (ADR-0194).
+    # An owner or an admin of the whole company starts; the second person approves in the role store (ADR-0194). For a
+    # role with admin rights one of the two is an owner. These checks do not see who approves: they refuse if no owner
+    # could take part, and that one did is for the role store, `policy.check_role_change_people`.
     # Never for oneself, neither giving nor taking (ADR-0060 item 6). `role` is the tenant's own definition from that
     # store, and both checks compare it. The ticket is `ROLE_GRANT` or `ROLE_REMOVE`, the person id and
     # `role_change_digest(...)`.
+    def _an_owner_can_take_part(self, person_id, tenant_id, role) -> None:
+        """An owner who can sign in is there, to start or to approve; whose owner role is being taken does not count."""
+        if has_admin_rights(role) and self._other_owners(tenant_id, person_id) is None:
+            raise IdentityError("IDN-091")
+
     def check_role_grant(self, caller, person_id, tenant_id, role: RoleInfo, step_up_ticket=None) -> None:
         """An owner or admin gives a role; only an owner gives an owner role. A role that needs MFA needs an
         enrolled person: the membership is flagged and its sessions end, so tokens without MFA stop at once.
@@ -188,6 +195,7 @@ class Revocation:
                 if role not in defined_roles(self.roles, tenant_id):
                     raise IdentityError("IDN-012", "role_not_defined")  # it could hide that it is an owner role
                 name_it()
+                self._an_owner_can_take_part(person_id, tenant_id, role)
                 self.active_membership(person_id, tenant_id)
                 if strong and not self.repo.get_person(person_id).mfa_enrolled:
                     raise IdentityError("IDN-014")
@@ -212,6 +220,7 @@ class Revocation:
                     raise IdentityError("IDN-012")  # another definition could hide that it is the owner role
                 name_it()
                 if not is_company_owner((role,)):
+                    self._an_owner_can_take_part(person_id, tenant_id, role)
                     return None
                 owners = self._other_owners(tenant_id, person_id)
                 if owners is None:

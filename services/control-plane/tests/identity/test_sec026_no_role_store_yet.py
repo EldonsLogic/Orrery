@@ -9,6 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 NAME = "role_definitions"
+RULE = "check_role_change_people"  # the two people of a role change (ADR-0194 point 9), asked where roles are written
 CODE = ("services", "apps/engine", "connectors", "components", "infra", "scripts")
 PROTOCOL = "services/control-plane/identity/policy.py"  # the shape a store has to have, and no store
 
@@ -27,15 +28,21 @@ def says(text: str) -> bool:
     return False
 
 
-def stores(root: Path) -> list:
-    found = []
+def asks(text: str) -> bool:
+    """Does this code call the rule for the two people?"""
+    return any(isinstance(node, ast.Call) and RULE in (getattr(node.func, "id", None), getattr(node.func, "attr", None))
+               for node in ast.walk(ast.parse(text)))
+
+
+def stores(root: Path, name: str = NAME, hit=None) -> list:
+    found, hit = [], hit or says
     for top in CODE:
         for path in sorted((root / top).rglob("*.py")):
             where = path.relative_to(root)
             if {"tests", "node_modules"} & set(where.parts) or where.as_posix() == PROTOCOL:
                 continue
             text = path.read_text(encoding="utf-8")
-            if NAME in text and says(text):
+            if name in text and hit(text):
                 found.append(where.as_posix())
     return found
 
@@ -50,6 +57,21 @@ def test_no_store_defines_roles_before_q_1032_is_decided():
     found = stores(ROOT)
     assert not found or decided((ROOT / "docs/open-questions.md").read_text(encoding="utf-8")), (
         f"{found} would let identity give roles, and Q-1032 is open: ADR-0118, 'The last owner'")
+
+
+def test_a_store_that_defines_roles_comes_with_the_rule_for_the_two_people():
+    assert not stores(ROOT) or stores(ROOT, RULE, asks), (
+        f"a store says which roles a company has, and nothing calls `{RULE}` (identity/policy.py): ADR-0194 point 9")
+
+
+def test_only_a_call_of_the_rule_counts(tmp_path):
+    file = tmp_path / "services" / "role-store" / "store.py"
+    file.parent.mkdir(parents=True)
+    for text, found in ((f"from policy import {RULE}  # {RULE}()", []), (f"def {RULE}(): pass", []),
+                        (f"{RULE}(roles, tenant)", ["services/role-store/store.py"]),
+                        (f"policy.{RULE}(roles, tenant)", ["services/role-store/store.py"])):
+        file.write_text(text)
+        assert stores(tmp_path, RULE, asks) == found
 
 
 @pytest.mark.parametrize("text", [

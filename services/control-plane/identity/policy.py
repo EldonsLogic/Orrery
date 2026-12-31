@@ -28,6 +28,10 @@ class RoleInfo:
 
 
 class RoleResolver(Protocol):
+    """How identity reads the tenant's role store. Whoever builds the part that WRITES roles (SEC-024) calls
+    `check_role_change_people` inside that write, on the roles read there: identity's `check_role_grant` and
+    `check_role_removal` see only the person who starts (ADR-0194 point 9)."""
+
     def roles_for(self, tenant_id: str, person_id: str):
         """Return the person's roles in that tenant from the tenant's assignment store, each with its `scope_type`."""
 
@@ -93,6 +97,45 @@ def is_company_owner_or_admin(roles: tuple) -> bool:
     """An owner or admin through a role that holds for the whole company. Fail closed: a narrower scope, or one the
     store did not state, does not count."""
     return is_owner_or_admin(tuple(r for r in roles if r.scope_type == COMPANY_SCOPE))
+
+
+def has_admin_rights(role: RoleInfo) -> bool:
+    """`is_admin` or an owner role, of any scope, also in a role that the company made itself. It is given or taken only
+    with an owner of the whole company as one of the two people (ADR-0194 point 9)."""
+    return is_owner_or_admin((role,))
+
+
+def check_role_change_people(resolver, tenant_id, starter_id, approver_id, person_id, role, can_sign_in) -> None:
+    """The two people of a role change, for the role store: asked in its write, for giving and for taking (ADR-0194
+    points 1, 2, 8 and 9; ADR-0087 section 3 steps 1 and 2). `resolver` reads that same transaction, `role` is the
+    definition found there, not the one that was approved, and `can_sign_in(person_id)` says whether that account and
+    membership are active now. Raises unless both are owners or admins of the whole company, two people, neither of them
+    the one whose role it is, an owner started what is about an owner, and one of them is an owner if the role has admin
+    rights. Anything that cannot be read is IDN-012. Not asked here: that both are people and not agents, their fresh
+    codes over this payload, and the hour it is valid (step 1)."""
+    people = (starter_id, approver_id)
+    if not all(isinstance(p, str) and p for p in (*people, person_id)) or not well_formed(role):
+        raise IdentityError("IDN-012")
+    if person_id in people:
+        raise IdentityError("IDN-090")
+    if starter_id == approver_id:
+        raise IdentityError("IDN-092")
+    starter, approver, target = (resolve_roles(resolver, tenant_id, p) for p in (*people, person_id))
+    same_name = tuple(r for r in (*defined_roles(resolver, tenant_id), *target) if r.name == role.name)
+    if role not in same_name or not all(r.scope_type for r in (role, *target)):
+        raise IdentityError("IDN-012")
+    if not (is_company_owner_or_admin(starter) and is_company_owner_or_admin(approver)):
+        raise IdentityError("IDN-080")
+    if is_owner((*target, *same_name)) and not is_company_owner(starter):
+        raise IdentityError("IDN-081")
+    if any(map(has_admin_rights, same_name)) and not (is_company_owner(starter) or is_company_owner(approver)):
+        raise IdentityError("IDN-091")
+    try:
+        active = all(can_sign_in(p) is True for p in people)
+    except Exception:
+        raise IdentityError("IDN-012") from None
+    if not active:
+        raise IdentityError("IDN-009")
 
 
 def resolve_permissions(resolver, tenant_id: str, person_id: str) -> frozenset:

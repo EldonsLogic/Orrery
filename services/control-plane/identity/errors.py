@@ -58,6 +58,8 @@ MESSAGES = {
     "IDN-088": "tenant suspension request already applied",
     "IDN-089": "tenant suspension reason missing or invalid",
     "IDN-090": "nobody changes their own roles",
+    "IDN-091": "a role with admin rights needs an owner as one of the two people",
+    "IDN-092": "a role change needs two different people",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -114,6 +116,9 @@ PUBLIC_TEXT = {
                "the whole company to do it. If you are an owner, or if this is about an owner role, ask another owner "
                "of the whole company. If you are the only owner, this works once another person is an owner of the "
                "whole company too.",
+    "IDN-091": "This role has admin rights, so an owner of the whole company has to start this change or approve it. "
+               "Ask one of them. If none of them can sign in now, it has to wait until one can.",
+    "IDN-092": "A change of roles needs two people. Ask another owner or admin of the whole company to approve it.",
 }
 # The same in Arabic. The older codes above have no Arabic text yet; `public_text` answers
 # those with the general line.
@@ -137,6 +142,8 @@ PUBLIC_TEXT_AR = {
     "IDN-088": "نُفّذ هذا الطلب وسُجّل من قبل، ولا يلزم شيء آخر. راجع حالة الشركة لمعرفة وضعها الآن.",
     "IDN-089": "اكتب سبب إيقاف هذه الشركة في 10 إلى 500 حرف من نص عادي دون فواصل أسطر. لا تُحتسب المسافات الزائدة ولا علامات التشكيل ضمن الحد الأدنى (10 أحرف). ثم أرسل الطلب مرة أخرى.",
     "IDN-090": "لا يستطيع أحد أن يمنح نفسه دورًا أو أن يزيل أحد أدواره بنفسه. اطلب ذلك من مالك آخر أو مشرف آخر للشركة كلها. إذا كنت مالكًا أو كان الأمر يخص دور المالك، فاطلبه من مالك آخر للشركة كلها. وإذا كنت المالك الوحيد، فيصبح هذا ممكنًا عندما يكون للشركة كلها مالك آخر.",
+    "IDN-091": "يمنح هذا الدور صلاحيات المشرف، لذلك يجب أن يبدأ هذا التغيير أو يوافق عليه مالك للشركة كلها. اطلب ذلك من أحدهم. وإذا لم يكن أي منهم قادرًا على تسجيل الدخول الآن، فيجب الانتظار حتى يتمكن أحدهم من ذلك.",
+    "IDN-092": "يحتاج تغيير الأدوار إلى شخصين. اطلب من مالك آخر أو مشرف آخر للشركة كلها أن يوافق عليه.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."

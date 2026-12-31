@@ -4,7 +4,7 @@ with bpdiff and the compiler's own validation, component gate, checks and sealin
 for `revisions(name)` must equal these files, and its steps for every other pair must equal these
 (test_cmp_modules.py). The ledger flag here is only as wide as the samples need.
 Below the samples: the example mapping as each revision needs it, and the rules of engine-adapter.md 5.6.6 and 9.4 item 8
-that the test adapter has still to take over. The ones it has are in adapter/fake_modules.py and fake_mapping.py.
+that the test adapter has still to take over. The ones it has are in adapter/fake_modules.py, fake_mapping.py and fake_rights.py.
 
 Data: contracts/examples/blueprint-modules-minimal.json and its mapping, the fixture registry, and synthetic manifests
 for the three module components the registry has none for. Nothing here is a real company or component.
@@ -17,7 +17,7 @@ import hashlib
 import bpdiff
 import cmp_helpers as H
 from adapter import fake_modules
-from adapter.fake_mapping import _right
+from adapter.fake_rights import gone_entries, role_change, role_refusal  # noqa: F401  (the cases ask them of this module)
 from compiler import artifact as art
 from compiler.components import resolve_components
 from compiler.core import _ref
@@ -184,46 +184,6 @@ def mapping_for(bp: dict) -> dict:
     if "marketing" not in on:
         del m["marketingAudience"]
     return m
-
-
-# --- a role step while a module is off (engine-adapter.md 5.6.6); the test adapter takes this over
-def gone_entries(built: dict, now: dict) -> dict[str, str]:
-    """Each entity whose mapping entry went with a module, and the (first) module that brings it back."""
-    here = {e["blueprintEntity"] for e in now["entities"]}
-    return {e["blueprintEntity"]: min(e["concepts"]).split(".")[0] for e in built["entities"] if e["blueprintEntity"] not in here}
-
-
-def role_change(before: dict | None, after: dict, name: str) -> tuple[set, set]:
-    """(what a `role.upsert` takes away on the records of this entity, what it adds): actions, fields, and "records", the
-    range that the role's `scope` gives. Fields and range count only while the role has a permission on both sides."""
-    (had, closed), (has, closed_now) = _right(before, name), _right(after, name)
-    takes, adds = {f"action {a}" for a in had - has}, {f"action {a}" for a in has - had}
-    if closed is None or closed_now is None:
-        return takes, adds
-    for f in closed.keys() | closed_now.keys():
-        was, now = closed.get(f, 0), closed_now.get(f, 0)
-        if was != now:
-            (takes if now > was else adds).add(f"field {f}")
-    less, more = _range_change(before["scope"], after["scope"])
-    return takes | ({"records"} if less else set()), adds | ({"records"} if more else set())
-
-
-def _range_change(was: dict, now: dict) -> tuple[bool, bool]:
-    """(takes records away, adds records). Every range lies inside `company`, and fewer locations of one kind inside more of
-    them. Of any other two ranges neither lies inside the other for sure, so that change counts as both."""
-    if was["type"] != now["type"]:
-        return now["type"] != "company", was["type"] != "company"
-    a, b = set(was.get("values", [])), set(now.get("values", []))
-    return bool(a - b), bool(b - a)
-
-
-def role_refusal(before: dict | None, after: dict, gone: dict[str, str], undo_of: tuple | None = None) -> tuple[str, list] | None:
-    """What a role step adds on an entity whose entry is gone is blocked, and the step with it. The one exception is the undo
-    of a step (`undo_of`: its role before and after), which gives back exactly what that step took. With the reason code comes what a person has to know: `moduleOff` of the plan."""
-    if undo_of and undo_of == (after, before):
-        return None
-    waits = [{"role": after["id"], "entity": name, "module": gone[name]} for name in sorted(gone) if role_change(before, after, name)[1]]
-    return ("module_off", waits) if waits else None
 
 
 # --- documents while a module goes off (engine-adapter.md 5.6.6, ADR-0187 open point 4); the test adapter takes this over

@@ -198,7 +198,7 @@ def test_adp_c_079_an_undo_on_its_own_is_checked_too():
     """A stand-alone inverse has no undo to compare; its own flags are still read."""
     art = sample("configure")["inverse"]
     base, target = M.revisions("configure")
-    h = site_on(target, art, Speaks05())
+    h = site_on(target, sample("configure"), Speaks05(), applied=True)
     assert reasons(h, art) == [("gated", "storage_not_additive")]
     art["steps"][0]["reversible"] = False
     r = send(h, "plan", t.seal(art))

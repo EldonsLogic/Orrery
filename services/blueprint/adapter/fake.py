@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
-from . import fake_mapping, fake_modules
+from . import fake_mapping, fake_modules, fake_rights
 from .fake_backward import out_of_order
 from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
@@ -151,6 +151,13 @@ class FakeAdapter(Planning, Running):
         """The mapping that fits a revision ({hash, revision}, or None before the first one)."""
         there = [n for n in self._mappings if n <= (revision["revision"] if revision else 0)]
         return self._mappings[max(there)] if there else None
+
+    def right_probe(self, tenant_id, role_id, entity_id):
+        """What a role reaches on the records of an entity, on the site itself and not through the gateway (5.6.6)."""
+        self._need_hooks()
+        site = self.sites[tenant_id]
+        was = self._mapping(site.applied and site.applied["revision"])
+        return copy.deepcopy(fake_rights.reach(site.config, was and fake_mapping.remember(site.built, (was, site.config))[0], role_id, entity_id))
 
     def kept_record(self, audit_id):
         """The adapter's own record of the documents that a run counted (5.6.6). Never part of a response."""

@@ -153,6 +153,8 @@ class Running:
             raise _Early("rejected", AdapterError(code, details, stage="inspect").to_error())
         if site.state == "recovery_required":
             reject("recovery_required")
+        if operation == "apply" and artifact["kind"] == "inverse":  # an undo runs only as `rollback`, which keeps the history
+            reject("plan_rejected", {"fields": ["/artifact/kind"]})
         if operation == "apply" and site.applied and site.applied["artifactId"] == artifact["artifactId"]:
             raise _Early("already_applied", None)
         if operation == "apply":
@@ -201,8 +203,10 @@ class Running:
         journal: list[dict] = []  # the durable step journal: one entry per step started, in execution order
         stages.append({"stage": "prepare", "status": "done"})
         was, now = (self._mapping(ref) for ref in (artifact["blueprint"]["base"], artifact["blueprint"]["target"]))
-        site.built = fake_mapping.remember(site.built, (was or fake_mapping.NO_MAPPING, site.config))
+        if was or now:
+            site.built = fake_mapping.remember(site.built, (was or fake_mapping.NO_MAPPING, site.config))
         site.bound = fake_mapping.bindings(site.config["modules"])
+        roles = {r["id"]: r for r in site.config["roles"]}  # a step puts a new role in place and never edits one
         failure: AdapterError | None = None
         comp_fault = False
         if self._lock_hook:
@@ -240,7 +244,7 @@ class Running:
                 failure = AdapterError("postcondition_failed", {"stepSeq": lost["seq"], "pointer": lost["pointer"]}, stage="reconcile")
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
         if failure:
-            site.built = fake_mapping.undone(site.built, (now or fake_mapping.NO_MAPPING, site.config))
+            site.built = fake_mapping.undone(site.built, (now, site.config)) if now else site.built
             self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep)
             return
         site.waiting.clear()  # every step ran, so whatever a restored entity waited for is active again
@@ -255,6 +259,8 @@ class Running:
         else:
             site.applied = {"artifactId": artifact["artifactId"], "revision": copy.deepcopy(artifact["blueprint"]["target"])}
             site.history.append(copy.deepcopy(site.applied))
+            site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles,
+                                                 "exact": all(s["reversible"] for s in artifact["steps"])}
         site.applied_ids.add(artifact["artifactId"])
         stages.append({"stage": "finalize", "status": "done"})
         finish("applied", None, sha(self._export(site)))

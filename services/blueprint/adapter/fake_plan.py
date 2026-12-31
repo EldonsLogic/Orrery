@@ -25,6 +25,13 @@ def _statements(step: dict) -> list[str]:
     return [f"UPDATE element_config SET value = ? WHERE pointer = '{pointer}'"]
 
 
+def undoes(site: _Site, artifact: dict) -> dict | None:
+    """What the site keeps of the artifact it is on, when this one is exactly the stored undo of it: the whole of it by its
+    digest, and an undo that gives back the state before (9.5). Only that one is judged as a rollback, in `plan` as in `rollback`."""
+    kept = site.undo.get(site.applied["artifactId"]) if site.applied else None
+    return kept if kept and kept["exact"] and kept["digest"] == artifact["integrity"]["contentHash"] else None
+
+
 class Planning:
     def _plan_checks(self, site: _Site, artifact: dict):
         if artifact["blueprint"]["id"] != site.blueprint_id:
@@ -69,10 +76,13 @@ class Planning:
                 entry["reasonCode"] = reason
             steps.append(entry)
         was, now = (self._mapping(ref) for ref in (artifact["blueprint"]["base"], artifact["blueprint"]["target"]))
-        refused = fake_mapping.refused(site, trial or site, artifact, was, now)
+        undo = undoes(site, artifact)
+        refused = fake_mapping.refused(site, trial or site, artifact, was, now, undo["roles"] if undo else {})
+        if artifact["kind"] == "inverse" and not undo:  # an undo of something the site is not on: no step of it can run
+            refused = {s["seq"]: refused.get(s["seq"], {"reasonCode": "definition_conflict"}) for s in steps}
         for entry in steps:
             if entry["seq"] in refused and entry["disposition"] not in ("blocked", "unsupported"):
-                entry.update(disposition="blocked", reasonCode=refused[entry["seq"]])
+                entry.update(disposition="blocked", **refused[entry["seq"]])
         if site.state == "recovery_required":
             steps = [{"seq": s["seq"], "disposition": "blocked", "ddlImpact": s["ddlImpact"], "reasonCode": "recovery_required"} for s in steps]
         kinds = {s["disposition"] for s in steps}
@@ -152,6 +162,7 @@ class Planning:
         site.tokens[token] = self.now
         evidence = "evd_" + hashlib.sha256(token.encode()).hexdigest()[:24]
         site.evidence[evidence] = [stmt for step in artifact["steps"] for stmt in _statements(step)]
+        # A plan that `undoes` judges as a rollback says so here, once plan.schema.json has the field (`carriedOutBy`).
         return {"planToken": token, "artifactId": artifact["artifactId"], "siteConfigHash": config_hash,
                 "verdict": result["verdict"], "steps": result["steps"], "storage": result["storage"],
                 "evidenceRef": evidence, "expiresInSeconds": PLAN_TOKEN_TTL}, False

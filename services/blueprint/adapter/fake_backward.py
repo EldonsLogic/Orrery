@@ -101,7 +101,7 @@ def out_of_order(artifact: dict) -> list[str]:
                 if s["pointer"] < last.get(owner, ""):
                     wrong.add(s["pointer"])
                 last[owner] = max(last.get(owner, ""), s["pointer"])
-    return sorted(wrong)[:32]
+    return sorted(p[:256] for p in wrong)[:32]
 
 
 def restorable(held: dict, accepted: list[dict], later: tuple[list[dict], Any] | None) -> bool:

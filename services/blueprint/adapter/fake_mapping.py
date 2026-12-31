@@ -9,6 +9,7 @@ import copy
 from . import fake_modules
 from .contract import canon
 from .fake_model import SEMANTIC_PROPS, _segs, _Site
+from .fake_rights import gone_entries, granted, refused_role, role_of, role_right
 
 NO_MAPPING: dict = {"entities": []}
 
@@ -29,9 +30,9 @@ def remember(built: tuple[dict, dict] | None, now: tuple[dict, dict]) -> tuple[d
         mapping[part] = [x for x in m.get(part, []) if not _names(x) & gone] + [x for x in old.get(part, []) if _names(x) & gone]
     mapping["roles"] = [{**r, "grants": [g for g in r["grants"] if (g["blueprintEntity"] in gone) is before]}
                         for source, before in ((m, False), (old, True)) for r in source.get("roles", [])]
-    rows = {r["id"]: [p for p in r["permissions"] if p["entity"] not in gone] for r in config["roles"]}
+    rows = {r["id"]: [p for p in r.get("permissions", []) if p.get("entity") not in gone] for r in config["roles"]}
     for role in first.get("roles", []):
-        rows.setdefault(role["id"], []).extend(p for p in role["permissions"] if p["entity"] in gone)
+        rows.setdefault(role["id"], []).extend(p for p in role["permissions"] if p.get("entity") in gone)
     entities = {**{e["id"]: e for e in first.get("entities", [])}, **{e["id"]: e for e in config["entities"] if e["id"] not in gone}}
     return copy.deepcopy((mapping, {"modules": {**first.get("modules", {}), **on}, "entities": list(entities.values()),
                                     "roles": [{"id": r, "permissions": p} for r, p in rows.items()]}))
@@ -96,26 +97,38 @@ def bindings(modules: dict) -> dict[str, list[str]]:
     return {entity: sorted(names) for entity, names in out.items()}
 
 
-def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict | None) -> dict[int, str]:
-    """seq -> reason code of each step that the mappings do not allow, for the base revision (`was`) and the target (`now`).
-    `site`: before the plan; `end`: as all its steps would leave it."""
+def refused(site: _Site, end: _Site, artifact: dict, was: dict | None, now: dict | None, taken: dict) -> dict[int, dict]:
+    """seq -> what `plan` says of each step that the mappings do not allow, for the base revision (`was`) and the target
+    (`now`). `site`: before the plan; `end`: as all its steps would leave it; `taken`: see `refused_role`."""
     nodes = {s["subject"]["id"]: s["params"].get("after", s["params"].get("definition"))
              for s in artifact["steps"] if s["kind"] in ("module.enable", "module.configure")}
     bound, out = bindings(nodes), {}
-    built = remember(site.built, (was or NO_MAPPING, site.config))
+    built = remember(site.built, (was or NO_MAPPING, site.config)) if was or now else (NO_MAPPING, {})
+    gone = _gone(built, was, now, site) if was else {}
+    conflict = {"reasonCode": "definition_conflict"}
     for step in artifact["steps"]:
         kind, segs = step["kind"], _segs(step["pointer"])
         if kind == "entity.add":  # "Checks the concepts", and no record moves
             if step["params"].get("concepts", []) != bound.get(segs[1], []) or (now and _moved(built, now, segs[1])):
-                out[step["seq"]] = "definition_conflict"
+                out[step["seq"]] = conflict
         elif now and step["subject"]["id"] in nodes and fake_modules.is_module(step):
             key = step["subject"]["id"]
             back = (now, {**end.config, "modules": {key: nodes[key]}})
             if not _as_mapped(built, now, {key: nodes[key]}) or _changed(built, (was or NO_MAPPING, site.config), back):
-                out[step["seq"]] = "definition_conflict"
+                out[step["seq"]] = conflict
         elif now and segs[0] == "entities" and len(segs) > 2 and _entry(built[0], segs[1]) and not _entry(now, segs[1]) and _new(site, step):
-            out[step["seq"]] = "unsupported_value_type"  # "Keeps an entity on its record": no entry says how to build it
+            out[step["seq"]] = {"reasonCode": "unsupported_value_type"}  # "Keeps an entity on its record": no entry says how to build it
+        elif kind == "role.upsert" and (found := refused_role(site.config, step, gone, taken)):
+            out[step["seq"]] = found
     return out
+
+
+def _gone(built: tuple[dict, dict], was: dict, now: dict | None, site: _Site) -> dict[str, str]:
+    """Entity on the site -> the module without which it has no entry (5.6.6). For a module that was never on, the adapter knows
+    it only from the mapping that switches it on."""
+    held = {e["blueprintEntity"]: e for e in [*(now or NO_MAPPING)["entities"], *built[0]["entities"]]}
+    there = {e["id"] for e in site.config["entities"]}
+    return {e: m for e, m in gone_entries({"entities": list(held.values())}, was).items() if e in there}
 
 
 def _changed(*pairs: tuple[dict, dict]) -> bool:
@@ -185,33 +198,11 @@ def _module_parts(m: dict, bp: dict, keys: set) -> list[tuple]:
             + [("marketingAudience", m.get("marketingAudience"))] * ("marketing" in keys))
 
 
-CLOSED = {None: 0, "read": 1, "none": 2}  # how closed a field is for a role: open, read-only, hidden
-
-
-def _role_right(bp: dict, role: str, name: str) -> tuple[set, dict | None]:
-    return _right(next((r for r in bp["roles"] if r["id"] == role), None), name)
-
-
-def _right(role: dict | None, name: str) -> tuple[set, dict | None]:
-    """(actions, field -> how closed) that a Blueprint role has on an entity; no row for it: no action, every field hidden."""
-    row = next((p for p in (role or {}).get("permissions", []) if p["entity"] == name), None)
-    if row is None:
-        return set(), None
-    return set(row["actions"]), {**{f: 1 for f in row.get("readOnlyFields", [])}, **{f: 2 for f in row.get("hiddenFields", [])}}
-
-
-def _granted(m: dict, role: str, name: str) -> tuple[set, list[dict]]:
-    """(actions, the masks of each grant) that a mapping gives; what is given twice counts together."""
-    grants = [g for r in m.get("roles", []) if r["blueprintRole"] == role for g in r["grants"] if g["blueprintEntity"] == name]
-    return {a for g in grants for a in g["actions"]}, [
-        {f["blueprintField"]: CLOSED[f["access"]] for f in g.get("fieldMasks", [])} for g in grants]
-
-
 def _grant_conflict(built: tuple, target: tuple, role: str, name: str, same: set) -> bool:
     """What the Blueprint did not change in the role comes back as it was. What it did change since the records were built,
     an action or how closed a field is, comes back no wider than the role says now."""
-    (acts, masks), (again, now_masks) = _granted(built[0], role, name), _granted(target[0], role, name)
-    (may, closed), (may_now, closed_now) = _role_right(built[1], role, name), _role_right(target[1], role, name)
+    (acts, masks), (again, now_masks) = granted(built[0], role, name), granted(target[0], role, name)
+    (may, closed), (may_now, closed_now) = (role_right(role_of(bp, role), name) for bp in (built[1], target[1]))
     for action in acts | again:
         if (action in again) != (action in acts) if (action in may) == (action in may_now) else action in again - may_now:
             return True

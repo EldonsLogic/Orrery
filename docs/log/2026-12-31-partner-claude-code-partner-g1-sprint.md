@@ -207,6 +207,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:32Z: #1222 (BPL-033) fix round 2 of 2 and the join of main pushed: f7bdb870. 1,000 tests of the row, 251 of the bench runner and the rollback group pass on the joined tree (12 collection errors of three real-bench files in one combined call are the same on plain main; alone they skip). Fix-check by Claude Sonnet 5.5, high, started.
 - 13:33Z: first full read of #1227 (SEC-024, text of ADR-0184) started: Claude Sonnet 5.5, high, RULES 42.
 - 13:35Z: coordinator 445 ends at its context limit; 446 goes on.
+- 13:34Z: coordinator 446 took over from 445 (automatic start 312 of 325). No answer to the eighteen open cards yet.
+- 13:35Z: the first read of #1229 (PLT-056) was stopped: Eldon's side wrote at 13:29Z that the draft is being rebuilt on PostgreSQL and asked to hold the card for ADR-0120 (#950 8255316501). A new read starts when they name the head.
+- 13:35Z: join read of #1046 (SEC-026) from 7e4a081c to d8bf98fd started: Claude Sonnet 5.5, high, RULES 42. The approval waits for the partner's card.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

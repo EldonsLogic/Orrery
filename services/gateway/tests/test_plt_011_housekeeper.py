@@ -19,12 +19,12 @@ if str(GATEWAY_PARENT) not in sys.path:
 
 from test_plt_011_budget_store import _regional, _regional_meter, _transport  # noqa: E402
 from gateway import Attribution, BudgetLayer, BudgetPolicy, LocalBudgetStore  # noqa: E402
-from gateway.budget_store import RegionalBudgetStores  # noqa: E402
+from gateway.budget_store import RegionalBudgetStores, Spend, UnsettledCharge, new_op_id  # noqa: E402
 from gateway.housekeeper import BudgetHousekeeper, HousekeeperConfig  # noqa: E402
 
 WHO = Attribution("ag", "gr")
 CONFIG = dict(interval_s=10.0, owed_alarm_s=300.0, release_alarm_s=300.0, stale_alarm_s=600.0, delivery_limit=100,
-              delivery_deadline_s=5.0, max_backoff_s=80.0)
+              delivery_deadline_s=5.0, max_backoff_s=80.0, charge_alarm_s=300.0, settle_limit=100)
 
 
 def layers(tenant: str) -> tuple[BudgetLayer, ...]:
@@ -66,7 +66,8 @@ class ConfigTests(Setup):
         for name, bad in (("interval_s", 0), ("owed_alarm_s", -1), ("release_alarm_s", float("nan")),
                           ("stale_alarm_s", float("inf")), ("delivery_deadline_s", True), ("max_backoff_s", "5"),
                           ("delivery_limit", 0), ("delivery_limit", 10_001), ("delivery_limit", 2.0),
-                          ("max_backoff_s", 5.0)):
+                          ("max_backoff_s", 5.0), ("charge_alarm_s", 0), ("settle_limit", 0),
+                          ("settle_limit", 1001), ("settle_limit", True)):
             with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
                 HousekeeperConfig(**{**CONFIG, name: bad})
 
@@ -145,6 +146,38 @@ class PassTests(Setup):
         self.assertNotIn("987654", line)
         with self.assertLogs("gateway.housekeeper", logging.ERROR):
             keeper.run_once("r1")  # repeated on every pass while it stays old
+
+    def test_a_pass_settles_due_charges_of_every_tenant_before_the_sweep(self) -> None:
+        clock, alerts = Clock(), []
+        store = LocalBudgetStore(clock=clock)
+        hold = store.reserve("t_a", layers("t_a"), cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=60)
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        store.record_unsettled(UnsettledCharge(new_op_id(), "t_a", hold.hold_id, 50, 5, Spend(40, 4), attribution=WHO))
+        store.record_unsettled(UnsettledCharge(new_op_id(), "t_b", None, 7, 1, layers=layers("t_b"), attribution=WHO))
+        clock.now += 61  # past the hold's TTL: settled first, so the sweep never charges its estimate
+        keeper = self.keeper(self.router(store, alerts))
+        self.assertEqual(keeper.run_once("r1"), ())
+        self.assertEqual((store._layers[("tenant", "t_a", "t_a")].spent, store._layers[("tenant", "t_b", "t_b")].spent),
+                         ([50, 5], [7, 1]))
+        # The late commit's own alert and the charge without a hold's; no estimate charge.
+        self.assertEqual(sorted((a.kind, a.tenant_id) for a in alerts), [("overrun", "t_a"), ("overrun", "t_b")])
+        self.assertEqual((store._due("t_a"), store._due("t_b"), store.backlog().charges_due), (False, False, 0))
+
+    def test_the_alarm_names_an_old_due_charge_by_ids_only(self) -> None:
+        clock = Clock()
+        store = LocalBudgetStore(clock=clock)
+        stuck = UnsettledCharge(new_op_id(), "t_a", "hold_gone", 987_654, 5, Spend(40, 4), attribution=WHO)
+        store.record_unsettled(stuck)
+        keeper = self.keeper(self.router(store))
+        with self.assertNoLogs("gateway.housekeeper", logging.ERROR):
+            keeper.run_once("r1")  # due (stuck: a person decides), but young
+        clock.now += 301
+        with self.assertLogs("gateway.housekeeper", logging.ERROR) as logs:
+            self.assertEqual(keeper.run_once("r1"), ())
+        (line,) = logs.output
+        self.assertIn(f"charge due old: region=r1 charge={stuck.charge_id} tenant=t_a stage=stuck age_s=301 due=1",
+                      line)
+        self.assertNotIn("987654", line)
 
     def test_a_failing_step_never_skips_the_next_and_logs_its_class_only(self) -> None:
         clock, alerts = Clock(), []

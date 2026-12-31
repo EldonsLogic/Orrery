@@ -192,6 +192,52 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
         with self.assertNoLogs("gateway", "ERROR"):  # an event owed in the store stops nobody: no latch line
             store.record_unsettled(owes)
 
+    def test_settle_all_replays_the_due_charges_of_every_tenant_once(self) -> None:
+        # PLT-011 part 4: the housekeeper's settle step, the same replay as settle_unsettled, for every tenant of the store.
+        store = self.store()
+        store.record_unsettled(owed(self.sent(store)))
+        store.record_unsettled(owed(cost=7, tokens=1, tenant="t_b", layers=LAYERS_B, late=True))
+        self.assertEqual(store.settle_all(10), ())
+        self.assertEqual(store.settle_all(10), ())
+        self.assertEqual(self.totals(store, TENANT), ([50, 5], [0, 0]))
+        self.assertEqual(self.totals(store, ("tenant", "t_b", "t_b"))[0], [7, 1])
+        self.assertEqual((store.backlog().charges_due, store.backlog().oldest_charge), (0, None))
+        self.reserve(store)
+        self.reserve(store, "t_b")
+
+    def test_settle_all_takes_its_limit_of_tenants_and_leaves_a_stuck_charge_to_an_administrator(self) -> None:
+        store = self.store()
+        stuck = UnsettledCharge(new_op_id(), "t_a", "hold_gone", 41, 4, Spend(40, 4), attribution=WHO)
+        store.record_unsettled(stuck)
+        self.assertEqual([c.charge_id for c in store.settle_unsettled("t_a")], [stuck.charge_id])  # now stuck
+        store.record_unsettled(owed(cost=7, tokens=1, tenant="t_b", layers=LAYERS_B))
+        store.record_unsettled(owed(cost=3, tokens=1))
+        for bad in (0, 1001, True, 2.0):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                store.settle_all(bad)
+        # One tenant per call here, the one waiting longest (a stuck charge is never picked): t_b, written down first.
+        self.assertEqual(store.settle_all(1), ())
+        self.assertEqual((self.totals(store, ("tenant", "t_b", "t_b"))[0], store.backlog().charges_due), ([7, 1], 2))
+        self.assertEqual([c.charge_id for c in store.settle_all(10)], [stuck.charge_id])
+        self.assertEqual((self.totals(store, TENANT)[0], self.totals(store, ("tenant", "t_b", "t_b"))[0]),
+                         ([3, 1], [7, 1]))
+        backlog = store.backlog()
+        self.assertEqual((backlog.charges_due, backlog.oldest_charge.item_id, backlog.oldest_charge.kind,
+                          backlog.oldest_charge.tenant_id), (1, stuck.charge_id, "stuck", "t_a"))
+        self.assertGreaterEqual(backlog.oldest_charge.age_s, 0)
+
+    def test_the_backlog_names_the_oldest_due_charge_by_ids_only(self) -> None:
+        store = self.store()
+        first, second = owed(self.sent(store)), owed(cost=7, tokens=1, tenant="t_b", layers=LAYERS_B)
+        store.record_unsettled(first)
+        store.record_unsettled(second)
+        store.record_unsettled(owed(cost=1, tokens=1, charge_due=False, event_due=True))
+        backlog = store.backlog()
+        self.assertEqual((backlog.charges_due, backlog.oldest_charge.item_id, backlog.oldest_charge.kind,
+                          backlog.oldest_charge.tenant_id, backlog.oldest_charge.hold_id),
+                         (2, first.charge_id, "commit", "t_a", None))
+        self.assertEqual((backlog.owed, backlog.releases_due, backlog.oldest_release), (0, 0, None))
+
 
 class UnsettledRouterTests(StoreHooks, unittest.TestCase):
     def test_a_commit_with_an_unknown_outcome_is_counted_once(self) -> None:

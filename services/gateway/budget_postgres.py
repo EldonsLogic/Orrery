@@ -44,6 +44,7 @@ from .budget_store import (
     TenantLatched,
     UnsettledCharge,
     _new_hold_id,
+    check_settle_limit,
     new_op_id,
 )
 from .metering import LAYER_KINDS, BudgetLayer, BudgetPolicy, BudgetRefusedError
@@ -82,7 +83,7 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
             AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve_unless_latched',
                 'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
                 'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'release_owed',
-                'owed_of', 'record_release', 'backlog_age'))
+                'owed_of', 'record_release', 'backlog_age', 'due_tenants'))
         OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL
         OR to_regprocedure('gateway_budget.owe_estimate_charged(text[])') IS NULL"""
 # Owed alert kinds this gateway sends (migrations 0004 and 0006). A row of any other kind is logged, never sent and
@@ -276,6 +277,9 @@ class PostgresBudgetStore(BudgetStore):
         # hold). In memory only, so a restart loses them and their holds are charged their estimate at the TTL, as
         # before slice C2 (README). Written down by the tenant's next reservation or by `sweep`; never refuses anyone.
         self._releases: dict[str, tuple[str, str]] = {}
+        # Tenants whose last replay by the settle step failed (a lock it waited for, an outage): they go last on the
+        # next pass, so one tenant never takes the step from the others. Only tenants still listed are kept.
+        self._settle_failed: set[str] = set()
 
     def close(self) -> None:
         with self._pending_lock:
@@ -526,9 +530,10 @@ class PostgresBudgetStore(BudgetStore):
             raise _odd("record")
         return row["due"]
 
-    def _flush(self, tenant_id: str, refuse: bool = True) -> tuple[UnsettledCharge, ...]:
+    def _flush(self, tenant_id: str | None, refuse: bool = True) -> tuple[UnsettledCharge, ...]:
         """Writes what the database did not take yet, before any reservation; refuses this tenant if one of its own is
-        still not written (or, with `refuse=False`, returns them). While the database is out a reservation waits for
+        still not written (or, with `refuse=False`, returns them). With None (the settle step) it writes every tenant's
+        that was not refused for its content. While the database is out a reservation waits for
         at most one failed write: the failed charge goes last. A charge refused for its content is tried again only
         for its own tenant (each of them, once per call of that tenant)."""
         with self._pending_lock:
@@ -556,9 +561,9 @@ class PostgresBudgetStore(BudgetStore):
             raise TenantLatched("an unsettled charge of the tenant is not written down yet")
         return own
 
-    def _settle(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+    def _settle(self, tenant_id: str, deadline_s: float | None = None) -> tuple[UnsettledCharge, ...]:
         rows = self._db.call("settle", "SELECT * FROM gateway_budget.settle_due($1, $2)", (self.region, tenant_id),
-                             self._settle_s)
+                             self._settle_s if deadline_s is None else deadline_s)
         left = tuple(_unsettled(row, tenant_id) for row in rows)
         self._latch_log.tell(tenant_id, left)  # `stuck`, `meter` (event owed) or `commit` (the replay failed)
         return left
@@ -574,6 +579,44 @@ class PostgresBudgetStore(BudgetStore):
             if own:
                 return own
             raise
+
+    def settle_all(self, limit: int) -> tuple[UnsettledCharge, ...]:
+        """As the port says. First writes down the charges this process kept (any tenant's, not one the database refused
+        for its content), then lists up to `limit` tenants of the region with a charge due (`due_tenants`, migration
+        0008) and replays each with `settle_due`, each in its own transaction with one attempt limit, no new tenant
+        after `settle_deadline_s`. A tenant whose replay fails (a lock it waited for, an outage) is logged (its id and
+        the error class), the next one is tried, and it goes last on the next pass; it raises only when the list fails
+        or every replay it tried failed. No tenant check: a tenant gone from the directory is still settled, as
+        `sweep` charges it."""
+        check_settle_limit(limit)
+        self._flush(None, refuse=False)
+        with self._pending_lock:
+            failed_before = set(self._settle_failed)
+        ask = min(1000, limit + len(failed_before))
+        rows = self._db.call("due_tenants", "SELECT * FROM gateway_budget.due_tenants($1, $2)", (self.region, ask),
+                             self._deadline_s)
+        try:
+            listed = [_text(row[0]) for row in rows]
+        except (TypeError, ValueError, KeyError, IndexError):
+            raise _odd("due_tenants") from None
+        if len(listed) > ask or len(set(listed)) != len(listed):
+            raise _odd("due_tenants")
+        tenants = ([t for t in listed if t not in failed_before] + [t for t in listed if t in failed_before])[:limit]
+        end, left, tried, failed = time.monotonic() + self._settle_s, [], set(), set()
+        for tenant_id in tenants:
+            if time.monotonic() >= end:
+                break
+            tried.add(tenant_id)
+            try:
+                left.extend(self._settle(tenant_id, self._attempt_s))
+            except BudgetStoreUnavailable as exc:
+                failed.add(tenant_id)
+                _log.warning("budget settle step: replay failed: tenant=%s error=%s", tenant_id, type(exc).__name__)
+        with self._pending_lock:
+            self._settle_failed = ((self._settle_failed & set(listed)) - (tried - failed)) | failed
+        if tried and failed == tried:
+            raise BudgetStoreUnavailable("no due charge could be replayed")
+        return tuple(left)
 
     def mark_event_written(self, tenant_id: str, charge_id: str, event_id: str) -> bool:
         self._check_tenant(tenant_id)
@@ -613,8 +656,9 @@ class PostgresBudgetStore(BudgetStore):
         return tuple(_owed_item(r, tenant_id) for r in rows)
 
     def backlog(self) -> Backlog:
-        """As the port says, from the database (migration 0007; a database without it fails here only, never a call).
-        Releases kept only in this process's memory are not in it until they are written down (`sweep` writes them)."""
+        """As the port says, from the database (migrations 0007 and 0008; a database without them fails here only, never
+        a call). Releases kept only in this process's memory are not in it until they are written down (`sweep` writes
+        them), nor are charges kept there (the settle step writes them)."""
         row = self._db.call("backlog", "SELECT * FROM gateway_budget.backlog_age($1)", (self.region,),
                             self._deadline_s)
         if len(row) != 1:
@@ -627,11 +671,18 @@ class PostgresBudgetStore(BudgetStore):
             oldest_release = None if row["release_op"] is None else OldestItem(
                 _text(row["release_op"]), "release", _text(row["release_tenant"]), _age(row["release_age_s"]),
                 _text(row["release_hold"]))
-        except (TypeError, ValueError):
+            charges = _count("backlog", row["charges_due"])
+            if row["due_charge"] is not None and not isinstance(row["due_stuck"], bool):
+                raise ValueError("not a flag")
+            oldest_charge = None if row["due_charge"] is None else OldestItem(
+                _text(row["due_charge"]), "stuck" if row["due_stuck"] else "commit", _text(row["due_tenant"]),
+                _age(row["due_age_s"]))
+        except (TypeError, ValueError, KeyError):  # KeyError: a database of version 7
             raise _odd("backlog") from None
-        if (oldest_owed is None) != (owed == 0) or (oldest_release is None) != (due == 0):
+        if ((oldest_owed is None) != (owed == 0) or (oldest_release is None) != (due == 0)
+                or (oldest_charge is None) != (charges == 0)):
             raise _odd("backlog")
-        return Backlog(owed, due, oldest_owed, oldest_release)
+        return Backlog(owed, due, oldest_owed, oldest_release, charges, oldest_charge)
 
 
 def _text(value: object) -> str:

@@ -46,6 +46,11 @@ On the same branch, at the coordinator's word, to keep the number of open pull r
 - Security look: the list carries no engine-generated id, because such an id can hold a name; the schema takes no id with spaces, dots, slashes or an at sign. The refusal names no member. Pausing a member or taking roles away is never refused.
 - Open: an apply that changes a role can itself give a member two ranges. Nothing in this contract refuses that apply; the `sync_members` call after it does. ADR-0039 item 8 has the rest, and it is not built.
 
+## Third part: the read of 932e6f69 (Claude Sonnet 5.6, approve, two Lows)
+- Low 1, fixed: 5.6.6 and ADP-C-081 say "more closed" and "less closed", with each step of a field named. Hidden to read-only adds sight, so it waits for the module.
+- Low 2, fixed: a role step that waits has a reason code of its own, `module_off`, and the plan step names the role, each entity and its module (`moduleOff`). The text asks the product to say both ways out; the words are in i18n.js, in English and Arabic. No screen uses them yet, because no adapter lists 0.5.0.
+- Info: `returned_conflicts` compares an entry again that comes back under a module that was on all the time. The location move is not particular to modules, so the text does not name it.
+
 ## Tokens or cost
 Unknown.
 

@@ -22,7 +22,7 @@
       "unevaluatedProperties": false
     },
     "reasonCode": {
-      "enum": ["protected_subject", "unsupported_step_kind", "unsupported_value_type", "storage_not_additive", "multi_statement", "unique_or_index", "subject_exists", "subject_missing", "subject_in_use", "state_in_use", "definition_conflict", "recovery_required", "limit_exceeded"]
+      "enum": ["protected_subject", "unsupported_step_kind", "unsupported_value_type", "storage_not_additive", "multi_statement", "unique_or_index", "subject_exists", "subject_missing", "subject_in_use", "state_in_use", "definition_conflict", "recovery_required", "limit_exceeded", "module_off"]
     },
     "plan": {
       "type": "object",
@@ -41,9 +41,23 @@
               "seq": { "type": "integer", "minimum": 1 },
               "disposition": { "enum": ["ok", "gated", "blocked", "unsupported", "already_applied"] },
               "ddlImpact": { "enum": ["none", "additive", "semantic"], "description": "Adapter's own assessment; never lower than the artifact's." },
-              "reasonCode": { "$ref": "#/$defs/reasonCode" }
+              "reasonCode": { "$ref": "#/$defs/reasonCode" },
+              "moduleOff": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "description": "Since 0.5.0 (engine-adapter.md 5.6.6): with reasonCode module_off, each entity on which this role step adds something while its module is off, by entity id. Blueprint ids only; the caller shows their labels.",
+                "items": {
+                  "type": "object", "required": ["role", "entity", "module"], "additionalProperties": false,
+                  "properties": {
+                    "role": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" },
+                    "entity": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" },
+                    "module": { "enum": ["crm", "manufacturing", "marketing", "projects"], "description": "A module that brings the entity's mapping entry back when it is switched on." }
+                  }
+                }
+              }
             },
-            "allOf": [{ "if": { "properties": { "disposition": { "enum": ["gated", "blocked", "unsupported"] } } }, "then": { "required": ["reasonCode"] } }]
+            "allOf": [
+              { "if": { "properties": { "reasonCode": { "const": "module_off" } }, "required": ["reasonCode"] }, "then": { "required": ["moduleOff"], "properties": { "disposition": { "const": "blocked" } } }, "else": { "not": { "required": ["moduleOff"] } } },
+              { "if": { "properties": { "disposition": { "enum": ["gated", "blocked", "unsupported"] } } }, "then": { "required": ["reasonCode"] } }]
           }
         },
         "storage": {

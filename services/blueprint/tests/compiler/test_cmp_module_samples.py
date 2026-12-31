@@ -408,6 +408,9 @@ def test_an_entry_that_comes_back_under_another_module_is_compared():
     assert "crm_activity engineRecords" not in M.returned_conflicts(built, base, (m, bp))
     _entry(m, "crm_activity")["engineRecords"].pop()
     assert "crm_activity engineRecords" in M.returned_conflicts(built, base, (m, bp))
+    # also when that module was on all the time and only its concept moved
+    base = M._with(("projects",), 2)
+    assert "crm_activity engineRecords" in M.returned_conflicts(built, (M.mapping_for(base), base), (m, bp))
 
 
 def test_a_field_counts_when_the_records_have_it_and_the_newest_revision_still_does():
@@ -527,7 +530,8 @@ def test_a_record_range_that_gets_narrower_while_the_module_is_off_takes_effect_
     a = M.between(base, target)
     assert [(s["kind"], s["pointer"]) for s in a["steps"]] == [("role.upsert", "/roles/sales_rep")]
     gone = M.gone_entries(M.mapping_for(M._with(KEYS, 1)), M.mapping_for(target))
-    assert {"crm_activity"} == gone & {p["entity"] for p in _role(target, "sales_rep")["permissions"]}
+    assert {"crm_activity"} == gone.keys() & {p["entity"] for p in _role(target, "sales_rep")["permissions"]}
+    assert gone["crm_activity"] == "crm" and gone["email_campaign"] == "marketing"
     before, after = _role(base, "sales_rep"), a["steps"][0]["params"]["definition"]
     assert M.role_change(before, after, "crm_activity") == ({"records"}, set())
     assert M.role_refusal(before, after, gone) is None
@@ -535,11 +539,15 @@ def test_a_record_range_that_gets_narrower_while_the_module_is_off_takes_effect_
     back = a["inverse"]["steps"][0]["params"]["definition"]
     assert M.role_change(after, back, "crm_activity") == (set(), {"records"})
     assert M.role_refusal(after, back, gone, undo_of=(before, after)) is None
-    assert M.role_refusal(after, back, gone) == "unsupported_value_type"
-    assert M.role_refusal(after, back, set()) is None  # nothing waits on an entity whose entry stayed
+    assert M.role_refusal(after, back, gone) == ("module_off", [{"role": "sales_rep", "entity": "crm_activity", "module": "crm"}])
+    assert M.role_refusal(after, back, {}) is None  # nothing waits on an entity whose entry stayed
     wider = copy.deepcopy(back)
     next(p for p in wider["permissions"] if p["entity"] == "crm_activity")["actions"].append("delete")
-    assert M.role_refusal(after, wider, gone, undo_of=(before, after)) == "unsupported_value_type"
+    assert M.role_refusal(after, wider, gone, undo_of=(before, after))[0] == "module_off"
+
+
+GONE = {"crm_activity": "crm"}  # an entity whose entry is gone, and the module that brings it back
+WAITS = ("module_off", [{"role": "sales_rep", "entity": "crm_activity", "module": "crm"}])
 
 
 def _scope(kind, *values):
@@ -568,7 +576,7 @@ def test_a_record_range_that_is_not_surely_narrower_waits_for_the_module(was, no
     role = _role(M._with((), 1), "sales_rep")
     before, after = {**role, "scope": was}, {**role, "scope": now}
     assert M.role_change(before, after, "crm_activity") == ({"records"} if takes else set(), {"records"} if adds else set())
-    assert M.role_refusal(before, after, {"crm_activity"}) == ("unsupported_value_type" if adds else None)
+    assert M.role_refusal(before, after, GONE) == (WAITS if adds else None)
 
 
 ALL = ["read", "create", "update"]
@@ -583,6 +591,7 @@ ALL = ["read", "create", "update"]
     ({"actions": ALL, "readOnlyFields": ["subject"]}, {"actions": ALL, "hiddenFields": ["subject"]}, {"field subject"}, set()),
     ({"actions": ALL, "hiddenFields": ["subject"]}, {"actions": ALL, "readOnlyFields": ["subject"]}, set(), {"field subject"}),
     ({"actions": ALL, "readOnlyFields": ["subject"]}, {"actions": ALL}, set(), {"field subject"}),
+    ({"actions": ALL, "hiddenFields": ["subject"]}, {"actions": ALL}, set(), {"field subject"}),
     ({"actions": ["read"]}, None, {"action read"}, set()),
     (None, {"actions": ["read"], "hiddenFields": ["subject"]}, set(), {"action read"}),
     (None, None, set(), set()),
@@ -592,7 +601,7 @@ def test_what_a_role_step_takes_away_and_adds_while_the_module_is_off(was, now, 
     before, after = ({**role, "permissions": [{"entity": "customer", "actions": ["read"]}]
                       + ([{"entity": "crm_activity", **p}] if p else [])} for p in (was, now))
     assert M.role_change(before, after, "crm_activity") == (takes, adds)
-    assert M.role_refusal(before, after, {"crm_activity"}) == ("unsupported_value_type" if adds else None)
+    assert M.role_refusal(before, after, GONE) == (WAITS if adds else None)
 
 
 def test_a_wider_range_adds_nothing_on_records_the_role_no_longer_has():
@@ -600,14 +609,16 @@ def test_a_wider_range_adds_nothing_on_records_the_role_no_longer_has():
     before = {**_role(M._with((), 1), "sales_rep"), "scope": _scope("own_records")}
     after = {**before, "scope": _scope("company"), "permissions": [p for p in before["permissions"] if p["entity"] != "crm_activity"]}
     assert M.role_change(before, after, "crm_activity") == ({"action create", "action read", "action update"}, set())
-    assert M.role_refusal(before, after, {"crm_activity"}) is None
-    assert M.role_refusal(before, after, {"crm_activity", "customer"}) == "unsupported_value_type"  # customer is still there
+    assert M.role_refusal(before, after, GONE) is None
+    assert M.role_refusal(before, after, {**GONE, "customer": "crm"}) == ("module_off", [{**WAITS[1][0], "entity": "customer"}])
 
 
 def test_a_new_role_with_a_right_on_such_an_entity_waits():
     role = _role(M._with((), 1), "sales_rep")
-    assert M.role_refusal(None, role, {"crm_activity"}) == "unsupported_value_type"
-    assert M.role_refusal(None, role, {"bom"}) is None
+    assert M.role_refusal(None, role, GONE) == WAITS
+    assert M.role_refusal(None, role, {"bom": "manufacturing"}) is None
+    # every entity is named, by id
+    assert [w["entity"] for w in M.role_refusal(None, role, {"task": "projects", **GONE, "lead": "crm"})[1]] == ["crm_activity", "lead", "task"]
 
 
 @pytest.mark.parametrize("edit,found", [

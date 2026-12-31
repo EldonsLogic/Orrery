@@ -457,3 +457,37 @@ def test_every_error_code_has_a_row_in_the_table_and_the_table_no_other():
     table = {r[1].strip(" `"): r[-2].strip() for r in rows}
     assert set(table) == set(schema["properties"]["code"]["enum"])
     assert table["scope_conflict"] == "no"
+
+
+# --- why a role step waits for a module (engine-adapter.md 5.6.6)
+OFF = {"role": "sales_rep", "entity": "crm_activity", "module": "crm"}
+
+
+@pytest.mark.parametrize("more,ok", [
+    ({"reasonCode": "module_off", "moduleOff": [OFF]}, True),
+    ({"reasonCode": "module_off", "moduleOff": [OFF, {**OFF, "entity": "bom", "module": "manufacturing"}]}, True),
+    ({"reasonCode": "module_off"}, False),  # the code alone does not tell a person what to do
+    ({"reasonCode": "module_off", "moduleOff": []}, False),
+    ({"reasonCode": "module_off", "moduleOff": [OFF], "disposition": "gated"}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{k: v for k, v in OFF.items() if k != "role"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{k: v for k, v in OFF.items() if k != "entity"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{k: v for k, v in OFF.items() if k != "module"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{**OFF, "note": "x"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{**OFF, "entity": "CRM Activity"}]}, False),
+    ({"reasonCode": "module_off", "moduleOff": [{**OFF, "module": "stock"}]}, False),
+    ({"reasonCode": "unsupported_value_type", "moduleOff": [OFF]}, False),
+    ({"moduleOff": [OFF], "disposition": "ok"}, False),
+    ({"reasonCode": "unsupported_value_type"}, True),
+])
+def test_a_step_that_waits_for_a_module_names_role_entity_and_module(more, ok):
+    plan = {"planToken": "pln_example000000000001", "artifactId": sample("enable")["artifactId"], "siteConfigHash": "sha256:" + "0" * 64,
+            "verdict": "rejected", "steps": [{"seq": 1, "disposition": "blocked", "ddlImpact": "none", **more}],
+            "storage": {"additive": 0, "semantic": 0, "statementCount": 0}, "evidenceRef": "evd_example01", "expiresInSeconds": 900}
+    assert adapter("plan", "plan").is_valid(plan) is ok
+
+
+def test_the_plan_reason_codes_of_the_text_are_those_of_the_schema():
+    codes = json.loads((C / "engine-adapter/plan.schema.json").read_text(encoding="utf-8"))["$defs"]["reasonCode"]["enum"]
+    text = (C / "engine-adapter.md").read_text(encoding="utf-8")
+    line = text[text.index("### 5.4 Plan reason codes"):].splitlines()[1]
+    assert {c for c in codes if f"`{c}`" in line} == set(codes) and "module_off" in codes

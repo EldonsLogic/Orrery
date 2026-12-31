@@ -129,6 +129,14 @@ def test_every_reason_of_a_module_change_that_cannot_be_undone_has_words():
             assert not re.search("frappe|erpnext|doctype|engine", text, re.I), code
 
 
+def test_the_refusal_because_a_module_is_off_names_role_entity_module_and_both_ways_out():
+    """engine-adapter.md 5.6.6: the parameters are those of `moduleOff` in the plan."""
+    en, ar = re.findall(r"'reason\.module_off': '([^']+)',", (STATIC / "i18n.js").read_text(encoding="utf-8"))
+    for text in (en, ar):
+        assert set(re.findall(r"\{(\w+)\}", text)) == {"role", "entity", "module"}
+    assert "Switch the module on" in en and "take away" in en and "nothing was changed" in en
+
+
 def test_a_change_is_compiled_with_the_mapping_its_base_was_applied_with(client, s, monkeypatch):
     """engine-mapping.md rule 11: the compiler cannot tell where the base mapping comes from, so the caller gives it."""
     seen = []

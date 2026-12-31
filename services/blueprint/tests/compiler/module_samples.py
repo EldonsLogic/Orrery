@@ -191,9 +191,9 @@ def returned_conflicts(built: tuple[dict, dict], base: tuple[dict, dict], target
     (held, first), (was, off), (back, now) = built, base, target
     on = [set(bp.get("modules", {})) for bp in (first, off, now)]
     returned, stayed = (on[0] - on[1]) & on[2], {e["blueprintEntity"] for e in was["entities"]}
-    # an entry comes back with a module that it had, or under another one that this plan switches on
+    # an entry comes back with a module that it had, or under another one
     names = {n for k in returned for n in first["modules"][k]["entities"].values()}
-    names |= {n for k in on[2] - on[1] for n in now["modules"][k]["entities"].values()}
+    names |= {n for k in on[2] for n in now["modules"][k]["entities"].values()}
     names &= {e["blueprintEntity"] for e in held["entities"]} - stayed
     fields = [{e["id"]: {f["id"] for f in e["fields"]} for e in bp["entities"]} for bp in (first, now)]
     out = []
@@ -274,9 +274,10 @@ def _grant_conflict(built: tuple, target: tuple, role: str, name: str, same: set
 
 
 # --- a role step while a module is off (engine-adapter.md 5.6.6); the test adapter takes this over
-def gone_entries(built: dict, now: dict) -> set[str]:
-    """The entities whose mapping entry went with a module."""
-    return {e["blueprintEntity"] for e in built["entities"]} - {e["blueprintEntity"] for e in now["entities"]}
+def gone_entries(built: dict, now: dict) -> dict[str, str]:
+    """Each entity whose mapping entry went with a module, and the (first) module that brings it back."""
+    here = {e["blueprintEntity"] for e in now["entities"]}
+    return {e["blueprintEntity"]: min(e["concepts"]).split(".")[0] for e in built["entities"] if e["blueprintEntity"] not in here}
 
 
 def role_change(before: dict | None, after: dict, name: str) -> tuple[set, set]:
@@ -303,12 +304,13 @@ def _range_change(was: dict, now: dict) -> tuple[bool, bool]:
     return bool(a - b), bool(b - a)
 
 
-def role_refusal(before: dict | None, after: dict, gone: set[str], undo_of: tuple | None = None) -> str | None:
+def role_refusal(before: dict | None, after: dict, gone: dict[str, str], undo_of: tuple | None = None) -> tuple[str, list] | None:
     """What a role step adds on an entity whose entry is gone is blocked, and the step with it. The one exception is the undo
-    of a step (`undo_of`: its role before and after), which gives back exactly what that step took."""
+    of a step (`undo_of`: its role before and after), which gives back exactly what that step took. With the reason code comes what a person has to know: `moduleOff` of the plan."""
     if undo_of and undo_of == (after, before):
         return None
-    return "unsupported_value_type" if any(role_change(before, after, name)[1] for name in gone) else None
+    waits = [{"role": after["id"], "entity": name, "module": gone[name]} for name in sorted(gone) if role_change(before, after, name)[1]]
+    return ("module_off", waits) if waits else None
 
 
 # --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over

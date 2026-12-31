@@ -329,3 +329,38 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
             back = self._reloaded(doc)
             back.is_debit_note, back.shipping_address_name = 0, self._buyer_paris  # the delivery moves abroad
             self.assertIn(ASKED, self._refused(back))
+
+    def test_06_a_person_s_answer_on_a_uae_draft_is_asked_again_when_its_facts_change(self):
+        _set_trn(TRN)
+        again = DOCUMENT_LABELS["uae_answers_asked_again"][1]
+        with self.subTest("Implementing State typed on the draft, then the delivery address changes"):
+            doc = self._reloaded(self._draft())
+            doc.set(IMPLEMENTING, "Yes")
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self.assertEqual(self._reloaded(doc).get(IMPLEMENTING), "Yes", "kept while its facts stand")
+            doc = self._reloaded(doc)
+            doc.shipping_address_name = self._buyer_abu_dhabi
+            frappe.local.message_log = []
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self.assertEqual(self._reloaded(doc).get(IMPLEMENTING) or "", "")
+            self.assertIn(f"{again} {ASKED}", _messages())
+            self.assertIn(ASKED, self._refused(self._reloaded(doc)))
+
+        with self.subTest("registration typed on the draft, then the customer's TRN changes on its own record"):
+            registered = facts.BUYER_REGISTERED_FIELD
+            doc = self._draft()  # "No" by a person, no TRN on the customer
+            self.assertEqual(self._reloaded(doc).get(registered), "No")
+            try:
+                frappe.db.set_value("Customer", CUSTOMER, "tax_id", NEW_TRN)
+                frappe.db.commit()
+                doc = self._reloaded(doc)
+                doc.save(ignore_permissions=True)  # the engine copies the customer's TRN onto the draft first
+                frappe.db.commit()
+                saved = self._reloaded(doc)
+                self.assertEqual((saved.tax_id, saved.get(registered) or ""), (NEW_TRN, ""))
+                self.assertIn(DOCUMENT_LABELS["uae_buyer_registration_missing"][1], self._refused(saved))
+            finally:
+                frappe.db.set_value("Customer", CUSTOMER, "tax_id", None)
+                frappe.db.commit()

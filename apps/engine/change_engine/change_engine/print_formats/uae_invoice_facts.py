@@ -9,7 +9,8 @@ suggested. This module:
 * suggests defaults on a UAE company's draft invoice (``fill_defaults``, a ``validate`` hook that
   acts only on a draft save, never on the save that posts). A default is given only where the
   system knows the answer; every answer in doubt stays blank and must be given by a person. Only
-  answers that code suggested are renewed; an answer a person gave or cleared is kept, and all
+  answers that code suggested are renewed; an answer a person gave or cleared is kept until a fact it
+  rests on changes (``_RESTS_ON``), and is then cleared and asked again (ADR-0142 addendum 2); all
   six are asked again when the customer changes or the invoice is an amendment, also on a draft save
   that suggests nothing (another company's, or a note's). Who answered is
   worked out by the server on every save from the stored invoice, never taken from the save;
@@ -241,10 +242,12 @@ def _sources(doc: Any) -> dict[str, str]:
     return dict(zip(ANSWER_FIELDS, raw))
 
 
-def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
-    """Renew the answers code suggested; keep the ones a person gave or cleared. With ``fill`` off
-    (the save that posts) a suggestion whose facts changed is only cleared, never replaced."""
+def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> list[str]:
+    """Renew the answers code suggested; keep the ones a person gave or cleared while their facts stand. With
+    ``fill`` off (the save that posts) a suggestion whose facts changed is only cleared, never replaced. Returns
+    the answers cleared because a fact they rest on changed (``_warn_asked_again``); not code's own suggestions."""
     before = _before(doc)
+    asked: list[str] = []
     # The stored record only; a new invoice has none, and the value the save carries is ignored.
     source = _sources(before) if before is not None else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
     restart = _asks_again(before, doc)
@@ -269,6 +272,9 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
         elif source[field] != _CODE and current:
             source[field] = _PERSON  # given by a person, in any spelling: left for the check
         if source[field] == _PERSON:
+            if _stale(before, doc, field, current):  # ADR-0142 addendum 2: cleared, asked of a person again
+                _set(doc, field, "")
+                asked.append(field)
             continue
         if (field in _RESTS_ON and source[field] == _CODE and before is not None
                 and current != _CODE_VALUES[field]):
@@ -276,6 +282,8 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
             if not (new and not _facts_changed(before, doc, field) and (fill or _uae_draft(fm, before))):
                 _set(doc, field, "")
                 source[field] = _PERSON
+                if current and _facts_changed(before, doc, field):
+                    asked.append(field)
             continue
         if fill:
             _set(doc, field, new)
@@ -284,6 +292,28 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
             _set(doc, field, "")
             source[field] = _NOBODY
     _set(doc, SOURCE_FIELD, "".join(source[field] for field in ANSWER_FIELDS))
+    return asked
+
+
+def _stale(before: Any, doc: Any, field: str, current: str) -> bool:
+    """A person's answer this save leaves as stored while a fact it rests on changed (ADR-0142 addendum 2). An
+    answer typed in the same save as the fact is a new answer, given with the new facts, and is kept."""
+    return (before is not None and bool(current) and current == _raw(before, field)
+            and _facts_changed(before, doc, field))
+
+
+def _warn_asked_again(fm: Any, fields: list[str]) -> None:
+    """One message naming the answers cleared because a fact they rest on changed, in the catalogue's English
+    words (as the posting refusal). Never stops a save."""
+    if not fields or not hasattr(fm, "msgprint"):
+        return
+    try:
+        from .document_labels import DOCUMENT_LABELS
+
+        fm.msgprint(DOCUMENT_LABELS["uae_answers_asked_again"][1] + " "
+                    + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[field]][1] for field in fields))
+    except Exception:
+        return
 
 
 def _before(doc: Any) -> Any:
@@ -341,9 +371,11 @@ def _keep_stored_source(doc: Any) -> None:
     save is recorded under code's letter, so it stays tied to its facts; an answer under code's letter that is not
     code's value is cleared when a fact it rests on changes, and is then asked at posting; code's value stays as
     stored and is renewed at the next UAE draft save, or cleared by the save that posts when the facts no longer
-    support it. A new customer or an amendment's first save (``_asks_again``) clears every answer and records that
-    nobody gave it, as on a UAE draft; not on a save of a posted or cancelled invoice. Otherwise a record that cannot
-    be read (``_sources``) and an answer field not installed stay as stored."""
+    support it. A person's answer to one of them left as stored while one of its facts changes is cleared too, and
+    stays the person's to give again (``_stale``, ADR-0142 addendum 2), without a message. A new customer or an
+    amendment's first save (``_asks_again``) clears every answer and records that nobody gave it, as on a UAE draft;
+    not on a save of a posted or cancelled invoice. Otherwise a record that cannot be read (``_sources``) and an
+    answer field not installed stay as stored."""
     if not _has_field(doc, SOURCE_FIELD):
         return
     before = _before(doc)
@@ -370,6 +402,8 @@ def _keep_stored_source(doc: Any) -> None:
         if source[field] != _CODE and value and value != _raw(before, field):
             source[field] = _CODE  # given here: it stays tied to its facts, as code's suggestion is
             changed.append(field)
+        elif source[field] == _PERSON and _stale(before, doc, field, value):
+            _set(doc, field, "")  # a person's answer from a UAE draft: asked again, the letter stays the person's
         if (source[field] == _CODE and before is not None and value != _CODE_VALUES[field]
                 and _facts_changed(before, doc, field)):
             # Not code's value: cleared and asked at posting, never replaced by a suggestion (a person's blank).
@@ -744,7 +778,9 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     """``validate`` hook: suggest the defaults on a UAE company's draft. The save that posts runs
     ``validate`` with docstatus 1, and an invoice inserted already posted too: neither is filled,
     so posting refuses a blank instead of taking an answer nobody saw (ADR-0142 point 1). On that
-    save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
+    save a suggestion whose facts changed in the same call is cleared, and so is a person's answer whose facts
+    changed (ADR-0142 addendum 2), so posting refuses it. The answers cleared because a fact changed are named in
+    one message, on a draft save and on the save that posts."""
     fm = frappe_module or _frappe()
     docstatus = _get_attr_or_key(doc, "docstatus") or 0
     if docstatus in (0, 1) and _has_field(doc, PARTY_FACTS_FIELD):
@@ -760,7 +796,7 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
         return
     # Also while an answer field is not installed yet (a later patch not run): the installed answers
     # are handled as always and the record keeps who gave them (#1160 review M1); posting is refused.
-    _apply_defaults(fm, doc, fill=docstatus == 0)
+    _warn_asked_again(fm, _apply_defaults(fm, doc, fill=docstatus == 0))
     if docstatus == 0:
         _warn_if_late(fm, doc)
         _warn_if_unprintable(fm, doc)

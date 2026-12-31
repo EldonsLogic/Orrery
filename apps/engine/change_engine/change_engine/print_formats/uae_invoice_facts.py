@@ -419,12 +419,12 @@ _FAILED = object()
 
 
 def _address_time(fm: Any, address: str, quiet: bool) -> Any:
-    """When the Address record was last saved, read on the server for every saving user (ADR-0142 addendum 3): only
-    the time is read, only to be compared, and nothing of the record is shown; ``None`` when there is no such record
-    or no readable time. A read that fails stops the save (fail closed), except with ``quiet`` (a save that skips the
-    defaults, which may be another market's draft): there it gives ``_FAILED`` (``_address_edited``)."""
+    """When the Address record was last saved, read with the saving user's own rights (ADR-0142 point 8, as
+    ``_address_country``); ``None`` when it is missing, may not be read, or has no readable time. A read that fails
+    stops the save (fail closed), except with ``quiet`` (a save that skips the defaults, which may be another
+    market's draft): there it gives ``_FAILED`` (``_address_edited``, ADR-0142 addendum 3)."""
     try:
-        if not fm.db.exists("Address", address):
+        if not fm.db.exists("Address", address) or not fm.has_permission("Address", "read", doc=address):
             return None
         return _as_time(fm.db.get_value("Address", address, "modified"))
     except Exception:
@@ -436,10 +436,11 @@ def _address_time(fm: Any, address: str, quiet: bool) -> Any:
 def _address_edited(fm: Any, before: Any, doc: Any, field: str, read: dict[str, Any], quiet: bool) -> bool:
     """ADR-0142 addendum 2: an address ``field`` rests on was saved after the stored invoice ``before`` was (strictly
     later) and not after this save's own time (a later time is used once it has passed). Asked only when
-    ``_facts_changed`` is false, so the record is the one the stored invoice names. A time that is missing or cannot
-    be compared counts as not edited, so that no save asks again at every save. A read that failed (``_FAILED``,
-    only with ``quiet``) counts as edited (ADR-0142 addendum 3). ``read``: the times read in this save, by address
-    name."""
+    ``_facts_changed`` is false, so the record is the one the stored invoice names. A time that is missing, may not be
+    read or cannot be compared counts as not edited, so that no save asks again at every save (the engine itself
+    refuses a save with the person's own rights when they may not read the customer's billing or delivery
+    address). A read that failed (``_FAILED``, only with ``quiet``) counts as edited (ADR-0142 addendum 3).
+    ``read``: the times read in this save, by address name."""
     if field not in _RESTS_ON:
         return False
     since, until = _as_time(_get_attr_or_key(before, "modified")), _as_time(_get_attr_or_key(doc, "modified"))

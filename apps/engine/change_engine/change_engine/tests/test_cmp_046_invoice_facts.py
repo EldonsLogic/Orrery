@@ -861,15 +861,23 @@ class TestAddressRecordEdited(unittest.TestCase):
         self.assertEqual(getattr(self._saved(given), IS), "Yes", "a time with a zone cannot be compared")
         self.engine.edited["Abu Dhabi office"] = stamp.replace(microsecond=1).isoformat(" ")
         self.assertEqual(getattr(self._saved(given), IS), "", "a time given as text is read")
-        # A record that no longer exists has no time: nothing is asked (the engine itself refuses a link to it).
-        engine = self.engine = _Engine()
-        given = self._given(**{IS: "Yes", RC: "No"})
-        self._edit("Abu Dhabi office")
-        del engine.rows[("Address", "Abu Dhabi office")]
-        saved = self._saved(self._saved(given))
-        self.assertEqual(getattr(saved, IS), "Yes")
-        self.assertNotIn(_label(IS), " ".join(engine.messages))
-        self.assertNotIn("not found", " ".join(engine.messages))
+        # An address the saving user may not read: the record's time is not used, as its country is not (the engine
+        # itself refuses such a user's own save). A record that no longer exists has no time. Nothing is asked.
+        for hide in ("unreadable", "deleted"):
+            with self.subTest(hide):
+                engine = self.engine = _Engine()
+                given = self._given(**{IS: "Yes", RC: "No"})
+                self._edit("Abu Dhabi office")
+                if hide == "unreadable":
+                    engine.unreadable.add("Abu Dhabi office")
+                else:
+                    del engine.rows[("Address", "Abu Dhabi office")]
+                engine.time_reads.clear()
+                saved = self._saved(self._saved(given))
+                self.assertEqual(getattr(saved, IS), "Yes")
+                self.assertNotIn("Abu Dhabi office", engine.time_reads)
+                self.assertNotIn(_label(IS), " ".join(engine.messages))
+                self.assertNotIn("not found", " ".join(engine.messages))
         # A time later than this save's own (a clock set back) is used only once that time has passed: asked once.
         self.engine = _Engine()
         given = self._given(**{IS: "Yes"})
@@ -903,36 +911,6 @@ class TestAddressRecordEdited(unittest.TestCase):
         self.engine.time_reads.clear()
         self.assertEqual(getattr(self._saved(self._saved(riyadh)), IS), "Yes")
         self.assertEqual(self.engine.time_reads, [])
-
-    def test_an_address_the_saving_user_may_not_read_is_asked_again_once_and_nothing_of_it_is_shown(self):
-        # The delivery address: posting needs no right to read it (the billing address is refused at posting to a user
-        # who may not read it, ADR-0142 point 8). Its time is compared on the server; the message is the one any
-        # change of a fact gives, word for word the one a user who may read it gets.
-        said = []
-        for hidden in (False, True):
-            with self.subTest(hidden=hidden):
-                self.engine = _Engine()
-                given = self._given(**{IS: "Yes", RC: "No"})
-                if hidden:
-                    self.engine.unreadable.add("Abu Dhabi office")  # from here on the saving user may not read it
-                quiet = self._saved(given)  # not edited: nothing asked
-                self.assertEqual((getattr(quiet, IS), getattr(quiet, RC)), ("Yes", "No"))
-                self.assertEqual(self._asked(), [])
-                self._edit("Abu Dhabi office")
-                after = self._saved(quiet)
-                self.assertEqual((getattr(after, IS), getattr(after, RC)), ("", ""))
-                self.assertEqual(self._asked(), [ASKED_AGAIN + " " + ", ".join(_label(f) for f in (RC, IS))])
-                kept = self._saved(self._saved(after, **{IS: "Yes", RC: "No"}))  # answered again, saved: kept
-                self.assertEqual((getattr(kept, IS), getattr(kept, RC)), ("Yes", "No"))
-                self._edit("Abu Dhabi office")  # edited again, then posted straight away: refused
-                self.assertIn(_label(IS), self._refusal(self._saved(kept, docstatus=1)))
-                way_out = self._saved(kept)  # save the draft, answer again, save, post
-                again = self._saved(way_out, **{IS: "Yes", RC: "No"})
-                facts.check_before_posting(self._saved(again, docstatus=1), frappe_module=self.engine)
-                said.append(list(self.engine.messages))
-                for part in ("Abu Dhabi", "United Arab Emirates", "France", "Address", "not found", "read"):
-                    self.assertNotIn(part, " ".join(self.engine.messages))
-        self.assertEqual(said[0], said[1], "the user who may not read it is told nothing more or less")
 
     def test_a_read_that_fails_stops_a_uae_draft_save_and_asks_again_on_a_save_that_skips_the_defaults(self):
         given = self._given(**{IS: "Yes", RC: "No"})

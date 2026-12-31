@@ -19,8 +19,9 @@ what the offline suites can only assume (#1182 review Low 2):
 - a person's answer is asked again when its facts change, also when the address record it rests on is edited after the
   invoice was last saved (ADR-0142 addendum 2): posting straight away is refused, a save of the customer changes
   nothing, and after one draft save and the answers given again the invoice posts.
-- an Arabic user gets those messages in Arabic, and a user who may not read the delivery address is asked again once
-  after its record is edited, is told nothing of the record, and posts after one round (ADR-0142 addendum 3).
+- an Arabic user gets those messages in Arabic (ADR-0142 addendum 3). A save or a posting with the own rights of a
+  user who may not read the delivery address is refused by the engine itself, before our checks run, and changes
+  nothing; after its record is edited, the next save by a user who may read it asks again, and one round then posts.
 
 The company, its addresses, the customer, the items, the invoices and one limited user with its two address rights are
 made here and removed at the end (with one Arabic user), except
@@ -430,7 +431,7 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
                 frappe.set_user("Administrator")
                 frappe.local.lang = lang_was
 
-        with self.subTest("a user who may not read the delivery address: asked again once, told nothing of it, posts"):
+        with self.subTest("a user who may not read the delivery address: the engine refuses that user's own save"):
             doc = self._reloaded(self._draft())  # registration "No" by a person; billing in Dubai
             doc.shipping_address_name = self._buyer_abu_dhabi
             doc.set(IMPLEMENTING, "Yes")
@@ -441,28 +442,38 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
             address.phone = "+971 2 000 0000"  # any edit of the record; its country stays
             address.save(ignore_permissions=True)
             frappe.db.commit()
+            stored = frappe.db.get_value("Sales Invoice", doc.name, [IMPLEMENTING, "modified"])
             try:
                 frappe.set_user(LIMITED)
                 self.assertFalse(frappe.has_permission("Address", "read", doc=self._buyer_abu_dhabi))
                 self.assertTrue(frappe.has_permission("Address", "read", doc=self._buyer))
-                doc = self._reloaded(doc)
+                self.assertTrue(frappe.has_permission("Sales Invoice", "write", doc=doc.name))
+                self.assertTrue(frappe.has_permission("Sales Invoice", "submit", doc=doc.name))
                 frappe.local.message_log = []
-                doc.save()  # with the user's own rights
-                frappe.db.commit()
+                with self.assertRaises(frappe.PermissionError):
+                    self._reloaded(doc).save()  # with the user's own rights: refused before our checks run
                 said = " ".join(_messages())
-                self.assertEqual(self._reloaded(doc).get(IMPLEMENTING) or "", "")
-                self.assertIn(f"{again} {ASKED}", said)
-                for part in (self._buyer_abu_dhabi, "Abu Dhabi", "Corniche", "000 0000"):
-                    self.assertNotIn(part, said)
-                doc = self._reloaded(doc)
-                doc.set(IMPLEMENTING, "Yes")  # answered again; code's reverse-charge answer too, as this user sees it
-                doc.set(facts.FLAG_FIELDS["reverse_charge"], "No")
-                doc.save()
-                frappe.db.commit()
-                self._reloaded(doc).submit()
-                frappe.db.commit()
+                frappe.db.rollback()
+                with self.assertRaises(frappe.PermissionError):
+                    self._reloaded(doc).submit()
+                frappe.db.rollback()
             finally:
                 frappe.set_user("Administrator")
+            self.assertEqual(frappe.db.get_value("Sales Invoice", doc.name, [IMPLEMENTING, "modified"]), stored)
+            self.assertNotIn(again, said)
+            # The edit is not lost: the next save by a user who may read the address asks again; one round posts.
+            doc = self._reloaded(doc)
+            frappe.local.message_log = []
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self.assertEqual(self._reloaded(doc).get(IMPLEMENTING) or "", "")
+            self.assertIn(f"{again} {ASKED}", _messages())
+            doc = self._reloaded(doc)
+            doc.set(IMPLEMENTING, "Yes")
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self._reloaded(doc).submit()
+            frappe.db.commit()
             posted = self._reloaded(doc)
             self.assertEqual((posted.docstatus, posted.get(IMPLEMENTING)), (1, "Yes"))
 

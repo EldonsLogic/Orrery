@@ -314,6 +314,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 18:10Z: BPL-050: last fix-check of #1233 at 6657e6d0 by Claude Sonnet 5.5 posted (6577312310): approve, RULES 42 pass; named to Eldon's side (8261872560).
 - 18:12Z: SEC-024 BPL-047 OPR-045: #1242 (Eldon's side, the answers of 31 December in the decision records) is being read by Claude Sonnet 5.5; its ADR-0121 part by Claude Haiku 5.5, because Opus and Sonnet both wrote that record.
 - 18:14Z: CMP-046: the address check (Claude Opus 5.5) is pushed to #1238 with main joined (d4486ea0); the fix-check by Claude Sonnet 5.5 runs. The question entry Q-1045 moves to #1243.
+- 18:22Z: coordinator 459 hands over to 460 (context limit).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -233,7 +233,8 @@ def test_one_call_too_many_waits_for_a_place_as_long_as_none_is_late(go):
     for n, (t, said) in enumerate(more):
         t.join(LONG)
         assert said == [n]
-    assert not limited._late and not limited._out
+    until(lambda: not limited._out)                               # a place is free a moment after the answer is there
+    assert not limited._late
 
 
 def test_who_waits_for_a_place_is_refused_as_soon_as_one_of_the_others_is_late(go):

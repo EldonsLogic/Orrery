@@ -6,7 +6,8 @@ slot from the real Redis lease store and then refuses the receipt for its unrevi
 success path this class starts its own gunicorn on a free loopback port, serving the same headless entry with
 `CHANGE_ENGINE_ENV=test` in that process only (labels not yet reviewed print there, ADR-0140); the PDF is made in the
 render worker's locked-down child. Tests 07 to 12 hold and race slots of the real store on the site's cache Redis. It
-checks, from contracts/document-routes.md section 6: both 200 forms on the wire with one `Content-Length` equal to the
+checks, from contracts/document-routes.md section 6: no engine word in any PDF on the wire (text, decoded streams,
+properties); both 200 forms on the wire with one `Content-Length` equal to the
 body, no `Transfer-Encoding` and a close after the last byte; another member's receipt gives the reader's one
 `document_not_available` (the gateway's 404), the same as a missing receipt; a shadow user holding System Manager
 cannot read another company's receipt, while the same roles for the receipt's own company print it.
@@ -33,6 +34,8 @@ import unittest.mock
 
 from change_engine.tests import test_ce_sec_005_real_bench as _sec005_bench
 from change_engine.tests import test_erp_037_branded_real_bench as _e37
+# The function only: a TestCase class bound by name here would be collected again.
+from change_engine.tests.test_erp_025_document_reader_real_bench import _engine_words
 
 try:
     import frappe  # type: ignore[import-not-found]
@@ -245,6 +248,9 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
         self.assertGreaterEqual(len(pdf.pages), 1)
         self.assertEqual(self.values(lines, "X-Document-Pages"), [str(len(pdf.pages))])
         self.assertTrue(body.startswith(b"%PDF-"))
+        # ADR-0145 section 6, the #1177 review's Low: no engine word in the PDF as it leaves the engine, in its text,
+        # its decoded streams or its properties (the planted-word check of that function is in the reader's class)
+        self.assertEqual(_engine_words(body), [])
         self.assertLess(closed_after, 2.0, "the engine closes right after the last byte")
         for cookie in self.values(lines, "Set-Cookie"):
             self.assertFalse(cookie.startswith("sid=") and not cookie.startswith("sid=Guest"), "no live session cookie")

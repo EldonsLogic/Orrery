@@ -818,7 +818,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         ts: str | None = None,
     ) -> int:
         """Shared by TX2 and TX6: verify the open row, append the outcome, delete the row, usage -1. `ts`: when a
-        retried TX2 first began (4.2); else now."""
+        retried TX2 first began (4.2); else now. Q-910 (a): an outcome that names a security refusal is a `security`
+        record; no admission S is taken (path O) and its unit stays in `write_through`, where the intent reserved it
+        (fix round 1: never in R_s, `recovery.unit_class`)."""
         row = conn.execute(
             "SELECT audit_id, seq, tenant_id, key_id, chain, intent_body, reserved_units, row_mac "
             "FROM open_intents WHERE audit_id = ?",
@@ -848,10 +850,12 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
         head_seq, head_chain, key_id = self._head(conn)
         seq = head_seq + 1
-        body = self._outcome_body(intent, audit_id, row["tenant_id"], seq, key_id, outcome_for(intent), ts)
+        outcome = outcome_for(intent)
+        audit_class = rows.closing_class(outcome)
+        body = self._outcome_body(intent, audit_id, row["tenant_id"], seq, key_id, outcome, ts)
         k_chain, _ = self._ring.derived(key_id)
         chain = chain_next(k_chain, head_chain, body)
-        self._insert_record(conn, seq, "outcome", audit_id, row["tenant_id"], key_id, chain, body)
+        self._insert_record(conn, seq, "outcome", audit_id, row["tenant_id"], key_id, chain, body, audit_class)
         conn.execute("DELETE FROM open_intents WHERE audit_id = ?", (audit_id,))
         self._set_head(conn, seq, chain)
         self._usage_add(conn, row["tenant_id"], "write_through", RECORD_UNITS - OPEN_ROW_UNITS)
@@ -1032,10 +1036,11 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self, intent: Mapping[str, Any], audit_id: str, tenant_id: str, seq: int, key_id: str,
         outcome: Mapping[str, Any], ts: str | None = None,
     ) -> bytes:
-        """Outcome bytes for TX2 and TX6: identity and route fields from the intent, then the outcome fields."""
+        """Outcome bytes for TX2, TX6 and TX10: identity and route fields from the intent, then the outcome fields; the
+        class as `rows.closing_class` says (Q-910 (a))."""
         record = {k: intent[k] for k in IDENTITY_FIELDS + ROUTE_FIELDS if k in intent}
         record.update(outcome)
-        record.update(self._spool_fields(seq, key_id, "outcome", audit_id, tenant_id))
+        record.update(self._spool_fields(seq, key_id, "outcome", audit_id, tenant_id, rows.closing_class(outcome)))
         if ts is not None:
             record["ts"] = ts
         return self._encode(record)

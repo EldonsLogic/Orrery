@@ -25,7 +25,7 @@ from .constants import (
 from .crypto import key_id_ok
 from .errors import EpochFenced, MainFileUnseen, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
 from .recovery import VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, _check_record_binding, strict_text, verify_file
-from .rows import check_tenant_id
+from .rows import CLOSES_WRITE_ARGS, CLOSES_WRITE_SQL, check_tenant_id
 from .store import read_snapshot
 
 _BUSY_TIMEOUT = {name: value for name, value, _ in PRAGMAS}["busy_timeout"]
@@ -311,7 +311,9 @@ class ReadCalls:
         it: ask `buffered_units` first, and one that is flushed in between counts twice, never not at all."""
         def count(conn: sqlite3.Connection) -> dict[tuple[str, str], int]:
             (kept,) = conn.execute("SELECT (SELECT head_seq - pruned_through FROM checkpoint)").fetchone()
-            rows = conn.execute("SELECT tenant_id, audit_class, count(*) FROM records GROUP BY 1, 2").fetchall()
+            rows = conn.execute(  # Q-910 (a), fix round 1: a write's `security` outcome counts in `write_through`
+                f"SELECT tenant_id, CASE WHEN audit_class = 'security' AND {CLOSES_WRITE_SQL} THEN 'write_through' "
+                "ELSE audit_class END, count(*) FROM records GROUP BY 1, 2", CLOSES_WRITE_ARGS).fetchall()
             if sum(n for _, _, n in rows) != kept:
                 raise _Fail("seq_not_contiguous_with_checkpoint")  # as in step 4
             units: Counter[tuple[str, str]] = Counter()

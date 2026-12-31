@@ -44,6 +44,12 @@ def require_sandbox(environment: str, path: str) -> None:
         raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", path)
 
 
+def _can_be_undone(artifact: dict) -> bool:
+    """engine-adapter.md 5.7: it has an undo, and no step of either part is marked as not reversible."""
+    inverse = artifact.get("inverse")
+    return inverse is not None and not any(part["risk"].get("irreversibleSteps") for part in (artifact, inverse))
+
+
 class StudioError(Exception):
     """A refusal with an HTTP status, a stable code and a JSON pointer. Extra keys go into the error object."""
 
@@ -259,7 +265,7 @@ class Session:
                 "irreversibleCount": sum(1 for s in steps if s["irreversibleReason"]),
                 # One artifact-level answer (contract 5.7): only an incremental artifact carries an inverse, and one
                 # irreversible step blocks the rollback of the whole artifact.
-                "reversible": a.get("inverse") is not None and not a["risk"].get("irreversibleSteps")}
+                "reversible": _can_be_undone(a)}
 
     # ------------------------------------------------------------------ engine
     def _call(self, operation: str, payload: dict, where: str) -> dict:
@@ -311,8 +317,7 @@ class Session:
         applied = s.get("applied") or {}
         return {"provisioned": True, "state": s.get("state"), "appliedArtifactId": applied.get("artifactId"),
                 "revision": (applied.get("revision") or {}).get("revision"), "historyDepth": len(self.history),
-                "canRollback": self.last_applied is not None and self.last_applied.get("inverse") is not None
-                               and not self.last_applied["risk"].get("irreversibleSteps")}
+                "canRollback": self.last_applied is not None and _can_be_undone(self.last_applied)}
 
     def _require_sandbox_site(self) -> None:
         """Ask the adapter what the bound site is, not what this module assumes: self-made approvals (Q-79) are granted
@@ -334,11 +339,38 @@ class Session:
         if site_class != "sandbox":
             raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
 
+    def _why_rejected(self, art: dict) -> dict:
+        """The one refused plan Studio can explain: an approval rule (a workflow) replaced by one of another id for the
+        same record type, while the plan refuses a workflow step as a conflict (BPL-033, #1171). The engine's code is
+        shared by other refusals, so both must hold; anything else keeps the general words."""
+        base = self._base_bp()
+        now = {w["entity"]: w["id"] for w in self.blueprint.get("workflows") or []}
+        old = [w["id"] for w in (base or {}).get("workflows") or [] if now.get(w["entity"], w["id"]) != w["id"]]
+        if not old:
+            return {}
+        try:
+            plan = self._call("plan", {"artifact": art}, "/artifact")
+        except StudioError:
+            return {}
+        flows = {s["seq"] for s in art["steps"] if s["kind"].startswith("workflow.")}
+        if not any(s["seq"] in flows and s.get("reasonCode") == "definition_conflict" for s in plan["steps"]):
+            return {}
+        return {"reasonCode": "workflow_replaced", "left": ["/workflows/" + i for i in old], "leftCount": len(old)}
+
+    @staticmethod
+    def _left(details: dict) -> dict:
+        """What a refused undo says it would leave (contract 5.7): at most 32 site pointers, and how many there are."""
+        fields, count = details.get("fields"), details.get("actual")
+        left = [f for f in fields if isinstance(f, str)][:32] if isinstance(fields, list) else []
+        whole = isinstance(count, int) and not isinstance(count, bool)
+        return {"left": left, "leftCount": max(count, len(left)) if whole else len(left)}
+
     @staticmethod
     def _outcome(res: dict) -> dict:
         steps = res.get("steps", [])
         pcs = res.get("postConditions", [])
         err = res.get("error") or {}
+        left = Session._left(err.get("details") or {}) if (err.get("details") or {}).get("reasonCode") == "undo_incomplete" else {}
         return {"status": res.get("status"), "artifactId": res.get("artifactId"),
                 "stages": [{"stage": s["stage"], "status": s["status"]} for s in res.get("stages", [])],
                 "stepCount": len(steps), "stepStatus": dict(sorted(Counter(s["status"] for s in steps).items())),
@@ -349,7 +381,7 @@ class Session:
                           "path": "/steps/%d" % (err.get("details") or {})["stepSeq"]
                           if isinstance((err.get("details") or {}).get("stepSeq"), int) else "/",
                           "reasonCode": (err.get("details") or {}).get("reasonCode"),
-                          "stepSeq": (err.get("details") or {}).get("stepSeq")} if err else None,
+                          "stepSeq": (err.get("details") or {}).get("stepSeq"), **left} if err else None,
                 "exportHash": res.get("exportHash")}
 
     def apply(self, body: dict) -> dict:
@@ -382,7 +414,7 @@ class Session:
                 art, dropped, engine_bp, skip = self._engine_artifact(extra_unsupported=("attachment",))
                 preview = self._call("preview", {"artifact": art}, "/artifact")
             if preview["verdict"] == "rejected":
-                raise StudioError(409, "STUDIO-PREVIEW-REJECTED", "/artifact", verdict="rejected")
+                raise StudioError(409, "STUDIO-PREVIEW-REJECTED", "/artifact", verdict="rejected", **self._why_rejected(art))
             plan = self._call("plan", {"artifact": art}, "/artifact")
             approvals = tk.approvals_for(plan, art)
             if fail_at is not None:
@@ -412,8 +444,8 @@ class Session:
             before = self._export()["exportHash"]
             approvals = {"rollbackApproved": tk.ulid()}
             inverse, plan = self.last_applied.get("inverse"), {}
-            if inverse is not None and not self.last_applied["risk"]["irreversibleSteps"]:
-                # The inverse of a widening is a narrowing, which the storage gate must approve (contract 5.7).
+            if _can_be_undone(self.last_applied):
+                # An inverse can change storage, a field made required again for example, which the gate must approve (contract 5.7).
                 plan = self._call("plan", {"artifact": inverse}, "/inverse")
                 if plan["verdict"] == "needs_gate_approval":
                     approvals["gateApproved"] = tk.ulid()

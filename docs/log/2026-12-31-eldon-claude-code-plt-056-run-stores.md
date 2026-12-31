@@ -21,7 +21,7 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 - contracts/model-call.md, words only: section 6 item 3 (a hold whose release is written down is not charged, Q-1040, checked against migration 0005 on main) and section 1 rule 2, section 3 and one description in model-call.schema.json (the tool grant comes from the grant store); docs/architecture/model-gateway.md, one row with the same fact; docs/open-questions.md: Eldon's answer to Q-1040, the row stays open for the partner
 
 ## Decisions
-- No version bump in model-call.md: PR #1053 holds 0.6.1 and 0.7.0 and edits the same two paragraphs. The note in the file says which number the words get in either order of merging (0.7.0 or 0.7.1).
+- model-call.md is 0.8.0 (additive: two optional fields on the usage event), events.md 0.13.0.
 - A kill belongs to the agent: it outlives the grant, and any new grant of that agent needs a release. A schedule that somebody else than its owner stopped needs a release too. Both are asked for again after a restore. In ADR-0120 item 7 (Proposed), not read by Eldon.
 - ADR-0120 item 7 (Proposed): PostgreSQL, three logins held by identity, a witness for each company, confirmation of the whole schedule. Chosen by the coordinator on Eldon's general word; not read by him.
 - Two pull requests. The check of who asks, the owner's confirmation and the scheduler's side are the second.
@@ -51,6 +51,9 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
   - README restore step 4: a confirmation needs the release as well
 
 - Contract only, asked for by the coordinator for PLT-011: `estimate` and `hold_id` on `meter.ai_usage` (contracts/events.md 0.13.0, its data schema, three examples, tests, model-call.md section 8, ADR-0054 item 12). Eldon and the partner said yes to the mark; `hold_id` was added so that a charge with an estimate and a real cost is not counted twice. The mark stands on every charge at the held amount without usable usage: no reply after sending, unreadable usage, a hold past its time limit. The gateway code is the partner's
+
+- Joined with main after #1053, #1215 and #1231. Conflicts: contracts/model-call.md (main's 0.7.0 text kept, this text on top as 0.8.0, with the sentence for #1231), docs/open-questions.md (main's rows, Q-1040 answered by both founders), test_agent_run_tokens.py (main's `_drop_membership`, this branch's `runs` argument)
+- The partner said yes to the content of ADR-0120 item 7 as of bf9b772f0 and to three later points; two more points of item 7, `hold_id` and the wider meaning of `estimate` are asked and open
 
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.

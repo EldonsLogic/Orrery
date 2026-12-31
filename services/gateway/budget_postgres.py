@@ -62,7 +62,9 @@ _DEAD_SERVER_STATES = ("08", "57P01", "57P02", "57P03")
 # A login that can do more than run the eight functions is a deployment mistake: refuse to work with it. It may be a
 # member of gateway_budget_runtime only (so not of the owner role or pg_read_all_data, whether inherited or not), and
 # neither of the two, nor PUBLIC, may own or be granted anything on a table, column or sequence of the schema. A
-# database without the functions of migration 0005 is refused too (it could not write down a failed release).
+# database without the functions of migration 0005 is refused too (it could not write down a failed release), and so is
+# one without the function of 0006 that owes a crash charge's alert (its sweep would charge without owing it). Looking
+# a function up needs no right to run it.
 _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (current_user, 'gateway_budget_runtime')
                            UNION ALL SELECT 0::oid)  -- 0 is PUBLIC
     SELECT EXISTS (SELECT FROM pg_roles r WHERE r.oid IN (SELECT oid FROM mine)
@@ -79,7 +81,11 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
                 'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
                 'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'release_owed',
                 'owed_of', 'record_release'))
-        OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL"""
+        OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL
+        OR to_regprocedure('gateway_budget.owe_estimate_charged(text[])') IS NULL"""
+# Owed alert kinds this gateway sends (migrations 0004 and 0006). A row of any other kind is logged, never sent and
+# never cleared, so it waits for a gateway that knows it.
+_ALERT_KINDS = ("overrun", "platform_over_cap", "estimate_charged")
 # Releases one process keeps in memory while the database is out; more are dropped and logged (fail closed).
 _MAX_KEPT_RELEASES = 10_000
 # Kept releases one reservation writes down before it reserves: at most this many, and no new write after this time
@@ -453,6 +459,7 @@ class PostgresBudgetStore(BudgetStore):
         """Writes down the releases this process kept (until `deadline_s`), then, in the database: retries at most 50
         written-down releases; prunes finished unsettled rows; charges sent holds past their TTL their estimate once and
         ends unsent ones free, except a hold whose release is written down and still due (it waits for its release);
+        each charge owes one `estimate_charged` alert in the same transaction (migration 0006), sent by `deliver_owed`;
         prunes old hold records (README). A release kept only in memory does not protect its hold from the charge.
         Caps do not depend on it. At most 1000 holds or rows per step and call, so run it on a schedule."""
         self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES)
@@ -652,7 +659,7 @@ def _owed_whole(row: Any, kind: str, tenant: str, tries: int) -> OwedItem:
         if not isinstance(event, dict) or event.get("tenant_id") != tenant:
             raise ValueError("not this tenant's event")
         return OwedItem(row["owed_id"], kind, tenant, event=event, tries=tries)
-    if kind not in ("overrun", "platform_over_cap") or not isinstance(row["late"], bool):
+    if kind not in _ALERT_KINDS or not isinstance(row["late"], bool):
         raise ValueError("not an alert")
     alert = OverrunAlert(kind, tenant, row["owed_id"], n(row["over_cost"]), n(row["over_tokens"]), row["late"])
     return OwedItem(row["owed_id"], kind, tenant, alert=alert, tries=tries)

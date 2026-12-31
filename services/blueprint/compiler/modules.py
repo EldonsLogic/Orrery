@@ -110,8 +110,8 @@ def references(step: dict) -> list[str]:
 
 
 def ledger_or_tax(steps: list[dict], hot: set[str], *docs: dict) -> bool:
-    """What a 0.5.0 artifact adds to risk.touchesLedgerOrTax (9.5), in either revision: a step on manufacturing or on an
-    entity it binds; a module step whose projects node bills hours; a module step with a ledger or tax component
+    """What the modules add to risk.touchesLedgerOrTax (9.5), in either revision and every artifact version: a step on
+    manufacturing or on an entity it binds; a module step whose projects node bills hours; a module step with a ledger or tax component
     (`hot`) on the module or on an entity it binds."""
     made = {e for d in docs for e in (_nodes(d).get("manufacturing") or {"entities": {}})["entities"].values()}
     under_hot = {e["id"] for d in docs for e in d.get("entities", []) if {b["component"] for b in e.get("components", [])} & hot}

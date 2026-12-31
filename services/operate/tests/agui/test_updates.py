@@ -81,7 +81,10 @@ def test_delivers_notification_and_live_update(make):
     assert n["message"] == message_for("notifications.inbox.item_updated", "en", {"name": "Layla"})
     live = [e for e in evs if e.get("name") == "live.update"][0]["value"]
     assert live["refType"] == "thread" and live["refId"] == "thr_1" and live["change"] == "updated"
-    assert "agent.run_started" in [e["type"] for e in store.read("t_acme")]
+    lines = [e for e in store.read("t_acme") if e["type"] in ("agent.run_started", "agent.run_completed")]
+    assert len(lines) == 2 and {e["data"]["run_id"] for e in lines} == {evs[0]["runId"]}
+    [audit_id] = {e["correlation_id"] for e in lines}                      # one id for the stream, and not its run id
+    assert audit_id.startswith("aud_") and audit_id not in raw
 
 
 def test_catalog_complete_in_both_languages():

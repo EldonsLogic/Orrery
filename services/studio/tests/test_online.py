@@ -14,12 +14,14 @@ import pytest
 
 from services.gateway.router import ProviderNotReached, ProviderResponse, TransportFailure
 from services.studio import _paths as P
-from services.studio import online, review
+from services.studio import online, review, stand_in_ai
 from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits, Store
-from services.studio import sector
+from services.studio import apphost, sector
 from services.studio.server import StudioConfigError
 from services.studio.talk import NAMES, _norm, plain_yes_no
+from limit_rewordings import PRIVATE, PRIVATE_GROUPED, SAID_PRIVATE
+from test_apphost_number_marks import SAMPLE
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
 HOST_KEY = "a-made-up-key-for-these-tests-only"
@@ -146,6 +148,51 @@ def test_a_judge_goes_from_a_story_to_an_approved_plan(make):
     r = b.approve(code)
     assert r.status == 200 and r.json["ok"] is True
     assert b.call("GET", "/v1/demo/phone").json["code"] != code  # used once: none until the phone's next half minute
+
+
+def stand_in(route, request, ctx):
+    said = stand_in_ai.reply_to({"messages": [{"content": request.payload["user"]}]})
+    return ProviderResponse(output=said, model_id=MODEL, input_tokens=1, output_tokens=1)
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+def test_the_example_story_of_the_demo_reaches_a_plan_with_one_yes(make, language):
+    """The story that the button types, with the stand-in for the AI: its limit is on the list, and nothing about it is asked."""
+    b, words, speaks = Browser(make(stand_in)).sign_in(), apphost.LABELS[language], {"HTTP_ACCEPT_LANGUAGE": language}
+
+    def say(text):
+        return "".join(json.loads(x[6:]).get("delta", "") for x in b.send(text, **speaks).raw.decode().splitlines() if x.startswith("data: "))
+    listed = say(SAMPLE[language])
+    assert words["understood"] in listed and "AED\u00a075,000" in listed and words["check"] in listed
+    assert not any(words[k].split("{")[0] in listed for k in ("limit_set", "limit_next", "limit_pick"))
+    reply = say("نعم" if language == "ar" else "yes")
+    assert words["saved"] in reply and words["limit_set"].split("{")[0] not in reply
+    say(words["usual_reply"])
+    plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
+    assert '"value": 75000' in json.dumps(plan) and b.answers()["q_sales_order_threshold"]["status"] == "confirmed"
+    assert b.approve().status == 200
+
+
+@pytest.mark.parametrize("language,doubt,named", [("en", "I'd rather have 90,000 for sales orders", "no, make it 95,000 for sales orders"), ("ar", "أبغى 90 ألف لأوامر البيع", "لا، خليها 95 ألف لأوامر البيع"),
+                                                  ("en", "I'd be happier with 90,000", "yes 95,000"), ("en", "I'd be happier with 90000", "95,000"), ("ar", "أبغاها ٩٠ ألف", "نعم 95 ألف")])
+def test_a_limit_of_the_example_story_that_the_owner_corrects_is_in_the_plan(make, language, doubt, named):
+    """No button for a yes while two amounts stand; the yes that is typed keeps nothing, also after a restart. The number that is named goes into the plan."""
+    b, words = Browser(make(stand_in)).sign_in(), apphost.LABELS[language]
+
+    def say(text):
+        return "".join(json.loads(x[6:]).get("delta", "") for x in b.send(text, HTTP_ACCEPT_LANGUAGE=language).raw.decode().splitlines() if x.startswith("data: "))
+
+    def steps():
+        return b.call("GET", "/v1/demo/next").json["next"]
+    yes = "نعم" if language == "ar" else "yes"
+    say(SAMPLE[language])
+    assert steps() == ["confirm"] and "90,000" in say(doubt) and steps() == []
+    b.app = make(stand_in)
+    assert words["saved"] not in say(yes) and steps() == [] and "q_sales_order_threshold" not in {q for q, a in b.answers().items() if a["status"] == "confirmed"}
+    assert "95,000" in say(named) and steps() == ["confirm"]
+    assert words["saved"] in say(yes) and b.answers()["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 95000}
+    say(words["usual_reply"])
+    assert '"value": 95000' in json.dumps(b.call("GET", "/v1/discovery/draft").json["blueprint"])
 
 
 def test_what_the_plan_lacks_for_a_restaurant_is_listed_and_worked_out_once_for_the_same_answers(make, monkeypatch):
@@ -440,7 +487,8 @@ def test_at_a_spending_limit_the_provider_is_not_called_and_the_interview_goes_o
     b = Browser(make(p, limits)).sign_in()
     b.say("hello")
     reply = b.say(STORY)
-    assert p.calls == [] and "one question at a time" in reply and "1/35" in reply
+    assert p.calls == [] and "one question at a time" in reply and "75,000" in reply  # code read the limit: it waits for a yes
+    assert "1/35" in b.say("yes")
 
 
 def test_a_failed_call_stays_charged_unless_the_provider_was_never_reached(make):
@@ -685,7 +733,7 @@ def test_a_normal_call_is_charged_what_it_cost(make):
 def test_without_an_ai_the_interview_still_works(make):
     b = Browser(make()).sign_in()
     b.say("hello")
-    assert "1/35" in b.say(STORY)
+    assert "75,000" in b.say(STORY) and "1/35" in b.say("yes")
     assert "you said: “Al Noor Trading”" in b.say("Al Noor Trading") and "2/35" in b.say("yes")
 
 
@@ -817,7 +865,7 @@ def test_a_limit_shows_the_currency_only_when_the_country_or_the_owner_gives_it(
     assert "Sales orders need approval above: AED\u00a075,000" in b.say(STORY)
     c = Browser(make(Provider(), db="e.sqlite")).sign_in()
     reply = c.say("We are Al Noor Trading and Orders above 75,000 need my approval.")
-    assert "Sales orders need approval above: 75,000" in reply
+    assert "You also wrote 75,000." in reply and "Should I set the approval limit for sales orders to 75,000?" in c.say("yes")
 
 
 def test_one_passcode_holder_cannot_fill_the_demo_for_the_others(make):
@@ -1092,6 +1140,41 @@ def test_a_phone_or_email_typed_as_an_answer_is_hidden_and_the_plan_stays_the_sa
     b.app = make(Provider())
     assert b.call("GET", "/v1/discovery/draft").json["blueprint"] == before
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "approved"
+
+
+def test_an_open_question_about_an_amount_is_stored_with_phones_hidden_and_comes_back(make):
+    b = Browser(make(Provider())).sign_in()
+    b.say(STORY)
+    space = next(iter(b.app.spaces._open.values()))
+    limit, phone = "q_sales_order_threshold", "+971 50 123 4567"
+    next(iter(space._sessions.values()))[0].offers[limit] = {"typed": [phone, "90,000"], "values": [90000], "quote": "90,000 or " + phone, "around": ["", ""]}
+    next(iter(space._sessions.values()))[0].doubts[limit] = ["90,000", phone]
+    space._save()
+    row = b.app.store.load(space.sid)[0]["session"]
+    kept = row["offers"][limit]
+    assert row["doubts"][limit][0] == "90,000" and "123 4567" not in json.dumps(row)
+    assert "123 4567" not in json.dumps(kept) and kept["typed"][1] == "90,000" and kept["values"] == [90000]
+    b.app = make(Provider())
+    b.answers()  # the saved chat opens again
+    assert next(iter(next(iter(b.app.spaces._open.values()))._sessions.values()))[0].offers[limit]["values"] == [90000]
+
+
+@pytest.mark.parametrize("text", [*PRIVATE, *PRIVATE_GROUPED, *SAID_PRIVATE])
+def test_a_private_number_beside_a_limit_is_in_no_reply_and_in_nothing_that_is_saved(make, tmp_path, text):
+    """End to end: typed beside the list, below the question which amount holds and after the yes, then looked for in the database file, however it is grouped."""
+    language, digits = ("ar" if any("\u0600" < c < "\u06ff" for c in text) else "en"), "".join(str(int(c)) for c in text if c.isdigit())
+    b, replies = Browser(make(stand_in)).sign_in(), []
+
+    def say(words):
+        replies.append("".join(json.loads(x[6:]).get("delta", "") for x in b.send(words, HTTP_ACCEPT_LANGUAGE=language).raw.decode().splitlines() if x.startswith("data: ")))
+    for words in (SAMPLE[language], text, "I'd be happier with 90,000", text, "keep it", "yes", text):
+        say(words)
+    space = next(iter(b.app.spaces._open.values()))
+    saved = json.dumps(b.app.store.load(space.sid), ensure_ascii=False, default=str) + "".join(replies)
+    saved += "".join(f.read_bytes().decode("utf-8", "ignore") for f in tmp_path.glob("d.sqlite*"))
+    plain = re.sub(r"(?<=\d)[,. \u066c\u00a0_\u2010-\u2015-]{1,3}(?=\d)", "", saved.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")))
+    assert "75,000" in saved and digits not in plain and f"{int(digits):,}" not in saved
+    assert b.answers()["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 75000}
 
 
 def test_registration_numbers_are_answers_and_stay_as_typed(make):

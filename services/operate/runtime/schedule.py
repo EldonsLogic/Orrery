@@ -1354,6 +1354,7 @@ class Scheduler:
             principal = {"service": "operate", "tenant_id": sch.tenant_id, "actor_kind": "agent",
                          "actor_id": gateway_agent_id(sid), "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
                          "agent_id": gateway_agent_id(sid), "run_id": run_id, "thread_id": run_id,
+                         "correlation_id": run_id,            # the audit id: this run id is made here, no client sends one
                          "tool_grant": list(sch.tools), "grant_max_data_class": ceiling}
             try:
                 check_market(self._market_for(sch.tenant_id))     # OPR-026: before any model port exists
@@ -1381,7 +1382,7 @@ class Scheduler:
             meter.check_step()                                    # switched off meanwhile: the run never starts
             self._audit("agent.run_started", sch, None, meter, run_id=run_id, slot=slot)
             caller = {k: principal[k] for k in ("tenant_id", "actor_kind", "actor_id", "role_ids", "on_behalf_of",
-                                                "agent_id", "run_id", "thread_id")} | {"correlation_id": run_id}
+                                                "agent_id", "run_id", "thread_id", "correlation_id")}
 
             def draft(tool, args):
                 tool, args = _plain([tool, args])                 # first: no name or value of the agent's own making

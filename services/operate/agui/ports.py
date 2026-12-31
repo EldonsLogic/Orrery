@@ -2,8 +2,23 @@
 and the agent runtime; tests inject fakes. Nothing here can approve anything (ADR-0044 item 2)."""
 from __future__ import annotations
 
+import hashlib
+import uuid
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Protocol
+
+
+def new_audit_id() -> str:
+    """The audit id of one run (contracts/model-call.md section 1 rule 2): made here, never taken from a client. It has
+    the shape of the platform's other audit ids."""
+    return "aud_" + uuid.uuid4().hex
+
+
+def client_ref(value: str) -> str:
+    """The name that audit events use for an id a client chose. Its form is ours (a fixed prefix, a colon and 48 hex
+    characters, 55 in all), so nothing a client chooses decides whether an event can be stored, and no text of a client
+    stands in a log that is never rewritten. The same id always gives the same name, so a known id finds its lines."""
+    return "client:" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:48]
 
 
 @dataclass(frozen=True)
@@ -38,7 +53,9 @@ class RuntimeUsage:
 
 @dataclass(frozen=True)
 class RuntimeContext:
-    """All the runtime gets. There is no client state, no client tools and no client roles in here."""
+    """All the runtime gets. There is no client state, no client tools and no client roles in here. `run_id` is the
+    stream's name for the run and an AG-UI client chooses it; `correlation_id` is the server's audit id of the run.
+    `audit_run_id` is the run's name in audit events: `client_ref` of a client's id, or empty when the server made it."""
     principal: Principal
     thread_id: str
     run_id: str
@@ -46,6 +63,8 @@ class RuntimeContext:
     server_state: dict = field(default_factory=dict)
     locale: str = "en"
     run_approvals: list = field(default_factory=list)  # approval ids this run created (runtime appends; M7)
+    correlation_id: str = field(default_factory=new_audit_id)
+    audit_run_id: str = ""
 
 
 class TokenVerifier(Protocol):

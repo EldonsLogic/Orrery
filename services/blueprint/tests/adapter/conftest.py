@@ -13,6 +13,7 @@ import pytest
 from adapter import testkit as t
 from adapter.contract import canon, response_validator
 from adapter.harness import FakeHarness, make_harness
+from validator import accepted
 
 DENYLIST = [r"(?i)frappe|erpnext", r"Traceback", r"(?i)\b(alter|drop|create)\s+table\b", r"(?i)\bselect\s.+\bfrom\b",
             r"\.py\b", r"/home/", r"/var/"]
@@ -65,13 +66,22 @@ class CheckedHarness:
 
 NOT_YET = "ADP-C-082 and ADP-C-084: this adapter's harness does not state member_rules() (contract 15.1)"
 
-NO_MODULES = "ADP-C-085: this adapter does not list artifact schema 0.5.0"
+NO_MODULES = "ADP-C-080, 083, 085 and 089: this adapter does not list artifact schema 0.5.0"
 
 
 def states_member_rules(harness) -> bool:
     """15.1 `member_rules()`: the adapter follows ADP-C-082 and ADP-C-084. The test adapter always does; a harness without
     the method says no."""
     return isinstance(harness, FakeHarness) or bool(getattr(harness, "member_rules", lambda: False)())
+
+
+@pytest.fixture(autouse=True)
+def each_document_read_once(monkeypatch):
+    """The cases send the same artifacts again and again. One that the contract schema accepted is not read against it a second time in
+    this run (validator/accepted.py: by the digest of its whole content; one that was refused always is)."""
+    monkeypatch.setattr(accepted, "MOST", 5000)
+    with accepted.remembered():
+        yield
 
 
 @pytest.fixture

@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import math
 import re
 import threading
@@ -9,6 +10,7 @@ import time
 
 import pytest
 
+from evstream import EventError
 from metrics import MetricService, default_registry
 from metrics.registry import MetricDef, invoice_count
 from readroutes import SlotPool
@@ -221,6 +223,29 @@ def test_run_of_unknown_or_invisible_report_is_rpt_005_before_the_builder(make_d
     assert ev["data"]["target_id"] == report_id and ev["data"]["code"] == "RPT-005"
 
 
+IDS = ["t_another", "t_globex", "t_" + "9" * 62, "t_acme", "0501234567", "0" * 64, "_", "monthly"]
+
+
+@pytest.mark.parametrize("report_id", IDS)
+def test_every_report_id_a_caller_sends_leaves_one_line(make_deps, report_id):
+    deps = make_deps()
+    res = call(deps, "POST", RUN, body=run_body(report_id=report_id))
+    assert (res.status, body(res)) == (403, {"code": "RPT-005"})
+    [ev] = audit_events(deps)
+    assert (ev["data"]["outcome"], ev["data"]["code"], ev["data"]["period"]) == ("refused", "RPT-005", "2026-11")
+    assert ev["data"]["target_id"] in (report_id, None)
+    assert deps.counter.total("/v1/reports/run", "audit_failed") == 0
+
+
+def test_a_stored_report_whose_id_no_line_can_carry_is_not_served_and_leaves_a_line(make_deps, world):
+    world.reports["t_acme"] = [dict(REPORT, id="t_another")]
+    deps = make_deps()
+    res = call(deps, "POST", RUN, body=run_body(report_id="t_another"))
+    assert (res.status, body(res)) == (500, {"code": "other"})
+    [ev] = audit_events(deps)
+    assert (ev["data"]["outcome"], ev["data"]["code"], ev["data"]["row_count"]) == ("refused", "other", 0)
+
+
 @pytest.mark.parametrize("raw", [
     run_body(currency="SAR"), run_body(tenant_id="t_globex"), b'{"report_id": "monthly_sales"}', b"[]", b"nul",
     run_body(period="2026-13"), run_body(as_of="2026-02-31"), run_body(as_of="2026-11-22"),
@@ -384,6 +409,21 @@ def test_audit_failure_keeps_a_refusal_and_counts_it(make_deps):
     res = call(deps, "POST", RUN, body=run_body(report_id="nope"))
     assert (res.status, body(res)) == (403, {"code": "RPT-005"})
     assert deps.counter.total(RUN, "audit_failed") == 1
+
+
+class QuotingStore:
+    def append(self, event):
+        raise EventError("EVS-DATA-001", f"refused: {event['actor']['id']} {event['data']['target_id']}")
+
+
+@pytest.mark.parametrize("store, code", [(FailingStore, "OSError"), (QuotingStore, "EVS-DATA-001")])
+@pytest.mark.parametrize("report_id", ["monthly_sales", "nope"])  # served and refused
+def test_a_failed_audit_write_is_logged_with_its_code_only(make_deps, caplog, store, code, report_id):
+    with caplog.at_level(logging.DEBUG):
+        call(make_deps(audit=store()), "POST", RUN, body=run_body(report_id=report_id))
+    [line] = [r for r in caplog.records if r.name == "readroutes"]
+    assert line.getMessage() == f"read routes: audit write failed code={code}" and line.levelno == logging.ERROR
+    assert not line.exc_info and "u_owner" not in caplog.text and report_id not in caplog.text
 
 
 def test_audit_events_carry_no_figure_label_or_title(make_deps):

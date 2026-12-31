@@ -277,14 +277,14 @@ def test_factor_not_consumed_before_membership_check(m):
     fid, _, pw = enrolled(m)
     c = m.code(fid)
     mem = m.w.repo.get_membership("p-clerk", "t-a")
-    m.w.repo.put_membership(replace(mem, status=MembershipStatus.SUSPENDED))
+    m.w.repo._store_membership(replace(mem, status=MembershipStatus.SUSPENDED))
     assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a", source="ip-1")) == "IDN-009"
-    m.w.repo.put_membership(mem)
+    m.w.repo._store_membership(mem)
     m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a", source="ip-1")  # same code still unused
 
 
 def test_membership_state_hidden_until_password_proven(m):
     fid, _, pw = enrolled(m)
     mem = m.w.repo.get_membership("p-clerk", "t-a")
-    m.w.repo.put_membership(replace(mem, status=MembershipStatus.SUSPENDED))
+    m.w.repo._store_membership(replace(mem, status=MembershipStatus.SUSPENDED))
     assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "nope", m.code(fid), tenant_id="t-a", source="ip-1")) == "IDN-060"

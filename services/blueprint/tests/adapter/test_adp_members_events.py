@@ -93,6 +93,7 @@ def shared(one="sales_rep", other="accountant"):
     return sorted(has[one] & has[other])
 
 
+@pytest.mark.usefixtures("member_rules")
 def test_adp_c_082_two_ranges_on_one_entity_change_no_member(h):
     t.site_at_rev1(h)
     sync(h, [member(A)])
@@ -109,35 +110,42 @@ def test_adp_c_082_two_ranges_on_one_entity_change_no_member(h):
     assert t.code_of(sync(h, [mixed], mode="delta", version=4)) == "scope_conflict"
 
 
-@pytest.mark.parametrize("one,other,ok", [(COMPANY, COMPANY, True), (OWN, OWN, True), (WH, WH, True), (OWN, COMPANY, False),
-                                          (WH, COMPANY, False), (WH, OWN, False),
-                                          (WH, OTHER, False), (WH, BOTH, False), (BOTH, TURNED, True)])
-def test_adp_c_082_the_same_range_on_both_roles_passes(h, one, other, ok):
+@pytest.mark.parametrize("one,other", [(COMPANY, COMPANY), (OWN, OWN), (WH, WH), (BOTH, TURNED)])
+def test_adp_c_082_the_same_range_on_both_roles_passes(h, one, other):
     t.site_at_rev1(h)
     _ranges(h, sales_rep=one, accountant=other)
-    resp = sync(h, [member(B, ["sales_rep", "accountant"])])
-    assert resp["ok"] if ok else t.code_of(resp) == "scope_conflict"
+    assert sync(h, [member(B, ["sales_rep", "accountant"])])["ok"]
+
+
+@pytest.mark.usefixtures("member_rules")
+@pytest.mark.parametrize("one,other", [(OWN, COMPANY), (WH, COMPANY), (WH, OWN), (WH, OTHER), (WH, BOTH)])
+def test_adp_c_082_two_different_ranges_are_refused(h, one, other):
+    t.site_at_rev1(h)
+    _ranges(h, sales_rep=one, accountant=other)
+    assert t.code_of(sync(h, [member(B, ["sales_rep", "accountant"])])) == "scope_conflict"
 
 
 MIXED = ["sales_rep", "accountant"]
 
 
+@pytest.mark.usefixtures("member_rules")
 @pytest.mark.parametrize("mode,members", [("delta", [member(A, status="disabled"), member(B, MIXED)]), ("full", [member(B, MIXED)])])
 def test_adp_c_082_a_removal_in_the_same_call_waits_with_it_and_goes_through_in_a_call_of_its_own(h, mode, members):
-    """5.9: the call is all or nothing, so the caller sends what it takes away first and alone."""
+    """5.9: a call is all or nothing. How a removal gets through when the refusal stays is open (Q-1036)."""
     t.site_at_rev1(h)
     sync(h, [member(A), member(B, ["accountant"])])
     assert t.code_of(sync(h, members, mode=mode, version=2)) == "scope_conflict"
-    assert optional(h.action_probe, A)["allowed"], "the removal was held back: this is why the caller sends it alone"
+    assert optional(h.action_probe, A)["allowed"], "the removal was held back"
     assert sync(h, [member(A, status="disabled")], mode="delta", version=2)["result"]["disabled"] == 1
     assert not h.action_probe(A)["allowed"]
-    # a refusal of the second call does not undo the first
+    # a later call that is refused does not undo it
     assert t.code_of(sync(h, members, mode=mode, version=3)) == "scope_conflict"
     assert not h.action_probe(A)["allowed"] and h.action_probe(B)["allowed"]
     # and with the named member as before, the rest of it goes through
     assert sync(h, [member(B, ["accountant"]), member(C)], version=3)["ok"] and h.action_probe(C)["allowed"]
 
 
+@pytest.mark.usefixtures("member_rules")
 def test_adp_c_082_an_apply_can_create_the_conflict_and_the_member_is_held_until_it_is_solved(h):
     t.site_at_rev1(h)
     two = ["accountant", "owner"]  # both for the whole company
@@ -147,7 +155,7 @@ def test_adp_c_082_an_apply_can_create_the_conflict_and_the_member_is_held_until
     assert t.code_of(refusal) == "scope_conflict" and optional(h.action_probe, A)["allowed"]
     named = refusal["error"]["details"]["conflicts"]
     assert named == [{"memberRef": B, "entities": ["customer"]}]
-    # the first call: A goes, and whoever is named keeps no right
+    # a call that names no role for B passes: A goes, and B has no right
     first = [member(A, status="disabled"), *(member(c["memberRef"], []) for c in named)]
     assert sync(h, first, mode="delta", version=2)["ok"]
     assert not h.action_probe(A)["allowed"] and not h.action_probe(B)["allowed"]
@@ -155,6 +163,7 @@ def test_adp_c_082_an_apply_can_create_the_conflict_and_the_member_is_held_until
     assert sync(h, [member(B, ["owner"]), member(C)], version=4)["ok"] and h.action_probe(B)["allowed"]  # solved
 
 
+@pytest.mark.usefixtures("member_rules")
 def test_adp_c_082_every_member_with_a_conflict_is_named(h):
     t.site_at_rev1(h)
     resp = sync(h, [member(C, MIXED), member(A), member(B, MIXED)])
@@ -178,6 +187,7 @@ TWICE = {  # what the two entries for A say
 }
 
 
+@pytest.mark.usefixtures("member_rules")
 @pytest.mark.parametrize("mode", ["delta", "full"])
 @pytest.mark.parametrize("entries", TWICE.values(), ids=TWICE)
 def test_adp_c_084_a_member_listed_twice_is_refused_before_anything_is_written(h, mode, entries):
@@ -195,6 +205,7 @@ def test_adp_c_084_a_member_listed_twice_is_refused_before_anything_is_written(h
     assert out["ok"] and not out["replayed"] and out["result"]["unchanged"] == 2
 
 
+@pytest.mark.usefixtures("member_rules")
 def test_adp_c_084_it_comes_before_the_version_number(h):
     t.site_at_rev1(h)
     assert sync(h, [KEEPS], version=5)["ok"]
@@ -205,23 +216,6 @@ def test_an_adapter_that_lists_0_5_states_the_member_rules(h):
     """15.1: from then on ADP-C-082 and ADP-C-084 run on the adapter itself, whatever its harness says today."""
     listed = h.call("capabilities", t.ctx("platform"), {})["result"]["contractVersions"]
     assert states_member_rules(h.inner) or not [v for v in listed if tuple(map(int, v.split(".")[:2])) >= (0, 5)]
-
-
-@pytest.mark.parametrize("refused", [member(B, ["owner", "ghost_role"]), member(B, MIXED), member(B, ["ghost_role"], "disabled")],
-                         ids=["unknown_role", "scope_conflict", "unknown_role of a removed member"])
-def test_adp_c_082_a_call_without_any_role_ends_what_a_refused_first_call_held_up(h, refused):
-    """5.9, step 3: no refusal of a role can hold it back, because it has none; then each member in a call of their own."""
-    t.site_at_rev1(h)
-    assert sync(h, [member(A), member(B), member(C, ["owner", "accountant"])])["ok"]
-    first = [member(A, status="disabled"), refused, member(C, ["accountant"])]
-    assert not sync(h, first, mode="delta", version=2)["ok"] and optional(h.action_probe, A)["allowed"]
-    bare = [{**m, "roleIds": []} for m in first]
-    assert sync(h, bare, mode="delta", version=2)["ok"]
-    assert not [ref for ref in (A, B, C) if h.action_probe(ref)["allowed"]]
-    assert sync(h, [first[2]], mode="delta", version=3)["ok"] and h.action_probe(C)["allowed"]
-    assert not sync(h, [refused], mode="delta", version=4)["ok"] and not h.action_probe(B)["allowed"], "it is about B"
-    assert sync(h, [first[2], member(B, [])], version=4)["ok"], "and B holds back no later call"
-    assert sync(h, [member(B)], mode="delta", version=5)["ok"] and h.action_probe(B)["allowed"]  # B's roles were corrected
 
 
 def test_adp_c_065_shadow_users_cannot_authenticate(h):

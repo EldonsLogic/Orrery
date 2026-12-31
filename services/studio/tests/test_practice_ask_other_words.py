@@ -6,6 +6,7 @@ import pytest
 from ask_other_words import FIRST_SET, LAST_SET, NONE, SECOND_SET, measure, rows
 from test_practice_ask import MONTH, PLAN, A, Chooser, answer, ask, heard, plans_validated_once, split  # noqa: F401 - the fixture works here too
 from test_practice_ask_forms import HELD, NOT_LISTED, REPORTED, REPORTED_AR
+from test_practice_records import PLANS, sample_month
 
 from services.studio.practice import sides
 
@@ -109,7 +110,7 @@ def test_a_question_that_nothing_answers_gets_the_nearest_ones(text, first):
     assert (out["kind"], near(out)[0]) == ("unsure", first), near(out)
 
 
-OUTSIDE = "Tell me a joke|What will the weather be tomorrow?|who won the football match|write me a poem|What time is it?|ما حالة الطقس غداً؟|احكي لي نكتة|مين كسب الماتش؟|كم الساعة؟"
+OUTSIDE = "Tell me a joke|What will the weather be tomorrow?|who won the football match|who won the match|what is the capital of France|write me a poem|What time is it?|ما حالة الطقس غداً؟|احكي لي نكتة|احكي لي حكاية|مين كسب الماتش؟|كم الساعة؟"
 
 
 @pytest.mark.parametrize("text", split(OUTSIDE))
@@ -119,9 +120,33 @@ def test_a_question_outside_the_job_hears_what_this_page_does_and_goes_to_no_ai(
         assert (out["kind"], out["text"], len(near(out))) == ("cannot", A.WORDS[lang]["cannot.outside"], 3) and not choose.seen
 
 
-@pytest.mark.parametrize("text", split("which invoices match|weather and sales|how much stock of the film|do our customers like football|the match of payments and invoices|حالة طلب|Sales of Weather Company"))
+@pytest.mark.parametrize("text", split("which invoices match|weather and sales|how much stock of the film|how much stretch film do we have|عندنا فيلم تغليف؟|do our customers like football|the match of payments and invoices|حالة طلب|Sales of Weather Company|"
+                                       "do our figures match|what is the capital of the business|who is the president of the company|any news|وش الأخبار|ايه الأخبار|وين التقرير الدوري|رقم مسلسل|مين مطر|ايه حكاية الشركة"))
 def test_a_question_about_the_company_is_never_called_outside(text):
     assert ask(text, PLAN, MONTH, HELD, "en").get("text") != A.WORDS["en"]["cannot.outside"]
+
+
+def own_names() -> set:
+    """What the practice companies call their own: items, customers, suppliers, cities, groups, units, price lists, warehouses, branches, departments, roles and the company itself, in both languages."""
+    out = set()
+    for plan in PLANS.values():
+        month = sample_month(plan)
+        for part in ("items", "customers", "suppliers"):
+            for r in month[part]:
+                out |= {*r["name"].values(), *(r[k] for k in ("city", "item_group", "customer_group", "supplier_type", "unit") if k in r)}
+        named = [*month["stock"]["warehouses"], *month["records"].get("price_list", [])]
+        out |= {text for r in named for text in r["name"].values()} | {text for r in (*plan["locations"], *plan["roles"]) for text in r["labels"].values()} | {*plan["company"]["legalName"].values()}
+    return out
+
+
+def test_no_name_of_the_companys_own_is_a_word_for_something_else():
+    """"Stretch film roll" is an item, so "film" is no word of a question outside the job. Whole names and each word of them, alone and in a question."""
+    names = own_names()
+    assert {"Stretch film roll", "رول غلاف شد", "Main warehouse", "Branch 2", "المالك", "Al Noor Trading"} <= names and len(names) > 150
+    said = {" ".join(A._plain(name)) for name in names}
+    for name in said | {w for name in said for w in name.split() if len(w) > 1 and not w.isdigit()}:
+        for text in ((f"how much {name} do we have", f"{name}s", f"where is the {name}") if name.isascii() else (f"كم عندنا {name}", f"وين ال{name}", name)):
+            assert A.find(text, MONTH).topic != "outside", text
 
 
 def test_the_sentence_holds_no_figure_and_is_short():

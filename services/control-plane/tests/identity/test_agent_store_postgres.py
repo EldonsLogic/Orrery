@@ -24,7 +24,7 @@ if skip_or_fail():
 FOUR = ("runtime", "control", "identity", "witness")
 MAY = {"runtime": {"region", "start_scheduled", "end_own_run"},
        "control": {"region", "end_any_run", "stop_grant", "stop_schedule", "stale_companies", "sweep_company"},
-       "identity": {"region", "grant_of", "schedule_of", "run_of", "heads", "put_grant", "confirm_schedule", "claim_mint"}}
+       "identity": {"region", "grant_of", "stop_of", "schedule_of", "run_of", "heads", "put_grant", "confirm_schedule", "claim_mint"}}
 
 
 @pytest.fixture
@@ -187,18 +187,47 @@ def test_of_two_releases_at_the_same_moment_one_wins(db, store):
     store.put_grant(grant())
     for state in ("killed", "revoked"):
         store.stop_grant("t-a", "gr_1", state)
+    number = contract.seen(store)
 
     def act(which, grant_id):
         gate.wait(30)
         try:
-            which.put_grant(grant(grant_id=grant_id), release=True)
+            which.put_grant(grant(grant_id=grant_id), release=number)
             got.append("won")
         except IdentityError as exc:
             got.append(exc.reason)
     both = [threading.Thread(target=act, args=pair) for pair in ((store, "gr_2"), (other, "gr_3"))]
     [t.start() for t in both]
     [t.join(30) for t in both]
-    assert sorted(got) == ["grant_raced", "won"]
+    assert sorted(got) == ["release_stale", "won"]
+
+
+def test_a_release_and_a_later_kill_at_the_same_moment_leave_no_active_agent(db, store):
+    """Whichever comes first: the kill makes the release stale, or stops the grant that it gave."""
+    other = db.store()
+    for n in range(8):
+        agent, gate, got = f"agt_{n}", threading.Barrier(2), []
+        store.put_grant(grant(grant_id=f"old_{n}", agent_id=agent))
+        for state in ("killed", "revoked"):
+            store.stop_grant("t-a", f"old_{n}", state)
+        number = contract.seen(store, agent=agent)
+
+        def release():
+            gate.wait(30)
+            try:
+                other.put_grant(grant(grant_id=f"new_{n}", agent_id=agent), release=number)
+            except IdentityError as exc:
+                got.append(exc.reason)
+
+        def kill():
+            gate.wait(30)
+            store.stop_grant("t-a", f"old_{n}", "killed")
+        both = [threading.Thread(target=what) for what in (release, kill)]
+        [t.start() for t in both]
+        [t.join(30) for t in both]
+        kept = store.get_grant("t-a", f"new_{n}")
+        assert (got, kept) == (["release_stale"], None) or got == [] and kept.active is False, (got, kept)
+        assert store.stop_of_agent("t-a", agent).why == "agent_killed"
 
 
 @contextmanager
@@ -387,9 +416,10 @@ def reopened(db, lose):
 
 def probe_versions_after_a_restore(db):
     store = reopened(db, lambda s: again(s, cadence_s=600))
-    store.put_grant(grant(version=store.get_grant("t-a", "gr_1").version + 1), release=True)
+    store.put_grant(grant(version=store.get_grant("t-a", "gr_1").version + 1), release=contract.seen(store))
     now = store.get_grant("t-a", "gr_1").version
-    refused(lambda: store.confirm_schedule(schedule(version=2, grant_version=now), release=True), "IDN-079", "schedule_raced")
+    held = store.get_schedule("t-a", "s1").held
+    refused(lambda: store.confirm_schedule(schedule(version=2, grant_version=now), release=held), "IDN-079", "schedule_raced")
 
 
 def probe_a_lost_moment_does_not_run_again(db):
@@ -400,7 +430,7 @@ def probe_a_lost_moment_does_not_run_again(db):
         store.end_run("t-a", store.start_scheduled("t-a", "s2", 1, 0, 1).run_id, "completed")
     store = reopened(db, lose)
     now = store.get_grant("t-a", "gr_1").version + 1
-    store.put_grant(grant(version=now), release=True)
+    store.put_grant(grant(version=now), release=contract.seen(store))
     store.confirm_schedule(contract.replace(kept, grant_version=now))
     refused(lambda: store.start_scheduled("t-a", "s2", 1, 0, 1), "IDN-079", "slot_before_restore")
 
@@ -414,10 +444,25 @@ def probe_a_lost_kill_cannot_be_walked_around(db):
     refused(lambda: store.put_grant(grant(grant_id="gr_2")), "IDN-077", "agent_restored")
 
 
+def probe_a_release_from_before_a_restore_is_stale(db):
+    store = db.store()
+    ready(store)
+    store.stop_grant("t-a", "gr_1", "killed")
+    decided = contract.seen(store)
+    db.copy()
+    db.store().stop_grant("t-a", "gr_1", "revoked")
+    db.restore()
+    store = db.store()
+    db.admin("SELECT agents.reopen_company('t-a', $1)", store._witness.read("t-a"))
+    assert store.stop_of_agent("t-a", "agt_1").why == "agent_killed"
+    store.stop_grant("t-a", "gr_1", "revoked")
+    refused(lambda: store.put_grant(grant(grant_id="gr_2"), release=decided), "IDN-077", "release_stale")
+
+
 def probe_a_lost_stop_of_a_schedule_is_asked_about(db):
     store = reopened(db, lambda s: s.stop_schedule("t-a", "s1"))
     now = store.get_grant("t-a", "gr_1").version + 1
-    store.put_grant(grant(version=now), release=True)
+    store.put_grant(grant(version=now), release=contract.seen(store))
     refused(lambda: again(store, grant_version=now), "IDN-079", "schedule_stopped")
 
 
@@ -440,7 +485,7 @@ def probe_the_index_alone_keeps_a_moment_single(db):
 def probe_the_catalog(db):
     """Rights and search paths as the database has them, for both schemas."""
     for schema, database, plain in (
-            ("agents", db.name, {"keep_grant", "keep_run", "now_s", "enter", "begin_write", "end_open_runs", "finish"}),
+            ("agents", db.name, {"keep_grant", "keep_run", "now_s", "enter", "begin_write", "end_open_runs", "finish", "stop_now"}),
             ("agents_witness", db.side, set())):
         rows = db.admin("SELECT p.proname, p.prosecdef, p.proconfig, EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, "
                         "acldefault('f', p.proowner))) a WHERE a.grantee = 0) AS everybody FROM pg_proc p "
@@ -458,7 +503,8 @@ def probe_a_kill_outlives_a_restore(db):
     ready(db.store())
     db.store().stop_grant("t-a", "gr_1", "killed")
     db.copy()
-    db.store().put_grant(grant(tenant_id="t-a", version=3), release=True)
+    store = db.store()
+    store.put_grant(grant(version=3), release=contract.seen(store))
     db.restore()
     db.admin("SELECT agents.reopen_company('t-a', $1)", db.store()._witness.read("t-a"))
     states = [r[0] for r in db.admin("SELECT state FROM agents.agent_grant")]
@@ -509,8 +555,13 @@ TURN = "  head := agents.begin_write(p_tenant, p_seen);\n", "  at := agents.now_
 WHICH = """    SELECT g.grant_id, g.state INTO target, was FROM agents.agent_grant g
       WHERE g.tenant_id = p_tenant AND g.agent_id = whom AND g.state <> 'revoked';
 """
-RESTORED = """  INSERT INTO agents.agent_hold SELECT DISTINCT p_tenant, g.agent_id, 'restored' FROM agents.agent_grant g
-    WHERE g.tenant_id = p_tenant ON CONFLICT DO NOTHING;  -- one that is killed stays so
+RESTORED = """  INSERT INTO agents.agent_hold AS h SELECT DISTINCT p_tenant, g.agent_id, 'restored', p_witness + 1
+    FROM agents.agent_grant g WHERE g.tenant_id = p_tenant
+    ON CONFLICT (tenant_id, agent_id) DO UPDATE SET n = excluded.n;  -- a kill stays a kill
+"""
+STALE = """  IF p_release IS NOT NULL AND p_release IS DISTINCT FROM stopped THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'release_stale';
+  END IF;
 """
 SUSPENDED = "suspended", "grant_stopped"
 NOT_RAISED = "DID NOT RAISE"
@@ -524,16 +575,29 @@ RULES = {  # name: the probe, what is taken out, and how the probe fails then
         on_a_store(contract.test_a_confirmation_ends_with_the_owners_sessions),
         [("IF p_session_version IS DISTINCT FROM s.session_version THEN", "IF false THEN")], NOT_RAISED),
     "a release is said": (on_a_store(contract.test_a_killed_or_suspended_grant_comes_back_only_as_a_release, *SUSPENDED),
-                          [("AND g.state = 'suspended') THEN", "AND false) THEN")], NOT_RAISED),
+                          [("AND g.state = 'suspended'\n", "AND false\n")], NOT_RAISED),
+    "a release names its stop": (on_a_store(contract.test_a_release_does_not_lift_a_later_stop, "killed"), [(STALE, "")],
+                                 "grant_raced"),
+    "a release names its kill": (on_a_store(contract.test_a_release_by_a_new_grant_does_not_lift_a_later_kill), [(STALE, "")],
+                                 NOT_RAISED),
+    "a second kill counts": (on_a_store(contract.test_a_release_by_a_new_grant_does_not_lift_a_later_kill),
+                             [("DO UPDATE SET why = 'killed', n = excluded.n;", "DO UPDATE SET why = 'killed';")], NOT_RAISED),
+    "a second suspension counts": (on_a_store(contract.test_a_release_does_not_lift_a_later_stop, "suspended"),
+                                   [(" OR p_state = was AND p_state IN ('suspended', 'killed')", "")], NOT_RAISED),
+    "a confirmation names its stop": (on_a_store(contract.test_a_confirmation_does_not_lift_a_later_stop),
+                                      [("IF p_release IS NOT NULL AND p_release IS DISTINCT FROM halted THEN", "IF false THEN")],
+                                      NOT_RAISED),
+    "a release from before a restore": (probe_a_release_from_before_a_restore_is_stale,
+                                        [("DO UPDATE SET n = excluded.n;", "DO NOTHING;")], NOT_RAISED),
     "a kill stays with the agent": (on_a_store(contract.test_a_kill_stays_with_the_agent_when_its_grant_is_revoked),
-                                    [("IF held IS NOT NULL THEN", "IF false THEN")], NOT_RAISED),
+                                    [("IF p_release IS NULL AND held IS NOT NULL THEN", "IF false THEN")], NOT_RAISED),
     "a kill names the agent": (on_a_store(contract.test_a_kill_stops_the_agent_whichever_of_its_grants_is_named),
                                [(WHICH, "")], "the agent goes on"),
     "a lost kill": (probe_a_lost_kill_cannot_be_walked_around, [(RESTORED, "")], NOT_RAISED),
-    "a lost stop of a schedule": (probe_a_lost_stop_of_a_schedule_is_asked_about, [("active = false, held = true,", "active = false,")],
+    "a lost stop of a schedule": (probe_a_lost_stop_of_a_schedule_is_asked_about, [("active = false, held = p_witness + 1,", "active = false,")],
                                   NOT_RAISED),
     "a schedule that others stopped": (on_a_store(contract.test_a_schedule_that_others_stopped_needs_a_release),
-                                       [("AND c.held) THEN", "AND false) THEN")], NOT_RAISED),
+                                       [("IF p_release IS NULL AND halted IS NOT NULL THEN", "IF false THEN")], NOT_RAISED),
     "one owner of a schedule": (on_a_store(contract.test_a_second_person_cannot_take_over_a_schedule),
                                 [(" AND excluded.owner_id = s.owner_id", "")], NOT_RAISED),
     "a confirmation needs an active grant": (on_a_store(contract.test_a_schedule_is_not_confirmed_on_a_stopped_grant),
@@ -541,15 +605,15 @@ RULES = {  # name: the probe, what is taken out, and how the probe fails then
                                                "AND g.version = p_grant_version")], NOT_RAISED),
     "a start compares the owners": (probe_a_start_compares_the_owners, [(" AND g.owner_id = s.owner_id", "")], NOT_RAISED),
     "the index of moments": (probe_the_index_alone_keeps_a_moment_single, [(INDEX, "")], NOT_RAISED),
-    "search paths": (probe_the_catalog, [("p_release boolean) RETURNS bigint\nLANGUAGE plpgsql SECURITY DEFINER SET search_path = "
-                                          "pg_catalog, pg_temp AS $$\nDECLARE head bigint; done bigint; held text;",
-                                          "p_release boolean) RETURNS bigint\nLANGUAGE plpgsql SECURITY DEFINER AS $$\n"
-                                          "DECLARE head bigint; done bigint; held text;")], "catalog"),
+    "search paths": (probe_the_catalog, [("p_release bigint) RETURNS bigint\nLANGUAGE plpgsql SECURITY DEFINER SET search_path = "
+                                          "pg_catalog, pg_temp AS $$\nDECLARE head bigint; done bigint; held text; stopped bigint;",
+                                          "p_release bigint) RETURNS bigint\nLANGUAGE plpgsql SECURITY DEFINER AS $$\n"
+                                          "DECLARE head bigint; done bigint; held text; stopped bigint;")], "catalog"),
     "rights of everybody": (probe_the_catalog, [("REVOKE ALL ON ALL FUNCTIONS IN SCHEMA agents FROM PUBLIC;\n", "")], "catalog"),
     "a stop is not weakened": (on_a_store(contract.test_a_killed_or_suspended_grant_comes_back_only_as_a_release, *SUSPENDED),
-                               [("IF array_position(ranks, p_state) > array_position(ranks, was) THEN", "IF was <> 'revoked' THEN")],
+                               [("IF array_position(ranks, p_state) > array_position(ranks, was) OR", "IF was <> 'revoked' OR")],
                                NOT_RAISED),
-    "versions after a restore": (probe_versions_after_a_restore, [("held = true, version = s.version + lost + 1", "held = true")],
+    "versions after a restore": (probe_versions_after_a_restore, [("held = p_witness + 1, version = s.version + lost + 1", "held = p_witness + 1")],
                                  NOT_RAISED),
     "moments after a restore": (probe_a_lost_moment_does_not_run_again, [(", reopened_at = agents.now_s()", "")], NOT_RAISED),
     "a kill after a restore": (probe_a_kill_outlives_a_restore, [("g.state IN ('revoked', 'killed') THEN", "g.state = 'revoked' THEN")],

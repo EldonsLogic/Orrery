@@ -45,6 +45,11 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
   - tests for guards that nothing held: a second person confirming an existing schedule, a confirmation on a stopped grant, the unique index of moments, search paths and rights read from the catalog
   - in words: the real price of the session version, a clock that ran ahead, a start or a kill during a witness outage, what the confirmation does not cover, how long a token lives after the sweep, the number of the contract text
 
+- Second read by us at cc0ab46f0 (Claude Sonnet 5.6): approved, two new Lows. Done here:
+  - in code, tests first: a release names the number of the stop it lifts, so one that was decided before a later kill, suspension or stop is refused; a repeated kill or suspension gets a new number
+  - in words: a stop of a schedule holds for its id only. There is no stable key for "the same schedule" (random ids, the work is not in the confirmation, the start can move by a second); the way out is to suspend the grant or kill the agent
+  - README restore step 4: a confirmation needs the release as well
+
 ## Left open
 - See the README section and "Still owed" in ADR-0120. No open plan row owns a lasting chat store.
 
@@ -52,4 +57,4 @@ A first version on SQLite (commit ebf4ca641) was replaced after the partner side
 Unknown.
 
 ## Next step
-PLT-056: re-review of this head by another model, then the second pull request, which has to pass `release` and `by_owner` and check who may.
+PLT-056: re-review of this head by another model, then the second pull request, which has to pass `release` (with the number that was shown) and `by_owner`, and check who may.

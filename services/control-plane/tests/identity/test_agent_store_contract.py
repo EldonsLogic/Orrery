@@ -55,6 +55,11 @@ def schedule(**over):
     return ConfirmedSchedule(**row | over)
 
 
+def seen(store, tenant="t-a", agent="agt_1"):
+    """The number of the stop that this agent has now: what a release names."""
+    return store.stop_of_agent(tenant, agent).number
+
+
 def again(store, **over):
     """The next version of s1, the same but for `over`, confirmed."""
     kept = store.get_schedule("t-a", "s1")
@@ -109,7 +114,9 @@ def test_a_killed_or_suspended_grant_comes_back_only_as_a_release(store, state, 
         next_one = store.get_grant("t-a", "gr_1").version + 1
         refused(lambda: store.put_grant(grant(version=next_one)), "IDN-077", why)
     assert next_one == 3 and store.get_grant("t-a", "gr_1").active is False
-    store.put_grant(grant(version=3), release=True)
+    assert store.stop_of_agent("t-a", "agt_1").why == why
+    store.put_grant(grant(version=3), release=seen(store))
+    assert store.stop_of_agent("t-a", "agt_1") is None
     assert store.get_grant("t-a", "gr_1").active
 
 
@@ -122,7 +129,7 @@ def test_a_kill_stays_with_the_agent_when_its_grant_is_revoked(store):
     assert store.grant_of_agent("t-a", "agt_1") is None
     store.put_grant(grant(grant_id="gr_3", agent_id="agt_2"))  # another agent
     store.put_grant(grant(tenant_id="t-b", version=2))  # the same agent id in another company
-    store.put_grant(grant(grant_id="gr_2"), release=True)
+    store.put_grant(grant(grant_id="gr_2"), release=seen(store))
     assert store.grant_of_agent("t-a", "agt_1").active
     store.stop_grant("t-a", "gr_2", "revoked")
     store.put_grant(grant(grant_id="gr_4"))  # the release ended the kill, so a plain revoke asks for no other
@@ -131,9 +138,61 @@ def test_a_kill_stays_with_the_agent_when_its_grant_is_revoked(store):
 def test_a_refused_release_does_not_end_the_kill(store):
     store.put_grant(grant())
     store.stop_grant("t-a", "gr_1", "killed")
-    refused(lambda: store.put_grant(grant(grant_id="gr_2"), release=True), "IDN-077", "grant_raced")  # gr_1 is not revoked
+    refused(lambda: store.put_grant(grant(grant_id="gr_2"), release=seen(store)), "IDN-077", "grant_raced")  # gr_1 is not revoked
     store.stop_grant("t-a", "gr_1", "revoked")
     refused(lambda: store.put_grant(grant(grant_id="gr_2")), "IDN-077", "agent_killed")
+
+
+@pytest.mark.parametrize("state", ["suspended", "killed"])
+def test_a_release_does_not_lift_a_later_stop(store, state):
+    """Decided, then somebody stops the agent again: they were told that it worked, so it must hold."""
+    store.put_grant(grant())
+    store.stop_grant("t-a", "gr_1", state)
+    decided = seen(store)
+    store.stop_grant("t-a", "gr_1", state)
+    for version in (3, 4):
+        refused(lambda: store.put_grant(grant(version=version), release=decided), "IDN-077", "release_stale")
+    assert store.get_grant("t-a", "gr_1").active is False
+    refused(lambda: store.put_grant(grant(version=3), release=seen(store)), "IDN-077", "grant_raced")
+    store.put_grant(grant(version=4), release=seen(store))
+
+
+def test_a_release_by_a_new_grant_does_not_lift_a_later_kill(store):
+    store.put_grant(grant())
+    for state in ("killed", "revoked"):
+        store.stop_grant("t-a", "gr_1", state)
+    decided = seen(store)
+    store.stop_grant("t-a", "gr_1", "killed")
+    refused(lambda: store.put_grant(grant(grant_id="gr_2"), release=decided), "IDN-077", "release_stale")
+    refused(lambda: store.put_grant(grant(grant_id="gr_2")), "IDN-077", "agent_killed")
+    store.put_grant(grant(grant_id="gr_2"), release=seen(store))
+
+
+def test_a_release_is_for_a_stop_that_is_there(store):
+    refused(lambda: store.put_grant(grant(), release=1), "IDN-077", "release_stale")
+    store.put_grant(grant())
+    refused(lambda: store.confirm_schedule(schedule(), release=1), "IDN-079", "release_stale")
+    for wrong in (True, 0, "1"):
+        refused(lambda: store.put_grant(grant(version=2), release=wrong), "IDN-051")
+        refused(lambda: store.confirm_schedule(schedule(), release=wrong), "IDN-051")
+
+
+def test_a_confirmation_does_not_lift_a_later_stop(store):
+    ready(store)
+    store.stop_schedule("t-a", "s1")
+    kept = store.get_schedule("t-a", "s1")
+    store.stop_schedule("t-a", "s1")
+    refused(lambda: store.confirm_schedule(replace(kept, version=2), release=kept.held), "IDN-079", "release_stale")
+    store.confirm_schedule(replace(kept, version=2), release=store.get_schedule("t-a", "s1").held)
+
+
+def test_a_suspension_ends_with_its_grant(store):
+    """Unlike a kill: ADR-0120 item 7 says so, and that a kill is the stop that stays."""
+    store.put_grant(grant())
+    for state in ("suspended", "revoked"):
+        store.stop_grant("t-a", "gr_1", state)
+    assert store.stop_of_agent("t-a", "agt_1") is None
+    store.put_grant(grant(grant_id="gr_2"))
 
 
 def test_a_kill_stops_the_agent_whichever_of_its_grants_is_named(store):
@@ -261,9 +320,9 @@ def test_a_schedule_that_others_stopped_needs_a_release(store):
     assert store.get_schedule("t-a", "s1").held
     refused(lambda: again(store), "IDN-079", "schedule_stopped")
     kept = store.get_schedule("t-a", "s1")
-    store.confirm_schedule(replace(kept, version=2), release=True)
+    store.confirm_schedule(replace(kept, version=2), release=kept.held)
     kept = store.get_schedule("t-a", "s1")
-    assert (kept.active, kept.held) == (True, False)
+    assert (kept.active, kept.held) == (True, None)
     store.stop_schedule("t-a", "s1", by_owner=True)
     again(store)  # their own stop: their next yes is enough
 

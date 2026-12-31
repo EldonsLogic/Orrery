@@ -43,6 +43,7 @@ CREATE TABLE agents.agent_grant (
   max_data_class text NOT NULL CHECK (max_data_class IN ('C0', 'C1', 'C2', 'C3')),
   expires_at bigint NOT NULL,
   terms text NOT NULL CHECK (jsonb_typeof(terms::jsonb) = 'object'),  -- role, tools, scope, caps: for OPR-007 and OPR-004
+  stopped bigint,  -- the company's number of the write that last stopped it
   PRIMARY KEY (tenant_id, grant_id)
 );
 CREATE UNIQUE INDEX one_grant ON agents.agent_grant (tenant_id, agent_id) WHERE state <> 'revoked';
@@ -52,6 +53,7 @@ CREATE TABLE agents.agent_hold (
   tenant_id text COLLATE "C" NOT NULL,
   agent_id text COLLATE "C" NOT NULL,
   why text NOT NULL CHECK (why IN ('killed', 'restored')),
+  n bigint NOT NULL,  -- the company's number of the write that stopped it: a release names the stop it lifts
   PRIMARY KEY (tenant_id, agent_id)
 );
 -- What the owner confirmed to identity with their own session. Another version of anything in it is another confirmation.
@@ -68,7 +70,7 @@ CREATE TABLE agents.confirmed_schedule (
   window_s bigint NOT NULL CHECK (window_s > 0 AND window_s <= cadence_s),  -- a slot may start this long after it is due
   session_version bigint NOT NULL CHECK (session_version > 0),  -- the owner's at that moment: it ends with their sessions
   active boolean NOT NULL DEFAULT true,
-  held boolean NOT NULL DEFAULT false,  -- stopped by another than its owner: the next confirmation needs a release
+  held bigint,  -- the company's number of the write by which another than its owner stopped it: a release names it
   PRIMARY KEY (tenant_id, schedule_id),
   FOREIGN KEY (tenant_id, grant_id) REFERENCES agents.agent_grant
 );
@@ -154,6 +156,16 @@ CREATE FUNCTION agents.end_open_runs(p_tenant text, p_grant text, p_schedule tex
     WHERE r.tenant_id = p_tenant AND r.status = 'running' AND (r.grant_id = p_grant OR r.schedule_id = p_schedule);
 $$;
 
+-- The last stop of this agent that only a release ends, and its number.
+CREATE FUNCTION agents.stop_now(p_tenant text, p_agent text) RETURNS TABLE (why text, n bigint) LANGUAGE sql AS $$
+  SELECT x.why, x.n FROM (
+    SELECT 'agent_' || h.why, h.n FROM agents.agent_hold h WHERE h.tenant_id = p_tenant AND h.agent_id = p_agent
+    UNION ALL
+    SELECT 'grant_stopped', g.stopped FROM agents.agent_grant g WHERE g.tenant_id = p_tenant AND g.agent_id = p_agent
+      AND g.state = 'suspended'
+  ) x (why, n) ORDER BY x.n DESC, x.why LIMIT 1;
+$$;
+
 CREATE FUNCTION agents.region() RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
   SELECT s.region FROM agents.store s WHERE s.version = 1;
 $$;
@@ -170,6 +182,12 @@ BEGIN
       g.max_data_class, g.owner_id, g.expires_at, g.terms
     FROM agents.agent_grant g WHERE g.tenant_id = p_tenant
       AND CASE WHEN p_grant IS NOT NULL THEN g.grant_id = p_grant ELSE g.agent_id = p_agent AND g.state <> 'revoked' END;
+END $$;
+CREATE FUNCTION agents.stop_of(p_tenant text, p_seen bigint, p_agent text) RETURNS TABLE (why text, number bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM agents.enter(p_tenant, p_seen);
+  RETURN QUERY SELECT s.why, s.n FROM agents.stop_now(p_tenant, p_agent) s;
 END $$;
 CREATE FUNCTION agents.schedule_of(p_tenant text, p_seen bigint, p_schedule text) RETURNS SETOF agents.confirmed_schedule
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -194,27 +212,25 @@ END $$;
 -- Grants and schedules -----------------------------------------------------------------------------------------------
 -- Version 1 is a new grant, any other follows exactly the one before it. A suspended grant comes back only as a release, and
 -- a killed agent gets no grant at all without one, whatever became of the grant it had (agent-least-privilege sections 12
--- and 15). The release ends the hold. Every write gives the company's new number.
+-- and 15). `p_release` is the number of the stop that the releaser saw: after a later stop it lifts nothing. The release
+-- ends the hold. Every write gives the company's new number.
 CREATE FUNCTION agents.put_grant(p_tenant text, p_seen bigint, p_grant text, p_agent text, p_owner text, p_version bigint,
-    p_class text, p_expires bigint, p_terms text, p_release boolean) RETURNS bigint
+    p_class text, p_expires bigint, p_terms text, p_release bigint) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE head bigint; done bigint; held text;
+DECLARE head bigint; done bigint; held text; stopped bigint;
 BEGIN
   head := agents.begin_write(p_tenant, p_seen);
   IF (p_expires > agents.now_s()) IS NOT TRUE THEN RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_expired'; END IF;
-  IF p_version <> 1 AND p_release IS NOT TRUE AND EXISTS (SELECT FROM agents.agent_grant g WHERE g.tenant_id = p_tenant
-      AND g.grant_id = p_grant AND g.state = 'suspended') THEN
-    RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_stopped';
-  END IF;
-  IF p_release IS TRUE THEN
-    DELETE FROM agents.agent_hold h WHERE h.tenant_id = p_tenant AND h.agent_id = p_agent;  -- undone if this is refused
-  END IF;
-  SELECT 'agent_' || h.why INTO held FROM agents.agent_hold h WHERE h.tenant_id = p_tenant AND h.agent_id = p_agent;
-  IF held IS NOT NULL THEN
+  SELECT s.why, s.n INTO held, stopped FROM agents.stop_now(p_tenant, p_agent) s;
+  IF p_release IS NULL AND held IS NOT NULL THEN
     RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = held;
   END IF;
+  IF p_release IS NOT NULL AND p_release IS DISTINCT FROM stopped THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'release_stale';
+  END IF;
+  DELETE FROM agents.agent_hold h WHERE h.tenant_id = p_tenant AND h.agent_id = p_agent;  -- undone if this is refused
   IF p_version = 1 THEN
-    INSERT INTO agents.agent_grant VALUES (p_tenant, p_grant, p_agent, p_owner, 1, 'active', p_class, p_expires, p_terms)
+    INSERT INTO agents.agent_grant VALUES (p_tenant, p_grant, p_agent, p_owner, 1, 'active', p_class, p_expires, p_terms, NULL)
       ON CONFLICT DO NOTHING;
   ELSE
     UPDATE agents.agent_grant g SET version = p_version, state = 'active', max_data_class = p_class,
@@ -227,8 +243,9 @@ BEGIN
   PERFORM agents.end_open_runs(p_tenant, p_grant, NULL, 'grant_changed');
   RETURN head;
 END $$;
--- A stop never weakens an earlier one: a killed grant that is paused stays killed. Then nothing changes. A kill is for the
--- agent: it holds the agent and stops the grant the agent has now, also when an earlier, revoked one was named.
+-- A stop never weakens an earlier one: a killed grant that is paused stays killed. Then nothing changes. A second kill or
+-- suspension counts as a new stop, so a release that was decided before it is stale. A kill is for the agent: it holds the
+-- agent and stops the grant the agent has now, also when an earlier, revoked one was named.
 CREATE FUNCTION agents.stop_grant(p_tenant text, p_seen bigint, p_grant text, p_state text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE head bigint; target text := p_grant; whom text; was text;
@@ -239,25 +256,25 @@ BEGIN
   IF whom IS NULL THEN RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_unknown'; END IF;
   IF (array_position(ranks, p_state) > 1) IS NOT TRUE THEN RAISE EXCEPTION 'not a stop'; END IF;
   IF p_state = 'killed' THEN
-    INSERT INTO agents.agent_hold VALUES (p_tenant, whom, 'killed')
-      ON CONFLICT (tenant_id, agent_id) DO UPDATE SET why = 'killed';
+    INSERT INTO agents.agent_hold VALUES (p_tenant, whom, 'killed', head)
+      ON CONFLICT (tenant_id, agent_id) DO UPDATE SET why = 'killed', n = excluded.n;
     SELECT g.grant_id, g.state INTO target, was FROM agents.agent_grant g
       WHERE g.tenant_id = p_tenant AND g.agent_id = whom AND g.state <> 'revoked';
   END IF;
-  IF array_position(ranks, p_state) > array_position(ranks, was) THEN
-    UPDATE agents.agent_grant g SET state = p_state, version = g.version + 1
+  IF array_position(ranks, p_state) > array_position(ranks, was) OR p_state = was AND p_state IN ('suspended', 'killed') THEN
+    UPDATE agents.agent_grant g SET state = p_state, version = g.version + 1, stopped = head
       WHERE g.tenant_id = p_tenant AND g.grant_id = target;
   END IF;
   PERFORM agents.end_open_runs(p_tenant, target, NULL, 'grant_' || p_state);
   RETURN head;
 END $$;
 -- On the owner's own grant, exactly as it is now. The same owner may confirm a later version. A schedule that another than
--- its owner stopped, or that a restore turned off, comes back only as a release.
+-- its owner stopped, or that a restore turned off, comes back only as a release that names the number in `held`.
 CREATE FUNCTION agents.confirm_schedule(p_tenant text, p_seen bigint, p_schedule text, p_version bigint, p_owner text,
     p_agent text, p_grant text, p_grant_version bigint, p_start bigint, p_cadence bigint, p_window bigint,
-    p_session_version bigint, p_release boolean) RETURNS bigint
+    p_session_version bigint, p_release bigint) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE head bigint; done bigint;
+DECLARE head bigint; done bigint; halted bigint;
 BEGIN
   head := agents.begin_write(p_tenant, p_seen);
   IF NOT EXISTS (SELECT FROM agents.agent_grant g WHERE g.tenant_id = p_tenant AND g.grant_id = p_grant
@@ -265,16 +282,19 @@ BEGIN
       AND agents.now_s() < g.expires_at) THEN
     RAISE EXCEPTION USING ERRCODE = 'AG077', MESSAGE = 'grant_other';
   END IF;
-  IF p_release IS NOT TRUE AND EXISTS (SELECT FROM agents.confirmed_schedule c WHERE c.tenant_id = p_tenant
-      AND c.schedule_id = p_schedule AND c.held) THEN
+  SELECT c.held INTO halted FROM agents.confirmed_schedule c WHERE c.tenant_id = p_tenant AND c.schedule_id = p_schedule;
+  IF p_release IS NULL AND halted IS NOT NULL THEN
     RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'schedule_stopped';
   END IF;
+  IF p_release IS NOT NULL AND p_release IS DISTINCT FROM halted THEN
+    RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'release_stale';
+  END IF;
   INSERT INTO agents.confirmed_schedule AS s VALUES (p_tenant, p_schedule, p_version, p_owner, p_agent, p_grant,
-      p_grant_version, p_start, p_cadence, p_window, p_session_version, true, false)
+      p_grant_version, p_start, p_cadence, p_window, p_session_version, true, NULL)
     ON CONFLICT (tenant_id, schedule_id) DO UPDATE SET version = excluded.version, agent_id = excluded.agent_id,
       grant_id = excluded.grant_id, grant_version = excluded.grant_version, start_at = excluded.start_at,
       cadence_s = excluded.cadence_s, window_s = excluded.window_s, session_version = excluded.session_version, active = true,
-      held = false
+      held = NULL
     WHERE excluded.version > s.version AND excluded.owner_id = s.owner_id;
   GET DIAGNOSTICS done = ROW_COUNT;
   IF done <> 1 THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'schedule_raced'; END IF;
@@ -286,7 +306,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE head bigint;
 BEGIN
   head := agents.begin_write(p_tenant, p_seen);
-  UPDATE agents.confirmed_schedule s SET active = false, held = s.held OR p_by_owner IS NOT TRUE
+  UPDATE agents.confirmed_schedule s SET active = false, held = CASE WHEN p_by_owner IS TRUE THEN s.held ELSE head END
     WHERE s.tenant_id = p_tenant AND s.schedule_id = p_schedule;
   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE = 'AG079', MESSAGE = 'schedule_unknown'; END IF;
   PERFORM agents.end_open_runs(p_tenant, NULL, p_schedule, 'schedule_off');
@@ -405,12 +425,13 @@ BEGIN
   IF (lost > 0) IS NOT TRUE THEN RAISE EXCEPTION 'this company is not behind its witness'; END IF;
   UPDATE agents.agent_run r SET status = 'cancelled', version = r.version + 1, end_reason = 'restored'
     WHERE r.tenant_id = p_tenant AND r.status = 'running';
-  UPDATE agents.confirmed_schedule s SET active = false, held = true, version = s.version + lost + 1
+  UPDATE agents.confirmed_schedule s SET active = false, held = p_witness + 1, version = s.version + lost + 1
     WHERE s.tenant_id = p_tenant;
-  UPDATE agents.agent_grant g SET version = g.version + lost + 1,
+  UPDATE agents.agent_grant g SET version = g.version + lost + 1, stopped = p_witness + 1,
       state = CASE WHEN g.state IN ('revoked', 'killed') THEN g.state ELSE 'suspended' END WHERE g.tenant_id = p_tenant;
-  INSERT INTO agents.agent_hold SELECT DISTINCT p_tenant, g.agent_id, 'restored' FROM agents.agent_grant g
-    WHERE g.tenant_id = p_tenant ON CONFLICT DO NOTHING;  -- one that is killed stays so
+  INSERT INTO agents.agent_hold AS h SELECT DISTINCT p_tenant, g.agent_id, 'restored', p_witness + 1
+    FROM agents.agent_grant g WHERE g.tenant_id = p_tenant
+    ON CONFLICT (tenant_id, agent_id) DO UPDATE SET n = excluded.n;  -- a kill stays a kill
   UPDATE agents.company_head h SET n = p_witness + 1, reopened_at = agents.now_s() WHERE h.tenant_id = p_tenant;
   RETURN p_witness + 1;
 END $$;
@@ -422,6 +443,6 @@ GRANT EXECUTE ON FUNCTION agents.region TO agents_runtime, agents_control, agent
 GRANT EXECUTE ON FUNCTION agents.start_scheduled, agents.end_own_run TO agents_runtime;
 GRANT EXECUTE ON FUNCTION agents.end_any_run, agents.stop_grant, agents.stop_schedule, agents.stale_companies,
   agents.sweep_company TO agents_control;
-GRANT EXECUTE ON FUNCTION agents.grant_of, agents.schedule_of, agents.run_of, agents.heads, agents.put_grant,
+GRANT EXECUTE ON FUNCTION agents.grant_of, agents.stop_of, agents.schedule_of, agents.run_of, agents.heads, agents.put_grant,
   agents.confirm_schedule, agents.claim_mint TO agents_identity;
 COMMIT;

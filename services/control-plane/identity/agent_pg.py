@@ -20,7 +20,7 @@ import ssl
 import threading
 from typing import Callable, Mapping, Optional
 
-from .agent_store import ENDS, STOPPED, ConfirmedSchedule, check_terms
+from .agent_store import ENDS, STOPPED, AgentStop, ConfirmedSchedule, check_release, check_terms
 from .agent_tokens import AgentGrant
 from .errors import IdentityError
 from .run_registry import AgentRun, RunStatus
@@ -33,7 +33,7 @@ _REFUSED = {"AG001": "IDN-078", "AG077": "IDN-077", "AG079": "IDN-079"}
 _WORDS = frozenset({"store_rolled_back", "grant_expired", "grant_raced", "grant_unknown", "grant_other", "schedule_raced",
                     "schedule_unknown", "schedule_off", "schedule_other", "slot_not_due", "slot_used",
                     "slot_before_restore", "confirmation_ended", "grant_stopped", "agent_killed", "agent_restored",
-                    "schedule_stopped", "run_open", "run_unknown"})
+                    "schedule_stopped", "release_stale", "run_open", "run_unknown"})
 # $1 its role, $2 the schema. A login that can do more than run the functions of its role is a mistake of the deployment.
 _TOO_MUCH = """SELECT NOT pg_has_role($1::name, 'MEMBER')
     OR EXISTS (SELECT FROM pg_roles r WHERE r.rolname IN (current_user, $1::name)
@@ -190,8 +190,12 @@ class PostgresAgentStore:
     def grant_of_agent(self, tenant_id, agent_id):
         return _first(self._ask(self._identity, "grant_of", tenant_id, None, agent_id), AgentGrant)
 
-    def put_grant(self, grant, *, release=False):
+    def stop_of_agent(self, tenant_id, agent_id):
+        return _first(self._ask(self._identity, "stop_of", tenant_id, agent_id), AgentStop)
+
+    def put_grant(self, grant, *, release=None):
         check_terms(grant.terms)
+        check_release(release)
         self._write(self._identity, "put_grant", grant.tenant_id, grant.grant_id, grant.agent_id, grant.owner_id,
                     grant.version, grant.max_data_class, grant.expires_at, grant.terms, release)
 
@@ -203,7 +207,8 @@ class PostgresAgentStore:
     def get_schedule(self, tenant_id, schedule_id):
         return _first(self._ask(self._identity, "schedule_of", tenant_id, schedule_id), ConfirmedSchedule)
 
-    def confirm_schedule(self, schedule, *, release=False):
+    def confirm_schedule(self, schedule, *, release=None):
+        check_release(release)
         s = schedule
         self._write(self._identity, "confirm_schedule", s.tenant_id, s.schedule_id, s.version, s.owner_id, s.agent_id,
                     s.grant_id, s.grant_version, s.start_at, s.cadence_s, s.window_s, s.session_version,

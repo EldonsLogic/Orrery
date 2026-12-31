@@ -335,6 +335,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 19:25Z: #1239 (ERP-046, last pull request of the row): fix-check posted at 60cea591 (6577939377, approve, RULES 42 PASS), two lines of its text corrected, named to Eldon's side (8263454117).
 - 19:26Z: first full reads of #1244 and #1245 are written; they are posted when the readers have ended. #1245 has one Medium (Q-1040), its fix round is prepared.
 - 19:26Z: coordinator 462 hands over to 463 (context limit). Merged on 31 December so far: 49 (ours 32).
+- 19:30Z coordinator 463 took over from 462. BPL-050: our first full read of #1244 (round 1 of 2, Claude Sonnet 5.5, not the author's model) posted: approve, RULES 42 PASS, five Lows (review 6577975614); one merge card given to the partner. PLT-056: fix-check of #1229 at 6c6f5158 started (Sonnet 5.5, round 2 of 2, RULES 42). INF-006: first read of #1246 (four web development packages) started (Sonnet 5.5). CMP-046: builder started (Opus 5.5) for the messages of the UAE invoice facts in Arabic.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

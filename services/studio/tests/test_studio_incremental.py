@@ -138,6 +138,7 @@ def test_the_refusal_because_a_module_is_off_names_role_entity_module_and_both_w
     for text in (en, ar):
         assert set(re.findall(r"\{(\w+)\}", text)) == {"role", "entity", "module"}
     assert "Switch the module on" in en and "take away" in en and "nothing was changed" in en
+    assert "in a change of its own" in en and "في تغيير مستقل" in ar  # the person may have switched it on in this very change
 
 
 def test_a_refused_rollback_names_the_role_the_entity_and_the_module(client, s, monkeypatch):

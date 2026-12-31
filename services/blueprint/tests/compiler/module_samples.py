@@ -312,10 +312,24 @@ def role_refusal(before: dict | None, after: dict, gone: dict[str, str], undo_of
     return ("module_off", waits) if waits else None
 
 
+# --- documents while a module goes off (engine-adapter.md 5.6.6, ADR-0187 open point 4); the test adapter takes this over
+MODULE_OF = {"work_order": "manufacturing", "timesheet": "projects", "task": "projects", "opportunity": "crm", "send": "marketing"}
+OPEN = {"task": {"open", "working", "pending_review"}, "opportunity": {"open"}, "send": {"approved"}}  # counted, and nothing more
+
+
+def blocks(document: dict, on: dict) -> bool:
+    """An open work order, or a timesheet with a billable hour that is not billed yet, while `projects` bills hours."""
+    if document["kind"] == "work_order":
+        return document["status"] not in ("draft", "completed", "stopped", "closed", "cancelled")
+    bills = (on.get("projects", {}).get("timesheets") or {}).get("billable") is True
+    return document["kind"] == "timesheet" and bills and document["status"] != "cancelled" and any(
+        h["billable"] and not h["billed"] for h in document["hours"])
+
+
 # --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over
 def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None) -> str | None:
     """The reason code of "Refuses what cannot run", for the part that is about the modules themselves, and of the check for
-    unfinished documents (ADR-0187 open point 4). `opened`: document to the module it is a document of."""
+    documents that block (ADR-0187 open point 4). `opened`: id to document."""
     key, kind = step["subject"]["id"], step["kind"]
     if kind == "module.enable":
         return "subject_exists" if key in on else "subject_missing" if key == "marketing" and "crm" not in on else None
@@ -323,7 +337,8 @@ def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None)
         return "subject_missing"
     off = {s["subject"]["id"] for s in steps if s["kind"] == "module.disable"}
     needed = key == "crm" and "marketing" in on and "marketing" not in off
-    return "subject_in_use" if kind == "module.disable" and (needed or key in (opened or {}).values()) else None
+    return "subject_in_use" if kind == "module.disable" and (
+        needed or any(MODULE_OF[d["kind"]] == key and blocks(d, on) for d in (opened or {}).values())) else None
 
 
 def after(on: dict, step: dict) -> dict:
@@ -336,17 +351,21 @@ def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: 
     steps would get in a plan, and the outcome's `keptDocuments`, because the undo left their module off. Neither stops
     the undo: what counts is that the site is on its base again at the end (9.4 item 8)."""
     now, by_pointer, codes = on, {s["pointer"]: s for s in undo}, []
+    nodes = dict(on)  # each module as it last was: whether it bills hours is read there
     for s in steps[:ran]:
         assert refusal(now, s, steps) is None
         now = after(now, s)
+        nodes.update(now)
     for s in reversed(steps[:ran]):
         s = by_pointer[s["pointer"]]
         codes += [c for c in [refusal(now, s, undo, opened)] if c]
         now = after(now, s)
-    return ("compensated" if now == on else "recovery_required"), codes, kept_documents(opened or {}, now)
+    return ("compensated" if now == on else "recovery_required"), codes, kept_documents(opened or {}, nodes, now)
 
 
-def kept_documents(opened: dict, on: dict) -> dict | None:
-    """5.6.6: how many documents stay in each module that is off now. None: the field is left out."""
-    left = [module for module in opened.values() if module not in on]
+def kept_documents(opened: dict, was: dict, on: dict) -> dict | None:
+    """5.6.6: how many documents stay in each module that is off now: what blocks, and what is only counted. `was`: the
+    modules as they were. None: the field is left out."""
+    left = [MODULE_OF[d["kind"]] for d in opened.values() if MODULE_OF[d["kind"]] not in on
+            and (blocks(d, was) or d["status"] in OPEN.get(d["kind"], ()))]
     return {module: left.count(module) for module in sorted(set(left))} or None

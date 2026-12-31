@@ -169,6 +169,8 @@ cannot come up, because an adapter blocks `manufacturing` and `projects` that bi
    Eldon's side: (a), switching off is blocked while work orders or unbilled hours are open. Correctness of stock and
    ledger. Not the cheap one.
 
+   Which work orders and hours count as open is in engine-adapter.md 5.6.6.
+
    With (a), a rollback of a switch-on is blocked in the same way, because it runs `plan` on a switch-off (engine-adapter.md
    5.6.6). The undo of a run that failed after it had switched the module on is another case, because a stopped undo leaves
    the site in `recovery_required`. Eldon's side, on the same general word, for correctness: the undo of a failed run runs to

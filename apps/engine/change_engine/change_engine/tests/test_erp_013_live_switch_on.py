@@ -12,9 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from change_engine.importer import ImportFailure, OpeningImporter, live_post, live_schema
+from change_engine.importer import ImportFailure, OpeningImporter, live_check, live_post, live_schema
 from change_engine.importer import live as live_module
 from change_engine.importer.engine import OpeningImporter as Engine
+from change_engine.importer.errors import MESSAGES
 from change_engine.importer.live_check import check_balance_sheet_accounts
 from change_engine.importer.validation import MAX_BATCH_ID, business_key, verify_upstream
 from change_engine.tests.test_erp_013_live_adapter import (KEPT, OPENING, STAMP, pending, posting_backend,
@@ -614,3 +615,142 @@ def test_low_1_a_ledger_that_differs_only_off_the_approved_accounts_names_no_row
         live_post.post_opening(posting_backend(monkeypatch, f), OPENING, pending())
     assert (exc.value.code, exc.value.where) == ("IMP-RECONCILE", {"list": "TrialBalance",
                                                                    "not_named": ["rows", "field"]})
+
+
+# -- F1 and F2 of the bench job (README, switch list point 4) ------------------------------------------------------
+# F1: stock the warehouse held before the opening was refused by the engine's own check of an opening stock document,
+# so the owner got IMP-WRITE without a row. F2: a fraction on a whole-number unit the same way. Both are now read in
+# the books before any opening document is made, and refused with a row and a field of their own. The stand-in engine
+# refuses at insert as the pinned engine does (Doc.engine_checks), so a missing guard shows as IMP-WRITE.
+
+STOCK_NAMES = {"Account": {"1100": "1100 - Debtors", "2100": "2100 - Creditors", "1300": "1300 - Stock",
+                     "3000": "3000 - Equity"},
+         "Customer": {"C1": "Buyer One"}, "Supplier": {"S1": "Vendor"},
+         "Warehouse": {"Main": "Main - Co", "W1": "W1 - Co", "W2": "W2 - Co"},
+         "Item": {"SKU": "SKU", "SKU2": "SKU2"}}
+
+
+def stock_lines(*stock):
+    """The adapter's pending opening with these Stock rows (item, warehouse, qty, amount); the trial balance's stock
+    line and its equity offset follow their total."""
+    total = sum(float(amount) for *_, amount in stock)
+    rows = pending(stock=f"{total:.2f}")
+    rows["TrialBalance"][3] = (4, {"account": "3000", "account_type": "Other", "debit": "0",
+                                   "credit": f"{20 + total:.2f}"})
+    rows["Stock"] = [(i, {"item_code": item, "warehouse": wh, "account": "1300", "qty": qty, "amount": amount})
+                     for i, (item, wh, qty, amount) in enumerate(stock, 1)]
+    return rows
+
+
+def run_stock(monkeypatch, rows, *, history=(), whole=()):
+    """Post `rows`; return the refusal (or None) and the stand-in engine."""
+    f = posting_engine()
+    f.db.history = [dict(zip(("item_code", "warehouse", "at", "is_cancelled"), h)) for h in history]
+    f.db.whole_units = {item: "Nos" for item in whole}
+    backend = posting_backend(monkeypatch, f)
+    backend._docname = lambda tenant, company, target, value: STOCK_NAMES[target][value]
+    try:
+        with backend.transaction():
+            live_post.post_opening(backend, OPENING, rows)
+    except ImportFailure as exc:
+        assert "COMMIT" not in f.db.log and f.db.log[-1] == "ROLLBACK"
+        return exc, f
+    return None, f
+
+
+# -- F1: stock the warehouse held before the opening ---------------------------------------------------------------
+@pytest.mark.parametrize("history", [
+    [("SKU2", "Main - Co", "2025-12-15 10:00:00", 0)],
+    # a receipt and an issue back to zero: the engine still refuses on any earlier movement of the pair
+    [("SKU2", "Main - Co", "2025-12-15 10:00:00", 0), ("SKU2", "Main - Co", "2025-12-20 10:00:00", 0)],
+    [("SKU2", "Main - Co", "2026-01-01 00:00:00", 0)],  # exactly at the opening's time counts
+], ids=["held", "back-to-zero", "at-the-opening-time"])
+def test_f1_stock_held_before_the_opening_is_refused_with_its_row_before_any_document(monkeypatch, history):
+    two = stock_lines(("SKU", "Main", "3", "60.00"), ("SKU2", "Main", "2", "40.00"))
+    error, f = run_stock(monkeypatch, two, history=history)
+    assert (error.code, error.where) == ("IMP-STOCK-HELD", {"list": "Stock", "rows": [2], "field": "warehouse"})
+    assert f.submitted == [] and f.made == [], "refused before any opening document is made"
+    assert f.db.log[-2:] == ["SLE BEFORE READ", "ROLLBACK"], "the read, then the rollback: nothing else in between"
+    shown = error.to_dict()["messages"]
+    assert "already holds stock of this item" in shown["en"] and "before the opening date" in shown["en"]
+    assert shown["ar"] and "Main" not in str(error.to_dict())
+
+
+def test_f1_every_held_row_is_named(monkeypatch):
+    history = [("SKU", "Main - Co", "2025-12-15 10:00:00", 0), ("SKU2", "Main - Co", "2025-12-16 10:00:00", 0)]
+    error, _ = run_stock(monkeypatch, stock_lines(("SKU", "Main", "3", "60.00"), ("SKU2", "Main", "2", "40.00")),
+                         history=history)
+    assert error.where == {"list": "Stock", "rows": [1, 2], "field": "warehouse"}
+
+
+ONE_LINE = (("SKU", "Main", "3", "60.00"),)
+CROSS = (("SKU", "W2", "3", "60.00"), ("SKU2", "W1", "2", "40.00"))
+
+
+@pytest.mark.parametrize("stock,history", [
+    (ONE_LINE, [("SKU", "Main - Co", "2026-01-01 09:00:00", 0)]),  # later that day: IMP-STOCK-LATER's case, not this one
+    (ONE_LINE, [("SKU", "Main - Co", "2025-12-15 10:00:00", 1)]),  # cancelled
+    (CROSS, [("SKU", "W1 - Co", "2025-12-15 10:00:00", 0), ("SKU2", "W2 - Co", "2025-12-15 10:00:00", 0)]),
+], ids=["later-that-day", "cancelled", "other-pairs-of-the-same-items-and-warehouses"])
+def test_f1_a_later_cancelled_or_other_pair_movement_does_not_hold_the_row(monkeypatch, stock, history):
+    error, f = run_stock(monkeypatch, stock_lines(*stock), history=history)
+    assert error is None and "Stock Reconciliation" in f.submitted
+
+
+def test_f1_without_the_guard_the_engine_still_refuses_and_the_answer_names_no_row(monkeypatch):
+    """The backstop as it was (finding F1): the engine's own check refuses inside the submit."""
+    monkeypatch.setattr(live_post, "stock_held_before", lambda f, cutoff, rows: [])
+    error, f = run_stock(monkeypatch, stock_lines(("SKU", "Main", "3", "60.00")),
+                   history=[("SKU", "Main - Co", "2025-12-15 10:00:00", 0)])
+    assert (error.code, error.where) == ("IMP-WRITE", {"list": "Stock", "not_named": ["rows", "field"]})
+
+
+# -- F2: a fraction on a whole-number unit -------------------------------------------------------------------------
+def test_f2_a_fraction_on_a_whole_number_unit_is_refused_with_its_row_before_any_document(monkeypatch):
+    error, f = run_stock(monkeypatch, stock_lines(("SKU", "Main", "3", "60.00"), ("SKU2", "Main", "2.5", "40.00")),
+                   whole={"SKU", "SKU2"})
+    assert (error.code, error.where) == ("IMP-WHOLE-UNIT", {"list": "Stock", "rows": [2], "field": "qty"})
+    assert f.submitted == [] and f.made == [] and "WHOLE UNIT READ" in f.db.log
+    shown = error.to_dict()["messages"]
+    assert "only whole numbers" in shown["en"] and "unit that allows fractions" in shown["en"] and shown["ar"]
+
+
+@pytest.mark.parametrize("qty,whole", [("2.5", ()), ("2.00", {"SKU"}), ("2", {"SKU"})],
+                         ids=["fraction-on-a-unit-that-allows-it", "two-point-zero-zero", "whole"])
+def test_f2_a_fraction_on_another_unit_or_a_whole_quantity_posts(monkeypatch, qty, whole):
+    error, f = run_stock(monkeypatch, stock_lines(("SKU", "Main", qty, "60.00")), whole=whole)
+    assert error is None and "Stock Reconciliation" in f.submitted
+
+
+def test_f2_without_the_guard_the_engine_still_refuses_and_the_answer_names_no_row(monkeypatch):
+    monkeypatch.setattr(live_post, "whole_unit_fractions", lambda f, rows: [])
+    error, _ = run_stock(monkeypatch, stock_lines(("SKU", "Main", "2.5", "60.00")), whole={"SKU"})
+    assert (error.code, error.where) == ("IMP-WRITE", {"list": "Stock", "not_named": ["rows", "field"]})
+
+
+def test_f1_and_f2_read_by_exact_pair_and_by_the_books_unit_only():
+    """The reads themselves: exact (item, warehouse) pairs, uncancelled, up to the opening's date and time; the
+    item's own stock unit and its whole-number flag."""
+    seen = []
+
+    class DB:
+        def sql(self, query, values=(), as_dict=False):
+            seen.append((" ".join(query.split()), list(values)))
+            return []
+
+    f = type("F", (), {"db": DB()})()
+    assert live_check.stock_held_before(f, "2026-01-01 00:00:00", [(1, "SKU", "W1"), (2, "SKU2", "W2")]) == []
+    query, values = seen[-1]
+    assert "is_cancelled=0" in query and "posting_datetime <= %s" in query
+    assert "(item_code=%s AND warehouse=%s) OR (item_code=%s AND warehouse=%s)" in query
+    assert values == ["2026-01-01 00:00:00", "SKU", "W1", "SKU2", "W2"]
+    assert live_check.whole_unit_fractions(f, [(1, "SKU", "2.5")]) == []
+    query, values = seen[-1]
+    assert "JOIN `tabUOM`" in query and "must_be_whole_number=1" in query and values == ["SKU"]
+    assert live_check.stock_held_before(f, "x", []) == [] and live_check.whole_unit_fractions(f, []) == []
+
+
+def test_the_new_texts_never_name_the_engine_and_have_both_languages():
+    for code in ("IMP-WHOLE-UNIT", "IMP-STOCK-HELD"):
+        en, ar = MESSAGES[code]
+        assert en and ar and not any(w in t.lower() for t in (en, ar) for w in ("frappe", "erpnext"))

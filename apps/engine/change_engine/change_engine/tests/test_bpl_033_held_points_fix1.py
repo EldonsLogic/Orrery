@@ -132,8 +132,9 @@ class TestM1aOneActiveWorkflowPerType(_Flows):
         """Both rules on their own: the plan's end holds two on one type, and the undo of the new one leaves the type
         with none on the engine (its deploy switched `customer_flow` off; a disable switches nothing on)."""
         self.assertEqual(self.blocked_with([up(1, LOOSE)], [off(1, LOOSE)]), CONFLICT)
-        with mock.patch.object(ChangeEngineAdapter, "_refuse_flow_pairs", lambda *_a: None):
-            self.assertEqual(self.blocked_with([up(1, LOOSE)], [off(1, LOOSE)]), CONFLICT, "the undo alone")
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_flow_pairs", lambda *_a: None):  # card 52: the undo
+            # alone writes `customer_flow` back as it switches `loose_flow` off (`_flow_fallback`), so it plans
+            self.assertEqual(self.blocked_with([up(1, LOOSE)], [off(1, LOOSE)]), [], "the undo alone")
         with mock.patch.object(ChangeEngineAdapter, "_refuse_loose_inverse", lambda *_a: None):
             self.assertEqual(self.blocked_with([up(1, LOOSE)], [off(1, LOOSE)]), CONFLICT, "the pair alone")
 
@@ -141,18 +142,19 @@ class TestM1aOneActiveWorkflowPerType(_Flows):
         self.assertEqual(self.blocked_with([LOC], [LOC_OFF, up(2, {**FLOW, "entity": "item"})]), CONFLICT)
         self.assertEqual(self.blocked_with([LOC], [LOC_OFF, off(2, FLOW)]), CONFLICT)
 
-    def test_a_replacement_in_one_plan_does_not_plan_and_the_engine_stays_guarded(self) -> None:
-        """Forward `loose_flow` in, `customer_flow` out. A stop after the first step undoes it with `loose_flow`'s
-        disable: before this fix the run ended `compensated` with no workflow active on `customer` (both rows off)."""
+    def test_a_replacement_in_one_plan_plans_and_the_engine_stays_guarded(self) -> None:
+        """Forward `loose_flow` in, `customer_flow` out. Before fix round 1 a stop after the first step undid it with
+        `loose_flow`'s disable and left no workflow active on `customer`; since card 52 that undo writes `customer_flow`
+        back in the same commit, so the swap plans and the stop ends guarded (test_bpl_033_rule_swap.py)."""
         swap, back = [up(1, LOOSE), off(2, FLOW)], [up(1, FLOW), off(2, LOOSE)]
-        self.assertEqual(self.blocked_with(swap, back), CONFLICT)
+        self.assertEqual(self.blocked_with(swap, back), [])
         self.assertEqual(self.blocked_with([off(1, FLOW), up(2, LOOSE)], [off(1, LOOSE), up(2, FLOW)]), CONFLICT,
                          "the other order: its undo has a moment with none")
         self.adapter.fault("execute", step_seq=2)
         art = artifact(swap, base=revision(self.revision), target=self.revision + 1,
                        inverse=artifact(back, kind="inverse", base=revision(self.revision + 1), target=self.revision))
         out = self.run_artifact(art, "idemp_c388_fix1_swap_key")
-        self.assertEqual((out["status"], self.flows()), ("rejected", {"customer_flow": ("Customer", 1)}), out)
+        self.assertEqual((out["status"], self.flows()["customer_flow"]), ("compensated", ("Customer", 1)), out)
 
     def test_a_replacement_in_two_plans_still_plans(self) -> None:
         self.assertEqual(self.blocked_with([off(1, FLOW)], [up(1, FLOW)]), [])
@@ -546,9 +548,11 @@ class TestH1ARestoreTakesTheDefinitionHeldAside(_Flows):
                     continue
                 self.assertIn((2, "definition_conflict"),
                               [(s["seq"], s.get("reasonCode")) for s in out["steps"] if s["disposition"] == "blocked"])
-                self.assertNotIn("definition_conflict", [s.get("reasonCode") for s in
-                                                         self.plan(make(held, held), inverse=none)["steps"]],
-                                 "an equal definition plans")
+                with mock.patch.object(ChangeEngineAdapter, "_refuse_flow_gaps", lambda *_a: None):  # card 52: a
+                    # workflow switched off and put back in one plan has a moment with none (test_bpl_033_rule_swap.py)
+                    self.assertNotIn("definition_conflict", [s.get("reasonCode") for s in
+                                                             self.plan(make(held, held), inverse=none)["steps"]],
+                                     "an equal definition plans")
 
     def test_a_rollback_restoring_another_definition_is_refused_before_any_write(self) -> None:
         for n, name in enumerate(("role", "report")):

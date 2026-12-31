@@ -821,5 +821,50 @@ class TestTheOneList(unittest.TestCase):
         self.assertIn("filters", NOT_WRITTEN_SETTINGS["report_filters"])
 
 
+class TestReportFilters(_Site):
+    """Q-961 option 1 (both founders 2026-12-24): a report filter nothing enforces is refused (`_refuse_unenforced`)."""
+
+    FILTER = [{"field": "vat_number", "op": "eq", "value": "x"}]
+
+    def rep(self, seq: int, **extra) -> dict:
+        from change_engine.tests.test_bpl_033_nothing_ignored import CUSTOMER_REPORT
+        return full_step(seq, "report.upsert", "/reports/customer_list", {**CUSTOMER_REPORT, **extra}, 10)
+
+    def test_a_report_with_filters_is_refused_with_nothing_written(self) -> None:
+        self.site()
+        art = artifact([self.rep(1, filters=self.FILTER)], base=revision(self.revision), target=self.revision + 1)
+        self.assertEqual(self.call("preview", {"artifact": art})["verdict"], "rejected")
+        self.assert_refused_at_plan(art)
+        with mock.patch("change_engine.adapter.engine.ChangeEngineAdapter._refuse_unenforced", lambda *_a: None):
+            self.assertEqual(self.blocked([self.rep(1, filters=self.FILTER)]), [], "red without the refusal")
+
+    def test_no_filters_or_an_empty_list_plans(self) -> None:
+        self.site()
+        self.assertEqual(self.blocked([self.rep(1)]), [])
+        self.assertEqual(self.blocked([self.rep(1, filters=[])]), [])
+
+    def test_a_site_that_already_holds_the_filter_is_not_stuck(self) -> None:
+        with mock.patch("change_engine.adapter.engine.ChangeEngineAdapter._refuse_unenforced", lambda *_a: None):
+            self.site([self.rep(3, filters=self.FILTER)])  # built before this rule
+        self.assertEqual(self.blocked([self.rep(1, filters=self.FILTER, labels={"en": "new", "ar": "new"})]), [])
+        other = [{"field": "vat_number", "op": "eq", "value": "y"}]
+        self.assertEqual(self.blocked([self.rep(1, filters=other)]), [(1, "unsupported_value_type")])
+        self.assertEqual(self.blocked([full_step(1, "location.upsert", "/locations/wh_b", WH_B, 3)]), [])
+
+    def test_the_same_filters_with_anything_else_changed_but_the_labels_are_refused(self) -> None:
+        """M2 of the first read of #1222: only a definition equal to the held one but for its labels is let through;
+        more readers, other columns or another entity with the same filters open more than the site held."""
+        from change_engine.tests.test_bpl_033_nothing_ignored import CUSTOMER_REPORT
+        with mock.patch("change_engine.adapter.engine.ChangeEngineAdapter._refuse_unenforced", lambda *_a: None):
+            self.site([self.rep(3, filters=self.FILTER)])  # built before this rule
+        readers = [*(CUSTOMER_REPORT.get("visibleToRoles") or []), "boss"]
+        for extra in ({"visibleToRoles": readers}, {"metrics": [*(CUSTOMER_REPORT.get("metrics") or []), "credit_limit"]},
+                      {"entity": "item"}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.blocked([self.rep(1, filters=self.FILTER, **extra)]), [(1, "unsupported_value_type")])
+        self.assertEqual(self.blocked([self.rep(1, filters=self.FILTER, labels={"en": "n", "ar": "n"})]), [],
+                         "a change of its labels only still plans")
+
+
 if __name__ == "__main__":
     unittest.main()

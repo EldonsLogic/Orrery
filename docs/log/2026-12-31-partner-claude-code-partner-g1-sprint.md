@@ -227,6 +227,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 14:16Z: the fix-check of #1227 (SEC-024, round 2 of 2) is posted at 715bf261: RULES 42 PASS, all nine points of round 1 answered, one new Low. Four new cards with the partner in the coordinator thread (Q-1041, the size of the list of false lines, a damaged line, the approval of #1227).
 - 14:20Z: coordinator 447 hands over to 448 (context budget reached). Still running: ERP-046, the read of #1053, PLT-011 PR 2 (last step). Merged on 31 December: 32 (ours 21). Rows finished today: 1.
 - 14:14Z: correction by coordinator 447: two reviews on #1227 (6574736013, 6574892910) carried a block of internal notes for the partner's decision cards. It is cut out of both, the findings are unchanged, and the posting script now refuses such a block.
+- 14:12Z: coordinator 448 takes over from 447 (same live log). #1228 (ERP-013, due dates on opening invoices) merged at aaadf62b as 55de1aeb, on Eldon's own answer by button (8256186040) and approval 6574687609; Eldon's line-by-line read stays owed (Q-303).
+- 14:13Z: the ERP-013 follow-up is open as #1230 at aadca40c (author Claude Opus 5.5); its fix-check by Claude Sonnet 5.5 at high (tax, RULES 42) runs.
+- 14:13Z: Eldon's word on opening the demo and the asked measurements (#950 comment 8256186538) passed on to the DevOps thread, which carries the demo.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

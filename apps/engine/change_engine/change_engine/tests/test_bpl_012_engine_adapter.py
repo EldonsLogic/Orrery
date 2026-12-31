@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from change_engine.adapter import ChangeEngineAdapter, ChangeEngineHarness, HooksDisabled, make_frappe_adapter, make_harness
+from change_engine.adapter import ChangeEngineHarness, HooksDisabled, make_frappe_adapter, make_harness
 from change_engine.adapter import contracts_support as cs
 from change_engine.adapter.mapping import (
     bounded_site_lock_key,
@@ -20,6 +20,7 @@ from change_engine.adapter.mapping import (
     is_protected_entity,
     plan_statements_for_step,
 )
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 EXAMPLES_DIR = REPO_ROOT / "contracts" / "examples"
@@ -155,7 +156,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         self.assertTrue(has_prohibited_expression({"client_script": "alert(1)"}))
         self.assertFalse(has_prohibited_expression({"definition": {"id": "note", "type": "string"}}))
 
-        adapter = ChangeEngineAdapter(test_hooks=True)
+        adapter = make_old_sample_adapter()
         prov = adapter.call(
             "provision_site",
             _ctx(),
@@ -212,7 +213,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
     def test_sqlite_persistence_survives_adapter_reopen_and_quarantine(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_file = str(Path(tmpdir) / "adapter_state.sqlite")
-            a1 = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+            a1 = make_old_sample_adapter(db_path=db_file)
             prov = a1.call(
                 "provision_site",
                 _ctx(),
@@ -258,7 +259,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
             a1.store.conn.close()
 
             # Reopen fresh adapter instance against the same SQLite database
-            a2 = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+            a2 = make_old_sample_adapter(db_path=db_file)
             status = a2.call("site_status", _ctx(), {})
             self.assertTrue(status["ok"])
             self.assertEqual(status["result"]["applied"]["artifactId"], add_field["artifactId"])
@@ -384,7 +385,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
                 finally:
                     conn.close()
 
-            adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+            adapter = make_old_sample_adapter(db_path=db_file)
             prov = adapter.call(
                 "provision_site",
                 _ctx(),
@@ -419,7 +420,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
                             self.assertEqual(target_of(res["result"]), current)
                         self.assertEqual(column(), stored)
                 adapter.store.conn.close()
-                adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+                adapter = make_old_sample_adapter(db_path=db_file)
                 self.assertEqual(column(), stored)
             adapter.store.conn.close()
 
@@ -494,7 +495,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         artifact, add_field = _make_initial_build(), _load_example("compiled-artifact-add-field.json")
         with tempfile.TemporaryDirectory() as tmpdir:
             db_file = str(Path(tmpdir) / "adapter_state.sqlite")
-            adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+            adapter = make_old_sample_adapter(db_path=db_file)
             calls = [
                 ("provision_site", {
                     "idempotencyKey": "prov_replay_00001",
@@ -592,7 +593,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         return pending
 
     def _provisioned_adapter_and_apply_input(self, db_file: str) -> tuple:
-        adapter = ChangeEngineAdapter(test_hooks=True, db_path=db_file)
+        adapter = make_old_sample_adapter(db_path=db_file)
         prov = adapter.call(
             "provision_site",
             _ctx(),

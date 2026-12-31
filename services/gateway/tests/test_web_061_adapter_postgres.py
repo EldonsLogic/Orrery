@@ -172,6 +172,21 @@ class RemovedTests(AdapterCase):
                                        ("public_links_unsubscribe_unknown", mine["ref"])])
         self.assertEqual(self.call("unsubscribe", other), {"status": "ok"})
 
+    def test_the_list_of_checkouts_to_end_before_a_company_is_removed(self):
+        """A withdrawn link and a removed company end nothing at the payments service (ADR-0190)."""
+        sql = re.search(r"`(SELECT invoice_id, [^`]*)`", ADR.read_text(encoding="utf-8"))[1].replace("<company>", "t_a")
+        keys, soon = {}, datetime.now(timezone.utc) + timedelta(hours=1)
+        for tenant, invoice in (("t_a", "INV-1"), ("t_a", "INV-2"), ("t_a", "INV-3"), ("t_a", "INV-4"), ("t_b", "INV-1")):
+            ref = self.link(tenant, "pay", invoice)
+            keys[tenant, invoice] = key = self.store.pay_begin(self.claimed(), ref, self.numbers[ref])["idempotency_key"]
+            state = "ended" if invoice == "INV-3" else "open"
+            if invoice != "INV-4":  # no answer yet, so it may be payable
+                self.store.pay_finish(self.claimed(), ref, self.numbers[ref], key, state, f"c-{tenant}-{invoice}", soon)
+            self.withdraw(ref)
+        pg.DB.admin("UPDATE gateway_public.pay_session SET expires_at = now() WHERE invoice_id = 'INV-2'")
+        self.assertEqual(sorted((r["invoice_id"], r["idempotency_key"], r["checkout_id"]) for r in pg.DB.admin(sql)),
+                         [("INV-1", keys["t_a", "INV-1"], "c-t_a-INV-1"), ("INV-4", keys["t_a", "INV-4"], None)])
+
     def test_the_links_of_a_removed_company_are_unknown_and_quiet_and_the_mark_names_no_one(self):
         mine, other = self.fields("t_a"), self.fields("t_b")
         for operation, fields in mine.items():
@@ -302,7 +317,7 @@ class PayTests(AdapterCase):
 
 
 class StuckTests(AdapterCase):
-    """A person hears of a checkout at its second failure in a row, once, until it has worked again."""
+    """A person hears of a checkout at its second failure in a row, once, and again at most once a day until it has worked."""
 
     STUCK = "public_links_checkout_stuck"
 
@@ -328,8 +343,12 @@ class StuckTests(AdapterCase):
     def begin(self) -> str:
         return self.store.pay_begin(self.claimed(), self.ref, self.numbers[self.ref])["idempotency_key"]
 
-    def failed(self, key, ref=None) -> bool:
-        return self.store.pay_failed(self.claimed(), ref or self.ref, key, "payments_unavailable")
+    def later(self, more: str) -> None:
+        """As if the last alert, or the one that is being sent, were that much older."""
+        pg.DB.admin(f"UPDATE gateway_public.pay_session SET alert_after = alert_after - interval '{more}'")
+
+    def failed(self, key, ref=None, store=None) -> bool:
+        return (store or self.store).pay_failed(self.claimed(), ref or self.ref, key, "payments_unavailable")
 
     def test_one_failure_after_a_call_that_worked_is_quiet_and_two_in_a_row_are_told_once(self):
         for state in ("open", "pending"):
@@ -362,7 +381,32 @@ class StuckTests(AdapterCase):
         told = pg.DB.admin("SELECT ref, tenant_id FROM gateway_public.audit WHERE reason = 'payments_stuck'")
         self.assertEqual([tuple(r) for r in told], [(second, "t_a")])
 
-    def test_an_alert_that_did_not_go_out_goes_out_at_the_next_failure(self):
+    def test_failures_at_the_same_moment_are_told_once(self):
+        key = self.begin()
+        self.assertIs(self.failed(key), False)
+        got = self.at_once([lambda store: self.failed(key, store=store)] * 6,
+                           held="SELECT FROM gateway_public.pay_session FOR UPDATE")
+        self.assertEqual(sorted(got), [False] * 5 + [True])
+        self.store.pay_told(self.claimed(), self.ref, key)
+        self.assertIs(self.failed(key), False)
+
+    def test_while_it_stays_stuck_a_person_hears_again_once_a_day(self):
+        self.click()
+        self.click()
+        for day in (1, 2, 3):
+            self.assertEqual(self.alerts, [(self.STUCK, self.ref)] * day)
+            self.later("23 hours 59 minutes")
+            self.click()
+            self.assertEqual(self.alerts, [(self.STUCK, self.ref)] * day)
+            self.later("1 minute")
+            self.click()
+            self.click()
+        self.click("open")
+        self.later("2 days")  # of no use to a checkout that works: the next spell needs two failures again
+        self.click()
+        self.assertEqual(self.alerts, [(self.STUCK, self.ref)] * 4)
+
+    def test_an_alert_that_did_not_go_out_goes_out_at_a_failure_a_minute_later(self):
         def broken(event, ref):
             raise OSError("pager down")
         self.click()
@@ -370,6 +414,10 @@ class StuckTests(AdapterCase):
         with self.assertRaises(PublicLinksUnavailable):
             links.call("pay-start", {"ref": self.ref, "nonce": self.numbers[self.ref]},
                        request_id=secrets.token_urlsafe(16), key_id="g1")
+        self.later("59 seconds")
+        self.click()
+        self.assertEqual(self.alerts, [])
+        self.later("1 second")
         self.click()
         self.click()
         self.assertEqual(self.alerts, [(self.STUCK, self.ref)])
@@ -409,18 +457,21 @@ class StuckTests(AdapterCase):
             self.assertEqual([self.failed(key, other) for _ in range(3)], [False] * 3)
         self.assertIs(self.failed(key), True)
         self.store.pay_told(self.claimed(), other, key)
+        self.later("1 minute")
         self.assertIs(self.failed(key), True)
         self.store.pay_told(self.claimed(), self.ref, key)
         self.assertIs(self.failed(key), False)
 
 
 class SyntheticPayments:
-    """A payments service with amounts, that keeps to the port and to section 3 of contracts/connector-payments.md: it
-    ends an older checkout before it makes a new one, and refuses when it cannot confirm the end."""
+    """A payments service with amounts, that keeps to the port and to section 3.1 of contracts/connector-payments.md: it
+    ends an older checkout before it makes a new one, and refuses when it cannot confirm the end. While a payment is being
+    confirmed it says so for every key and makes nothing."""
 
     def __init__(self) -> None:
         self.owed, self.made, self.asked, self.most_payable = 100, {}, [], 0
         self.lose_answers, self.can_end, self.lock = 0, True, threading.Lock()
+        self.confirming = False
 
     def payable(self) -> list[int]:
         return [c["amount"] for c in self.made.values() if c["open"]]
@@ -436,6 +487,8 @@ class SyntheticPayments:
             mine, state = self.made.get(idempotency_key), "open"
             if self.owed == 0:
                 state = "paid"
+            elif self.confirming:
+                state = "pending"
             elif mine is None:
                 for older in self.made.values():
                     self.end(older)
@@ -496,6 +549,17 @@ class AmountTests(AdapterCase):
         self.payments.can_end = True
         self.assertEqual(self.amount_at(self.pay()), 60)
         self.assertEqual((self.payments.payable(), self.payments.most_payable), ([60], 1))
+
+    def test_a_payment_that_is_being_confirmed_when_its_checkout_expires_opens_no_second_one(self):
+        self.assertEqual(self.amount_at(self.pay()), 100)
+        self.payments.confirming = True
+        pg.DB.admin("UPDATE gateway_public.pay_session SET expires_at = now()")
+        for _ in range(3):
+            self.assertEqual(self.pay(), {"status": "pending"})
+        self.assertEqual((len(self.payments.made), len(set(self.payments.asked)), self.alerts), (1, 2, []))
+        self.payments.confirming = False  # it failed at the payment company, so the invoice can be paid again
+        self.assertEqual(self.amount_at(self.pay()), 100)
+        self.assertEqual((self.payments.payable(), self.payments.most_payable), ([100], 1))
 
     def test_calls_that_hear_of_the_end_at_the_same_moment_share_the_next_checkout(self):
         second = self.link("t_a", "pay", "INV-1")

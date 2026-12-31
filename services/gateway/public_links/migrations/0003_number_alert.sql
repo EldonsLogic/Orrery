@@ -1,5 +1,5 @@
 -- WEB-061: what the gateway hears about a refused link, so that a person hears of a leaked key and of nothing else.
--- Run after 0002_pay_checkouts.sql, the same way.
+-- Run after 0002_pay_checkouts.sql, the same way and right after it; the order and the way back are at the top of 0002.
 BEGIN;
 SET LOCAL ROLE gateway_public_owner;
 

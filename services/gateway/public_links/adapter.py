@@ -14,8 +14,9 @@ gateway secret has leaked, or whoever signs links does not use what the store ga
 - `public_links_checkout_stuck`: the payments service failed for the same checkout twice in a row, or a new checkout could
   not be paid either. Someone has to look at the invoice there. If the service was down and the checkout is fine, it
   stays; if payers cannot pay with it, for example because the amount changed, end it there, and the next click opens a
-  new one. Raised once per checkout, until it has worked again.
-A real link of a contact or company that was removed gets `unknown` and a log line, and no alert.
+  new one. Raised once per checkout, and once more for each day on which it still fails, until it has worked again.
+A real link of a contact or company that was removed gets `unknown` and a log line, and no alert. The others are raised
+at every such call; whatever brings them to a person puts those with the same name and ref together.
 """
 from __future__ import annotations
 

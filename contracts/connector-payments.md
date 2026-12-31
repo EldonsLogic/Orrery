@@ -1,10 +1,10 @@
 # Payments connector
 
-Version: 0.1.0
+Version: 0.2.0
 Status: draft
 Owner: eldon
 
-How Seshna talks to a company's own payment gateway. Decision: [ADR-0077](../docs/decisions/ADR-0077-payments-connector-bring-your-own-gateway.md) (Proposed). It extends the [connector interface](connector-interface.md): a payments connector is a tier 1 connector with `writes: true`, and every rule of that interface's section 3 applies. Its write-back rule ("always goes through an approval") is replaced here by the AP-PAY rows of the action-policy table: a checkout under the tenant limit (AP-PAY-01) is submitted by one human with no second approver; refunds, voids, connections and postings (AP-PAY-02 to 05) need the approvals those rows state. Schema: [connector-payments.schema.json](connector-payments.schema.json); examples `examples/payments-*.json`, negative examples `examples/invalid/payments-*.json`.
+How Seshna talks to a company's own payment gateway. Decision: [ADR-0077](../docs/decisions/ADR-0077-payments-connector-bring-your-own-gateway.md) (Proposed). It extends the [connector interface](connector-interface.md): a payments connector is a tier 1 connector with `writes: true`, and every rule of that interface's section 3 applies. Its write-back rule ("always goes through an approval") is replaced here by the AP-PAY rows of the action-policy table: a checkout under the tenant limit (AP-PAY-01) is submitted by one human with no second approver; refunds, voids, connections and postings (AP-PAY-02 to 05) need the approvals those rows state. Version 0.2.0 adds section 3.1, the checkout behind a public pay link ([ADR-0190](../docs/decisions/ADR-0190-the-store-behind-the-public-links.md) point 11, Proposed). Schema, unchanged at its version 0.1.0: [connector-payments.schema.json](connector-payments.schema.json); examples `examples/payments-*.json`, negative examples `examples/invalid/payments-*.json`.
 
 Gateways named here are the ones whose webhook schemes this contract models (section 5.2), each with its source and access date. That they operate in the four markets, and the payment methods they offer, are UNVERIFIED and decided per adapter (Q-693). The `capabilities-*-shape` examples model only the webhook scheme; their other fields are illustrative.
 
@@ -41,7 +41,7 @@ Tool `payment.create_checkout`, risk **R3** (money movement), row `AP-PAY-01` of
 
 | Field | Rule |
 |---|---|
-| `idempotency_key` | Required; a reused key with other arguments is `idempotency_conflict`; the same key returns the existing checkout |
+| `idempotency_key` | Required; a reused key with other arguments is `idempotency_conflict`; the same key returns the existing checkout. A public pay link sends no amount, so there a changed amount is answered as in 3.1 |
 | `connection_id` | Required; the tenant's gateway connection, which fixes provider and environment |
 | `links` | One or more distinct `{entity, id}` of `sales_invoice` or `sales_order` only; a duplicate link is refused. The amount is the sum of their outstanding balances computed by code |
 | `amount` | Minor units and currency, recomputed by the gateway service; a caller value that differs is refused (`PAY-AMT-001`) |
@@ -51,11 +51,33 @@ Tool `payment.create_checkout`, risk **R3** (money movement), row `AP-PAY-01` of
 
 There is no `environment` field: it comes from the connection (section 9), and a request carrying one is refused. The response carries `checkout_id`, the gateway's `hosted_url` (https, host on the adapter's allow-list) and `expires_at`. The payer's details are entered only on the gateway's page.
 
-**One payable session per link.** Before creating a checkout for a link that has an open (unexpired, unpaid) session, the service cancels each older session at the gateway, re-reads it and marks it `cancelled` (`payment.checkout_cancelled`). If a cancellation cannot be confirmed, the new checkout is refused (`PAY-CHK-001`). A capture that still arrives on a cancelled session is recorded (section 5.6).
+**One payable session per link.** Before creating a checkout for a link that has an open (unexpired, unpaid) session, the service cancels each older session at the gateway, re-reads it and marks it `cancelled` (`payment.checkout_cancelled`). If a cancellation cannot be confirmed, the new checkout is refused (`PAY-CHK-001`). A capture that still arrives on a cancelled session is recorded (section 5.6). For a public pay link the rule is stricter: 3.1.
 
 **Who may prepare it.** An agent may prepare only a draft `checkout_request` that a human reviews and submits (AP-PAY-01 "Draft only"). An agent can never create, draft or submit a refund, void, connect, ledger posting or held-reversal assignment: those tools are `agent_creatable: false` and the evaluator refuses any agent-origin draft for AP-PAY-02 to AP-PAY-06.
 
 **Return page.** `/pay/return/<id>` shows only the status of the server-side payment record after section 5 (or a fresh re-read); it ignores every query or redirect parameter, never marks a payment paid and never issues a receipt from them. Until verified it shows "processing".
+
+### 3.1 The checkout behind a public pay link (the state answer)
+A payer who opens a pay link is not signed in and names nothing but the link. Seshna's service behind the public links (`services/gateway/public_links`, [ADR-0190](../docs/decisions/ADR-0190-the-store-behind-the-public-links.md) point 10) then asks the payments service for one invoice of one company, with an idempotency key and the time it can wait, and **without an amount**. The port in code is `Payments.checkout` in [ports.py](../services/gateway/public_links/ports.py), which uses the same words. No JSON schema covers this call: it stays between two of our own services.
+
+The answer names the company and the invoice it is for, and one state:
+
+| State | What it says |
+|---|---|
+| `open` | The payer can pay what is due now at `redirect_url` until `expires_at`. Only this state carries `checkout_id`, `redirect_url` and `expires_at` |
+| `pending` | A payment is being confirmed |
+| `paid` | Nothing is left to pay |
+| `ended` | Something is left to pay, and no money can come in any more on the checkout of this key |
+
+1. **The same key gives the same checkout,** also when asked twice at once.
+2. **A new key ends the invoice's older checkouts first,** one whose `expires_at` has passed included, and makes nothing before each end is confirmed: cancelled at the payment company and read again. If an end cannot be confirmed, the call fails (`PAY-CHK-001`). While a payment on an older checkout is being confirmed the answer is `pending`, for a new key too.
+3. **A key whose amount has changed,** for example after a part payment, gets no `idempotency_conflict`, because the caller sent no amount. The service ends that checkout at the payment company, reads it again, and answers `ended`. A payment on it that is not settled yet is `pending`. If the end cannot be confirmed, the call fails.
+4. **`ended` is a promise that no money can come in any more on that checkout.** It is for good: every later call with that key gets it again. The caller cannot check it and opens the next checkout on it, so a wrong `ended`, or a wrong `expires_at`, can make a customer pay twice. Money that comes in all the same is over-collected (5.6), and a refund needs two people. A service that is not certain fails the call.
+5. **On any doubt the call fails.** The caller then keeps the key, because its checkout may be payable, and tells a person at the second failure in a row. The service keeps to the time it was given; the caller cannot cut it off.
+6. **A link that is withdrawn, or a company that is removed, ends no checkout.** The caller tells the service nothing of it, so a payer who has the hosted page open can pay until `expires_at`, 24 hours at most (`expires_in_s`). Who wants it ended sooner ends it here.
+7. **Who submits it is open** ([Q-1035](../docs/open-questions.md)): row `AP-PAY-01` asks for a human at the company, and here the payer clicks. No real pay link goes out before both founders have answered.
+
+**The check a real service has to pass** before a real pay link goes out: `AmountTests` in [test_web_061_adapter_postgres.py](../services/gateway/tests/test_web_061_adapter_postgres.py), run against that service in place of the synthetic one, with its sandbox at the payment company.
 
 ## 4. Refund, void and connect
 ### 4.1 Refund and void (`kind: "refund_request"`)

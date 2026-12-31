@@ -238,6 +238,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 -m pytest --noconftest services/blueprint/tests/factory_codegen/test_codegen_wired_behind_gate.py -q
 
+      # --- role writers guard ---
+      # Runs on every workflow run: a store that gives roles can come from any folder, and most folders do not
+      # select the control-plane suite.
+      - name: No store defines roles before Q-1032 is decided (SEC-026)
+        if: ${{ !cancelled() }}
+        run: python3 -m pytest --noconftest services/control-plane/tests/identity/test_sec026_no_role_store_yet.py -q
+
       # --- brand tools ---
       - name: Tenant theme and contrast tests (QA-007)
         if: steps.filter.outputs.brand == 'true' && !cancelled()

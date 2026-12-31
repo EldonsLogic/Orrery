@@ -9,6 +9,8 @@ import re
 import unicodedata
 from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
 
+from services.discovery.prevalidate.checks import parse_date
+
 from .errors import NAME_ROUTE_MESSAGES, ImportFailure
 from .upstream import MAX_PREVALIDATION_ROWS, check_report as _check_report, verify_upstream as _verify_upstream
 
@@ -581,7 +583,7 @@ def due_date(value, opening_date):
         exact = isinstance(value, str) and dt.date.fromisoformat(value).isoformat() == value
     except ValueError:
         exact = False
-    if not exact:
+    if not exact or parse_date(value)[0] == "hijri":  # the pre-validation's own test for a Hijri year
         fail("IMP-DUE-DATE")
     if value < opening_date:  # both exact ISO dates, so text order is date order
         fail("IMP-DUE-DATE-EARLY")

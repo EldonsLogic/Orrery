@@ -13,7 +13,7 @@ from identity.audit import ALLOW, DENY
 from identity.invites import CHANNEL_KINDS
 from identity.models import Invite, MembershipStatus, Realm
 from identity.policy import is_company_owner_or_admin, resolve_roles
-from identity.support import _INVISIBLE  # signs outside _HIDDEN that show as nothing; one list with the support reasons
+from identity.reason import _INVISIBLE  # signs outside _HIDDEN that show as nothing; one list with the support reasons
 
 log = logging.getLogger("members")
 # contracts/member-routes.json `limits`; a longer list is refused and never cut
@@ -87,7 +87,7 @@ class MemberDirectory:
 
     def change_role(self, claims) -> None:
         """Refuses for everybody. A role is written by one service only, which does not exist (ADR-0060 items 6 and
-        15): the role store of SEC-024 (ADR-0087, Proposed). In front of it belong the two-person approval of
+        15): the role store of SEC-024 (ADR-0087, not built). In front of it belong the two-person approval of
         ADR-0060 item 6 and the step-up, last-owner and log rules of ADR-0118 (`check_role_grant` and
         `check_role_removal`, SEC-026); behind it the sync of ERP-008."""
         with self._logged("member.role_change") as who:

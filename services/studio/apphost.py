@@ -9,6 +9,7 @@ their test-only parts (local-only exception, ADR-0133, Q-897)."""
 from __future__ import annotations
 
 import argparse
+import copy
 import getpass
 import hmac
 import json
@@ -33,7 +34,7 @@ for _sub in ("services/discovery", "services/discovery/templates", "services/ope
 
 from agui.audit import Auditor  # noqa: E402
 from agui.core import Dependencies, authenticate, handle_request  # noqa: E402
-from agui.errors import AuthFailure  # noqa: E402
+from agui.errors import AuthFailure, InputRejected  # noqa: E402
 from agui.events import MAX_FIELD_CHARS, sanitize  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
@@ -44,6 +45,7 @@ from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, NO, YES, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
 from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, unfit_number, vat_number_in  # noqa: E402
+from interview.number_words import read  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -129,21 +131,37 @@ class DiscoveryRuntime:
 
     def _checked(self, ctx, mid: str) -> list:
         """The reply as events that the stream lets through."""
-        text, own = split_own("\n\n".join(self._turn(ctx)))
+        key = (ctx.principal.tenant_id, ctx.principal.subject)
+        with self._lock:
+            before = copy.deepcopy(self._sessions.get(key, (None, None))[0])
+        try:
+            text, own = split_own("\n\n".join(self._turn(ctx)))
+        except (AuthFailure, InputRejected):
+            raise
+        except Exception as exc:  # a fault of ours: the owner gets a sentence, and the interview is as it was before this message
+            log.error("chat turn failed: %s", type(exc).__name__, exc_info=exc)  # online only its kind and place are written
+            with self._lock:
+                self._sessions[key] = (before or self.interviewer.start(uuid.uuid4().hex, "ar" if ctx.locale == "ar" else "en"), None)
+            return self._not_shown(key, mid, ctx.locale)
         # The list repeats the owner's sentence for each fact, so it can be longer than one event may be: cut between words.
         parts = [{"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": m[0],
                   "own": [(a - m.start(), b - m.start()) for a, b in own if a < m.end() and b > m.start()]}
                  for m in re.finditer(rf"(?s).{{1,{MAX_FIELD_CHARS - 1}}}(?:\s|\Z)", text)]
         if any(sanitize(x) is None for x in parts):  # the stream would drop it, and the owner would see nothing
             log.warning("chat reply refused by the stream's check: a fixed sentence goes out")
-            with self._lock:
-                session = self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)][0]
-                if self.lists.open(session):  # a yes counts only for a list that was seen
-                    self.lists._settle(session, False)
-                # its question was not seen either: the next message is not an answer, and gets the question again
-                self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)] = (session, None)
-            parts = [{**parts[0], "delta": LABELS["ar" if ctx.locale == "ar" else "en"]["not_shown"], "own": []}]
+            return self._not_shown(key, mid, ctx.locale)
         return parts
+
+    def _not_shown(self, key: tuple, mid: str, locale: str) -> list:
+        """The sentence in place of a reply that the owner does not get. A yes counts only for what was seen: no list and no amount waits for one any more."""
+        with self._lock:
+            session = self._sessions[key][0]
+            session.offers.clear()
+            if self.lists.open(session):
+                self.lists._settle(session, False)
+            # its question was not seen either: the next message is not an answer, and gets the question again
+            self._sessions[key] = (session, None)
+        return [{"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": LABELS["ar" if locale == "ar" else "en"]["not_shown"], "own": []}]
 
     def _turn(self, ctx) -> list:
         """One owner message in, the paragraphs of the reply out."""
@@ -171,12 +189,15 @@ class DiscoveryRuntime:
             asked, unread, offered, beside, chat = session.current, False, session.id in self._offered, False, False
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
-            listed = VAT_NUMBER in self.lists.open(session)
-            fresh = self.talk and not session.answers
+            amounts, waiting = not waiting and bool(session.offers), waiting or bool(session.offers)  # `amounts`: the question about one is on the screen
+            listed, had = VAT_NUMBER in self.lists.open(session), self.lists.listed(session)
+            answers = {q: dict(a) for q, a in session.answers.items()}
+            fresh = self.talk and not session.answers and not session.offers  # a question about an amount is shown before it is answered
             parts += [words["number_personal"]] if personal else []
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
             # by the AI, or else as the company's name. What is found in it waits for a yes.
             if opens and (personal or sector.greeting(text) or not (fresh or new)):
+                self.lists.pass_over(session, text if beside_id or not personal else "")
                 parts += [words["rest_unread"]] if beside_id and not sector.greeting(text) else []
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
@@ -185,15 +206,16 @@ class DiscoveryRuntime:
             elif personal:  # what is left answers nothing: "12," is left of "12,784, 1990, ...", which may be an amount
                 self.interviewer.begin_turn(session)
                 if beside_id:
+                    self.lists.pass_over(session, text)
                     parts.append(words[again(self.interviewer.catalog.get(asked)) if asked and not waiting else "rest_unread"])
             elif opens and not self.talk:
                 if _short(text):
                     self.lists.by_code(session, text, words)
                 parts += [] if self.lists.open(session) else [words["resume"]]
-            elif waiting and not self.talk:  # only a yes or a no is read; anything else shows the list again
-                if (answer := plain_yes_no(text)) is not None:
-                    self.lists._settle(session, answer)
-                    parts.append(words["saved" if answer else "removed"])
+            elif amounts and (told := self.lists.on_offer(session, text, words)) is not None:
+                parts += told
+            elif waiting and not self.talk:  # a yes, a no and the amount of a limit are read; anything else shows the list again
+                parts += self.lists.on_list_by_code(session, text, words) + (self._number_form(session, None, text, words, by_code=False) if amounts else [])
             # "Not registered": No to the VAT question at that question, at the one for the VAT number (with an AI, `Talk` reads it
             # there) and as the reply to our offer to take back the Yes that a VAT number stands for. Beside a Yes, confirmed or
             # taken, it waits for the owner's yes at any other question. At the one for the commercial registration it is about that one.
@@ -217,7 +239,7 @@ class DiscoveryRuntime:
             elif self.talk:
                 parts += self.talk.reply(session, text, words, lang)
                 parts += self._number_form(session, asked, text, words, by_code=self.talk.unheard and not waiting)
-                unread = self.talk.unheard and not self.talk.open(session)
+                unread = self.talk.unheard and not self.talk.open(session) and not session.offers
                 if opens and parts == [words["nothing"]]:  # nothing about the business in it: the same as a greeting
                     self._sessions[key] = (session, ctx.thread_id)
                     return [words["tell"]]
@@ -225,6 +247,8 @@ class DiscoveryRuntime:
                     parts = [words["how_it_goes"]]
                 if parts == [words["nothing"]] and asked and not waiting and about_chat(text):
                     parts, chat = [words["how_it_goes"]], True  # below the question it says how to go on without an answer
+            elif not waiting and asked and (told := self.lists.limit_by_code(session, self.interviewer.catalog.get(asked), text, words)) is not None:
+                parts += told + (self._number_form(session, asked, text, words, by_code=True) if told else [])
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:
@@ -253,9 +277,12 @@ class DiscoveryRuntime:
             self._sessions[key] = (session, ctx.thread_id)
             session.language = lang  # the screen language decides, not the language of one answer
             prompt = self.interviewer.prompt(session)
-            shown = self.lists.summary(session, lang, words)
+            shown = self.lists.summary(session, lang, words, had)
             if shown:  # nothing else is asked until the owner has checked these
-                return parts + shown + ([] if self.talk else [words["say_no"]])
+                return parts + self.lists.later(session, words) + shown + ([] if self.talk or self.lists.doubted(session) else [words["say_no"]])
+            parts += self.lists.as_before(session, text, answers, words, lang) if not session.offers else []
+            if session.offers:
+                return parts + [self.lists.ask_limit(session, words, lang)]
             if prompt is None:
                 blueprint, refused, error, held = self._build(session)
                 if refused:  # ask that question again rather than promise a draft that cannot be built
@@ -363,7 +390,7 @@ class DiscoveryRuntime:
         only one in the answer to a number question. Nothing for a name or a registration number, and for a list ("1,2 and 3")."""
         q, copy, unclear = self.interviewer.catalog.get(asked) if asked else None, number_copy(text), unclear_number(text)
         amount = q is not None and q.type in ("integer", "number")
-        unread = amount and asked == session.current and asked not in session.answers and not asks(text) and not self.lists.open(session)
+        unread = amount and asked == session.current and asked not in session.answers and not asks(text) and not self.lists.open(session) and not session.offers
         if unread and long_number(text):
             return [words["number_long"].format(digits=MAX_DIGITS)]
         amount = amount and by_code
@@ -384,9 +411,13 @@ class DiscoveryRuntime:
             self.interviewer.resolve_contradiction(session, qid, False)
         given = [q for q in MONEY if q in session.answers and currency.another(session.answers[q], own, session.answers[q]["values"][q])]
         self.interviewer.ask_again(session, *given)
+        self.interviewer.amount_typed(session, *given)
         if given:
             self.interviewer.advance(session)
-        return [words["other_currency"].format(currency=own)] if changed or given else []
+        offered = [q for q in MONEY if q in session.offers and any(currency.another(session.offers[q], own, p.value, offered=True) for p in read(session.offers[q].get("quote", ""))[1])]
+        for qid in offered:
+            del session.offers[qid]
+        return [words["other_currency"].format(currency=own)] if changed or given or offered else []
 
     def _held_why(self, session, blueprint: dict, qid: str, words: dict, lang: str) -> str:
         """Why an answer waits for a person. For a limit: the owner's words, and the stricter one the plan uses until then."""

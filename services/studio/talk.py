@@ -12,14 +12,18 @@ from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
-from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
+from interview.free_text import REGISTRATION, hide_registration, hold, named_number, nudge, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
+from interview.limits import LIMITS, left_over, limits_in, said
+from interview.number_words import number_values, read
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
 from . import _paths as P
+from . import currency
 from .server import ENGINE_NAME
 
 _MARK = "\ufdd0"  # not a character: no text has it
+MOST_SHOWN = 5  # numbers that one question names
 SHORT = 8  # words: longer text is a description, never one answer (a paragraph is not a company name)
 # What an owner writes in place of a registration number, as `_plain_words` has it: there is none, or the company is not
 # registered (any more). "were not registered" is "we're" without its mark; "we were not" is about another time.
@@ -55,6 +59,10 @@ def _plain_words(text: str) -> str:
 NAMES = {lang: json.loads((P.REPO / "web" / "app" / "messages" / f"{lang}.json").read_text(encoding="utf-8"))["planOrigins"]["line"]
          for lang in ("en", "ar")}
 
+
+# The owner keeps what the list has, below our question which amount holds. The question names these words (`limit_keep`).
+_KEEP = re.compile(r"(?:(?:ok|okay|yes|no|please|نعم|لا|طيب) )*(?:(?:keep|leave) (?:it|them|that|the list|the (?:old|listed|same) (?:one|number|amount|limit)s?)(?: (?:as (?:it|they) (?:is|are|was|were)|as is|the same|unchanged))?"
+                   r"|(?:keep|leave) as is|as (?:it|they) (?:is|are)|(?:(?:خل|خلي|اترك|سيب|ابق|ابقي)(?:ها|ه|هم)? )?(?:كما|زي ما|مثل ما) (?:هي|هو|هم))(?: (?:please|thanks|من فضلك|لو سمحت|شكرا))?")
 
 MONEY = ("q_sales_order_threshold", "q_po_threshold")
 PERCENT = ("q_discount_threshold",)
@@ -245,12 +253,48 @@ class Talk:
         """Question ids waiting for the owner's yes."""
         return [q for q, a in s.answers.items() if a["status"] == "proposed"] + list(s.pending)
 
-    def _settle(self, s, yes: bool) -> None:
+    def listed(self, s) -> dict:
+        """What the list that waits for a yes has now."""
+        return {q: s.pending.get(q) or s.answers[q]["values"] for q in self.open(s)}
+
+    def doubted(self, s) -> list:
+        """The limits on the list for which the owner wrote another amount, which is not in it."""
+        return [q for q in s.doubts if q in self.open(s)]
+
+    def _settle(self, s, yes: bool) -> str:
+        """Take the owner's yes or no to the list; the key of what we say. A yes to a list with an amount that the owner has questioned keeps nothing:
+        it does not say which amount holds, so we ask again (`summary`)."""
+        if yes and self.doubted(s):
+            return ""
         for qid in [q for q in self.iv.catalog.ids() if q in s.pending]:  # the country before the VAT answers that came with it
             self.iv.resolve_contradiction(s, qid, yes)
         for qid in [q for q, a in s.answers.items() if a["status"] == "proposed"]:
             (self.iv.confirm if yes else self.iv.reject)(s, qid)
         self.iv.advance(s)
+        return "saved" if yes else "removed"
+
+    def on_list(self, s, text: str, words: dict):
+        """The reply to the list that waits for a yes: yes, no, or "keep it" at the question which amount holds. None for anything else."""
+        if (answer := plain_yes_no(text)) is not None:
+            return [words[k] for k in (self._settle(s, answer),) if k]
+        if self.doubted(s) and _KEEP.fullmatch(_plain_words(text)):
+            self.iv.begin_turn(s)
+            s.doubts.clear()  # the list comes back with its number, and that one waits for a yes
+            return []
+        return None
+
+    def on_list_by_code(self, s, text: str, words: dict) -> list:
+        """The same without an AI, where code reads the limits and nothing else beside a list or below the question about an amount."""
+        lines = self.on_list(s, text, words)
+        if lines is None and vat_number_in(text)[0]:
+            self.pass_over(s, text)
+        elif lines is None and (s.offers or any(q in LIMITS for q in self.open(s))):
+            tell(self.iv, s, text, None, limits_too=True)
+        return lines or []
+
+    def pass_over(self, s, text: str) -> None:
+        """A message that nobody reads beside a list: an amount in it still holds the yes."""
+        hold(s, clean_untrusted(text, MAX_OWNER_TEXT)[0])
 
     def can_finish(self, s) -> bool:
         """Every required question is answered, so the rest may take the usual settings."""
@@ -258,10 +302,9 @@ class Talk:
 
     def reply(self, s, text: str, words: dict, lang: str) -> list:
         """Handle one owner message; the lines to say before the summary or the next question."""
-        waiting, self.unheard = self.open(s), False
-        if waiting and (answer := plain_yes_no(text)) is not None:
-            self._settle(s, answer)
-            return [words["saved" if answer else "removed"]]
+        waiting, self.unheard = self.open(s) or bool(s.offers), False
+        if self.open(s) and (lines := self.on_list(s, text, words)) is not None:
+            return lines
         if not waiting and _norm(text) == _norm(words["usual_reply"]):
             if self.can_finish(s):
                 self.iv.use_defaults(s)
@@ -278,7 +321,9 @@ class Talk:
             if not more_than_number(text):
                 self.iv.begin_turn(s)  # it goes nowhere: neither to the AI nor into a list that waits for a yes
                 return unfit
-            return unfit + self._read(s, None, text, words, lang, hidden=False)  # the number is hidden from the AI, and no answer
+            lines = self._read(s, None, text, words, lang, hidden=False)  # the number is hidden from the AI, and no answer
+            taken = q.id in self.open(s) or words["number_misfit"].split("{")[0] in " ".join(lines)  # it was for another country, which the message names
+            return lines if taken else unfit + lines
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
         return self._read(s, q, text, words, lang)
@@ -286,9 +331,11 @@ class Talk:
     def _read(self, s, q, text: str, words: dict, lang: str, hidden: bool = True) -> list:
         """What the AI reads in the message, and code in the numbers. `q`: the question that it may answer when the AI is down. `hidden`: say that
         a number was left out."""
-        waiting = self.open(s)
+        waiting = self.open(s) or bool(s.offers)
         only = q is not None and q.id == VAT_NUMBER and not waiting and bool(vat_number_in(text, True)[0]) and not more_than_number(text)
-        r = tell(self.iv, s, text, self.port, rest=not only)
+        before = self._country(s)
+        r = tell(self.iv, s, text, self.port, rest=not only, limits_too=True)
+        dropped = r.dropped
         for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None}) or _not_typed(s.answers[x]["values"], text)]:
             self.iv.reject(s, qid)
             r.understood.remove(qid)
@@ -297,23 +344,132 @@ class Talk:
             self.iv.resolve_contradiction(s, qid, False)
             r.changed.remove(qid)
             r.dropped += 1
+        if r.dropped > dropped:
+            self.pass_over(s, text)  # an amount in what was taken off again is nowhere
         kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang, _currency(s)))
                 for q in map(self.iv.catalog.get, r.kept)]
         self.unheard = r.failed
+        moved = self._moved(before, s, r.moved, words, lang) if r.moved else []
+        if r.misfit:  # for the country before, beside the name of the new one
+            q_country, digits = self.iv.catalog.get("q_country"), instantiate_module().number_digits("vat_number", self._country(s))
+            moved.append(words["number_misfit"].format(country=_show(q_country, {"country": self._country(s)}, lang), digits=digits))
         if r.failed:
-            lines = [words["ai_down"], *([words["flagged"]] if r.suspicious else []), *kept]
+            by_code = (r.limits or r.unplaced or r.asked) and _short(text)  # by code: not a longer message that nobody reads
+            lines = [*([] if by_code else [words["ai_down"]]), *([words["flagged"]] if r.suspicious else []), *moved, *kept]
             # a number that code read is waiting for a yes: then the message is not also an answer
-            if q and not waiting and not self.open(s) and not r.suspicious and _short(text):  # and it is not called a longer one
-                lines = kept + self.by_code(s, text, words)
-            return lines + ([words["say_no"]] if self.open(s) else [])
+            if q and not waiting and not self.open(s) and not s.offers and not r.suspicious and _short(text):  # and it is not called a longer one
+                about_else = q.id in LIMITS and number_values(text)  # "our building is 4500"
+                lines = kept + ([words["retry"]] if about_else else self.by_code(s, text, words))
+            return lines + ([words["say_no"]] if self.open(s) and not self.doubted(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
-                                        ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
-        if lines or r.understood or r.changed:
+                                        ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + moved + kept
+        if lines or r.understood or r.changed or r.asked or r.unplaced:
             return lines
         if q and not waiting and q.id in REGISTRATION and not about_chat(text):  # "our accountant keeps it": there is no usual setting to take
             s.retries[q.id] = s.retries.get(q.id, 0) + 1
             self.iv.advance(s)
-        return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
+        # beside a list with a limit, the sentence below the list says what stays (`_unchanged`)
+        return [] if any(x in LIMITS for x in self.open(s)) else [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
+
+    @staticmethod
+    def _country(s):
+        """The country that the owner named last, also while it waits for a yes."""
+        return (s.pending.get("q_country") or (s.answers.get("q_country") or {}).get("values") or {}).get("country")
+
+    def _moved(self, before, s, qids: list, words: dict, lang: str) -> list:
+        """What became of the registration numbers that were for the country `before`, now that the owner named another one."""
+        q, country, rules = self.iv.catalog.get("q_country"), self._country(s), instantiate_module()
+        lines = [words["number_moved"].format(country=_show(q, {"country": before}, lang), numbers=self._joined([NAMES[lang][x] for x in qids], words))]
+        if VAT_NUMBER in qids and rules.vat_applies(country) and (digits := rules.number_digits("vat_number", country)):
+            lines.append(words["number_moved_ask"].format(country=_show(q, {"country": country}, lang), digits=digits))
+        return [" ".join(lines)]
+
+    def _limits(self, s, qids, words: dict, lang: str, waiting: bool = False) -> dict:
+        """The names of these limits and the values that they have now, for a question about them."""
+        rows = [(self.iv.catalog.get(q), s.pending.get(q) if waiting and q in s.pending else (s.answers.get(q) or {}).get("values")) for q in qids]
+        return {"limits": self._joined([words[f"limit_{q}"] for q in qids], words),
+                "old": self._joined([_value(q, values, lang, _currency(s, waiting=waiting)) for q, values in rows if values], words)}
+
+    @staticmethod
+    def _joined(items: list, words: dict) -> str:
+        out = "".join(items[:1])
+        for x in items[1:]:
+            out = words["limit_and"].format(first=out, next=x)
+        return out
+
+    def _wrote(self, typed: list, words: dict) -> str:
+        return self._joined([_own(sendable(x)) for x in dict.fromkeys(map(said, typed))][:MOST_SHOWN], words)
+
+    @staticmethod
+    def _offered(s) -> list:
+        """The limits that the question on the screen is about: the first one that waits for it, and others with the same amount and no value yet."""
+        first = next(iter(s.offers))
+        values = s.offers[first]["values"]
+        same = [q for q, o in s.offers.items() if o["values"] == values and q not in s.answers and (q in PERCENT) == (first in PERCENT)]
+        return same if len(values) == 1 and first in same else [first]
+
+    def ask_limit(self, s, words: dict, lang: str) -> str:
+        """The one question about an amount that code did not take for a limit by itself (`limits.limits_in`)."""
+        qids = self._offered(s)
+        offer, about = s.offers[qids[0]], self._limits(s, qids, words, lang)
+        if len(offer["values"]) == 1:
+            value = _value(self.iv.catalog.get(qids[0]), {qids[0]: offer["values"][0]}, lang, _currency(s))
+            return words["limit_change" if about["old"] else "limit_set"].format(value=value, **about)
+        kind = "percent" if qids[0] in PERCENT else "amount"
+        return " ".join([words["limit_pick"].format(amounts=self._wrote(offer["typed"], words), **about), words[f"limit_just_{kind}"],
+                         *([words["limit_stays"].format(**about)] if about["old"] else [])])
+
+    def later(self, s, words: dict) -> list:
+        """Beside a list that waits for a yes: the amounts that we ask about after it."""
+        return [words["limit_next"].format(amounts=self._wrote([x for o in s.offers.values() for x in o["typed"]], words))] if s.offers else []
+
+    def on_offer(self, s, text: str, words: dict):
+        """The reply to the question about an amount (`ask_limit`): yes, no, "I don't know", "usual settings" or another amount. None for anything
+        else: it is read like any message, and the question comes back."""
+        qids = self._offered(s)
+        offer, answer = s.offers[qids[0]], plain_yes_no(text)
+        if answer is None and not asks(text):  # "no thanks", «لا شكرا»: here it can only be a no
+            answer = plain_yes_no(" ".join(w for w in _norm(text).split() if w not in ("thanks", "thank", "you", "شكرا")))
+        if _norm(text) == _norm(words["usual_reply"]):  # the limits that have no value yet are asked for first (`Interviewer.use_defaults`)
+            s.offers.clear()
+            if self.can_finish(s):
+                self.iv.use_defaults(s)
+            return []
+        if answer is True and len(offer["values"]) == 1:
+            self.iv.begin_turn(s)
+            whole = offer["quote"].join(offer.get("around", ("", "")))
+            stated = any(p.value == offer["values"][0] for p in read(whole)[1])  # a sum of ours is not in the owner's words
+            quote = (offer["quote"], tuple(offer.get("around", ()))) if stated else ("",)
+            for qid in qids:
+                self.iv.propose(s, self.iv.catalog.get(qid), {qid: offer["values"][0]}, *quote)
+                if qid in s.pending:
+                    self.iv.resolve_contradiction(s, qid, True)
+                elif s.answers[qid]["status"] == "proposed":
+                    self.iv.confirm(s, qid)
+            self.iv.advance(s)
+            return [words["saved"]]
+        if answer is False or is_unknown(text) and not answers_too(text) and not asks(text):
+            self.iv.begin_turn(s)
+            for qid in qids:
+                del s.offers[qid]
+            return [words["limit_left"]]
+        if answer:
+            return []  # a yes does not say which of two amounts it is
+        if qids[0] in limits_in(clean_untrusted(text, MAX_OWNER_TEXT)[0], {}, asked=qids[0])[0]:
+            tell(self.iv, s, text, None, limits_too=True)
+            if qids[0] in self.open(s):  # else it was refused, and stays in the question
+                s.offers.pop(qids[0], None)
+            return []
+        return None
+
+    def limit_by_code(self, s, q, text: str, words: dict):
+        """Without an AI: a number in the answer to the question about a limit, when the answer is not plainly that number. It is asked about, or
+        the question comes back. None for any other answer: that is read as always."""
+        if q is None or q.id not in LIMITS or _direct(q, text) or is_unknown(text) or asks(text) or not number_values(text) \
+                or q.id in limits_in(clean_untrusted(text, MAX_OWNER_TEXT)[0], {}, asked=q.id)[0]:
+            return None
+        tell(self.iv, s, text, None, limits_too=True)
+        return [] if self.open(s) or s.offers else [words["retry"]]
 
     def by_code(self, s, text: str, words: dict) -> list:
         """What code alone reads in a short message as the answer to the question on the screen. It waits for the owner's yes."""
@@ -346,9 +502,9 @@ class Talk:
             return []
         return [words[again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
 
-    def summary(self, s, lang: str, words: dict) -> list:
+    def summary(self, s, lang: str, words: dict, had: dict) -> list:
         """What is waiting for a yes, in the order of the questions, each with the owner's words (`_Quotes`). A choice or a yes/no
-        that code could not read in the quoted words asks the owner to check it; a changed one always does."""
+        that code could not read in the quoted words asks the owner to check it; a changed one always does. `had`: the list before this message."""
         lines, currency, before, quotes = [], _currency(s, waiting=True), _currency(s), _Quotes()
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
@@ -359,7 +515,42 @@ class Talk:
             elif a and a["status"] == "proposed":
                 line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]
                 lines.append(line.format(label=NAMES[lang][q.id], value=_value(q, a["values"], lang, currency), quote=quotes.of(a)))
-        return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
+        return ["\n".join([words["understood"], *lines]), self._which(s, words, lang) if self.doubted(s) else self._unchanged(s, had, words, lang)] if lines else []
+
+    def _unchanged(self, s, had: dict, words: dict, lang: str) -> str:
+        """The question below the list. It first names each limit that the message left as it was, with its number, whatever the message said: the owner
+        may have asked for a change in words that nobody understood, and a yes has to be about a number that they have just read."""
+        now = self.listed(s)
+        limits = [q for q in LIMITS if q in now]
+        same = {q: now[q] for q in limits if had.get(q) == now[q]}
+        if not same:
+            return words["check"]
+        return " ".join([*([words["limit_same"]] if now == had else []), self._above(s, same, words, lang, "limit_still"),
+                         words["limit_new"] if len(limits) == 1 else words["limit_new_one"].format(example=self._example(s, next(iter(same)), words, lang)), words["check"]])
+
+    def _example(self, s, qid: str, words: dict, lang: str) -> str:
+        """How to write this limit, with the number that the list has: who copies it changes nothing."""
+        return words[f"limit_example_{qid}"].format(value=_value(self.iv.catalog.get(qid), self.listed(s)[qid], lang, _currency(s, waiting=True)))
+
+    def as_before(self, s, text: str, had: dict, words: dict, lang: str) -> list:
+        """Without a list: an amount, or "raise it", that changed no answer (`had`) gets the confirmed limits with their numbers, so nobody takes it for a new limit."""
+        limits = {q: s.answers[q]["values"] for q in LIMITS if s.answers.get(q, {}).get("status") == "confirmed"}
+        if had != s.answers or not limits or not (left_over(clean_untrusted(text, MAX_OWNER_TEXT)[0], set(), {q: v[q] for q, v in limits.items()}) or nudge(text)):
+            return []
+        return [self._above(s, limits, words, lang, "limit_as_before")]
+
+    def _above(self, s, limits: dict, words: dict, lang: str, line: str) -> str:
+        """`line` with these limits and their numbers: "sales orders above AED 75,000"."""
+        return words[line].format(limits=self._joined([words["limit_above"].format(limit=words[f"limit_{q}"], value=_value(self.iv.catalog.get(q), v, lang, _currency(s, waiting=True)))
+                                                       for q, v in limits.items()], words))
+
+    def _which(self, s, words: dict, lang: str) -> str:
+        """The question below a list with an amount that the owner has questioned: which one holds, and how to keep the one, take the other or drop the list."""
+        qids = self.doubted(s)
+        about, amounts = self._limits(s, qids, words, lang, waiting=True), [x for q in qids for x in s.doubts[q] if any(map(str.isdigit, x)) or number_values(x)]
+        return " ".join([*([words["limit_wrote"].format(amounts=self._wrote(amounts, words))] if amounts else []), words["limit_in_list"].format(**about),
+                         words["limit_keep"].format(old=about["old"], reply=words["limit_keep_reply"]),
+                         *(words["limit_take" if len(qids) == 1 else "limit_write"].format(example=self._example(s, q, words, lang)) for q in qids), words["say_no"]])
 
     @staticmethod
     def noted(s) -> list:

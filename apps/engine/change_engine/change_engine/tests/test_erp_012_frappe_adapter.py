@@ -20,6 +20,7 @@ from change_engine.adapter import (
 )
 from change_engine.adapter import contracts_support as cs
 from change_engine.adapter.mapping import engine_role_name
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 EXAMPLES_DIR = REPO_ROOT / "contracts" / "examples"
@@ -214,7 +215,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
     def test_provision_defaults_valuation_rounding_immutable_ledger_and_item_permlevel(self):
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(adapter, "t_alpha", "sa")
 
         site_db = sim.sites["t-alpha.localhost"]
@@ -239,7 +240,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
     def test_guarded_field_add_quarantine_preserve_data_and_restore(self):
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(adapter, "t_alpha")
 
         add_field = _load_example("compiled-artifact-add-field.json")
@@ -316,7 +317,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
     def test_decimal_field_add_and_workflow_and_report_deployment(self):
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         init_art = _provision_and_build(adapter, "t_alpha")
 
         # Deploy workflow artifact (compiled-artifact-add-workflow-state.json)
@@ -500,7 +501,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
     def test_sync_members_shadow_users_and_t36_impersonation(self):
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(adapter, "t_alpha")
 
         # Seed a low-privilege Item record with valuation_rate
@@ -580,7 +581,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
         backend = FrappeRuntimeBackend(
             site_resolver=resolver, frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True
         )
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
 
         _provision_and_build(adapter, "t_alpha", "sa")
         _provision_and_build(adapter, "t_beta", "ae")

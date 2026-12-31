@@ -10,7 +10,8 @@ suggested. This module:
   acts only on a draft save, never on the save that posts). A default is given only where the
   system knows the answer; every answer in doubt stays blank and must be given by a person. Only
   answers that code suggested are renewed; an answer a person gave or cleared is kept, and all
-  six are asked again when the customer changes or the invoice is an amendment. Who answered is
+  six are asked again when the customer changes or the invoice is an amendment, also on a draft save
+  that suggests nothing (another company's, or a note's). Who answered is
   worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
@@ -246,9 +247,7 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
     before = _before(doc)
     # The stored record only; a new invoice has none, and the value the save carries is ignored.
     source = _sources(before) if before is not None else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
-    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all six again.
-    restart = ((before is not None and _raw(before, "customer") != _raw(doc, "customer"))
-               or (before is None and bool(_get_attr_or_key(doc, "amended_from"))))
+    restart = _asks_again(before, doc)
     tax_id = _get_attr_or_key(doc, "tax_id")
     billing = _address_in_uae(fm, _get_attr_or_key(doc, "customer_address"))
     delivery = _address_in_uae(fm, _get_attr_or_key(doc, "shipping_address_name"))
@@ -271,6 +270,13 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
             source[field] = _PERSON  # given by a person, in any spelling: left for the check
         if source[field] == _PERSON:
             continue
+        if (field in _RESTS_ON and source[field] == _CODE and before is not None
+                and current != _CODE_VALUES[field]):
+            # A person's value under code's letter: kept while its facts stand and its suggestion holds, else cleared.
+            if not (new and not _facts_changed(before, doc, field) and (fill or _uae_draft(fm, before))):
+                _set(doc, field, "")
+                source[field] = _PERSON
+            continue
         if fill:
             _set(doc, field, new)
             source[field] = _CODE if new else _NOBODY
@@ -284,6 +290,46 @@ def _before(doc: Any) -> Any:
     return doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
 
 
+def _asks_again(before: Any, doc: Any) -> bool:
+    """ADR-0142 point 1: all six answers are asked again when the customer differs from the stored invoice's, and on
+    an amendment's first save (the engine's Amend button copies the answers). Read on every save that may change
+    them."""
+    if before is None:
+        return bool(_get_attr_or_key(doc, "amended_from"))
+    return _raw(before, "customer") != _raw(doc, "customer")
+
+
+# The facts each suggestion that depends on the invoice rests on (``registered_default``, ``flag_defaults``),
+# read as stored (names, not countries). A new customer asks every answer again (``_asks_again``).
+_RESTS_ON = {
+    BUYER_REGISTERED_FIELD: ("tax_id", "customer_address"),
+    FLAG_FIELDS["reverse_charge"]: ("customer_address", "shipping_address_name"),
+    FLAG_FIELDS["implementing_state_supply"]: ("customer_address", "shipping_address_name"),
+}
+
+
+# The one value code ever writes for each of them; a suggestion is otherwise blank.
+_CODE_VALUES = {BUYER_REGISTERED_FIELD: "Yes", FLAG_FIELDS["reverse_charge"]: "No",
+                FLAG_FIELDS["implementing_state_supply"]: "No"}
+
+
+def _facts_changed(before: Any, doc: Any, field: str) -> bool:
+    """True when a fact ``field``'s suggestion rests on differs between the stored invoice and this save; for
+    reverse charge also the buyer's answer. False for an answer whose suggestion rests on no fact."""
+    if field not in _RESTS_ON:
+        return False
+    if field == FLAG_FIELDS["reverse_charge"] and _answer(before, BUYER_REGISTERED_FIELD) != _answer(
+            doc, BUYER_REGISTERED_FIELD):
+        return True
+    return any(_raw(before, fact) != _raw(doc, fact) for fact in _RESTS_ON[field])
+
+
+def _uae_draft(fm: Any, doc: Any) -> bool:
+    """The stored invoice was a UAE company's draft that is not a note, so its answers were shown as such."""
+    return ((_get_attr_or_key(doc, "docstatus") or 0) == 0 and not _is_note(doc)
+            and _is_uae_company(fm, _get_attr_or_key(doc, "company")))
+
+
 # The answers whose suggestion is always ``No`` whatever the invoice says (``flag_defaults``).
 _ALWAYS_NO = (FLAG_FIELDS["raised_by_buyer"], FLAG_FIELDS["agent_supply"], FLAG_FIELDS["profit_margin_scheme"])
 
@@ -291,19 +337,47 @@ _ALWAYS_NO = (FLAG_FIELDS["raised_by_buyer"], FLAG_FIELDS["agent_supply"], FLAG_
 def _keep_stored_source(doc: Any) -> None:
     """Every save that skips the defaults stores the record it found, never the one it carries; also
     while another field is not installed yet (#1160 review M1). For the answers in ``_ALWAYS_NO`` it also keeps
-    a person's change, by the rule of ``_apply_defaults``. A record that cannot be read (``_sources``) and an
-    answer field not installed stay as stored."""
+    a person's change, by the rule of ``_apply_defaults``. On a draft, an answer in ``_RESTS_ON`` given on such a
+    save is recorded under code's letter, so it stays tied to its facts; an answer under code's letter that is not
+    code's value is cleared when a fact it rests on changes, and is then asked at posting; code's value stays as
+    stored and is renewed at the next UAE draft save, or cleared by the save that posts when the facts no longer
+    support it. A new customer or an amendment's first save (``_asks_again``) clears every answer and records that
+    nobody gave it, as on a UAE draft; not on a save of a posted or cancelled invoice. Otherwise a record that cannot
+    be read (``_sources``) and an answer field not installed stay as stored."""
     if not _has_field(doc, SOURCE_FIELD):
         return
     before = _before(doc)
+    # Only while the stored invoice is a draft (or there is none): a posted or cancelled invoice is never changed.
+    if _asks_again(before, doc) and (before is None or (_get_attr_or_key(before, "docstatus") or 0) == 0):
+        source = _sources(before) if before is not None else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
+        for field in ANSWER_FIELDS:
+            if _has_field(doc, field):  # not installed: never set; its letter stays as stored
+                _set(doc, field, "")
+                source[field] = _NOBODY
+        _set(doc, SOURCE_FIELD, "".join(source[field] for field in ANSWER_FIELDS))
+        return
     raw = _raw(before, SOURCE_FIELD) if before is not None else ""
-    if raw:
-        source = _sources(before)
-        changed = [field for field in _ALWAYS_NO if source[field] == _CODE and _has_field(doc, field)
-                   and _raw(doc, field) != _raw(before, field)]
-        if changed:
-            source.update(dict.fromkeys(changed, _PERSON))
-            raw = "".join(source[field] for field in ANSWER_FIELDS)
+    # No stored record (a new invoice, or one first saved for another company) reads as nobody's.
+    source = _sources(before) if raw else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
+    changed = [field for field in _ALWAYS_NO if source[field] == _CODE and _has_field(doc, field)
+               and _raw(doc, field) != _raw(before, field)]
+    source.update(dict.fromkeys(changed, _PERSON))
+    draft = (_get_attr_or_key(doc, "docstatus") or 0) == 0
+    for field in _RESTS_ON:  # the buyer's answer first: the reverse-charge facts include it
+        if not (draft and _has_field(doc, field)):
+            continue
+        value = _raw(doc, field)
+        if source[field] != _CODE and value and value != _raw(before, field):
+            source[field] = _CODE  # given here: it stays tied to its facts, as code's suggestion is
+            changed.append(field)
+        if (source[field] == _CODE and before is not None and value != _CODE_VALUES[field]
+                and _facts_changed(before, doc, field)):
+            # Not code's value: cleared and asked at posting, never replaced by a suggestion (a person's blank).
+            _set(doc, field, "")
+            source[field] = _PERSON
+            changed.append(field)
+    if changed:
+        raw = "".join(source[field] for field in ANSWER_FIELDS)
     _set(doc, SOURCE_FIELD, raw)
 
 

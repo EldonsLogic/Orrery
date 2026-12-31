@@ -24,6 +24,7 @@ from change_engine.api.endpoints import (
     apply_report_change,
     revert_configuration_change,
 )
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 EXAMPLES_DIR = REPO_ROOT / "contracts" / "examples"
@@ -160,7 +161,7 @@ class TestBpl008BlueprintRollback(unittest.TestCase):
     def _provision_v1(self, tenant: str = "t_alpha"):
         sim = SimulatedFrappeRuntime()
         backend = FrappeRuntimeBackend(frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
-        adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        adapter = make_old_sample_adapter(frappe_backend=backend)
         prov = adapter.call(
             "provision_site",
             _ctx(tenant),
@@ -567,7 +568,7 @@ class TestBpl008BlueprintRollback(unittest.TestCase):
         v2_hash = res["result"]["exportHash"]
 
         # Simulate process restart with fresh :memory: SQLite backed by the same Frappe backend
-        adapter2 = ChangeEngineAdapter(test_hooks=True, db_path=":memory:", frappe_backend=backend)
+        adapter2 = make_old_sample_adapter(db_path=":memory:", frappe_backend=backend)
         # Unprovisioned tenant still fails closed with tenant_not_found
         missing = adapter2.call("site_status", _ctx("t_unknown"), {})
         self.assertFalse(missing["ok"])

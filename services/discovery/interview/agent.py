@@ -7,6 +7,7 @@ from typing import Any, Optional, Protocol
 from .catalog import Catalog, Question, ValueRejected, instantiate_module, validate_values
 from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted, detect_language, grounded,
                       is_unknown, parse_deterministic)
+from .limits import LIMITS
 from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
@@ -202,11 +203,13 @@ class Interviewer:
 
     def use_defaults(self, s: Session) -> None:
         """The owner takes the usual setting for every open optional question; one with no usual setting stays open. A VAT number that
-        the plan needs, or that did not fit the country, is asked for first: only at its own question does this reply leave it open too."""
+        the plan needs, or that did not fit the country, is asked for first, and so is a limit that the owner typed an amount for
+        (`amount_typed`): only at its own question does this reply settle it too."""
         ask = (s.current != VAT_NUMBER and s.retries.get(VAT_NUMBER, 0) <= self.max_retries
                and (self.number_needed(s) or self.number_again(s)))
+        typed = [x for x in s.unread if x != s.current and s.retries.get(x, 0) <= self.max_retries]  # asked for first, in the same way
         for q in self.catalog.questions:
-            if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER):
+            if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER) and q.id not in typed:
                 self._use_default(s, q, [])
                 if q.id not in s.answers:
                     s.retries[q.id] = self.max_retries + 1
@@ -292,6 +295,8 @@ class Interviewer:
     # ------------------------------------------------------------------ storing and review
     def _store(self, s: Session, q: Question, values: dict, source: str, status: str, doc: Optional[str],
                quote: str = "", around: tuple = ()) -> bool:
+        s.offers.pop(q.id, None)  # the owner said it plainly: there is nothing left to ask
+        s.doubts.pop(q.id, None)
         old = s.answers.get(q.id)
         if old and old["status"] == "confirmed" and old["values"] != values:
             s.pending[q.id] = values
@@ -309,6 +314,7 @@ class Interviewer:
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
                            **_said(quote, around)}
+        s.unread = [x for x in s.unread if x != q.id]
         self._asked_anew(s, q.id)
         return True
 
@@ -320,7 +326,24 @@ class Interviewer:
 
     def propose(self, s: Session, q: Question, values: dict, quote: str, around: tuple = ()) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
+        if q.id == "q_country":
+            self._other_country(s, values["country"])
         return self._store(s, q, values, "owner", "proposed", None, quote, around)
+
+    def _other_country(self, s: Session, country: str) -> None:
+        """The owner corrects the country. A registration number that still waits for a yes was given for the one before, whatever its length: it is
+        not confirmed with the new one, and its question is open again. (A confirmed one is looked at when the new country is confirmed.)"""
+        before = s.pending.get("q_country") or s.answers.get("q_country", {}).get("values")
+        if not before or before["country"] == country:
+            return
+        for qid in (VAT_NUMBER, "q_cr_number"):
+            waits = s.pending.pop(qid, None) is not None
+            s.said.pop(qid, None)
+            if s.answers.get(qid, {}).get("status") == "proposed":
+                self.ask_again(s, qid)
+                waits = True
+            if waits and qid == VAT_NUMBER and VAT_NUMBER not in s.answers:
+                s.misfit = "told"  # the company is registered somewhere, and the chat says what became of the number (`tell`)
 
     def confirm(self, s: Session, qid: str) -> None:
         a = s.answers.get(qid)
@@ -334,8 +357,18 @@ class Interviewer:
         if not a or a["status"] != "proposed":
             raise InterviewError("nothing proposed for that question")
         del s.answers[qid]
+        s.doubts.pop(qid, None)
         self._asked_anew(s, qid)
+        self.amount_typed(s, qid)
         self._advance(s)
+
+    def amount_typed(self, s: Session, *qids: str) -> None:
+        """The owner typed an amount for these limits that is not kept. Unless another one of theirs stands, the question is asked, also in
+        place of a usual setting, but for one in a finished plan: that stays as it is until a yes."""
+        for qid in qids:
+            if qid in LIMITS and (qid not in s.answers or s.answers[qid]["status"] == "default" and s.state != "complete"):
+                self.ask_again(s, qid)
+                s.unread = [x for x in LIMITS if x in (*s.unread, qid)]
 
     @staticmethod
     def ask_again(s: Session, *qids: str) -> None:
@@ -348,11 +381,14 @@ class Interviewer:
         if qid not in s.pending:
             raise InterviewError("no open contradiction for that question")
         new, words = s.pending.pop(qid), s.said.pop(qid, None)
+        s.doubts.pop(qid, None)
         if keep_new:
             s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **(words or {})}
             if qid == "q_country" and instantiate_module().vat_applies(new["country"]):  # what was said about VAT was for the old country
                 if self._val(s, "q_vat_registered", "vat_registered") is False:
                     s.misfit = ""  # their own No stood beside that number; else it still says that the company is registered somewhere
+                elif (number := self._val(s, VAT_NUMBER, "vat_number")) and VAT_NUMBER not in s.pending:  # one that fitted says so too
+                    s.misfit = "told" if instantiate_module().number_fits("vat_number", number, new["country"]) else "new"
                 self.ask_again(s, *(x for x in ("q_vat_registered", "q_vat_number") if s.answers.get(x, {}).get("status") != "proposed"))
             self._cross_checks(s)
 

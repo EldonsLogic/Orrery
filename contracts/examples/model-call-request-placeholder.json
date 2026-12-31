@@ -1,0 +1,77 @@
+{
+  "kind": "request",
+  "contract_version": "0.7.0",
+  "call_id": "call_run_2_step_1",
+  "idempotency_key": "run_2:step_1:attempt_1",
+  "caller": {
+    "tenant_id": "t_acme",
+    "actor_kind": "agent",
+    "actor_id": "ag_sales_1",
+    "correlation_id": "run_2",
+    "role_ids": [
+      "sales"
+    ],
+    "session_id": "s1",
+    "on_behalf_of": "u_1",
+    "agent_id": "ag_sales_1",
+    "run_id": "run_2",
+    "thread_id": "th_1"
+  },
+  "tier": "mid",
+  "purpose": "agent",
+  "prompt_version": "operate.assistant.v3",
+  "blocks": [
+    {
+      "content_id": "p_rules",
+      "trust": "platform",
+      "data_class": "C0",
+      "content_hash": "sha256:c65ab30b471cc724c247275919e2fed6556ec987396ed2e3efe78f6240817bfc"
+    },
+    {
+      "content_id": "u_turn_0_p",
+      "trust": "user",
+      "role": "user",
+      "turn": 0,
+      "text": "Is [[SALARY_1]] the right salary for Mona Adel?",
+      "data_class": "C3",
+      "source": "placeholder:highly_sensitive.v1",
+      "transform": "placeholder",
+      "parents": [
+        "u_turn_0"
+      ],
+      "flags": [
+        "pd"
+      ]
+    },
+    {
+      "content_id": "d_emp_7_p",
+      "trust": "untrusted",
+      "role": "tool",
+      "turn": 1,
+      "text": "{\"employee\":\"Mona Adel\",\"net_pay\":\"[[SALARY_1]]\",\"iban\":\"[[BANK_2]]\"}",
+      "data_class": "C3",
+      "source": "tool:employee.get audit:aud_1 placeholder:highly_sensitive.v1",
+      "transform": "placeholder",
+      "parents": [
+        "d_emp_7"
+      ],
+      "flags": [
+        "pd"
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "employee.get"
+    }
+  ],
+  "max_output_tokens": 800,
+  "min_output_tokens": 200,
+  "accepts_untrusted": true,
+  "thread_tainted": false,
+  "locale": "en",
+  "metadata": {
+    "feature": "operate.ask",
+    "step": "step_2"
+  }
+}

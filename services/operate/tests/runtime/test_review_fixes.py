@@ -193,12 +193,14 @@ def test_adapter_builds_the_port_per_principal_and_never_meters_twice():
     meter, seen = GatewayMeter(), []
     got = []
 
-    def model_for(p, run_id):
-        got.append((p.tenant_id, run_id))
-        return gateway_model_for(_router(meter, seen))(p, run_id)
+    def model_for(p, correlation_id):
+        got.append((p.tenant_id, correlation_id))
+        return gateway_model_for(_router(meter, seen))(p, correlation_id)
     rt = _adapter(model_for=model_for, limits=Limits(max_steps=2))
     _, store = _stream(rt, "t_beta")
-    assert got == [("t_beta", "r1")] and len(meter.calls_for_tenant("t_beta")) == 2
+    [started] = [e for e in store.read("t_beta") if e["type"] == "agent.run_started"]
+    assert got == [("t_beta", started["correlation_id"])] and started["correlation_id"] != "r1"
+    assert len(meter.calls_for_tenant("t_beta")) == 2
     assert meter.calls_for_tenant("t_acme") == ()
     assert "meter.ai_usage" not in [e["type"] for e in store.read("t_beta")]  # the gateway metered it already
     _, store = _stream(_adapter(model=Script(reply("done"))))

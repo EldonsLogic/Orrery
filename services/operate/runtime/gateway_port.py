@@ -2,10 +2,11 @@
 (tenant and session caps) and the metering; live provider transports are PLT-009 and are not here.
 
 A port is bound to one verified caller's `GatewayContext`, so it is built per request: `gateway_model_for(router)`
-returns the `model_for(principal, run_id)` factory the AG-UI adapter takes (H2). The precheck estimate grows with the
+returns the `model_for(principal, correlation_id)` factory the AG-UI adapter takes (H2). The precheck estimate grows with the
 real request size, so the gateway projects the next call's cost from the route's price before it dispatches (M6).
 Every call names its `caller` (contracts/model-call.md section 1 rule 2, Q-905), a copy of the context. Every identity
-id in it comes from the verified principal; the correlation id is the run id, which an AG-UI client chooses. The router
+id in it comes from the verified principal; the correlation id is the server's audit id of the run (`agui.ports`), never
+the run id, which an AG-UI client chooses. The same id goes to `trace.audit_id` of the usage event (Q-906). The router
 refuses a run with no verified token id before it reserves or sends anything. `actor_id` is still the token's subject
 and not the per-tenant memberRef: identity has none until SEC-024 (ADR-0054 item 11).
 The router's transport must return a `ModelReply` as `ProviderResponse.output`. Anything else fails the run closed."""
@@ -54,7 +55,7 @@ class GatewayModelPort:
     def complete(self, request: ModelRequest) -> ModelReply:
         from gateway import BudgetExceededError
         call = self._req(tier=self._tier, purpose="agent", payload=request, caller=caller_of(self._ctx),
-                         prompt_version=self.prompt_version,
+                         prompt_version=self.prompt_version, audit_id=self._ctx.correlation_id,
                          estimated_input_tokens=estimate_input_tokens(request, self._est[0]),
                          estimated_output_tokens=self._est[1])
         try:
@@ -72,17 +73,17 @@ class GatewayModelPort:
         return ModelReply(out.text, out.tool_calls, usage)
 
 
-def gateway_context(principal, run_id: str):
-    """GatewayContext from the verified principal for one run; the correlation id is the run id. A principal with no
-    session id is refused here: its session budget would count per run id, which the client chooses."""
+def gateway_context(principal, correlation_id: str):
+    """GatewayContext from the verified principal for one run and the server's audit id of that run. A principal
+    with no session id is refused here: its session budget would count per run."""
     from gateway import GatewayContext
     return GatewayContext(tenant_id=principal.tenant_id, actor_kind=ACTOR_KINDS.get(principal.kind, ""),
-                          actor_id=principal.subject, correlation_id=run_id, role_ids=tuple(principal.role_ids),
+                          actor_id=principal.subject, correlation_id=correlation_id, role_ids=tuple(principal.role_ids),
                           session_id=principal.session_id or "", token_id=principal.token_id or None)
 
 
 def gateway_model_for(router, **port_kw):
     """Factory for `AguiRuntimeAdapter(model_for=...)`: a fresh port bound to this principal and run."""
-    def model_for(principal, run_id: str) -> GatewayModelPort:
-        return GatewayModelPort(router, gateway_context(principal, run_id), **port_kw)
+    def model_for(principal, correlation_id: str) -> GatewayModelPort:
+        return GatewayModelPort(router, gateway_context(principal, correlation_id), **port_kw)
     return model_for

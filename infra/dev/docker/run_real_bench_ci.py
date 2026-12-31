@@ -403,8 +403,8 @@ def _run_bpl027_class(project: str, compose_file: Path, env: dict[str, str], sit
 
 
 # ERP-046 slice 2: the case itself. It runs as `python -c` in the engine container's `sites` directory, reuses the
-# CE-SEC-005 bench helpers (they are mounted with the app) and builds the adapter with no test hooks, so the binding
-# refusal is on by the constructor's default (ChangeEngineAdapter.require_binding). What the bench adds over the offline
+# CE-SEC-005 bench helpers (they are mounted with the app) and builds the adapter with no test hooks; the binding
+# refusal is on by the constructor's default in every build (ChangeEngineAdapter.require_binding). What the bench adds over the offline
 # test is real provisioning, that default in the real image and the valid plan in test_06. With environment="test" the
 # site record is kept in memory (not the tenant database a production build uses) and every refusal returns before it
 # touches the engine, so the refusals themselves run the same code and state as offline.

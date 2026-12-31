@@ -256,6 +256,20 @@ class ServiceFilterTests(unittest.TestCase):
                 used |= set(re.findall(r'steps\.filter\.outputs\.(\w+)', step))
         self.assertEqual(used, KEYS)
 
+    def test_the_guard_on_role_writers_runs_every_time(self):
+        """SEC-026: a store that says which roles a company defines can come from any folder, and most of them do not
+        select the control-plane suite. So this one test runs without a choice, on pull requests and on main."""
+        test = 'services/control-plane/tests/identity/test_sec026_no_role_store_yet.py'
+        self.assertTrue((ROOT / test).is_file())
+        for path in ('services/gateway/x.py', 'services/operate/x.py', 'apps/engine/x.py', 'components/x.py', 'infra/x.py'):
+            self.assertEqual(self.select(path + '\n')['control_plane'], 'false', path)  # else the step is not needed
+        steps = re.split(r'(?m)^      - ', jobs()['tests-services'])
+        self.assertEqual([step.split('\n', 1)[1].split('\n\n')[0] for step in steps if test in step],
+                         [f'        if: ${{{{ !cancelled() }}}}\n        run: python3 -m pytest --noconftest {test} -q'])
+        on_push = self.triggers()[1]
+        self.assertIn('- "**"', on_push)
+        self.assertNotRegex(on_push, r'- "!(services|apps|connectors|components|infra|scripts)\b')
+
     def test_the_limit_store_check_can_be_required(self):
         """SEC-009: a path filter leaves a required check waiting for ever, and GitHub reports a skipped job as passed.
         ADR-0156 names the check, so a new name must reach it as well."""

@@ -128,8 +128,8 @@ def _from_session(stage, source, kwargs, session):
     for field in sorted(kwargs):
         if field in SESSION_FIELDS:
             raise ImportFailure("IMP-SESSION", where={"field": field})
-        if field not in STAGE_ARGUMENTS.get(stage, ()):
-            raise ImportFailure("IMP-SCHEMA", where={"field": field})
+        if field not in STAGE_ARGUMENTS.get(stage, ()):  # a name the caller sent is never echoed (validation.py)
+            raise ImportFailure("IMP-SCHEMA")
     filled = {"tenant_id": session["tenant_id"], "company": session["company"], **source}
     arguments = dict(kwargs, confirmed_by=session["user_id"]) if stage in CONFIRMS else dict(kwargs)
     return filled, arguments

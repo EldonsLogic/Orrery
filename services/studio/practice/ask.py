@@ -390,6 +390,8 @@ OF_A_SIDE = frozenset("owe to_us by_us paid unpaid due late aging invoice bill o
 BESIDE_THE_BANK = frozenset("owe to_us by_us sales sell stock item vat unpaid due late aging bill largest".split())   # the bank balance answers none of these: "what do customers owe the bank", "cash sales", «رصيد المخزون»
 WITH_THE_BANK = frozenset("cash today state need large low".split())   # code shows the bank balance beside these alone: "unpaid balance" and "who has a balance" ask for something else
 OF_THE_CASH = frozenset("customer supplier owe to_us by_us sales sell buy paid invoice order flow branch".split())   # beside one of these an AI may still tell what is asked of the bank or the cash
+IN_THE_BANK, SPENT = frozenset(_plain("bank cash نقد نقدي بنك كاش صندوق")), re.compile(r"\b(?:spent|did (?:we|i) spend|صرفنا|انفقنا)\b")
+A_PARTYS = ("customer", "supplier", "invoice", "order", "buy", "paid")   # "customer balance", «رصيد الموردين»: without a word for the bank or the cash it is theirs
 
 
 BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|مورد)\b|\bلكل مورد\b")   # Purchasing has no such split
@@ -812,7 +814,9 @@ def find(text: str, month: dict) -> Found:
     # An AI's pick is an answer only when a word of the visitor is about it, and never when its figure has a side: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(
         q for q in IDS if any(q in NEAR.get(concept, "").split() for concept in c))
-    pickable = () if "flow" in c or ("cash" in c and not c.isdisjoint(BESIDE_THE_BANK)) else tuple(q for q in pickable if not sides.SIDE[q] and (q != "bank_balance" or c <= WITH_THE_BANK | OF_THE_CASH))   # a loan or a fee: nothing here has a figure for it
+    other_balance = "cash" in about.values() and not c.isdisjoint(A_PARTYS) and IN_THE_BANK.isdisjoint(s for w in line.split() for s in _stems(w))
+    banks = c <= WITH_THE_BANK | OF_THE_CASH and not other_balance and not SPENT.search(line)
+    pickable = () if "flow" in c or ("cash" in c and not c.isdisjoint(BESIDE_THE_BANK)) else tuple(q for q in pickable if not sides.SIDE[q] and (q != "bank_balance" or banks))   # a loan or a fee: nothing here has a figure for it
     near = _nearest(c, person)
     near = (guess, *(q for q in near if q != guess)) if guess else near
     hints = () if people or papers or missing or one else _hinted(line)

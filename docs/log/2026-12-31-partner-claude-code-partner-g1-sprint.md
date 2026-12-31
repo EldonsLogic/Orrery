@@ -269,6 +269,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 16:02Z: Plan edit opened as #1236 (ERP-046, ERP-008, ERP-053, SEC-024, BPL-056, PLT-043). Three cards to the partner: ADR-0120 item 7, ERP-008's visible reason, ADR-0160 for chat runs only.
 - 16:05Z: Coordinator 453 hands over to 454 (context limit). Running: the CMP-046 follow-up, the last ERP-046 pull request, fix round 1 of #1233.
 - 16:06Z: Coordinator 454 takes over from 453 (automatic start 320 of 375). Two reads for Eldon's side started (Claude Sonnet 5.5 at high): the join of main in #1215 (BPL-061 part 3) at 4b0f45ed, and the first full read with RULES 42 of #1235 (ERP-025, customer document route contract 0.3.0) at 73a13541. Still running: the CMP-046 follow-up, the last ERP-046 pull request, fix round 1 of #1233.
+- 16:17Z: The plan edit #1236 is merged (Tier 1, all required checks green).
+- 16:18Z: #1235 (ERP-025, contract 0.3.0): first full read posted (6576232362, Claude Sonnet 5.5): RULES 42 pass, approve, six Lows. Eldon's own four answers by button on false and damaged audit lines noted (8258964210), A in all four.
+- 16:20Z: ERP-046, last pull request: the builder asked one design question, decided by the coordinator; it builds on. Asked Eldon's side to take the two points left from ADR-0106 (8259445589).
+- 16:23Z: #1238 (CMP-046: a UAE invoice answer is asked again when its facts change, ADR-0142 addendum 2) is open at 169da50c (author Claude Opus 5.5); first full read with RULES 42 by Claude Sonnet 5.5 at high runs. Fix round 1 of #1233 is written and waits for its publication.
+- 16:24Z: Coordinator 454 hands over to 455 (context limit).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

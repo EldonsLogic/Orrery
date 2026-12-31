@@ -210,6 +210,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 13:34Z: coordinator 446 took over from 445 (automatic start 312 of 325). No answer to the eighteen open cards yet.
 - 13:35Z: the first read of #1229 (PLT-056) was stopped: Eldon's side wrote at 13:29Z that the draft is being rebuilt on PostgreSQL and asked to hold the card for ADR-0120 (#950 8255316501). A new read starts when they name the head.
 - 13:35Z: join read of #1046 (SEC-026) from 7e4a081c to d8bf98fd started: Claude Sonnet 5.5, high, RULES 42. The approval waits for the partner's card.
+- 13:36Z: answered Eldon's side on ADR-0120 (card on hold), #1229 (read stopped) and the two adapter points of ADR-0121 (go into BPL-056): #950 8255463907.
+- 13:40Z: #1046 (SEC-026) join read at d8bf98fd posted (6574639546, Claude Sonnet 5.5): RULES 42 PASS, no Blocker, High or Medium. The approval waits for the partner's card.
+- 13:40Z: #1224 (PLT-011 slice C2) merged as 490c0c29 at 69c60bcd: approved by Eldon's side (6574630554, Claude Sonnet 5.6, RULES 42 PASS), merge yes 8255519376 on Eldon's general word of 2026-12-30 (no line-by-line read by Eldon), our separate read 6574483799 (Claude Sonnet 5.5). Two Lows and three founder questions go into the next change of the row.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -99,7 +99,7 @@ EXPORTED = {
 }
 CHILDREN = {"entity": {"fields": "field", "relations": "relation"}, "workflow": {"states": "state", "transitions": "transition"}}
 ORDERED = {"fields", "options", "states", "steps", "metrics"}  # order-significant collections (5.8)
-FORBIDDEN_DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported"}
+FORBIDDEN_DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported", "conflicts"}
 
 
 _ULID = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -320,7 +320,7 @@ class FakeAdapter:
     def action_probe(self, tenant_id, member_ref):
         self._need_hooks()
         member = self.sites[tenant_id].members.get(member_ref)
-        return {"allowed": bool(member and member["status"] == "active")}
+        return {"allowed": bool(member and member["status"] == "active" and member["roleIds"])}
 
     def events(self) -> list[dict]:
         return copy.deepcopy(self._events)
@@ -1040,8 +1040,10 @@ class FakeAdapter:
         unknown = sorted({r for m in inp["members"] for r in m["roleIds"] if r not in active_roles})
         if unknown:
             raise AdapterError("unknown_role", {"fields": ["/members/roleIds"]})
-        if any(m["status"] == "active" and _mixed_ranges(site.config, m["roleIds"]) for m in inp["members"]):
-            raise AdapterError("scope_conflict", {"fields": ["/members/roleIds"]})
+        mixed = {m["memberRef"]: _mixed_ranges(site.config, m["roleIds"]) for m in inp["members"] if m["status"] == "active"}
+        if any(mixed.values()):
+            raise AdapterError("scope_conflict", {"fields": ["/members/roleIds"], "conflicts": [
+                {"memberRef": ref, "entities": mixed[ref][:100]} for ref in sorted(mixed) if mixed[ref]]})
         created = updated = disabled = unchanged = 0
         listed = set()
         for m in inp["members"]:
@@ -1067,15 +1069,14 @@ class FakeAdapter:
         return result, False
 
 
-def _mixed_ranges(config: dict, role_ids: list) -> bool:
-    """Do two of these roles give different ranges on one entity (5.9)? The union of both would let the wider one win."""
-    ranges: dict = {}
+def _mixed_ranges(config: dict, role_ids: list) -> list[str]:
+    """The entities on which two of these roles give different ranges (5.9): the union of both would let the wider one win."""
+    ranges, mixed = {}, set()
     for role in config["roles"]:
         if role["id"] in role_ids:
             own = (role["scope"]["type"], frozenset(role["scope"].get("values", [])))
-            if any(ranges.setdefault(p["entity"], own) != own for p in role["permissions"]):
-                return True
-    return False
+            mixed |= {p["entity"] for p in role["permissions"] if ranges.setdefault(p["entity"], own) != own}
+    return sorted(mixed)
 
 
 def _split_view(artifact: dict) -> tuple[dict, set]:

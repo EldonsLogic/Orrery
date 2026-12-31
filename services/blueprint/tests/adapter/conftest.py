@@ -16,7 +16,7 @@ from adapter.harness import make_harness
 DENYLIST = [r"(?i)frappe|erpnext", r"Traceback", r"(?i)\b(alter|drop|create)\s+table\b", r"(?i)\bselect\s.+\bfrom\b",
             r"\.py\b", r"/home/", r"/var/"]
 RETRYABLE = {"site_not_ready", "plan_token_invalid", "concurrent_change", "timeout", "engine_unavailable"}  # section 6
-DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported"}
+DETAIL_KEYS = {"stepSeq", "pointer", "postConditionId", "reasonCode", "fields", "limit", "allowed", "actual", "supported", "conflicts"}
 
 
 def scrub(value):

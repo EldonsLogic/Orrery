@@ -152,17 +152,15 @@ def test_work_opened_during_a_failed_run_does_not_stop_its_undo():
     opened = {"work_order_7": "manufacturing"}
     assert M.refusal(target["modules"], a["inverse"]["steps"][0], a["inverse"]["steps"], opened) == "subject_in_use"
     assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, opened) == (
-        "compensated", ["subject_in_use"], {"total": 1, "documents": [{"module": "manufacturing", "id": "work_order_7"}]})
+        "compensated", ["subject_in_use"], {"manufacturing": 1})
     # nothing to name when the undo leaves the module of the document on
     both = M.between(M._with(("manufacturing",), 1), target)
     on = M._with(("manufacturing",), 1)["modules"]
     assert M.failed_run(on, both["steps"], both["inverse"]["steps"], 1, opened) == ("compensated", [], None)
-    # at most 100 are named, in the order of module and id; all are counted
-    many = {f"work_order_{i:03d}": "manufacturing" for i in range(150)} | {"timesheet_1": "projects", "Order of Huda": "projects"}
-    kept = M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, dict(reversed(many.items())))[2]
-    assert kept["total"] == 152 and [d["id"] for d in kept["documents"]] == [f"work_order_{i:03d}" for i in range(100)]
-    # what has no id of the platform is counted and not named
-    assert M.kept_documents({"Order of Huda": "projects"}, {}) == {"total": 1, "documents": []}
+    # a number for each module that is off now; an id never leaves the site
+    more = {**opened, "work_order_8": "manufacturing", "Order of Huda": "projects"}
+    assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, more)[2] == {"manufacturing": 2, "projects": 1}
+    assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 1, opened)[2] == {"manufacturing": 1}
 
 
 def _conflicts(was, now, base, target):

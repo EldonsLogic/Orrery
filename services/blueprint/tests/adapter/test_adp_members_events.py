@@ -87,13 +87,20 @@ BOTH, TURNED = ({"type": "warehouse", "values": v} for v in (["main_warehouse", 
 COMPANY, OWN = {"type": "company"}, {"type": "own_records"}
 
 
+def shared(one="sales_rep", other="accountant"):
+    """The entities on which both roles of the fixture have a permission."""
+    has = {r["id"]: {p["entity"] for p in r["permissions"]} for r in t.blueprint()["roles"]}
+    return sorted(has[one] & has[other])
+
+
 def test_adp_c_082_two_ranges_on_one_entity_change_no_member(h):
     t.site_at_rev1(h)
     sync(h, [member(A)])
     mixed = member(B, ["sales_rep", "accountant"])  # own records and the whole company, both on customer
     resp = sync(h, [member(A, ["accountant"]), member(C), mixed], version=2)
     assert t.code_of(resp) == "scope_conflict"
-    assert resp["error"]["retryable"] is False and resp["error"]["details"] == {"fields": ["/members/roleIds"]}
+    assert resp["error"]["retryable"] is False
+    assert resp["error"]["details"] == {"fields": ["/members/roleIds"], "conflicts": [{"memberRef": B, "entities": shared()}]}
     assert not optional(h.action_probe, B)["allowed"] and not h.action_probe(C)["allowed"], "nobody was changed"
     out = sync(h, [member(A), member(C)], version=2)  # and the refused version number was not consumed
     assert out["ok"] and out["result"]["unchanged"] == 1
@@ -110,6 +117,48 @@ def test_adp_c_082_the_same_range_on_both_roles_passes(h, one, other, ok):
     _ranges(h, sales_rep=one, accountant=other)
     resp = sync(h, [member(B, ["sales_rep", "accountant"])])
     assert resp["ok"] if ok else t.code_of(resp) == "scope_conflict"
+
+
+MIXED = ["sales_rep", "accountant"]
+
+
+@pytest.mark.parametrize("mode,members", [("delta", [member(A, status="disabled"), member(B, MIXED)]), ("full", [member(B, MIXED)])])
+def test_adp_c_082_a_removal_in_the_same_call_waits_with_it_and_goes_through_in_a_call_of_its_own(h, mode, members):
+    """5.9: the call is all or nothing, so the caller sends what it takes away first and alone."""
+    t.site_at_rev1(h)
+    sync(h, [member(A), member(B, ["accountant"])])
+    assert t.code_of(sync(h, members, mode=mode, version=2)) == "scope_conflict"
+    assert optional(h.action_probe, A)["allowed"], "the removal was held back: this is why the caller sends it alone"
+    assert sync(h, [member(A, status="disabled")], mode="delta", version=2)["result"]["disabled"] == 1
+    assert not h.action_probe(A)["allowed"]
+    # a refusal of the second call does not undo the first
+    assert t.code_of(sync(h, members, mode=mode, version=3)) == "scope_conflict"
+    assert not h.action_probe(A)["allowed"] and h.action_probe(B)["allowed"]
+    # and with the named member as before, the rest of it goes through
+    assert sync(h, [member(B, ["accountant"]), member(C)], version=3)["ok"] and h.action_probe(C)["allowed"]
+
+
+def test_adp_c_082_an_apply_can_create_the_conflict_and_the_member_is_held_until_it_is_solved(h):
+    t.site_at_rev1(h)
+    two = ["accountant", "owner"]  # both for the whole company
+    assert sync(h, [member(A), member(B, two)])["ok"]
+    _ranges(h, accountant=OWN)  # applied: neither plan nor apply judges the members
+    refusal = sync(h, [member(B, two)], version=2)  # A is removed in the same call
+    assert t.code_of(refusal) == "scope_conflict" and optional(h.action_probe, A)["allowed"]
+    named = refusal["error"]["details"]["conflicts"]
+    assert named == [{"memberRef": B, "entities": ["customer"]}]
+    # the first call: A goes, and whoever is named keeps no right
+    first = [member(A, status="disabled"), *(member(c["memberRef"], []) for c in named)]
+    assert sync(h, first, mode="delta", version=2)["ok"]
+    assert not h.action_probe(A)["allowed"] and not h.action_probe(B)["allowed"]
+    assert sync(h, [member(B, []), member(C)], version=3)["ok"] and not h.action_probe(B)["allowed"]
+    assert sync(h, [member(B, ["owner"]), member(C)], version=4)["ok"] and h.action_probe(B)["allowed"]  # solved
+
+
+def test_adp_c_082_every_member_with_a_conflict_is_named(h):
+    t.site_at_rev1(h)
+    resp = sync(h, [member(C, MIXED), member(A), member(B, MIXED)])
+    assert [c["memberRef"] for c in resp["error"]["details"]["conflicts"]] == [B, C]
 
 
 def test_adp_c_082_different_ranges_on_entities_that_the_roles_do_not_share_pass(h):

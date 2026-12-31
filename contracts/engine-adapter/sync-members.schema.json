@@ -22,7 +22,7 @@
                 "properties": {
                   "memberRef": { "type": "string", "pattern": "^m_[A-Za-z0-9]{8,64}$", "description": "Opaque, stable, per-tenant membership reference. Not an email, phone or global person id." },
                   "status": { "enum": ["active", "disabled"] },
-                  "roleIds": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" }, "description": "Blueprint role ids; each must be an active role in the site's applied configuration (else unknown_role, nothing changed). Two roles of an active member that share an entity have the same scope (else scope_conflict, nothing changed)." },
+                  "roleIds": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" }, "description": "Blueprint role ids; each must be an active role in the site's applied configuration (else unknown_role, nothing changed). Two roles of an active member that share an entity have the same scope (else scope_conflict, nothing changed). Empty: an active member who holds no right." },
                   "displayName": { "type": "string", "minLength": 1, "maxLength": 140, "description": "Shown in the tenant's own records (for example 'created by'). Personal data." }
                 }
               }

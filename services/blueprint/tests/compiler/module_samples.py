@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import re
 
 import bpdiff
 import cmp_helpers as H
@@ -348,8 +347,6 @@ def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: 
 
 
 def kept_documents(opened: dict, on: dict) -> dict | None:
-    """5.6.6: the documents whose module is off now, all counted, the first 100 named; one without an id of the platform (here:
-    an id with other characters) is counted only. None: the field is left out."""
-    left = sorted((module, d) for d, module in opened.items() if module not in on)
-    named = [{"module": module, "id": d} for module, d in left if re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,63}", d)]
-    return {"total": len(left), "documents": named[:100]} if left else None
+    """5.6.6: how many documents stay in each module that is off now. None: the field is left out."""
+    left = [module for module in opened.values() if module not in on]
+    return {module: left.count(module) for module in sorted(set(left))} or None

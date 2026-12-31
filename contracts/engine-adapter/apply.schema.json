@@ -76,20 +76,11 @@
         "exportHash": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/sha256", "description": "export_config hash after the operation; present when status is applied, already_applied or compensated." },
         "eventIds": { "type": "array", "maxItems": 16, "items": { "$ref": "urn:platform:contract:engine-adapter:common:0.1.0#/$defs/ulid" }, "description": "Contract-4 events emitted for this operation." },
         "keptDocuments": {
-          "type": "object", "required": ["total", "documents"], "additionalProperties": false,
-          "description": "Since 0.5.0 (engine-adapter.md 5.6.6): unfinished documents of a module that the undo of this run switched off. They are kept, and a person has to look at them. Module and id only: no content, no title, no name of a person. Absent when there are none.",
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "description": "Since 0.5.0 (engine-adapter.md 5.6.6): how many unfinished documents stay in each module that the undo of this run switched off. They are kept, and a person has to look at them. Counts only: no id, because no contract gives a document on a site an id of the platform. Absent when there are none.",
           "properties": {
-            "total": { "type": "integer", "minimum": 1, "description": "All of them, also those that are not in the list." },
-            "documents": {
-              "type": "array", "maxItems": 100, "uniqueItems": true, "description": "The first 100 by module, then id.",
-              "items": {
-                "type": "object", "required": ["module", "id"], "additionalProperties": false,
-                "properties": {
-                  "module": { "enum": ["crm", "manufacturing", "marketing", "projects"] },
-                  "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$(?!\\n)", "description": "The platform's id of the document, never an engine-generated one (section 12)." }
-                }
-              }
-            }
+            "crm": { "type": "integer", "minimum": 1 }, "manufacturing": { "type": "integer", "minimum": 1 },
+            "marketing": { "type": "integer", "minimum": 1 }, "projects": { "type": "integer", "minimum": 1 }
           }
         },
         "error": { "$ref": "urn:platform:contract:engine-adapter:error:0.1.0" }

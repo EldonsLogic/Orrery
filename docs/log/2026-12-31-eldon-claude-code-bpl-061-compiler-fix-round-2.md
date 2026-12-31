@@ -51,6 +51,12 @@ On the same branch, at the coordinator's word, to keep the number of open pull r
 - Low 2, fixed: a role step that waits has a reason code of its own, `module_off`, and the plan step names the role, each entity and its module (`moduleOff`). The text asks the product to say both ways out; the words are in i18n.js, in English and Arabic. No screen uses them yet, because no adapter lists 0.5.0.
 - Info: `returned_conflicts` compares an entry again that comes back under a module that was on all the time. The location move is not particular to modules, so the text does not name it.
 
+## Fourth part: the read of 4b4cbd96 (Claude Sonnet 5.6, one Medium, one Low)
+- Medium 1, fixed in 5.9: one conflicting member refuses the whole `sync_members` call, so a removal in the same call was held up, and an apply can bring that about. The call stays all or nothing. The caller sends what it takes away first and alone, with whoever still has a conflict on empty `roleIds`; only then what it gives. The refusal names every such member and the entities (`details.conflicts`). 5.9 says what happens when the first call fails, that an apply can create the conflict, and what the platform checks before it sends such a plan (not built).
+- ADP-C-082 has the three orders of the read and apply, then sync. The test adapter's `action_probe` says now that an active member without a role cannot act.
+- Low 1, fixed: no contract gives a document on a site an id of the platform, so `keptDocuments` is a number for each module now and has no ids. This replaces the list of the second part above.
+- Info: the four reasons for "cannot be undone exactly" speak of what happens after the change, because they are read before it.
+
 ## Tokens or cost
 Unknown.
 

@@ -76,17 +76,8 @@
     },
     "exportHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "keptDocuments": {
-      "total": 2,
-      "documents": [
-        {
-          "module": "manufacturing",
-          "id": "01JGC0EXAMPLE0000000000001"
-        },
-        {
-          "module": "projects",
-          "id": "01JGC0EXAMPLE0000000000002"
-        }
-      ]
+      "manufacturing": 2,
+      "projects": 1
     },
     "error": {
       "code": "postcondition_failed",

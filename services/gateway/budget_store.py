@@ -135,7 +135,9 @@ class BudgetStore(ABC):
 
     @abstractmethod
     def release(self, hold_id: str, *, tenant_id: str) -> bool:
-        """Release an open hold of this tenant; False for any other hold (nothing changes)."""
+        """Release an open hold of this tenant; False for any other hold (nothing changes). Raises when the outcome is
+        unknown; a durable store then writes the release down and retries it with the same operation id until the hold
+        has ended (slice C2), never refusing the tenant for it."""
 
     @abstractmethod
     def headroom(self, tenant_id: str, layers: tuple[BudgetLayer, ...]) -> Spend | None:

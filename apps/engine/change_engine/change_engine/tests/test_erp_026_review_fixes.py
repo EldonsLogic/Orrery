@@ -15,6 +15,7 @@ from change_engine.adapter.storage import SQLiteAdapterStore
 from change_engine.adapter.store_api import StoreRefused, is_production
 from change_engine.tests.test_bpl_012_engine_adapter import _ctx, _make_initial_build
 from change_engine.tests.test_erp_026_durable_adapter_state import PROVISION, MariaDBBase, mariadb_only
+from change_engine.adapter.harness import make_old_sample_adapter  # ERP-046: pre-binding refusal off by name (0.1.0 samples on production sites)
 
 
 
@@ -106,7 +107,7 @@ def _apply_input(adapter, key="apply_race_key_0001", approvals=None):
 @mariadb_only
 class MultiWorker(MariaDBBase):
     def worker(self, **kw):
-        return ChangeEngineAdapter(test_hooks=True, environment="test", store=self.make_store(), **kw)
+        return make_old_sample_adapter(environment="test", store=self.make_store(), **kw)
 
     def provisioned(self, **kw):
         w1 = self.worker(**kw)
@@ -308,7 +309,7 @@ class Latin1Database(MariaDBBase):
 
 class SqliteSingleProcess(unittest.TestCase):
     def test_same_key_during_run_is_in_progress_on_the_sqlite_dev_store_too(self):
-        a = ChangeEngineAdapter(test_hooks=True, environment="test")
+        a = make_old_sample_adapter(environment="test")
         self.assertTrue(a.call("provision_site", _ctx(), PROVISION)["ok"])
         inp, seen = _apply_input(a), []
         a.on_lock_held(lambda: seen.append(a.call("apply", _ctx(), inp)))

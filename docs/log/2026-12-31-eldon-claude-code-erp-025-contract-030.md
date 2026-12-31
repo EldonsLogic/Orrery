@@ -60,3 +60,13 @@ The same reader at the second commit: PASS, RULES 42 PASS, one Low, closed here.
 journals the statement is refused and for which it prints, reversals included, and its open list names the
 accountant's check and both founders' yes. This time the engine's public source was read too (version 15.129.2: the
 report's list of left-out journals, and the reversal, which keeps the journal's type).
+
+## The partner's word, and the join with main
+Cross-lane: approved by partner (issue #950, comment 8258661285, 2026-12-31)
+
+It covers exactly one line, `AWAITING_CONTRACT` in `test_erp_025_act_as_hook.py`: "yes to the one line in
+`test_erp_025_act_as_hook.py`, in your change". Nothing else in the partner's lane changes here.
+- Joined with `main` once. Two conflicts, both sides kept: `contracts/README.md` (report routes 0.3.2 from `main`,
+  document routes 0.3.0 from here) and `docs/decisions/INDEX.md` (ADR-0194 and ADR-0195).
+- The same comment keeps the finance-book refusal as built. ADR-0195 said that no founder was asked about it; that
+  sentence now gives the partner's answer.

@@ -77,10 +77,18 @@ def _get(port, site, target, token=None, body=None):
         conn.close()
 
 
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def _free_ports(count):
+    """`count` different free ports on 127.0.0.1: every socket stays open until all are chosen (#1226 read L-F)."""
+    with contextlib.ExitStack() as stack:
+        socks = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for sock in socks:
+            sock.bind(("127.0.0.1", 0))
+        return [sock.getsockname()[1] for sock in socks]
+
+
+def _short(answer):
+    """Status and the first 80 bytes of a body, for failure messages (#1226 read N1: never a whole body)."""
+    return answer[0], answer[1][:80]
 
 
 def _wait_for(port, what, proc, log):
@@ -106,7 +114,7 @@ def _headless_entry():
     env = {**os.environ, "GUNICORN_CMD_ARGS": "--config=python:change_engine.sec_021_rq_sinks"}  # as entrypoint.sh
     subprocess.run([os.path.join(bench, "env", "bin", "python"), "-m", "change_engine.api.route_guard"], cwd=bench,
                    env=env, check=True, capture_output=True, timeout=60)
-    port, folder = _free_port(), tempfile.mkdtemp(prefix="erp013-headless-")
+    (port,), folder = _free_ports(1), tempfile.mkdtemp(prefix="erp013-headless-")
     log = os.path.join(folder, "gunicorn.log")
     with open(log, "wb") as out:
         proc = subprocess.Popen([os.path.join(bench, "env", "bin", "gunicorn"), f"--chdir={bench}/sites",
@@ -153,7 +161,7 @@ http {{
 def _nginx(upstream):
     """nginx of the base image in front of `upstream`: one port sends the path as written, one the resolved path."""
     folder = tempfile.mkdtemp(prefix="erp013-nginx-")
-    raw, resolved = _free_port(), _free_port()
+    raw, resolved = _free_ports(2)
     conf = os.path.join(folder, "nginx.conf")
     with open(conf, "w", encoding="utf-8") as handle:
         handle.write(NGINX_CONF.format(folder=folder, raw=raw, resolved=resolved, upstream=upstream))
@@ -377,8 +385,8 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
                                           "credit": "40.00"},
                                          {"account": f"{prefix}4000", "account_type": "Other", "debit": "0",
                                           "credit": "60.00"}],
-                        "AR": [{"customer": f"{prefix}C1", "amount": "100.00"}],
-                        "AP": [{"supplier": f"{prefix}S1", "amount": "40.00"}]}
+                        "AR": [{"customer": f"{prefix}C1", "amount": "100.00", "due_date": "2026-03-31"}],
+                        "AP": [{"supplier": f"{prefix}S1", "amount": "40.00", "due_date": "2026-03-31"}]}
             answer = self._apply(company, f"{prefix}-opening", datasets)
         finally:
             frappe.db.set_single_value("Accounts Settings", "add_taxes_from_taxes_and_charges_template", setting)
@@ -416,7 +424,7 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
             return self._apply(company, f"{prefix}-{batch}", {
                 "TrialBalance": [{"account": f"{prefix}1", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
                                  {"account": f"{prefix}4000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
-                "AR": [{"customer": f"{prefix}{code}", "amount": "5.00"}]})
+                "AR": [{"customer": f"{prefix}{code}", "amount": "5.00", "due_date": "2026-03-31"}]})
 
         seen = {}
         for code, new in (("C3", f"{prefix} ALPHA"), ("C4", f"{prefix} Café")):
@@ -491,6 +499,7 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
         answers = {(target, signed): _get(port, site, target, token=(key, secret) if signed else None)
                    for target in paths for signed in (False, True)}
         self.assertEqual(ping[0], 200, port)
+        self.assertEqual(served[0], 200, f"{port}: the control is served")  # #1226 read L-E: not an echoed name
         self.assertIn(marker.encode(), served[1], f"{port}: the probe reads what the server does serve")
         self.assertEqual([t for t, (_, body) in answers.items() if marker.encode() in body], [], port)
         return ping, served, answers
@@ -530,9 +539,9 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
         print("ERP013-EVIDENCE point4 operator log over HTTP (headless entry)", "login", login[0], "dev login",
               dev_login[0], "ping", ping[0], "control", served[0],
               {f"{t} {'signed' if s else 'anonymous'}": code for (t, s), (code, _) in answers.items()})
-        self.assertEqual(login, (404, b"Not Found"), "the headless entry refuses a login before the engine sees it")
-        self.assertNotEqual(dev_login[0], 404, "control: the dev server's engine handles a login, so the two differ")
-        self.assertEqual({t: (code, body) for t, (code, body) in answers.items() if (code, body) != (404, b"Not Found")},
+        self.assertEqual(_short(login), (404, b"Not Found"), "the headless entry refuses a login before the engine sees it")
+        self.assertEqual(dev_login[0], 401, "control: the dev server's engine refuses the login itself")  # L-E
+        self.assertEqual({t: _short(a) for t, a in answers.items() if a != (404, b"Not Found")},
                          {}, "every path: the entry's own 404")
 
     def test_06c_a_proxy_in_front_of_the_headless_entry_does_not_undo_the_refusals(self):
@@ -541,8 +550,12 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
         path nginx decoded and resolved (`..` and `%2e` taken away). The second is the one that could turn a refused
         path into an allowed one. nginx 1.22.1 of the pinned base image (Debian 12), started here on 127.0.0.1 inside
         the engine container with its files in a temporary folder. Allowed answers: the entry's 404, or nginx's own
-        400 for a path that climbs above the root. A 502 or any other answer fails; the marker never comes back."""
+        400 for the one path that climbs above the root, `/assets/../../logs/...` (signed and anonymous; #1226 read L-D).
+        A 502, a 400 on any other path or any other answer fails; the marker never comes back. This holds for the 19
+        log paths and for these two `proxy_pass` forms of a bare `location /` only: not for a proxy that serves files
+        itself, not for the base image's own proxy template, not for our gateway."""
         marker, paths, key, secret, control = self._log_probe()
+        above_root = next(p for p in paths if p.startswith("/assets/../../logs/"))
         seen, login, climb = {}, {}, {}
         site = frappe.local.site
         try:
@@ -556,14 +569,131 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
         print("ERP013-EVIDENCE point4 nginx: login", {k: v[0] for k, v in login.items()}, "ping written with ..", climb)
         # The headless entry is behind both ports (the engine's own application would answer a login with 401), and
         # the two forms differ: only the resolving one turns a written `..` into the allowed ping.
-        self.assertEqual(login, {"as written": (404, b"Not Found"), "resolved": (404, b"Not Found")})
+        self.assertEqual({k: _short(v) for k, v in login.items()},
+                         {"as written": (404, b"Not Found"), "resolved": (404, b"Not Found")})
         self.assertEqual(climb, {"as written": 404, "resolved": 200}, "the second form really resolves the path")
         for name, (ping, served, answers) in seen.items():
             print(f"ERP013-EVIDENCE point4 operator log over HTTP (nginx, path {name})", "ping", ping[0], "control",
                   served[0], {f"{t} {'signed' if s else 'anonymous'}": code for (t, s), (code, _) in answers.items()})
-            wrong = {t: code for t, (code, body) in answers.items()
-                     if not ((code, body) == (404, b"Not Found") or code == 400)}
-            self.assertEqual(wrong, {}, f"nginx, path {name}: only the entry's 404 or nginx's 400")
+            wrong = {t: _short(a) for t, a in answers.items()
+                     if not (a == (404, b"Not Found") or (a[0] == 400 and t[0] == above_root))}
+            self.assertEqual(wrong, {}, f"nginx, path {name}: only the entry's 404, or nginx's 400 above the root")
+
+    def test_06d_each_opening_invoice_keeps_its_own_due_date_and_a_missing_or_early_one_is_refused(self):
+        """Switch-on point 6 (partner's A, 2026-12-31, #950 comment 8253059538): every customer and supplier line
+        states its own due date, and the opening invoice and its payment ledger rows keep exactly that date, also
+        for a customer whose default payment terms would give another one (the engine clears terms on an opening
+        invoice, accounts_controller.py:780-788). A line without a date, or with one before the opening date, is
+        refused in the preview with list, row and field. Control: the engine itself refuses an opening invoice due
+        before its posting date (party.py:758-760), which is why such a line cannot be brought in as it is."""
+        from change_engine.importer import OpeningImporter
+
+        company, prefix = self._company("D")
+        term = frappe.get_doc({"doctype": "Payment Term", "payment_term_name": f"{prefix} Net 10",
+                               "due_date_based_on": "Day(s) after invoice date", "credit_days": 10,
+                               "invoice_portion": 100}).insert(ignore_permissions=True).name
+        terms = frappe.get_doc({"doctype": "Payment Terms Template", "template_name": f"{prefix} Net 10",
+                                "terms": [{"payment_term": term, "invoice_portion": 100, "credit_days": 10,
+                                           "due_date_based_on": "Day(s) after invoice date"}]}
+                               ).insert(ignore_permissions=True).name
+        buyer = frappe.db.get_value("Customer", {"customer_name": f"{prefix} Buyer One"})
+        frappe.db.set_value("Customer", buyer, "payment_terms", terms)
+        frappe.db.commit()
+        tb = [{"account": f"{prefix}1", "account_type": "Receivable", "debit": "100.00", "credit": "0"},
+              {"account": f"{prefix}2", "account_type": "Payable", "debit": "0", "credit": "40.00"},
+              {"account": f"{prefix}4000", "account_type": "Other", "debit": "0", "credit": "60.00"}]
+
+        def datasets(ar_due, ap_due="2026-02-28"):
+            ar = {"customer": f"{prefix}C1", "amount": "100.00", **({"due_date": ar_due} if ar_due else {})}
+            return {"TrialBalance": tb, "AR": [ar],
+                    "AP": [{"supplier": f"{prefix}S1", "amount": "40.00", "due_date": ap_due}]}
+
+        refused = {}
+        for name, ar_due in (("missing", None), ("early", "2025-12-31")):
+            frappe.set_user(_b.USER)
+            try:
+                shown = OpeningImporter(_b._backend(company)).preview(
+                    _b._source(company, f"{prefix}-{name}-{self.tag}", datasets(ar_due)))
+            finally:
+                frappe.set_user("Administrator")
+                frappe.db.rollback()
+            refused[name] = (shown["ok"], shown["errors"][0]["code"], shown["errors"][0]["where"])
+        from change_engine.importer import live_post
+
+        engine_refuses = {}
+        temporary = frappe.get_all("Account", filters={"company": company, "account_type": "Temporary"},
+                                   pluck="name")[0]
+        receivable = frappe.db.get_value("Account", {"company": company, "account_number": f"{prefix}1"})
+        cost_center = frappe.db.get_value("Company", company, "cost_center")
+        for due in ("2025-12-31", DATE):  # the importer's own invoice, due the day before and on its posting date
+            values = live_post._invoice("AR", company, {"posting_date": DATE, "due_date": due, "currency": "SAR",
+                                                        "amount": "1.00"}, buyer, receivable, temporary, cost_center,
+                                        frappe.db.get_single_value("Stock Settings", "stock_uom") or "Nos")
+            try:
+                frappe.get_doc(values).insert(ignore_permissions=True)
+                engine_refuses[due] = None
+            except frappe.ValidationError as exc:
+                engine_refuses[due] = "Due Date cannot be before" in str(exc)
+            finally:
+                frappe.db.rollback()
+        answer = self._apply(company, f"{prefix}-opening", datasets("2026-04-15"))
+        kept = {}
+        for doctype in ("Sales Invoice", "Purchase Invoice"):
+            for name, due in frappe.db.sql(f"SELECT name, CAST(due_date AS CHAR) FROM `tab{doctype}` WHERE company=%s",
+                                           (company,)):
+                ledger = frappe.db.sql("""SELECT DISTINCT CAST(due_date AS CHAR) FROM `tabPayment Ledger Entry`
+                    WHERE company=%s AND voucher_type=%s AND voucher_no=%s AND delinked=0""", (company, doctype, name))
+                kept[doctype] = (due, sorted(r[0] for r in ledger))
+        print("ERP013-EVIDENCE point6 due dates: refused", refused, "engine refuses an early date", engine_refuses,
+              "answer", answer, "kept (invoice, payment ledger)", kept)
+        self.assertEqual(refused, {"missing": (False, "IMP-DUE-DATE", {"list": "AR", "rows": [1], "field": "due_date"}),
+                                   "early": (False, "IMP-DUE-DATE-EARLY",
+                                             {"list": "AR", "rows": [1], "field": "due_date"})})
+        self.assertEqual(engine_refuses, {"2025-12-31": True, DATE: None},
+                         "control: the engine refuses an opening invoice due before its date, for that reason only")
+        self.assertEqual(answer, "applied")
+        self.assertEqual(kept, {"Sales Invoice": ("2026-04-15", ["2026-04-15"]),
+                                "Purchase Invoice": ("2026-02-28", ["2026-02-28"])},
+                         "each line's own date, not the opening date and not the customer's terms")
+
+    def test_06e_the_entry_takes_tenant_company_and_person_from_the_session_only(self):
+        """Switch-on point 10 (Q-303) on the engine: a raw body without tenant and company is previewed and applied
+        through `entry.call`, and the batch is booked for the session's tenant, company and user. A body naming the
+        tenant or the company, even the session's own, and a `confirmed_by` argument, even the signed-in user, are
+        refused with IMP-SESSION and nothing is booked."""
+        from change_engine.importer import OpeningImporter, entry
+
+        company, prefix = self._company("E")
+        source = _b._source(company, f"{prefix}-opening-{self.tag}", {"TrialBalance": _tb(prefix)})
+        body = {k: v for k, v in source.items() if k not in ("tenant_id", "company")}
+        raw = json.dumps(body).encode()
+        frappe.set_user(_b.USER)
+        try:
+            importer = OpeningImporter(_b._backend(company))
+            named = {field: entry.call(importer, "preview", json.dumps({**body, field: source[field]}).encode())
+                     ["errors"][0] for field in ("tenant_id", "company")}
+            preview = entry.call(importer, "preview", raw)
+            try:
+                entry.call(importer, "apply", raw, confirmed_by=_b.USER, plan_hash=preview["plan_hash"])
+                person = None
+            except Exception as exc:  # judged below
+                person = (getattr(exc, "code", type(exc).__name__), getattr(exc, "where", None))
+            booked_before = frappe.db.count("Journal Entry", {"company": company})
+            applied = entry.call(importer, "apply", raw, plan_hash=preview["plan_hash"])["status"]
+        finally:
+            frappe.set_user("Administrator")
+            frappe.db.rollback()
+        row = frappe.db.sql("SELECT tenant_id, company, confirmed_by FROM `ce_import_batches` WHERE batch_id=%s",
+                            (source["batch_id"],))
+        print("ERP013-EVIDENCE point10 entry: named", {k: (v["code"], v["where"]) for k, v in named.items()},
+              "person argument", person, "journals before", booked_before, "applied", applied, "booked for", row)
+        self.assertEqual({k: (v["code"], v["where"]) for k, v in named.items()},
+                         {"tenant_id": ("IMP-SESSION", {"field": "tenant_id"}),
+                          "company": ("IMP-SESSION", {"field": "company"})})
+        self.assertTrue(preview["ok"], preview)
+        self.assertEqual((person, booked_before), (("IMP-SESSION", {"field": "confirmed_by"}), 0))
+        self.assertEqual(applied, "applied")
+        self.assertEqual([tuple(r) for r in row], [(_b.TENANT["id"], company, _b.USER)])
 
     def test_07_the_store_layout_step_and_add_column_if_not_exists_on_the_pinned_mariadb(self):
         """#1024 item 10 on the engine's database: layout 1 brought to layout 2 once, a second run changes nothing, a

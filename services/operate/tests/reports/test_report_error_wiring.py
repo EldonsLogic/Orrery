@@ -173,7 +173,8 @@ def test_chat_stream_carries_the_message_key():
                                  clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore(),
                                  market_for=lambda t: "QA")
     principal = SimpleNamespace(tenant_id="t_abc", subject="u1", role_ids=("owner",), session_id="s1")
-    ctx = SimpleNamespace(principal=principal, run_id="r1", user_text="report", locale="ar", run_approvals=[])
+    ctx = SimpleNamespace(principal=principal, run_id="r1", correlation_id="aud_1", audit_run_id="",
+                          user_text="report", locale="ar", run_approvals=[])
     body = next(json.loads(e["content"]) for e in adapter.run(ctx)
                 if isinstance(e, dict) and e["type"] == "TOOL_CALL_RESULT")
     assert body == {"status": "error", "code": "engine_error", "message_key": "errors.domain.report_draft_failed",
@@ -200,7 +201,8 @@ def test_chat_stream_names_the_refused_try_that_a_later_one_settled(same_tool):
     adapter = AguiRuntimeAdapter(model=(Again if same_tool else Model)(calls=2), tools=Port(), tool_defs=lambda t: DEFS, clock=TickClock(),
                                  ids=SequentialIds(), traces=MemoryTraceStore(), market_for=lambda t: "QA")
     principal = SimpleNamespace(tenant_id="t_abc", subject="u1", role_ids=("owner",), session_id="s1")
-    ctx = SimpleNamespace(principal=principal, run_id="r1", user_text="report", locale="ar", run_approvals=[])
+    ctx = SimpleNamespace(principal=principal, run_id="r1", correlation_id="aud_1", audit_run_id="",
+                          user_text="report", locale="ar", run_approvals=[])
     ends = [(e["toolCallId"], json.loads(e["content"])) for e in adapter.run(ctx)
             if isinstance(e, dict) and e["type"] == "TOOL_CALL_RESULT"]
     assert "replaces" not in ends[0][1]

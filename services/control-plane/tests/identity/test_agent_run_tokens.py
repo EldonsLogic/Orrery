@@ -166,14 +166,14 @@ def test_mint_refuses_inactive_grant_closed_tenant_and_non_member():
     repo.put_tenant(TenantState("t1", TenantStatus.SUSPENDED))
     assert _code(lambda: _mint(repo, grants)) == "IDN-011"
     repo, grants = _world()
-    repo.put_membership(Membership("p1", "t1", MembershipStatus.SUSPENDED))
+    repo._store_membership(Membership("p1", "t1", MembershipStatus.SUSPENDED))
     assert _code(lambda: _mint(repo, grants)) == "IDN-009"
     repo, grants = _world()
     assert _code(lambda: _mint(repo, grants, on_behalf_of="p_none")) == "IDN-010"
     repo.put_person(Person("p2", "Not a member"))
     assert _code(lambda: _mint(repo, grants, on_behalf_of="p2")) == "IDN-009"
     repo, grants = _world()
-    repo.put_person(Person("p1", "Owner", active=False))
+    repo._store_person(Person("p1", "Owner", active=False))
     assert _code(lambda: _mint(repo, grants)) == "IDN-010"
 
 
@@ -198,8 +198,8 @@ def test_other_issuer_refused():
     (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C3")), "IDN-077"),
     (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, False, "C2")), "IDN-077"),
     (lambda r, g: r.put_tenant(TenantState("t1", TenantStatus.SUSPENDED)), "IDN-011"),
-    (lambda r, g: r.put_person(Person("p1", "Owner", active=False)), "IDN-010"),
-    (lambda r, g: r.put_membership(Membership("p1", "t1", MembershipStatus.SUSPENDED)),
+    (lambda r, g: r._store_person(Person("p1", "Owner", active=False)), "IDN-010"),
+    (lambda r, g: r._store_membership(Membership("p1", "t1", MembershipStatus.SUSPENDED)),
      "IDN-009"),
 ])
 def test_change_after_mint_refused_at_verify(change, code):
@@ -213,7 +213,7 @@ def test_change_after_mint_refused_at_verify(change, code):
 def test_on_behalf_of_removed_mid_run_refused_at_verify():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
-    repo.delete_membership("p1", "t1")
+    repo._drop_membership("p1", "t1")
     assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
                                           tenant="t1")) == "IDN-009"
 
@@ -353,7 +353,7 @@ def test_suspend_then_restore_does_not_revive_token():
     w.repo.bump_membership_session("p-owner", "t-a", status=MembershipStatus.SUSPENDED)
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
     m = w.repo.get_membership("p-owner", "t-a")
-    w.repo.put_membership(replace(m, status=MembershipStatus.ACTIVE))
+    w.repo._store_membership(replace(m, status=MembershipStatus.ACTIVE))
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
 
 

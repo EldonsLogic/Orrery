@@ -51,8 +51,9 @@ def _strange(word: str, loud: bool) -> bool:
         or re.fullmatch("[b-df-hj-np-tv-xz]{2,4}", letters.lower()))
 
 
-def another(said: dict, own, value) -> bool:
-    """The owner's words (`quote`, and `around` it the rest of the sentence) may state `value` in another currency than `own`."""
+def another(said: dict, own, value, offered: bool = False) -> bool:
+    """The owner's words (`quote`, and `around` it the rest of the sentence) may state `value` in another currency than `own`. `offered`: an amount
+    that we only ask about; its own words say how much it is ("5,000 less")."""
     if not own or not said.get("quote"):
         return False
     before, after = said.get("around") or ("", "")
@@ -71,7 +72,7 @@ def another(said: dict, own, value) -> bool:
         return any(k & others and not k & ours or k & nations and any(x & names for x in kinds[max(i - 1, 0):i + 2]) for i, k in enumerate(kinds))
 
     found = False
-    for a, b in _amounts(text, value):
+    for a, b in _amounts(text, value) or [(first + a, first + b) for a, b in _amounts(quote, value) if offered]:
         if first <= a < first + len(quote):
             left, right = _WORD.findall(_END.split(text[:a])[-1])[-2:], _WORD.findall(_END.split(text[b:] + " ")[0])[:2]
             beside = [w for w in (*left[-1:], *right[:1], *(right[1:] if right and right[0].lower() == "in" else ())) if not _forms(w) & known]
@@ -83,8 +84,8 @@ def another(said: dict, own, value) -> bool:
 
 
 def _amounts(text: str, value) -> list:
-    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand"."""
-    return [(p.start, p.end) for p in read(text)[1] if p.value == float(value)]
+    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand". None stands for the amounts that cannot be read ("90.000")."""
+    return [(p.start, p.end) for p in read(text)[1] if p.value == value]
 
 
 def of_company(answers: dict):

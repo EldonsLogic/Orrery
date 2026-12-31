@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field, replace
+from functools import partial
 
 from . import cursor as cursors
 from . import events as ev
@@ -23,7 +24,7 @@ from .connects import Connects
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
 from .notifications import SURFACES, NameChanged, Notification, NotificationFeed, Unresolved, check, message_for
-from .ports import RolesUnread
+from .ports import RolesUnread, new_audit_id
 from .steps import Share, Steps
 from .streaming import Pause, UpdatesStream
 from .tries import Tries
@@ -241,8 +242,8 @@ class _TimedAuditor:
     def denied(self, tenant_id, reason_code) -> bool:
         return self._write(tenant_id, self._auditor.denied, tenant_id, reason_code)
 
-    def run_event(self, p, *args) -> bool:
-        return self._write(p.tenant_id, self._auditor.run_event, p, *args)
+    def run_event(self, p, *args, **kw) -> bool:
+        return self._write(p.tenant_id, partial(self._auditor.run_event, **kw), p, *args)
 
 
 LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -421,8 +422,8 @@ def _frame(out):
 
 
 def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_events):
-    run_id = uuid.uuid4().hex
-    deps.auditor.run_event(p, run_id, "started")
+    run_id, cid = uuid.uuid4().hex, new_audit_id()
+    deps.auditor.run_event(p, run_id, "started", correlation_id=cid)
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
     requested, person = frozenset(surfaces), (p.tenant_id, p.subject)
@@ -616,9 +617,9 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     except GeneratorExit:
         raise
     except Exception as exc:
-        yield _error_frame(exc, locale, p, run_id, deps)
+        yield _error_frame(exc, locale, p, run_id, deps, cid)
         return
     finally:
         checks.close()
-    deps.auditor.run_event(p, run_id, "completed")
+    deps.auditor.run_event(p, run_id, "completed", correlation_id=cid)
     yield ev.sse_frame(ev.run_finished(f"updates_{run_id}", run_id))

@@ -118,29 +118,34 @@ def test_a_waiting_change_of_the_country_leaves_the_old_amount_in_the_old_curren
     say(host, "yes")
     change = "We moved to Egypt, and orders above 90,000 need my approval"
     ai.on(change, [("q_country", {"country": "eg"}, "to Egypt"), ("q_sales_order_threshold", {"q_sales_order_threshold": 90000}, "orders above 90,000 need my approval")])
-    reply = say(host, change)
-    assert "you told me AED\u00a075,000 before, and EGP\u00a090,000 now" in reply
+    assert "You also wrote 90,000." in say(host, change) and list(session(host).pending) == ["q_country"]  # it says more than a limit
+    plain = "Orders above 90,000 need my approval"
+    ai.on(plain, [("q_sales_order_threshold", {"q_sales_order_threshold": 90000}, plain)])
+    assert "you told me AED\u00a075,000 before, and EGP\u00a090,000 now" in say(host, plain) and not session(host).offers
     back = "Sorry, orders above 75,000 need my approval"  # the first amount again, while the country still waits
     ai.on(back, [("q_sales_order_threshold", {"q_sales_order_threshold": 75000}, "orders above 75,000 need my approval")])
     kept = [line for line in say(host, back).splitlines() if line.startswith("I kept your earlier answer")]
     assert len(kept) == 1 and "AED\u00a075,000" in kept[0] and session(host).pending == {"q_country": {"country": "eg"}}
 
 
-@pytest.mark.parametrize("locale,change,country,limit,shown", [
-    ("en", "We moved to Egypt, and orders above ninety thousand need my approval", "to Egypt", "above ninety thousand", "you told me AED\u00a075,000 before, and EGP\u00a090,000 now"),
+@pytest.mark.parametrize("locale,change,country,limit", [
+    ("en", "We moved to Egypt, and orders above ninety thousand need my approval", "to Egypt", "above ninety thousand"),
     ("en", "We moved to Egypt, and orders above a million less a quarter can't go out without me", "to Egypt",
-     "above a million less a quarter", "you told me AED\u00a075,000 before, and EGP\u00a0750,000 now"),
-    ("ar", "انتقلنا إلى مصر، والطلبات فوق تسعين ألف تحتاج موافقتي", "إلى مصر", "فوق تسعين ألف", None)])
-def test_a_limit_in_words_beside_a_waiting_change_of_the_country(host, ai, locale, change, country, limit, shown):
+     "above a million less a quarter"),
+    ("ar", "انتقلنا إلى مصر، والطلبات فوق تسعين ألف تحتاج موافقتي", "إلى مصر", "فوق تسعين ألف")])
+def test_a_limit_in_words_beside_a_change_of_the_country_is_asked_about_after_it(host, ai, locale, change, country, limit):
     say(host, "hello", locale=locale)
     say(host, STORY, locale=locale)
     say(host, "yes", locale=locale)
     new = 750_000 if "million" in limit else 90_000
     ai.on(change, [("q_country", {"country": "eg"}, country), ("q_sales_order_threshold", {"q_sales_order_threshold": new}, limit)])
-    reply = say(host, change, locale=locale)
-    assert session(host).pending == {"q_country": {"country": "eg"}, "q_sales_order_threshold": {"q_sales_order_threshold": new}}
-    line = next(x for x in reply.splitlines() if "75,000" in x)
-    assert shown in line if shown else line.index("AED\u00a075,000") < line.index("EGP\u00a090,000")
+    reply, yes = say(host, change, locale=locale), "نعم" if locale == "ar" else "yes"
+    assert session(host).pending == {"q_country": {"country": "eg"}} and f"{new:,}" in reply
+    reply = say(host, yes, locale=locale)
+    assert f"EGP\u00a0{new:,}" in reply and session(host).answers["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 75000}
+    say(host, yes, locale=locale)
+    a = session(host).answers["q_sales_order_threshold"]
+    assert a["values"] == {"q_sales_order_threshold": new} and "".join((a["around"][0], a["quote"], a["around"][1])) == change
 
 
 @pytest.mark.parametrize("locale,text,limit,days", [
@@ -153,9 +158,13 @@ def test_a_figure_beside_a_turning_word_is_read_and_stands_in_its_whole_sentence
     ai.on(text, [("q_sales_order_threshold", {"q_sales_order_threshold": 50000}, limit), ("q_customer_terms", {"q_customer_terms": 30}, days)])
     reply = say(host, text, locale=locale)
     answers = session(host).answers
-    assert answers["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 50000}
-    assert answers["q_customer_terms"]["values"] == {"q_customer_terms": 30}
-    assert reply.count(text) == 2  # one line for each, and neither quotes a part
+    assert "q_sales_order_threshold" not in answers and "50,000" in reply  # such a sentence states no limit by itself: it is asked about next
+    assert answers["q_customer_terms"]["values"] == {"q_customer_terms": 30} and reply.count(text) == 1
+    yes = "نعم" if locale == "ar" else "yes"
+    assert "50,000" in say(host, yes, locale=locale) and "q_sales_order_threshold" not in answers
+    say(host, yes, locale=locale)
+    a = answers["q_sales_order_threshold"]
+    assert (a["values"], a["status"]) == ({"q_sales_order_threshold": 50000}, "confirmed") and "".join((a["around"][0], a["quote"], a["around"][1])) == text
 
 
 def test_a_long_first_message_tells_the_story(host, ai):
@@ -216,7 +225,7 @@ def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_gi
     say(host, "hello")
     reply = say(host, text)
     assert "I left out a long number" in reply and "write it like 75,000" in reply and "2 branches" in reply
-    assert "5551234" not in json.dumps(ai.calls) and list(session(host).answers) == ["q_branches"]
+    assert "5551234" not in json.dumps(ai.calls) and list(session(host).answers) == ["q_branches"] and list(session(host).offers) == ["q_sales_order_threshold"]  # code saw the amount
     assert "تركت رقمًا طويلًا" in say(host, "رقمنا 123456", locale="ar") and len(ai.calls) == 2
 
 
@@ -875,6 +884,16 @@ def test_the_reply_becomes_typed_facts_and_the_cost_is_counted():
     sent = c.sent[0]
     assert sent["output_config"]["format"]["type"] == "json_schema" and "tools" not in sent
     assert "temperature" not in sent and "Al Noor" not in sent["system"]
+
+
+def test_every_call_of_the_demo_has_one_audit_id_of_its_own():
+    port, seen = connect(Client({"facts": [], "other_requests": []})), []
+    execute = port.router.execute
+    port.router.execute = lambda ctx, call: seen.append((ctx.correlation_id, call.audit_id)) or execute(ctx, call)
+    port.extract(request())
+    port.extract(request())
+    port.choose({"system": "", "user": "", "schema": {}})
+    assert len({c for c, _ in seen}) == 3 and all(c == a and c.startswith("aud_") for c, a in seen)
 
 
 def test_identifiers_never_leave_this_machine():

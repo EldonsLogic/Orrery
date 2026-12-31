@@ -12,8 +12,8 @@ from __future__ import annotations
 from decimal import Context, Decimal, localcontext
 
 from .errors import ImportFailure
-from .live_check import (check_balance_sheet_accounts, check_item_reposts, check_payment_ledger, check_stock_ledger,
-                         stock_held_before, whole_unit_fractions)
+from .live_check import (check_balance_sheet_accounts, check_due_dates, check_item_reposts, check_payment_ledger,
+                         check_stock_ledger, stock_held_before, whole_unit_fractions)
 from .validation import RATE_PRECISION, at, derived_rate
 
 CONTROL = {"Receivable", "Payable", "Stock"}
@@ -71,7 +71,7 @@ def _invoice(kind, company, row, party, account, temporary, cost_center, uom, la
     sales = kind == "AR"
     return {"doctype": "Sales Invoice" if sales else "Purchase Invoice", "company": company,
             "customer" if sales else "supplier": party, "debit_to" if sales else "credit_to": account,
-            "posting_date": row["posting_date"], "due_date": row["posting_date"], "set_posting_time": 1,
+            "posting_date": row["posting_date"], "due_date": row["due_date"], "set_posting_time": 1,
             "is_opening": "Yes", "is_pos": 0, "update_stock": 0, "disable_rounded_total": 1,
             "currency": row["currency"], "cost_center": cost_center,
             "items": [{"item_name": label, "description": label, "qty": 1,
@@ -93,7 +93,7 @@ def post_opening(backend, plan, pending):
         except ImportFailure as exc:  # B2 item 3: the row and field that name the missing master
             raise (at(exc, where) if where else exc) from None
 
-    vouchers, invoices = [], []
+    vouchers, invoices, due = [], [], []
     # #952 M2: before anything is submitted, every trial balance line that posts must be on a balance sheet account
     # (the engine refuses income and expense accounts in an opening, gl_entry.py:207-217).
     tb_rows = pending.get("TrialBalance", [])
@@ -162,6 +162,7 @@ def post_opening(backend, plan, pending):
             account = docname(row["account"], where={**where, "field": "account"})
             doc = submit(where, _invoice(kind, company, row, party, account, temporary, cost_center, uom, label))
             invoices.append((kind, index, doc.doctype, doc.name, party_target, party, account, row["amount"]))
+            due.append((kind, index, doc.doctype, doc.name, row["due_date"]))
     if stock:
         doc = submit({"list": "Stock"}, {"doctype": "Stock Reconciliation", "company": company,
                                          "purpose": "Opening Stock", "posting_date": plan["posting_date"],
@@ -179,6 +180,7 @@ def post_opening(backend, plan, pending):
                                           "posting_date": plan["posting_date"], "accounts": lines})
     _check_posted(backend, company, tb_rows, docname, temporary, vouchers)
     check_payment_ledger(f, company, invoices)
+    check_due_dates(f, company, due)
     return vouchers
 
 

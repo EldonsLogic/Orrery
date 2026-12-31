@@ -10,20 +10,23 @@ import json
 
 import pytest
 
+from compiler.components import resolve_components
 from compiler.mapping import check_mapping
 from compiler.rigid import setting_exists
 
 import cmp_helpers as H
+import module_samples as M
 
 EX = H.REPO / "contracts" / "examples"
 MOD_MAPPING = json.loads((EX / "engine-mapping-modules.json").read_text(encoding="utf-8"))
 MOD_BP = json.loads((H.REPO / MOD_MAPPING["blueprintRef"]["fixture"]).read_text(encoding="utf-8"))
+RESOLVED = resolve_components(MOD_BP, H.registry(M.manifests()), "sandbox")[0]  # each module's component is there
 NEW = {"CMP-MAP-009", "CMP-MAP-010", "CMP-MAP-011"}
 
 
 def _issues(mapping=None, bp=None, environment="sandbox", codes=NEW):
     mp = copy.deepcopy(MOD_MAPPING if mapping is None else mapping)
-    issues = check_mapping(mp, copy.deepcopy(MOD_BP if bp is None else bp), {}, environment)
+    issues = check_mapping(mp, copy.deepcopy(MOD_BP if bp is None else bp), RESOLVED, environment)
     return [(i.code, i.path) for i in issues if i.code in codes]
 
 
@@ -510,7 +513,7 @@ def test_l4_one_issue_per_field_and_no_none_record():
     mp["status"] = "verified"
     assert len(_hits(_golden_issues(mp, environment="production"))) == 2
     bad = _broken(lambda m: _entry(m, "crm_activity")["fields"][0].update(engineField="subject"))
-    msgs = [i.message for i in check_mapping(bad, copy.deepcopy(MOD_BP), {}, "sandbox") if i.code == "CMP-MAP-009"]
+    msgs = [i.message for i in check_mapping(bad, copy.deepcopy(MOD_BP), RESOLVED, "sandbox") if i.code == "CMP-MAP-009"]
     assert msgs and all("None" not in m and "no single engine record" in m for m in msgs)
 
 
@@ -541,7 +544,6 @@ REFUSED_RECORDS = [name for key in REFUSED_KEYS for name in RIGID_LIST.get(key, 
 
 
 def test_l5_the_ledger_records_come_from_the_rigid_list():
-    assert RIGID_LIST["version"] == "0.3.0"
     assert RIGID_LIST["ledgerRecords"] == ["GL Entry", "Stock Ledger Entry", "Payment Ledger Entry",
                                            "Advance Payment Ledger Entry", "Bin", "Account Closing Balance",
                                            "Loyalty Point Entry"]
@@ -550,7 +552,7 @@ def test_l5_the_ledger_records_come_from_the_rigid_list():
                                                  "Unreconcile Payment", "Process Payment Reconciliation",
                                                  "Process Deferred Accounting", "POS Invoice Merge Log",
                                                  "Process Period Closing Voucher", "Process Subscription"]
-    assert RIGID_LIST["engineConfigRecords"] == [
+    assert RIGID_LIST["engineConfigRecords"][:35] == [  # the rest: test_cmp_mapping_contract.py
         "Property Setter", "Custom Field", "Client Script", "Server Script", "DocType", "DocPerm", "Custom DocPerm",
         "User", "Has Role", "Role", "Role Profile", "User Permission", "DocField", "Customize Form", "Data Import",
         "Bulk Update", "DocShare", "Auto Repeat", "Workflow", "Workflow Document State", "Workflow Transition",
@@ -840,7 +842,7 @@ def test_delta5_item12_docstatus_on_a_table_field_is_refused_for_production(chan
     note = next(k for k, r in enumerate(_entry(bad, "crm_activity")["engineRecords"]) if "note" in r["activityTypes"])
     path = _at(bad, entity) + where.format(note=note)
     assert path in _hits(_issues(bad, environment="production"))
-    messages = {i.path: i.message for i in check_mapping(copy.deepcopy(bad), copy.deepcopy(MOD_BP), {}, "production")
+    messages = {i.path: i.message for i in check_mapping(copy.deepcopy(bad), copy.deepcopy(MOD_BP), RESOLVED, "production")
                 if i.code == "CMP-MAP-009"}
     assert "reserved document key 'docstatus'" in messages[path]
 

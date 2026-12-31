@@ -18,7 +18,8 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   names a record of the list's `ledgerRecords`, `ledgerRepostRecords` or `engineConfigRecords` (or a name with hidden or irregular characters), any target on
   one (field, row, `via`, child entry or a child of such an entry), and a target or `via` key named `doctype`,
   `parenttype`, `parentfield`, `parent`, `docstatus`, `workflow_state`, `amended_from`, `owner`, `creation`,
-  `modified`, `modified_by`, `naming_series`, `lft`, `rgt` or `old_parent`. Also refused, in every environment and status: an `operations[].engineMethod` (free
+  `modified`, `modified_by`, `naming_series`, `lft`, `rgt` or `old_parent`, and a target or `via` key that is a consent
+  flag (CONSENT_FIELDS), on any record. Also refused, in every environment and status: an `operations[].engineMethod` (free
   text, "never a raw ledger write" in the schema) that is not one of the supported document-operation forms
   (METHOD_FORMS), or whose record is not an engine record the mapping maps, a record of those three lists or an irregular name. Each
   message ends with a fix hint chosen by the problem.
@@ -26,8 +27,12 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   a concept is not in the rigid list, or an entry does not map exactly the engine records the list names.
 - CMP-MAP-011: a setting path that is not a module setting of the Blueprint contract; a setting the adapter writes,
   or an adapter-owned field, that reaches a rigid field or a record the rigid list does not know; or a malformed
-  engine field or record name, a reserved document key or a record of those three lists, in any setting, whoever writes it; or a
-  consent `engineFlags` target other than `unsubscribed` on Lead or Contact.
+  engine field or record name, a reserved document key or a record of those three lists, in any setting, whoever writes it; a consent
+  flag as the target of any setting; or a consent `engineFlags` target other than `unsubscribed` on Lead or Contact.
+  Also a setting whose named writer does not hold (writers.py): the certified component of a module that is on is
+  the one the Blueprint names for it, is in its component list and in the registry, and (manufacturing apart) is certified
+  for ledger or tax when the setting reaches a rigid field or a record the list does not know; a billing setting is
+  written by the invoicing component, and only a billing setting reaches a billing selector.
 
 One dated exception (engine-mapping.md rule 8): the golden-path item puts `cost_price` on Item `valuation_rate` and
 `selling_price` on Item Price `price_list_rate`. It is honoured only for that exact entity, field and target, on a
@@ -44,6 +49,7 @@ from typing import Any, Iterator
 
 from ._deps import CONTRACTS
 from .result import Issue, ptr
+from .writers import BILLING_SELECTORS, BILLING_SETTINGS, writer_problem
 
 # (blueprintEntity, blueprintField, record, row, engineField): engine-mapping.md rule 8, dated exception.
 # Deleted (BPL-062 remaining work) once the contract example moves cost_price and selling_price to `unmapped`.
@@ -70,6 +76,12 @@ FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 RESERVED_KEYS = frozenset({"doctype", "parenttype", "parentfield", "parent", "docstatus", "workflow_state",
                            "amended_from", "owner", "creation", "modified", "modified_by", "naming_series", "lft",
                            "rgt", "old_parent"})
+
+# The engine flags the adapter writes on a consent revoke (engine-mapping.md, Marketing): unsubscribe only. The
+# platform's consent records are the authority, so no field, `via` or setting writes a flag of this name on any record.
+ENGINE_FLAGS = {("Lead", "unsubscribed"), ("Contact", "unsubscribed")}
+CONSENT_FIELDS = frozenset(field for _, field in ENGINE_FLAGS)
+CONSENT = "a consent flag, which only the platform's consent records change"
 
 
 @lru_cache(maxsize=1)
@@ -100,7 +112,7 @@ def _key(name: str) -> str:
 REFUSED_KEYS = {
     "ledgerRecords": "a ledger record the engine alone writes",
     "ledgerRepostRecords": "a record that rewrites or deletes ledger history, or posts or queues posting",
-    "engineConfigRecords": "an engine configuration, code or access record",
+    "engineConfigRecords": "an engine configuration, code or access record, or one that sends data out",
 }
 
 
@@ -237,6 +249,7 @@ def _ledger_problem(record: str | None, row: str | None) -> str | None:
 HINT_REMOVE = "remove this target, or list the field under unmapped; no mapping may write this record"
 HINT_REMOVE_ENTRY = "remove this record from the entry; no mapping may write this record"
 HINT_NAME = "use the engine's exact field or record name, or list the field under unmapped"
+HINT_CONSENT = "list the field under unmapped; the adapter writes this flag from the platform's consent records"
 HINT_SETTING = "reach it through a module setting written by the certified component, or list the field under unmapped"
 
 
@@ -256,6 +269,8 @@ def _target_problem(record: str | None, row: str | None, field: Any, scoped: boo
         return f"an engine field name that is not plain snake case ({field!r})"
     if field in RESERVED_KEYS:
         return f"the engine's reserved document key {field!r}"
+    if field in CONSENT_FIELDS:
+        return CONSENT
     for name in (record, row):
         if name is not None and (problem := name_problem(name)):
             return problem
@@ -316,9 +331,10 @@ def check_rigid_targets(mapping: dict, blueprint: dict, environment: str) -> lis
                 continue
             found.setdefault(where, []).append(f"{problem} ({_label(record, row, field)})")
             settable = problem in ("a rigid engine field", "a record or row the rigid list does not know")
-            hints.setdefault(where, set()).add(HINT_REMOVE if refused else HINT_SETTING if settable else HINT_NAME)
+            hints.setdefault(where, set()).add(HINT_REMOVE if refused else HINT_SETTING if settable
+                                              else HINT_CONSENT if problem == CONSENT else HINT_NAME)
         for where, problems in found.items():  # one issue per mapped field, naming every refused target
-            hint = next(h for h in (HINT_REMOVE, HINT_NAME, HINT_SETTING) if h in hints[where])
+            hint = next(h for h in (HINT_REMOVE, HINT_NAME, HINT_CONSENT, HINT_SETTING) if h in hints[where])
             out.append(Issue("CMP-MAP-009", where, f"'{name}' maps onto {'; '.join(problems)}; {hint}"))
     return out
 
@@ -382,13 +398,25 @@ def setting_exists(path: str) -> bool:
     return True
 
 
-def check_settings(mapping: dict) -> list[Issue]:
-    """CMP-MAP-011 (rule 9): only the certified component writes a rigid field through a setting."""
+def _rigid_target(setting: dict) -> str | None:
+    """The first target of a setting that is a rigid engine field or on a record the rigid list does not know."""
+    for t in setting["engineTargets"]:
+        rigid, known = lookup(t["engineDocType"])
+        if t["engineField"] in rigid or not known:
+            return f"{t['engineDocType']}.{t['engineField']}"
+    return None
+
+
+def check_settings(mapping: dict, blueprint: dict, resolved: dict[str, dict]) -> list[Issue]:
+    """CMP-MAP-011 (rule 9): only the certified component writes a rigid field through a setting, and it is the component
+    that the Blueprint names."""
     out: list[Issue] = []
     for i, s in enumerate(mapping.get("moduleSettings", [])):
         if not setting_exists(s["setting"]):
             out.append(Issue("CMP-MAP-011", ptr("moduleSettings", i, "setting"),
                              f"'{s['setting']}' is not a module setting of the Blueprint contract"))
+        if problem := writer_problem(s, blueprint, resolved, _rigid_target(s)):
+            out.append(Issue("CMP-MAP-011", ptr("moduleSettings", i, "setBy"), f"setting '{s['setting']}' {problem}"))
         for j, t in enumerate(s["engineTargets"]):
             writer = s["setBy"] == "adapter" or t.get("adapterOwned")
             rigid, known = lookup(t["engineDocType"])
@@ -396,10 +424,14 @@ def check_settings(mapping: dict) -> list[Issue]:
                 why = "an engine field name that is not plain snake case"
             elif t["engineField"] in RESERVED_KEYS:
                 why = "the engine's reserved document key"
+            elif t["engineField"] in CONSENT_FIELDS:
+                why = CONSENT
             elif refused := refused_record(t["engineDocType"]):
                 why = refused
             elif problem := name_problem(t["engineDocType"]):
                 why = problem
+            elif (t["engineDocType"], t["engineField"]) in BILLING_SELECTORS and s["setting"] not in BILLING_SETTINGS:
+                why = "a billing selector, which only a billing setting reaches"
             elif writer and t["engineField"] in rigid:
                 why = "a rigid engine field"
             elif writer and not known:
@@ -410,10 +442,6 @@ def check_settings(mapping: dict) -> list[Issue]:
             out.append(Issue("CMP-MAP-011", ptr("moduleSettings", i, "engineTargets", j),
                              f"setting '{s['setting']}'{who} reaches {why} ({t['engineDocType']}.{t['engineField']})"))
     return out
-
-
-# The engine flags the adapter writes on a consent revoke (engine-mapping.md, Marketing): unsubscribe only.
-ENGINE_FLAGS = {("Lead", "unsubscribed"), ("Contact", "unsubscribed")}
 
 
 def check_engine_flags(mapping: dict) -> list[Issue]:
@@ -483,6 +511,6 @@ def check_operations(mapping: dict) -> list[Issue]:
     return out
 
 
-def check(mapping: Any, blueprint: dict, environment: str) -> list[Issue]:
+def check(mapping: Any, blueprint: dict, resolved: dict[str, dict], environment: str) -> list[Issue]:
     return (check_rigid_targets(mapping, blueprint, environment) + check_concepts(mapping, blueprint)
-            + check_settings(mapping) + check_engine_flags(mapping) + check_operations(mapping))
+            + check_settings(mapping, blueprint, resolved) + check_engine_flags(mapping) + check_operations(mapping))

@@ -54,7 +54,7 @@ def check_mapping(mapping: Any, blueprint: dict, resolved: dict[str, dict], envi
     issues += _check_ledger(mapping, blueprint, resolved)
     issues += _check_human_floor(mapping)
     issues += _check_rounding(mapping, blueprint)
-    issues += rigid.check(mapping, blueprint, environment)  # rules 8 and 9, concept binding (BPL-062)
+    issues += rigid.check(mapping, blueprint, resolved, environment)  # rules 8 to 10, concept binding (BPL-062)
     return issues
 
 

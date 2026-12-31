@@ -10,6 +10,7 @@ import re
 
 import pytest
 
+from adapter import testkit as t
 from adapter.contract import canon, response_validator
 from adapter.harness import FakeHarness, make_harness
 
@@ -64,6 +65,8 @@ class CheckedHarness:
 
 NOT_YET = "ADP-C-082 and ADP-C-084: this adapter's harness does not state member_rules() (contract 15.1)"
 
+NO_MODULES = "ADP-C-085: this adapter does not list artifact schema 0.5.0"
+
 
 def states_member_rules(harness) -> bool:
     """15.1 `member_rules()`: the adapter follows ADP-C-082 and ADP-C-084. The test adapter always does; a harness without
@@ -89,6 +92,13 @@ def member_rules(h, request):
         request.node.add_marker(pytest.mark.xfail(strict=True, raises=(AssertionError, KeyError), reason=NOT_YET))
 
 
+@pytest.fixture
+def module_steps(h, request):
+    """For a case with a module step. An adapter that lists 0.5.0 has to pass it; any other one shows it as expected to fail."""
+    if "0.5.0" not in h.call("capabilities", t.ctx("platform"), {})["result"]["artifactSchemaVersions"]:
+        request.node.add_marker(pytest.mark.xfail(strict=True, raises=AssertionError, reason=NO_MODULES))
+
+
 def optional(fn, *args, **kwargs):
     """Call a harness extension the conformance run needs. A harness that lacks it FAILS the run: a missing
     capability must never turn a required test into a skip (README.md lists the extensions)."""
@@ -103,7 +113,7 @@ _skipped: list[str] = []
 
 
 def pytest_runtest_logreport(report):
-    if NOT_YET in getattr(report, "wasxfail", ""):
+    if any(reason in getattr(report, "wasxfail", "") for reason in (NOT_YET, NO_MODULES)):
         return  # shown as xfailed, never as passed
     if report.skipped and "adapter/" in report.nodeid.replace("\\", "/"):
         _skipped.append(report.nodeid)
@@ -123,6 +133,5 @@ def event_types(h, since=0):
 def assert_no_effect(h, tenant, before, events_before, expect=()):
     """Section 14 'no effect': no change to engine data (export hash, retained, site status), and the events are exactly
     the ones 8.2 lists for the case (`expect`, in order, each once): none, one permission.denied or one apply_failed."""
-    from adapter import testkit as t
     assert t.snapshot(h, tenant) == before
     assert event_types(h, events_before) == list(expect)

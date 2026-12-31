@@ -15,14 +15,22 @@ ADR-0185 (role-assignment store: direct changes, the drift check's identity, sta
 - None new. Answers recorded: Eldon by button on 2026-12-30 (#950 comments 8235460977, 8235468657, 8235502020, 8235369864, 8235429963, 8235507194, 8235511968, 8235597248), his side on his general word of 2026-12-30 for card 42 (8235789904); the partner, "A as recommended for all", 2026-12-31 (8250066667).
 - Still open on the partner's side: the three points not clearly stricter than ADR-0087 (Eldon said yes, 8235633028). Still Eldon's own: F2, Keys 4 and the read of the whole record.
 
-## Where ADR-0185 and ADR-0184 (as amended in #1208, head 4b3496d8) still differ
-- Closed in this session: a named entry missing from the log is now a mismatch in ADR-0185 1.5 too (our own stricter reading, open to change by a founder), with a test in 1.11 and a row in 1.12; scoped to tenants with no sink tombstone that counts, because after a deletion retention may erase older entries (ADR-0184 1.6) and 1.9 applies.
-- The word "mismatch" is defined in ADR-0185 1.5 (no re-sign, Q-661) beside "honest fence"; ADR-0184 uses it for every verdict that closes the company. The outcomes agree; ADR-0184 is unchanged.
-- ADR-0185 still says it read ADR-0184 at `89af1552`; four of its references exist only as amended in #1208. #1208 should merge first; ADR-0185 then cites the merged text.
-- ADR-0184's own answers table still shows the partner as open on questions now answered A (8250066667).
+## Where ADR-0185 and ADR-0184 (as amended in #1208, head d9b2bf2d8e5b) still differ
+- A named entry missing from the log is a mismatch in both (ADR-0185 1.5 row 3, proposed, cost open for both founders). ADR-0185 1.9 proposes an exception once a tombstone is confirmed and the store's rows are gone; ADR-0184 1.3 has none yet.
+- The word "mismatch" is defined in ADR-0185 1.5 (no re-sign, Q-661) beside "honest fence"; ADR-0184 uses it for every verdict that closes the company. The outcomes agree.
+- ADR-0185 cites ADR-0184 as amended in #1208 in five places (head d9b2bf2d8e5b). #1208 merges first; ADR-0185 then cites the merged file.
+- ADR-0184 does not yet say that the reopening's log entry carries the place and hash of each entry that does not verify that its record names (ADR-0185 1.5, naming rule), nor what goes on on a company closed for such an entry (its 2.5 covers an open attempt only).
+
+## Fix round 1 (our first full read and RULES 42 read, Claude Sonnet 5.5)
+- Fixed in ADR-0185: one High, five Medium, nine Lows. 1.5 is now one numbered table read from the top (first row that applies decides), with a row of its own for a log entry that does not verify (row 9) and a naming rule: the reopening that names such an entry clears it for later runs, a new one closes again, and naming never clears a mismatch. Every 1.12 case and 1.11 test was walked through the new rows (below).
+- Walk, 1.12 case -> 1.5 row: older state put back -> 4 (2 if its audit records went back too); crash between prepare and commit -> 10 (a first Owner: s and R both none, 10, ADR-0184 3.9; a deletion: finish); crash between commit and confirm -> 11, then 13; lost answer -> read-back, then 11 or 13; sink down -> 8 (hold: 1.4); honest writes -> 12, 11 or 8; restore that lost nothing -> 13 (the fence is ADR-0087:187); restore that lost a confirmed step, a marked closing included -> 2; lost but unconfirmed -> 10; older drift time -> 13 plus 1.6; lost log entry -> 3; log entry that does not verify -> 9, after the naming reopening 13; journal, stolen identity, database audit -> no table row (2.6, 1.7, 1.10).
+- Walk, 1.11 tests: direct edit -> 1; put-back -> 4; replay, then a step -> 4; wrong builds-on -> 6 (5 for R itself); aborted attempt -> 13; open attempt not held -> 10; seven steps stopped -> 11, then 13; false entry copying a held id -> 9; held attempt whose only entry is false -> 2; replay plus false entry -> 2 or 4; a healthy tenant with several past steps -> 13; a held marked closing -> confirmed first (ADR-0184 2.2), then 13; deletion with a confirmed tombstone and live rows -> 1.9, finish; open tombstone the store holds -> confirmed, then 1.9.
+- The lost-log-entry rule (row 3) and its exception after a finished deletion (1.9) are written as proposed, with their cost, in Answers on record and Supersedes; no founder has said yes.
+- Citations of #1208 move to its head d9b2bf2d8e5b. Asked of Eldon's side: the reopening's log entry carries the place and hash of each entry it names; ADR-0184 1.3 gets the same deletion exception.
+- Builder: Claude Opus 5.5 (the earlier commit trailer said Opus 5.6; the model was Opus 5.5).
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-SEC-024: Eldon's own read of ADR-0185; a card to the partner on the three points not clearly stricter; the secrets rows carry Keys 1, 3 and 5; #1208 merges, then ADR-0185's reference to ADR-0184 moves from `89af1552` to the merged text.
+SEC-024: Eldon's own read of ADR-0185; a card to the partner on the three points not clearly stricter; the secrets rows carry Keys 1, 3 and 5; #1208 merges, then ADR-0185 cites the merged ADR-0184 instead of head d9b2bf2d8e5b; both founders answer the lost-log-entry rule.

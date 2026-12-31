@@ -80,15 +80,19 @@ def test_it_looks_often_enough_to_run_every_hour_and_to_try_again_within_it(monk
 
 
 def test_it_waits_between_two_steps(monkeypatch):
-    done = []
+    waited = []
 
     def step():
-        done.append("step")
-        if done.count("step") == 3:
+        waited.append(0)
+        if len(waited) == 3:
             signal.raise_signal(signal.SIGTERM)
-    monkeypatch.setattr(host.time, "sleep", done.append)
-    host.serve(step, Alerts(), wait_seconds=7)
-    assert done == ["step", 7, "step", 7, "step"]
+
+    def sleep(seconds):
+        assert 0 < seconds <= 1, "a stop that does not end the sleep is seen after it"
+        waited[-1] += seconds
+    monkeypatch.setattr(host.time, "sleep", sleep)
+    host.serve(step, Alerts(), wait_seconds=7.5)
+    assert waited == [7.5, 7.5, 0]
 
 
 @pytest.mark.parametrize("error", [OSError, RuntimeError, KeyError, rc.ReconcileError])

@@ -66,7 +66,8 @@ Required before real collectors are connected:
   Ctrl-C, so that a restart frees the leases; and an alert by whoever receives `on_alive` when that sign stays away;
 - every job enrolled with its `provider`;
 - stores and an alert channel that give up by themselves (they are called in the tick's thread without a limit here,
-  because a write given up from outside could still land later);
+  because a write given up from outside could still land later), and well within the time that the supervisor leaves
+  between SIGTERM and SIGKILL, because a stop waits for the lease call under way (`stop.py`);
 - in every collector: its own connection, session and client; a total time limit of its own that ends its thread (a
   limit per network call does not stop endless paging or a slow drip); an error when it could not read everything; no
   call that keeps Python's lock (for example a slow regular expression on provider text), because it stops the tick
@@ -83,6 +84,7 @@ from typing import Callable, Iterable, Protocol
 
 from .owners import person_ok
 from .reconcile import CLEAR, Approvals, Journal, JournalState, ReconcileError, _nonneg_int, read_state, run_job
+from .stop import SLICE_SECONDS, STOP
 
 HOUR = 3600
 OK, FAILED, OVERLAP_REFUSED, FAILED_ALERT_LOST = "ok", "failed", "overlap_refused", "failed_alert_lost"
@@ -366,6 +368,7 @@ class Scheduler:
         # a heap: jobs that failed before come last, and the time the tenant's jobs took in this tick
         turns = sorted((failed, 0.0, tenant_id) for failed, tenant_id in jobs)
         while turns:
+            STOP.check()  # a stop that a store or the alert channel swallowed starts no further job
             if self._now() // slot > slot_now // slot + 1:  # two slots on, a newer attempt reads as a step back
                 self._alert("tick_overran", {})  # the rest is left to a current tick; `check_missed` covers a loss
                 break
@@ -437,12 +440,16 @@ class Scheduler:
         lease, the fence and the run itself use the real time."""
         tenant_id, account, module = key
         cfg, now = self.config, self._now()
-        token = self.lease.acquire(tenant_id, account, now, cfg.lease_ttl_seconds)
-        if token is None:
-            if person_id is None and self._open_in_slot(key, slot_now):
-                return NOT_DUE  # its own run still goes on, or was cut off and is due again once that lease is over
-            return OVERLAP_REFUSED  # not an attempt: the next tick tries again; `check_missed` covers a stuck holder
+        token = None
+        STOP.held = True  # a lease that was taken is always given back, so a stop waits for either call
         try:
+            token = self.lease.acquire(tenant_id, account, now, cfg.lease_ttl_seconds)
+            STOP.held = False
+            STOP.check()
+            if token is None:
+                if person_id is None and self._open_in_slot(key, slot_now):
+                    return NOT_DUE  # its own run still goes on, or was cut off and is due again once that lease is over
+                return OVERLAP_REFUSED  # not an attempt: the next tick tries again; `check_missed` covers a stuck one
             now = self._now()  # read again under the lease
             if person_id is None and not self._is_due(key, slot_now):
                 return NOT_DUE  # under the lease: another tick may have run it; a bad row raises
@@ -456,6 +463,7 @@ class Scheduler:
             except KeyboardInterrupt:
                 raise  # cut off, as by a kill: the attempt stays open
             except BaseException:
+                STOP.check()  # the stop itself, turned into another error
                 try:
                     self.ledger.close_attempt(key)  # failed is an end too: the job is due again in the next slot
                 except Exception:
@@ -463,7 +471,12 @@ class Scheduler:
                 raise
             return OK
         finally:
-            self.lease.release(tenant_id, account, token)
+            STOP.held = True
+            try:
+                if token is not None:
+                    self.lease.release(tenant_id, account, token)
+            finally:
+                STOP.held = False
 
     def _reconcile(self, key: tuple[str, str, str], slot_now: int, now: int, token: str,
                    person_id: str | None) -> None:
@@ -516,9 +529,12 @@ class Scheduler:
             try:
                 threading.Thread(target=work, name="reconcile-collector", daemon=True).start()
             except Exception:  # no thread to be had; after an operator stop the thread may run, so the job stays
+                STOP.check()
                 self._running.discard(key)
                 raise
-            self._turn.wait_for(lambda: out, until - monotonic())
+            while not out and (left := until - monotonic()) > 0:
+                self._turn.wait_for(lambda: out, min(left, SLICE_SECONDS))
+                STOP.check()
             in_time, good, answer = out[0] if out else (False, False, None)
         if not in_time:
             raise CollectorTimeout("the collector gave no answer in time")
@@ -575,11 +591,16 @@ class Scheduler:
                 out.append([(k, since(k) if _key_ok(k) else None) for k in self.ledger.keys()])
             except Exception:
                 pass  # nothing in `out`: the check fails
+
+        def join() -> None:
+            while self._watch.is_alive() and (left := until - monotonic()) > 0:
+                self._watch.join(min(left, SLICE_SECONDS))
+                STOP.check()
         if self._watch is not None:
-            self._watch.join(max(0, until - monotonic()))  # an earlier read that has not come back
+            join()  # an earlier read that has not come back
             if self._watch.is_alive():
                 return None
         self._watch = threading.Thread(target=read, name="reconcile-watch", daemon=True)
         self._watch.start()
-        self._watch.join(max(0, until - monotonic()))
+        join()
         return out[0] if out else None

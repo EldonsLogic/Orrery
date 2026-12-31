@@ -509,7 +509,7 @@ class ChangeEngineAdapter:
     ) -> None:
         production = is_production(test_hooks, environment)
         if production and test_hooks:
-            raise StoreRefused("test hooks are refused in production (unset, empty or unknown environments count as production)")
+            raise StoreRefused("test hooks are refused in production (an environment set to production, empty or unknown counts as production)")
         # ADP-C-075 (contract 4.4, ERP-046): refuse a pre-binding artifact on a production site. On by default in every
         # build, test builds included, so a forgotten switch cannot leave it off. Only the literal False turns it off
         # (None, 0, "" or "false" leave it on), and only in a test build (ADP-C-069): a test that needs it off says so

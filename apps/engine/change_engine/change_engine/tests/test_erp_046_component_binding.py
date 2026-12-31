@@ -296,7 +296,7 @@ def test_the_refusal_is_on_by_default_in_every_build(monkeypatch):
     """ERP-046: no argument, a test build, a dev build and the production configuration all refuse; so do the
     factories, except the ADP-C-075 run (1) harnesses, which switch it off by name."""
     monkeypatch.delenv("CHANGE_ENGINE_ENV", raising=False)
-    unset = ChangeEngineAdapter(test_hooks=True)  # nothing set anywhere: a test build
+    unset = ChangeEngineAdapter(test_hooks=True)
     monkeypatch.setenv("CHANGE_ENGINE_ENV", "test")  # the offline engine simulator needs dev or test (ERP-027)
     builds = [unset, ChangeEngineAdapter(test_hooks=True, environment="test"),
               ChangeEngineAdapter(environment="dev"), ChangeEngineAdapter(environment="test"),
@@ -322,8 +322,7 @@ def test_none_and_odd_values_leave_the_refusal_on(monkeypatch, odd):
 @pytest.mark.parametrize("env", ["production", "", "  ", "staging", "prod", "unknown"])
 def test_the_switch_is_refused_where_the_environment_is_production_or_unknown(monkeypatch, env):
     """Empty or unknown environments count as production (ADR-0041): there test hooks, and so the switch, are refused,
-    whether the environment comes as an argument or from CHANGE_ENGINE_ENV. With nothing set at all, test hooks make a
-    test build (is_production), so the switch works only with them."""
+    whether the environment comes as an argument or from CHANGE_ENGINE_ENV."""
     with pytest.raises(StoreRefused):
         ChangeEngineAdapter(test_hooks=True, environment=env, require_binding=False)
     with pytest.raises(StoreRefused):
@@ -337,14 +336,14 @@ def test_the_switch_is_refused_where_the_environment_is_production_or_unknown(mo
 
 @pytest.mark.parametrize("hooks", [False, None, 0])
 def test_the_switch_needs_test_hooks(monkeypatch, hooks):
-    """A build without test hooks cannot switch it off, with the environment set to test or with nothing set."""
+    """A build without test hooks cannot switch it off."""
     monkeypatch.setenv("CHANGE_ENGINE_ENV", "test")
     with pytest.raises(ValueError):
         ChangeEngineAdapter(test_hooks=hooks, environment="test", require_binding=False)
     with pytest.raises(ValueError):
         make_frappe_adapter(simulated=True, test_hooks=hooks, require_binding=False)
     monkeypatch.delenv("CHANGE_ENGINE_ENV")
-    with pytest.raises(ValueError):  # nothing set, no hooks: a production build (with a production store)
+    with pytest.raises(ValueError):  # no hooks, with a production store
         ChangeEngineAdapter(test_hooks=hooks, store=DurableStandIn("t_alpha"), require_binding=False)
 
 

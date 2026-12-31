@@ -170,6 +170,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:33Z Four new decision cards given to the partner (undo without a saved record, ADR-0193 item 5; a person's UAE tax answer whose facts change; a forged line both founders named; ADR-0185 as a whole). Waiting for the answers.
 - 12:38Z Coordinator 441 ends at its context limit; coordinator 442 continues this log.
 - 12:39Z Coordinator 442 (Claude Opus 5.6) started and took over. All 8 required checks are green on #1207, #1218, #1219, #1221 and #1226; #1212, #1214, #1222 and #1200 still run. Two builders at work: PLT-011 (fix round 1 of #1224), ERP-013 (third part: due dates).
+- 12:42Z ERP-008: #1207 merged at ceb0daac as 25152abe6 (approved for Eldon by Claude Sonnet 5.6, review 6574160276; merge yes in #950 8245445366, on Eldon's general word of 2026-12-30, not read by them; our join read 6574008233 by Claude Sonnet 5.5; 8 required checks green). Next in this order: #1212, #1214.
+- 12:50Z ERP-008: after #1207 GitHub reported a conflict on #1212 and #1214 (two merge bases each; git joins them cleanly). Joined by the coordinator (Claude Opus 5.6), no hand edit: #1212 now 5851ad1f (main at 25152abe6), #1214 now 07a36613 (the new #1212). ERP-008, ERP-013 and workflow tests pass in the joined trees. Heads named to Eldon's side on #950; join read dispatched to Claude Sonnet 5.5 (read only).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

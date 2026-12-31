@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-opus-5-6
 Plan IDs: OPR-045
 
 ## Summary
-PR #1053 takes in `main` at `5186212e4` once, and the model-call contract gets the two sentences for Q-904 and Q-906. ADR-0160 (Proposed) records them and the founders' answer on the law. Text only; no code changed.
+PR #1053 takes in `main` at `c4730703e` once, and the model-call contract gets the two sentences for Q-904 and Q-906. ADR-0160 (Proposed) records them and the founders' answer on the law. Text only; no code changed.
 
 ## Main taken in, by hand in two files
 - `contracts/README.md`: the row "Compiled artifact" is `main`'s (0.5.0), the row "Model-call interface" is this pull request's (0.7.0).

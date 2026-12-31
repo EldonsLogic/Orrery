@@ -4,7 +4,7 @@
 // Single use and the tenant lookup belong to the backend port (see handler.mjs); this module fails closed.
 // Keys are per purpose (WEB-056); rotation and leak steps are in docs/runbooks/public-link-keys.md.
 import { Buffer } from 'node:buffer';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const PURPOSES = Object.freeze({
   pay: { maxTtlSeconds: 14 * 24 * 3600 },
@@ -14,10 +14,10 @@ export const PURPOSES = Object.freeze({
   accept: { maxTtlSeconds: 14 * 24 * 3600 },
 });
 const CLOCK_SKEW = 60;
-const REF = /^[A-Za-z0-9_-]{8,64}$/;
-const KID = /^[A-Za-z0-9_-]{1,16}$/;
-const MIN_SECRET = 43; // 32 random bytes as base64url, the value the key runbook generates
-const SECRET = /^[A-Za-z0-9_-]+$/;
+export const REF = /^[A-Za-z0-9_-]{8,64}$/;
+export const KID = /^[A-Za-z0-9_-]{1,16}$/;
+export const MIN_SECRET = 43; // 32 random bytes as base64url, the value the key runbook generates
+export const SECRET = /^[A-Za-z0-9_-]+$/;
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 
 /**
@@ -53,20 +53,23 @@ const setFor = (keys, purpose) => keys[purpose];
 
 const mac = (secret, signed) => createHmac('sha256', secret).update(signed).digest();
 
-export function signToken(keys, { purpose, ref, ttlSeconds, now = () => Date.now() }) {
+/** `ref` and `nonce` of a real link are the two that the gateway's `issue_link` gave: the gateway refuses a number it never issued (ADR-0189).
+ * Without a nonce this throws, so a signer that forgets it fails at once and not when a customer opens the link. */
+export function signToken(keys, { purpose, ref, ttlSeconds, nonce, now = () => Date.now() }) {
   assertKeys(keys);
   if (typeof purpose !== 'string' || !Object.hasOwn(PURPOSES, purpose)) throw new Error('unknown purpose'); // not constructor, __proto__, toString
   const rule = PURPOSES[purpose];
   if (!REF.test(ref)) throw new Error('bad ref');
+  if (typeof nonce !== 'string' || !NONCE.test(nonce)) throw new Error('bad nonce');
   if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0 || ttlSeconds > rule.maxTtlSeconds) throw new Error('bad ttl');
   const iat = Math.floor(now() / 1000);
-  const payload = b64(JSON.stringify({ r: ref, i: iat, e: iat + ttlSeconds, n: b64(randomBytes(9)) }));
+  const payload = b64(JSON.stringify({ r: ref, i: iat, e: iat + ttlSeconds, n: nonce }));
   const set = setFor(keys, purpose);
   const signed = `v1.${set.active}.${purpose}.${payload}`;
   return `${signed}.${b64(mac(set.secrets[set.active], signed))}`;
 }
 
-/** Returns { ok: true, ref, nonce, expiresAt } or { ok: false, reason: 'invalid' | 'expired' }. Never throws on bad input. */
+/** Returns { ok: true, ref, nonce, expiresAt, kid } (kid: the key that signed this link) or { ok: false, reason: 'invalid' | 'expired' }. Never throws on bad input. */
 export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()) {
   const bad = { ok: false, reason: 'invalid' };
   assertKeys(keys); // a misconfigured deployment throws (the handler answers 503); it is not "invalid link"
@@ -91,7 +94,7 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
     const t = Math.floor(now() / 1000);
     if (p.i > t + CLOCK_SKEW) return bad;
     if (t >= p.e) return { ok: false, reason: 'expired' };
-    return { ok: true, ref: p.r, nonce: p.n, expiresAt: p.e };
+    return { ok: true, ref: p.r, nonce: p.n, expiresAt: p.e, kid };
   } catch {
     return bad;
   }
@@ -119,7 +122,7 @@ const revOk = (s) => {
   }
   return true;
 };
-const NONCE = /^[A-Za-z0-9_-]{12}$/;
+export const NONCE = /^[A-Za-z0-9_-]{12}$/;
 const confirmationInput = ({ ref, nonce, rev }) => {
   if (typeof ref !== 'string' || !REF.test(ref) || typeof nonce !== 'string' || !NONCE.test(nonce) || !isRevision(rev)) return null;
   return JSON.stringify(['seshna-accept-confirmation-v1', ref, nonce, rev]); // JSON array: no field can run into the next

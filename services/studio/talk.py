@@ -12,7 +12,7 @@ from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
-from interview.free_text import REGISTRATION, hide_registration, hold, named_number, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
+from interview.free_text import REGISTRATION, hide_registration, hold, named_number, nudge, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
 from interview.limits import LIMITS, left_over, limits_in, said
 from interview.number_words import number_values, read
 from interview.session import MAX_QUOTE
@@ -335,6 +335,7 @@ class Talk:
         only = q is not None and q.id == VAT_NUMBER and not waiting and bool(vat_number_in(text, True)[0]) and not more_than_number(text)
         before = self._country(s)
         r = tell(self.iv, s, text, self.port, rest=not only, limits_too=True)
+        dropped = r.dropped
         for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None}) or _not_typed(s.answers[x]["values"], text)]:
             self.iv.reject(s, qid)
             r.understood.remove(qid)
@@ -343,6 +344,8 @@ class Talk:
             self.iv.resolve_contradiction(s, qid, False)
             r.changed.remove(qid)
             r.dropped += 1
+        if r.dropped > dropped:
+            self.pass_over(s, text)  # an amount in what was taken off again is nowhere
         kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang, _currency(s)))
                 for q in map(self.iv.catalog.get, r.kept)]
         self.unheard = r.failed
@@ -454,7 +457,8 @@ class Talk:
             return []  # a yes does not say which of two amounts it is
         if qids[0] in limits_in(clean_untrusted(text, MAX_OWNER_TEXT)[0], {}, asked=qids[0])[0]:
             tell(self.iv, s, text, None, limits_too=True)
-            s.offers.pop(qids[0], None)
+            if qids[0] in self.open(s):  # else it was refused, and stays in the question
+                s.offers.pop(qids[0], None)
             return []
         return None
 
@@ -522,12 +526,16 @@ class Talk:
         if not same:
             return words["check"]
         return " ".join([*([words["limit_same"]] if now == had else []), self._above(s, same, words, lang, "limit_still"),
-                         words["limit_new"] if len(limits) == 1 else words["limit_new_one"].format(example=words[f"limit_example_{next(iter(same))}"]), words["check"]])
+                         words["limit_new"] if len(limits) == 1 else words["limit_new_one"].format(example=self._example(s, next(iter(same)), words, lang)), words["check"]])
+
+    def _example(self, s, qid: str, words: dict, lang: str) -> str:
+        """How to write this limit, with the number that the list has: who copies it changes nothing."""
+        return words[f"limit_example_{qid}"].format(value=_value(self.iv.catalog.get(qid), self.listed(s)[qid], lang, _currency(s, waiting=True)))
 
     def as_before(self, s, text: str, had: dict, words: dict, lang: str) -> list:
-        """Without a list: an amount that changed no answer (`had`) gets the confirmed limits with their numbers, so nobody takes it for a new limit."""
+        """Without a list: an amount, or "raise it", that changed no answer (`had`) gets the confirmed limits with their numbers, so nobody takes it for a new limit."""
         limits = {q: s.answers[q]["values"] for q in LIMITS if s.answers.get(q, {}).get("status") == "confirmed"}
-        if had != s.answers or not limits or not left_over(clean_untrusted(text, MAX_OWNER_TEXT)[0], set(), {q: v[q] for q, v in limits.items()}):
+        if had != s.answers or not limits or not (left_over(clean_untrusted(text, MAX_OWNER_TEXT)[0], set(), {q: v[q] for q, v in limits.items()}) or nudge(text)):
             return []
         return [self._above(s, limits, words, lang, "limit_as_before")]
 
@@ -542,7 +550,7 @@ class Talk:
         about, amounts = self._limits(s, qids, words, lang, waiting=True), [x for q in qids for x in s.doubts[q] if any(map(str.isdigit, x)) or number_values(x)]
         return " ".join([*([words["limit_wrote"].format(amounts=self._wrote(amounts, words))] if amounts else []), words["limit_in_list"].format(**about),
                          words["limit_keep"].format(old=about["old"], reply=words["limit_keep_reply"]),
-                         *(words["limit_take" if len(qids) == 1 else "limit_write"].format(example=words[f"limit_example_{q}"]) for q in qids), words["say_no"]])
+                         *(words["limit_take" if len(qids) == 1 else "limit_write"].format(example=self._example(s, q, words, lang)) for q in qids), words["say_no"]])
 
     @staticmethod
     def noted(s) -> list:

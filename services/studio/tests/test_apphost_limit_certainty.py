@@ -115,7 +115,7 @@ def test_an_unclear_correction_changes_nothing_and_is_asked_about(chat, text):  
         reply = say(chat, text, locale=lang)
         assert value(chat, SALES) == (75000, status) and not s.pending
         assert w["limit_q_sales_order_threshold"] in reply and "75,000" in reply
-        assert (w["limit_example_q_sales_order_threshold"] in reply) == (status == "proposed") == (not s.offers)
+        assert (w["limit_example_q_sales_order_threshold"].format(value="AED\u00a075,000") in reply) == (status == "proposed") == (not s.offers)
         s.offers.clear()
 
 
@@ -218,8 +218,8 @@ def test_the_words_of_the_question_are_there_in_both_languages_and_its_examples_
     keys = [k for k in EN if k.startswith(("number_moved", "limit_"))]
     assert len(keys) >= 16 and all(AR[k] and AR[k] != EN[k] for k in keys)
     for w in (EN, AR):
-        for q, v in ((SALES, 75000), (ORDERS, 75000), (DISCOUNT, 15)):
-            assert read(w[f"limit_example_{q}"]) == ({q: v}, {})
+        for q, v, typed in ((SALES, 90000, "AED\u00a090,000"), (ORDERS, 20000, "20,000"), (DISCOUNT, 12, "12%")):
+            assert read(w[f"limit_example_{q}"].format(value=typed)) == ({q: v}, {})
 
 
 def test_the_ai_does_not_pick_one_of_two_numbers_either(host, ai):  # noqa: F811

@@ -3,6 +3,7 @@ are in `limit_rewordings.py`; those of the first tables were written before the 
 from __future__ import annotations
 
 import json
+import re
 import threading
 
 import pytest
@@ -12,8 +13,9 @@ from test_apphost import TOKEN, say
 from test_apphost_free_text import ScriptedAI, at, session
 from test_apphost_limit_corrections import GIVEN, NONE, OLD, ONE, TWO, begin, lang_of, listed, stored
 from test_apphost_limits import DISCOUNT, NEEDED, ORDERS, SALES
-from limit_rewordings import (BESIDE_A_COUNT, EASED, HARMLESS, KEEPS, LATER, LATER_HARMLESS, NEEDLESS, NO_FIGURE, NOT_UNDERSTOOD, OWN_NUMBER, PRIVATE, REVIEW, REVIEW_HARMLESS,
-                              REVIEW_NO_FIGURE, REWORDED, ROUND_8, SWAPPED)
+from limit_rewordings import (ATTACHED, BESIDE_A_COUNT, EASED, HARMLESS, IS_WRONG, KEEPS, LATER, LATER_HARMLESS, NEEDLESS, NO_FIGURE, NOT_UNDERSTOOD, OWN_NUMBER, PRIVATE, PRIVATE_GROUPED, REVIEW,
+                              REVIEW_HARMLESS, REVIEW_NO_FIGURE, REWORDED, ROUND_8, SAID_PRIVATE, STILL_AMOUNTS, SWAPPED)
+from interview.free_text import hide_private, hide_registration
 from interview.limits import left_over, limits_in
 
 YES = {"en": "yes", "ar": "نعم"}
@@ -175,7 +177,7 @@ def test_the_question_says_how_to_keep_change_and_drop(start, lang):
     for mode in ("silent", "down", "none"):
         w, (srv, s) = apphost.LABELS[lang], start(mode, ONE)
         reply = say(srv, FIRST[lang], locale=lang)
-        for key, more in (("limit_wrote", {"amounts": "90,000"}), ("limit_keep", {"old": "AED\u00a075,000", "reply": w["limit_keep_reply"]}), ("limit_take", {"example": w[f"limit_example_{SALES}"]}), ("say_no", {})):
+        for key, more in (("limit_wrote", {"amounts": "90,000"}), ("limit_keep", {"old": "AED\u00a075,000", "reply": w["limit_keep_reply"]}), ("limit_take", {"example": w[f"limit_example_{SALES}"].format(value="AED\u00a075,000")}), ("say_no", {})):
             assert reply.count(w[key].format(**more)) == 1, (mode, key)
         assert w["nothing"] not in reply and w["check"] not in reply
         say(srv, "لا" if lang == "ar" else "no", locale=lang)
@@ -450,7 +452,7 @@ def test_keep_with_the_number_ends_the_question(start, text):
         assert stored(s) == {SALES: 75000}
 
 
-@pytest.mark.parametrize("text", PRIVATE)
+@pytest.mark.parametrize("text", [*PRIVATE, *PRIVATE_GROUPED, *SAID_PRIVATE])
 def test_a_private_number_is_not_named_back_as_an_amount(start, text):
     digits = "".join(str(int(c)) for c in text if c.isdigit())
     lang = lang_of(text)
@@ -564,3 +566,156 @@ def test_the_confirmed_limits_are_named_only_when_the_amount_answered_nothing(st
     s.answers[ORDERS]["status"] = "default"  # a usual setting is no limit that the owner gave
     reply = say(srv, FIRST["en"])
     assert line in reply and "75,000" in reply and "20,000" not in reply
+
+
+# ---- round 9
+SIGN = {"ae": "AED", "sa": "SAR", "eg": "EGP", "qa": "QAR"}
+
+
+@pytest.mark.parametrize("text,country", ATTACHED)
+def test_an_amount_against_its_currency_is_on_the_list_or_holds_the_yes(start, text, country):
+    lang = lang_of(text)
+    for mode in MODES:
+        for state in (ONE, TWO):
+            srv, s = start(mode, state, 90000)
+            s.answers["q_country"]["values"] = {"country": country}
+            reply = say(srv, text, locale=lang)
+            held, now = bool(s.doubts), listed(s)
+            assert "90,000" in reply and (held or now.get(SALES) == 90000 and f"{SIGN[country]}\u00a090,000" in reply), (mode, state, reply)
+            assert held == (apphost.LABELS[lang]["limit_in_list"].split("{")[0] in reply)
+            say(srv, YES[lang], locale=lang)
+            assert stored(s) == ({} if held else now), (mode, state)
+
+
+@pytest.mark.parametrize("text", ["sales orders above AED90000 need my approval", "make sales orders 90,000AED", "أوامر البيع فوق ٩٠٠٠٠درهم تحتاج موافقتي"])
+def test_a_refused_amount_is_asked_about_for_the_limit_that_the_owner_named(start, text):
+    lang = lang_of(text)
+    for mode in ("silent", "down", "none"):
+        srv, s = start(mode, TWO)
+        reply = say(srv, text, locale=lang)
+        assert set(s.doubts) == {SALES} and apphost.LABELS[lang]["left_out"] not in reply, (mode, reply)
+    for mode in ("silent", "down"):  # without a list it is one question; a yes does not answer it
+        for state in (NONE, GIVEN):
+            srv, s = start(mode, state)
+            reply, was = say(srv, text, locale=lang), stored(s)
+            assert list(s.offers) == [SALES] and "90,000" in reply and apphost.LABELS[lang]["left_out"] not in reply, (mode, state, reply)
+            say(srv, YES[lang], locale=lang)
+            assert stored(s) == was
+            say(srv, "90,000", locale=lang)
+            say(srv, YES[lang], locale=lang)
+            assert stored(s) == {**was, SALES: 90000}, (mode, state)
+
+
+def test_an_amount_that_the_check_refuses_stays_in_the_question_that_it_answers(start):
+    """At the question about an amount: a new one that is not kept takes the question away no more."""
+    for text, lang in (("sales orders above AED95000 need my approval", "en"), ("أوامر البيع فوق ٩٥٠٠٠درهم تحتاج موافقتي", "ar")):
+        for mode in ("silent", "down"):
+            srv, s = start(mode, GIVEN)
+            say(srv, "I'd rather have 90,000 for sales orders" if lang == "en" else "لا، 90 ألف لأوامر البيع", locale=lang)
+            assert s.offers
+            reply = say(srv, text, locale=lang)
+            assert SALES in s.offers and "95,000" in reply and stored(s) == OLD, (mode, reply)
+            say(srv, YES[lang], locale=lang)
+            assert stored(s) == OLD  # the question names two numbers, so a yes picks none
+
+
+def test_a_fact_that_is_taken_off_the_list_again_places_no_amount(start, hosts):
+    """The AI reads the amount into another answer, whose words cannot be sent: the answer goes, and the amount holds the yes."""
+    srv, s = start("silent", ONE)
+    plain, text = hosts[0].extract, "Frappe House 90,000 it is"
+    hosts[0].extract = lambda r: {"facts": [{"qid": "q_company_name", "values": {"name_en": "Frappe House 90,000", "name_ar": "Frappe House 90,000"}, "quote": "Frappe House 90,000"}], "other_requests": []}
+    try:
+        say(srv, text)
+    finally:
+        hosts[0].extract = plain
+    assert "q_company_name" not in s.pending and set(s.doubts) == {SALES}
+    say(srv, "yes")
+    assert not stored(s)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("sales,orders", [(90000, 20000), (75000, 30000), (1250500, 5000)])
+def test_the_example_has_the_number_of_the_list_and_copying_it_changes_nothing(start, lang, sales, orders):
+    w = apphost.LABELS[lang]
+    for state in (ONE, TWO):
+        for text in ({"en": "that's wrong", "ar": "غلط"}[lang], FIRST[lang].replace("90", "88")):
+            for mode in ("silent", "none"):
+                srv, s = start(mode, state)
+                for q, v in ((SALES, sales), (ORDERS, orders)):
+                    if q in s.answers:
+                        s.answers[q].update(values={q: v}, quote=f"above {v:,}")
+                was = listed(s)
+                last = "\n".join(x for x in say(srv, text, locale=lang).split("\n") if not x.startswith("- "))  # what stands around the list
+                assert not {f"{v:,}" for v in (75000, 20000, 90000) if v not in was.values()} & set(re.findall(r"[\d,]*\d", last)), last
+                examples = [x for x in re.findall("[“«](.*?)[”»]", last) if any(map(str.isdigit, x))]
+                assert bool(examples) == (state == TWO or bool(s.doubts)), last
+                for x in examples:
+                    say(srv, x, locale=lang)
+                    assert listed(s) == was
+                assert not s.doubts
+                say(srv, YES[lang], locale=lang)
+                assert stored(s) == was
+
+
+@pytest.mark.parametrize("text", IS_WRONG)
+def test_a_number_called_wrong_is_asked_about_for_the_limit_that_has_it(start, text):
+    lang = lang_of(text)
+    w = apphost.LABELS[lang]
+    for mode in ("silent", "down", "none"):
+        for orders, about in ((20000, [SALES]), (75000, [SALES, ORDERS])):
+            srv, s = start(mode, TWO)
+            s.answers[ORDERS].update(values={ORDERS: orders}, quote=f"above {orders:,}")
+            reply = say(srv, text, locale=lang)
+            assert list(s.doubts) == about, (mode, orders)
+            names_ = w["limit_and"].format(first=w[f"limit_{SALES}"], next=w[f"limit_{ORDERS}"]) if len(about) == 2 else w[f"limit_{SALES}"]
+            assert w["limit_in_list"].split("{old}")[0].format(limits=names_) in reply
+            say(srv, YES[lang], locale=lang)
+            assert not stored(s)
+        srv, s = start(mode, TWO)
+        for x in (text, "90,000", YES[lang]):
+            say(srv, x, locale=lang)
+        assert stored(s) == {SALES: 90000, ORDERS: 20000}, mode
+
+
+@pytest.mark.parametrize("text", [*STILL_AMOUNTS, "our year ends 31 - 12 - 2026", "from 2026-12-31 on", "2024 - 2025 - 2026", "why not 90,000?"])
+def test_dates_years_and_amounts_are_not_hidden_as_private(text):
+    assert hide_private(text) == text
+
+
+@pytest.mark.parametrize("text", PRIVATE_GROUPED)
+def test_a_grouped_private_number_is_not_sent_to_the_ai(text):
+    assert not any(c.isdigit() for c in hide_registration(text))
+
+
+@pytest.mark.parametrize("text", ["why not 20,000?", "ليش لا؟ 20 ألف"])
+def test_why_not_a_number_is_no_objection_to_it(start, text):
+    srv, s = start("silent", TWO)
+    say(srv, text, locale=lang_of(text))
+    assert set(s.doubts) == {SALES}  # they want it for sales orders; it is the number of purchase orders
+
+
+@pytest.mark.parametrize("text", ["purchase orders 75,000 is wrong", "أوامر الشراء ٧٥ ألف غلط"])
+def test_a_wrong_number_beside_the_name_of_a_limit_is_about_that_limit(start, text):
+    """75,000 stands on the sales orders, but the words name the purchase orders."""
+    for mode in ("silent", "none"):
+        srv, s = start(mode, TWO)
+        say(srv, text, locale=lang_of(text))
+        assert set(s.doubts) == {ORDERS}, mode
+
+
+@pytest.mark.parametrize("text", STILL_AMOUNTS)
+def test_a_range_and_a_round_number_are_still_amounts(start, text):
+    for mode in ("silent", "down", "none"):
+        for state in (ONE, TWO):
+            srv, s = start(mode, state)
+            say(srv, text, locale=lang_of(text))
+            assert s.doubts or 5000000 in listed(s).values(), (mode, state)
+
+
+@pytest.mark.parametrize("text", ["double it", "raise it a bit", "it's too low", "ضاعفها", "ارفعها"])
+def test_a_change_without_a_number_after_the_yes_names_the_confirmed_limits(start, text):
+    lang = lang_of(text)
+    for mode in ("silent", "down", "none"):
+        srv, s = start(mode, GIVEN)
+        reply = say(srv, text, locale=lang)
+        assert stored(s) == OLD and apphost.LABELS[lang]["limit_as_before"].split("{")[0] in reply and "75,000" in reply and "20,000" in reply, (mode, reply)

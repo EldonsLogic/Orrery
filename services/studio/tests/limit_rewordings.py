@@ -159,3 +159,34 @@ PRIVATE = [  # an id, a phone or a card: never named back as an amount
     "هويتي 1010123400", "جوالي 971501234500", "بطاقتي 4111 1111 1111 1100", "كلمني على 0501234500", "رقم هويتي ١٠١٠١٢٣٤٠٠",
 ]
 ROUND_8 = [*SWAPPED, *OWN_NUMBER, *BESIDE_A_COUNT, *NOT_UNDERSTOOD, *EASED, *KEEPS, *PRIVATE]
+
+
+# ---- Round 9, written before the code. The list has sales orders at 75,000 and, in the state with two limits, purchase orders at 20,000.
+# An amount written against its currency, or beside it: (country, the currency as it is typed there).
+CURRENCIES = [("ae", "AED"), ("ae", "Dhs"), ("ae", "dirhams"), ("ae", "درهم"), ("ae", "د.إ"), ("sa", "SAR"), ("sa", "SR"), ("sa", "riyals"), ("sa", "rial"), ("sa", "S.R"), ("sa", "ريال"), ("sa", "ر.س"),
+              ("eg", "EGP"), ("eg", "LE"), ("eg", "L.E"), ("eg", "pounds"), ("eg", "جنيه"), ("eg", "ج.م"), ("qa", "QAR"), ("qa", "QR"), ("qa", "riyals"), ("qa", "ريال"), ("qa", "ر.ق")]
+
+
+def typed_with(coin: str) -> list:
+    """The amount 90,000 with this currency: before and behind the number, with and without a space, with and without the comma, also inside a whole sentence."""
+    arabic = any("\u0600" < c < "\u06ff" for c in coin)
+    makes, rule = ("خليها {}", "أوامر البيع فوق {} تحتاج موافقتي") if arabic else ("no, make it {}", "sales orders above {} need my approval")
+    forms = [f for n in (("٩٠٠٠٠", "٩٠٬٠٠٠") if arabic else ("90000", "90,000")) for f in (f"{coin}{n}", f"{n}{coin}", f"{coin} {n}", f"{n} {coin}")]
+    return [*(makes.format(f) for f in forms), *(rule.format(f) for f in forms[:2]), *forms[:2]]
+
+
+ATTACHED = [(t, country) for country, coin in CURRENCIES for t in typed_with(coin)]
+IS_WRONG = [  # with two limits: the number of one of them is called wrong
+    "75,000 is wrong", "75,000 is not right", "no, 75,000 is wrong", "75k isn't correct", "75,000 is too low", "75,000 was a mistake", "why 75,000?", "I said sales, not 75,000",
+    "٧٥ ألف غلط", "75 ألف مش مضبوط", "75 ألف مو صح", "لا، ٧٥ ألف خطأ", "٧٥ ألف قليلة", "ليش 75 ألف؟",
+]
+PRIVATE_GROUPED = [  # digit groups joined by spaced hyphens, long dashes or underscores: one number, as with plain hyphens
+    "4111 - 1111 - 1111 - 1111", "my card is 4111 \u2013 1111 \u2013 1111 \u2013 1100", "055\u2013123\u20134567", "call 055 - 123 - 4567", "0551_234_567", "id 2345_6789_1234", "055 \u2014 1234567",
+    "بطاقتي ٤١١١ - ١١١١ - ١١١١ - ١١٠٠", "جوالي ٠٥٥\u2013١٢٣\u2013٤٥٦٧", "كلمني على 055_123_4567", "رقم هويتي 1010 - 1234 - 5678",
+]
+SAID_PRIVATE = [  # a round number that the message itself calls a phone, a card or an id number
+    "call 5550000", "call me on 5550000", "my number is 6600000", "my id is 8880000", "my card 5550000", "5550000 is my number", "رقمي ٥٥٥٠٠٠٠", "رقمي هو 5550000", "كلمني على ٥٥٥٠٠٠٠", "اتصل بي على 5550000",
+]
+STILL_AMOUNTS = [  # and what stays an amount: a range, a list of amounts, a round number alone or beside a word for the limit
+    "75000 - 90000 is closer", "between 80000 \u2013 95000", "80000 - 85000 - 90000", "80,000 \u2014 90,000", "5000000", "the number is 5000000", "call me above 5000000", "الرقم ٥٠٠٠٠٠٠", "كلمني فوق 5000000", "بين 80000 \u2013 95000",
+]

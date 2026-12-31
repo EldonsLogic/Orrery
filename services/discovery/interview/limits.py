@@ -13,12 +13,11 @@ from .number_words import _MONTH, _NEXT, PERCENT_AFTER, read
 MONEY, DISCOUNT = ("q_sales_order_threshold", "q_po_threshold"), "q_discount_threshold"
 LIMITS = (*MONEY, DISCOUNT)
 _END = re.compile(r"[;!?\u061b\u061f\n]|\.(?=\s|$)")
-_COIN = (r"(?:sar|aed|egp|qar|usd|eur|dhs?|sr|qr|le|[$€£]|riyals?|dirhams?|pounds?|dollars?|euros?|ريالا?|درهما?|جنيها?|دولارا?|يورو|ر\.س|د\.ا|ج\.م|ر\.ق)")
+_COIN = (r"(?:sar|aed|egp|qar|usd|eur|dhs?|[sq]\.?r|l\.?e|[$€£]|riy?als?|dirhams?|pounds?|dollars?|euros?|ريالا?|درهما?|جنيها?|دولارا?|يورو|ر\.س|د\.ا|ج\.م|ر\.ق)")
 _COIN_BEFORE, _COIN_AFTER = re.compile(rf"(?<![^\W_]){_COIN}\s?$"), re.compile(rf"\s?{_COIN}(?![^\W\d_])")
 
 # ---- The plain shapes. They are matched on `_skeleton`: one space between words, "#" for an amount with its currency, "%" for a percentage.
-_MANY = r"(?:(?:any|all|every|each|the|our|my|new|اي|كل|جميع) )*"
-_PAPER = r"(?:(?:ال)?(?:طلب|طلبات|امر|اوامر) )"
+_MANY, _PAPER = r"(?:(?:any|all|every|each|the|our|my|new|اي|كل|جميع) )*", r"(?:(?:ال)?(?:طلب|طلبات|امر|اوامر) )"
 _BUY = r"شراء?(?![^\W_])"  # also «شرا», as people type it; a longer word («شراكة», «شراب») is another one
 _RULES = {"both": rf"sales(?: orders)? and purchase orders|purchase(?: orders)? and sales orders|{_PAPER}?(?:ال)?بيع وال?{_BUY}|{_PAPER}?(?:ال)?{_BUY} وال?بيع",
           DISCOUNT: r"(?:sales )?discounts?(?: on (?:sales )?orders?)?|(?:ال)?(?:خصم|خصومات|تخفيض|تخفيضات)(?: علي (?:ال)?(?:طلبات|مبيعات))?",
@@ -34,11 +33,9 @@ _NEEDS = (r"(?:(?:needs?|requires?|must have) (?:(?:my|the owners|owner) )?(?:ap
           r"|(?:must|has to|have to|should|needs? to) (?:be (?:approved|okayed|signed|checked) (?:by|with) me|(?:go|come|pass) (?:to|through|by) me)"
           r"|(?:(?:لازم|يجب ان) )?(?:تحتاج|يحتاج|محتاجه|محتاج|تتطلب|يتطلب) (?:الي )?(?:موافقتي|اعتمادي|توقيعي|موافقه|اعتماد)"
           r"|(?:لازم|يجب ان) (?:(?:اوافق|اوقع)(?: علي(?:ه|ها))?|(?:اوقع|اعتمد)(?:ه|ها)|(?:تمر|يمر|تعدي|يعدي) (?:علي|عليا)|(?:ترجع|يرجع) لي))")
-_SET = r"(?:(?:please )?(?:set|make|put) |(?:خلي|اجعل|حط) )"
+_SET, _THE, _RAISE = r"(?:(?:please )?(?:set|make|put) |(?:خلي|اجعل|حط) )", r"(?:(?:the|my|our) )?", r"(?:(?:please )?(?:change|raise|increase|lower|reduce|decrease) |(?:غير|ارفع|زود|نزل|خفض) )"
 _LIMIT_OF = rf"(?:(?:approval )?(?:limit|threshold) (?:for|on|of) {_MANY}{_ONE}|{_ONE} (?:approval )?(?:limit|threshold)|(?:ال)?حد (?:(?:ال)?(?:موافقه|اعتماد) )?(?:علي |ل)?{_ONE})"
-_THE = r"(?:(?:the|my|our) )?"
-_RAISE = r"(?:(?:please )?(?:change|raise|increase|lower|reduce|decrease) |(?:غير|ارفع|زود|نزل|خفض) )"
-_HELLO = r"(?:(?:please|also|ok|okay|yes|sorry|(?:no|لا) ,|نعم|طيب|عفوا|من فضلك) (?:, )?)*"
+_HELLO, _POLITE = r"(?:(?:please|also|ok|okay|yes|sorry|(?:no|لا) ,|نعم|طيب|عفوا|من فضلك) (?:, )?)*", r"(?:(?: ,)? (?:please|thanks|instead|من فضلك|لو سمحت|شكرا))*"
 _THANKS = r"(?:(?: ,)? (?:please|thanks|thank you|too|first|myself|(?:(?:as|since|because|and) )?(?:im|i am) the owner|[وف]?انا المالك|لان(?:ي|ني)(?: انا)? المالك|من فضلك|لو سمحت|شكرا|بنفسي|اولا))*"
 _PLAIN = re.compile(_HELLO + "(?:" + "|".join((
     rf"{_ITEMS} {_NEEDS}", rf"i (?:(?:want to|must|have to|need to|should) )?(?:approve|sign) {_ITEMS}", rf"(?:ask|check with) me (?:before|about) {_ITEMS}",
@@ -51,7 +48,6 @@ _MAKE = (r"(?:(?:(?:please )?(?:(?:make|set|put) (?:it|that)(?: to| at)?|(?:chan
 _SAYS = rf"(?:{_MAKE}|(?:i think|i(?:d| would) say|lets say|maybe|about|around|لنقل|نقول|حوالي|تقريبا|اظن|ممكن)(?: ,)? )"
 # How a correction opens. "About" is no part of it: "no, about 2500 for orders" may be a count.
 _LEAD = rf"(?:sorry|actually|wait|oops|(?:ok|okay|yes|نعم|طيب|تمام)(?: ,|(?= (?:(?:the )?#|keep|leave|stay|stick|خل|ابق)))|ok but|yes but|(?:nope|no|لا)(?: ,|(?= {_SAYS}))|عفوا|اسف|معذره|نعم لكن|طيب لكن|نعم بس)(?: ,)? "
-_POLITE = r"(?:(?: ,)? (?:please|thanks|instead|من فضلك|لو سمحت|شكرا))*"
 # A correction that names a limit of the list: "no, make it 90,000 for sales orders", "make sales orders 90,000", «لا، ٩٠ ألف لأوامر البيع».
 _CORRECTS = re.compile(rf"(?P<cue>(?:{_LEAD}|{_MAKE})*)(?:(?:above |over |فوق )?[#%] (?:(?:for|on) {_MANY}|لل?(?:كل )?){_ONE}"
                        rf"|(?P<set>{_SET})?{_MANY}{_ONE} (?(set)(?:to |at )?|should be )[#%]){_POLITE}")
@@ -83,6 +79,10 @@ _MORE = re.compile(rf"\s?(?:{_COIN}\w*)?\s?(?:\+|(?:and|or) (?:above|more|over|u
 _CODE = re.compile(r"(?:\b(?:(?:l?po|order|file|ref|reference|invoice)(?: no\.?| number)?|id)|#|(?:طلب|امر|ملف|فاتور[هة])(?: رقم)?)\s?$")  # "order 12345", but not "No. 95500" and "the number 95500"
 # Seven digits or more in one run: an id, a phone or a card, unless it is a round amount, one with decimals, or two amounts ("75000 90000").
 _LONG = re.compile(r"(?<![\d,])(?!(?:(?=(?:\W?\d){7,9}(?!\W?\d))(?:\W?[1-9]){1,3}[\W0]*|\d{4,6}\.\d\d?|\d(?:[ .]\d{3}){2}|\d{2,4}00\W+\d{2,4}00)(?!\W?\d))\d(?:[ \-./()]{0,2}\d){6,}(?!,?\d)")
+# Digit groups joined by " - ", a long dash or "_": three of them, or two with a zero in front, but not the amounts "80000 - 85000 - 90000", a date or years.
+_GROUPS = re.compile(r"(?<![\d,])(?=(?:[ _\-\u2010-\u2015]*\d){7})(?!\d*[05]0(?:~\d*[05]0)+(?!\d|~\d))(?!(?:\d\d?~){0,2}(?:19|20)\d\d(?:~(?:19|20)\d\d)*(?!\d|~\d))(?:0\d+(?=~)|\d\d+(?=~\d+~\d\d))(?:~\d\d+)+(?!,?\d)".replace("~", r" ?[\-_\u2010-\u2015] ?"))
+# A round number of seven digits or more is a phone, a card or an id when the words right beside it say so: "call 5550000", «رقمي ٥٥٥٠٠٠٠», "5550000 is my number".
+_ID, _ID_AFTER = re.compile(r"(?:\b(?:(?:call|ring|reach|contact)(?: (?:me|us))?(?: (?:on|at))?|(?:card|id|my number)(?: (?:number|no))?(?: is)?)|(?<![^\W_])(?:(?:اتصل|كلم)[^\W_]{0,2}(?: بي| بنا)?(?: علي)?|(?:رقم|بطاقت|هويت)(?:ي|نا)(?: هو)?))[\s:#]{1,3}$"), re.compile(r"\s?(?:(?:is|هو|هذا) )?(?:my (?:number|id|card)|(?:رقم|بطاقت|هويت)(?:ي|نا))(?![^\W_])")
 _MINUS = re.compile(r"(?:(?<![^\W_])(?:minus|ناقص|سالب)\s|(?<![\w ])[\-\u2212]|^[\-\u2212]|(?<= )[\-\u2212])$")  # "-5", but not "above 5000-6000"
 _COUNT = re.compile(r"\s?(?:more )?(?:(?:units?|items?|pieces?|pcs|cartons?|box(?:es)?|days?|weeks?|months?|hours?|minutes?|years?|people|(?:sales |purchase )?orders|branch(?:es)?|customers|clients|employees|staff|kgs?|tons?|products?|shops?|stores?"
                     r"|sqm|sqft|m2|met(?:er|re)s?|managers?|suppliers|invoices|trucks?|cars?|languages?|of (?:us|them|our))(?![a-z])|(?:"
@@ -97,10 +97,10 @@ _HOURS = re.compile(r"(?:\b(?:open|clos)\w*\b(?! to\b)|\b[ap]m\b|clock|(?<![^\W_
 _IS = re.compile(rf"[^\W\d_]{{0,3}}(?:[\s:=.]|\b(?:is|are|was|of|no|number|about|around|over|above|more than)\b|(?<![^\W_])(?:هو|هي|رقم|حوالي|فوق|اكثر من)(?![^\W_])|{_COIN})*")
 _OF = re.compile(rf"\s?{_COIN}?\s?(?:(?:for|on|in|of) (?:(?:the|our|my) )?|لل?|(?:من|في|علي) (?:ال)?|(?=profit|income|revenue|turnover|ارباح|دخل))")
 _LOOSELY = re.compile(r"account|office|card|invoice|leave|call|ring|reach|contact|advance|return|transfer|pay(?!ment|roll)|رقم|دفع|تحويل|اتصل|كلم|مكتب|فاتور|فواتير")
-# A change that names no number: "double it", "a bit higher", "it's too low", «ضاعفها», «ارفعها شوي», «قليل جدا».
-_NUDGE = re.compile(r"\b(?:double|triple|halve|twice|half) (?:it|that|this|of (?:it|that|this))\b|\b(?:raise(?! a flag)|increase|lower|reduce|decrease|bump|higher|bigger|smaller)\b|\btoo (?:low|high|small|big|little|much)\b|\btimes (?:that|this|it|as)\b"
-                    r"|(?<![^\W_])(?:ضاعف|دبل|(?:ال)?ضعف|(?:ال)?نصف?(?:ها|ه)?|(?:زود|زيد|ارفع|نزل|خفض|قلل|كبر|صغر)(?:ها|ه|وها)|اعلي|اقل)"
-                    r"|(?:^|[,\u060c;.!?\u061f\n])\W*(?:هذا |هاد |ده |مبلغ )?(?:قليل|كثير|كتير|عالي|واطي)[هة]?(?: (?:جدا|شوي[هة]?|اوي|قوي|علينا|مر[هة]))*\s*(?=[,\u060c;.!?\u061f\n]|$)")
+# The words beside a number that call it wrong: "75,000 is too low", "I never said 75,000", «٧٥ ألف غلط».
+_WRONG = re.compile(rf"\s?(?:{_COIN}\s)?(?:(?:is|was|looks?|seems?|sounds?|هو|هذا) )?(?:(?:just|still|also|much|way|far) )?(?:wrong|incorrect|an? (?:mistake|error)|too (?:low|high|small|big|little|much)|(?:(?<=is )|(?<=was ))not\b|(?:is|was)n['\u2019]?t\b"
+                    r"|غلط|خطا|(?:مو|مش|مب|ليس|غير) (?:صح|مضبوط|اللي|مناسب)|(?:قليل|كثير|كتير|عالي|واطي)[هة]?(?![^\W_]))")
+_NOT = re.compile(r"(?:(?<!why )\bnot|\bwhy|\bnever (?:said|wrote)|(?<![^\W_])(?:وليس|مش|مو|ليش|ليه))\s$")
 _PERIOD = re.compile(rf"\s?(?:{_COIN}\w*)?\s?(?:(?:a|an|per|each|every) (?:day|week|month|quarter|year)|daily|weekly|monthly|yearly|annually"
                      r"|(?:في|ب|كل) ?(?:ال)?(?:يوم|اسبوع|شهر|سن[هة]|عام)|يوميا|اسبوعيا|شهريا|سنويا)(?![^\W_]| ال)")  # but «في السنة الجديدة» is a time
 # "our sales are 90,000", "we sold for ...": what the company has or sells, unless the sentence has a word for approval
@@ -108,8 +108,7 @@ _OURS = re.compile(r"\b(?:our|we|us|they|you|(?<!rather )(?<!to )have|has|had|wa
 # "we sold for 90,000", "sales were ... last quarter", "it costs ...", "we give 10%": what something sells for, costs or brings in
 _FIGURE = re.compile(r"\b(?:sales|purchases) (?:are|were|was|reached|hit|grew|rose)\b|\bs(?:ell|old)s?\b[^,]* (?:for|at)\b|\b(?:costs?|prices?|paid|bought)\b|\bwe (?:also )?(?:give|offer)\b|\blast (?:year|quarter|month)\b"
                      r"|(?<![^\W_])(?:سعر|ثمن|كلفت|تكلف|بعنا|اشترينا|وصلت|بلغت|زادت|(?:ال)?ماضي|ب?[نت](?:عطي|منح|قدم)(?![^\W_]))")
-_UP = r"\b(?:raise|increase|bump|lift|add|higher|more)\b|(?<![^\W_])(?:زود|زيد|ارفع|رفع)[^\W_]{0,2}(?![^\W_])"
-_DOWN = r"\b(?:lower|reduce|decrease|cut|drop|knock|take|less)\b|(?<![^\W_])(?:نزل|خفض|قلل|نقص|انقص)[^\W_]{0,2}(?![^\W_])"
+_UP, _DOWN = r"\b(?:raise|increase|bump|lift|add|higher|more)\b|(?<![^\W_])(?:زود|زيد|ارفع|رفع)[^\W_]{0,2}(?![^\W_])", r"\b(?:lower|reduce|decrease|cut|drop|knock|take|less)\b|(?<![^\W_])(?:نزل|خفض|قلل|نقص|انقص)[^\W_]{0,2}(?![^\W_])"
 _STEP, _LOWERS = re.compile(f"{_UP}|{_DOWN}"), re.compile(rf"{_DOWN}|اقل")
 _MORE_BY = r"(?:more|extra|higher|less|lower|اكثر|اعلي|زياد[هة]|اقل)(?![^\W_])"  # "5000 higher", «أعلى بـ ٥٠٠٠», but not "5000 or more"
 _BEFORE, _AFTER = re.compile(rf"{_STEP.pattern}|(?<![^\W_]){_MORE_BY}"), re.compile(rf"\s?(?:{_COIN}\w*)?\s?{_MORE_BY}(?! (?:than|or|and|من)(?![^\W_]))")
@@ -121,19 +120,14 @@ _ASIDE = re.compile(r"\W*(?:(?:it|this|that)(?:'?s| is) (?:(?:very |really |so )
                     r"|(?:هذا|هذي|هي|هو) (?:مهم[هة]?(?: جدا)?|شرك[هة](?: \w+)?)|(?:ما|لا) (?:عندنا|يوجد|في) (?:ضريب[هة]|vat))\W*")
 _TO, _BY = re.compile(r"\b(?:to|at|than|or|and)\b|(?<![^\W_])(?:الي|حتي|علي|من)(?![^\W_])"), re.compile(rf"(?:\bby|بمقدار)\s(?:{_COIN}\s?)?$")
 _CHANGES = re.compile(rf"\W*(?:no|not|sorry|actually|wait|oops|لا|عفوا|اسف|معذر[هة]|قصدي|اقصد)(?![^\W_])|.*(?:{_STEP.pattern}|\b(?:make|set|put|change)\b|\bnot \d|instead|correct|(?<![^\W_])(?:خلي|خله|اجعل|بدل|غير|عدل|(?:وليس|مش|مو)(?![^\W_]))|صحيح)|\W*(?:اعلي|اكثر|اقل) ب\W*\d")
-_PARTS = re.compile(r"(?<!\d)[,\u060c]|[,\u060c](?!\d)| and | و")  # but not the comma of 90,000
-_PAIR = re.compile(r"\s*(?:and|or|&|/|,|او)?\s*(?:و\s*)?(?:ال)?")
+_PARTS, _PAIR = re.compile(r"(?<!\d)[,\u060c]|[,\u060c](?!\d)| and | و"), re.compile(r"\s*(?:and|or|&|/|,|او)?\s*(?:و\s*)?(?:ال)?")  # not the comma of 90,000
 _LINK = re.compile(rf"(?:[\s\-/\u2010-\u2015]|{_COIN}|\b(?:and|or|to)\b|(?<![^\W_])(?:و|او|الي)(?![^\W\d_]))*")
-
-
-def shown(value: float, share: bool = False) -> str:
-    return f"{int(value) if value == int(value) else value:,}{'%' if share else ''}"
 
 
 def said(words: str) -> str:
     """The amount that these words of the owner state, as our replies write it; one that has no clear value stays as it was typed."""
     value = next((p.value for p in read(words)[1]), None)
-    return words if value is None else shown(value, bool(PERCENT_AFTER.search(words.lower())))
+    return words if value is None else f"{int(value) if value == int(value) else value:,}{'%' if PERCENT_AFTER.search(words.lower()) else ''}"
 
 
 def _skeleton(copy: str, start: int, end: int, found: list) -> str:
@@ -159,12 +153,17 @@ def _within(run, copy: str, p) -> bool:
     return any(m.start() < p.to and m.end() > p.at for m in run.finditer(copy, max(0, p.at - 24), p.to + 24))
 
 
+def is_private(copy: str, p) -> bool:
+    """`p` is a part of a phone, a card or an id number, by its groups or by the words beside it."""
+    return bool(_within(_GROUPS, copy, p) and not _within(_DATE, copy, p) or copy[p.at:p.to].isdigit() and p.to - p.at > 6 and (_ID.search(copy, max(0, p.at - 40), p.at) or _ID_AFTER.match(copy, p.to)))
+
+
 def _elsewhere(copy: str, start: int, p, coin: bool) -> bool:
     """The number `p` is plainly about something else: a date, an hour, a year, a code, "one" of something, or what the word beside it names ("our rent is ...")."""
     before, bare = copy[max(start, p.at - 40):p.at], p.typed and copy[p.at:p.to].isdigit()
     return bool(_within(_DATE, copy, p) or p.value == 1 and not PERCENT_AFTER.match(copy, p.to) or copy[p.at:p.to] in WHOLE
                 or not coin and (p.typed and (before[-1:].isascii() and before[-1:].isalpha() or _NTH.match(copy, p.to)) or (p.value or 25) <= 24 and (_CLOCK.match(copy, p.to) or _HOURS.search(before[-25:]))
-                                 or bare and 1900 <= (p.value or 0) <= 2100 and _IN.search(before) or _within(_LONG, copy, p))
+                                 or bare and 1900 <= (p.value or 0) <= 2100 and _IN.search(before) or _within(_LONG, copy, p) or is_private(copy, p))
                 or any(m.lastgroup == "other" and not _LOOSELY.match(m[0]) for m in _beside(copy, start, p)))
 
 
@@ -172,6 +171,11 @@ def _beside(copy: str, start: int, p) -> list:
     """The nouns right beside the number `p` that say what it is: "our rent is 90,000", "20,000 for purchases"."""
     near, behind = [*_FOR.finditer(copy, max(start, p.at - 40), p.at)][-1:], _FOR.search(copy, p.to, p.to + 40)
     return [*(m for m in near if _IS.fullmatch(copy, m.end(), p.at)), *([behind] if behind and (m := _OF.match(copy, p.to, behind.end())) and m.end() == behind.start() else [])]
+
+
+def _refused(copy: str, p, rows: dict) -> list:
+    """With two limits on the list (`rows`): those that have the number `p`, when the words beside it call it wrong. It is about them, not about the other one."""
+    return [q for q, v in rows.items() if v == p.value] if len(rows) > 1 and (_WRONG.match(copy, p.to) or _NOT.search(copy, max(0, p.at - 14), p.at)) else []
 
 
 def left_over(text: str, placed: set, now: dict, listed=None) -> dict:
@@ -186,16 +190,12 @@ def left_over(text: str, placed: set, now: dict, listed=None) -> dict:
         without = {m.lastgroup for m in _FOR.finditer(copy, start, end) if found}.difference(*beside.values())  # "20,000 for purchases is fine" says nothing about sales, but "20,000 for purchases, sales too" does
         for p, share, coin, _ in _numbers(copy, start, found, (), True, False):
             words = text[p.start:m.end() if (m := PERCENT_AFTER.match(text.lower(), p.end)) else p.end]
+            wrong = [] if beside[p.at] & set(LIMITS) else _refused(copy, p, listed)
             for q in now if words not in placed and (p.value is None or p.value not in placed) else ():
-                if (q == DISCOUNT and (share or p.value is None or p.value <= 100 and not coin) or q != DISCOUNT and not share) and (q in without or all(p.value != listed.get(x, "") for x in beside[p.at])) \
+                if q in wrong or not wrong and (q == DISCOUNT and (share or p.value is None or p.value <= 100 and not coin) or q != DISCOUNT and not share) and (q in without or all(p.value != listed.get(x, "") for x in beside[p.at])) \
                         and (p.value is None or now[q] not in (p.value, p.value * 1000 if len(now) == 1 else p.value)):
                     out.setdefault(q, []).append(words)
     return out
-
-
-def nudge(text: str) -> str:
-    """The words of `text` that want a listed limit changed and name no amount for it, whatever other number stands beside them."""
-    return found[0].strip(" ,.!?\u060c\u061f\n") if (found := _NUDGE.search(read(text)[0])) else ""
 
 
 def _numbers(copy: str, start: int, found: list, names, loose: bool, sure_of: bool = True) -> list:
@@ -293,7 +293,7 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = (), doubted: t
             near = near or ([] if _RULE.search(copy, left, p.at) else [m for m in names if m.end() <= left][::-1] or names)
             name = next((m for m in near if m.lastgroup != "other"), near[0]) if near and left <= near[0].start() < p.at else near[0] if near else None
             kind = name.lastgroup if name else None
-            if kind == "other" or share and here in MONEY and not rule and not name or not rule and not corrects and (_FIGURE.search(part) and (share or kind not in listed) or not here and (_OURS.search(part) and not (above and "order" in name[0] if name else False) or share and kind in MONEY)):
+            if kind == "other" or _refused(copy, p, {q: held.get(q) for q in listed}) or share and here in MONEY and not rule and not name or not rule and not corrects and (_FIGURE.search(part) and (share or kind not in listed) or not here and (_OURS.search(part) and not (above and "order" in name[0] if name else False) or share and kind in MONEY)):
                 continue  # also "100%" at a question about an amount: it is asked again
             pair = [m for m in names if name and m.end() <= name.start() and m.lastgroup in MONEY and kind in MONEY and _PAIR.fullmatch(copy, m.end(), name.start())]
             by, word = _BY.search(copy[max(start, p.at - 20):p.at]), _BEFORE.search(copy, start, p.at)

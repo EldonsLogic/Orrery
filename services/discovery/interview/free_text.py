@@ -20,7 +20,7 @@ from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, instantiate_module, strip_marks, validate_values, without_personal
 from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, long_number, over, parse_deterministic, stated, unclear_number
-from .limits import LIMITS, left_over, limits_in, nudge, said
+from .limits import LIMITS, is_private, left_over, limits_in, said
 from .number_words import number_values, read
 from .session import MAX_OFFERED, MAX_QUOTE, Session
 
@@ -99,6 +99,11 @@ _CODE_OR_AMOUNT = re.compile(
     rf"|(?<![^\W_]){_MONEY}{_GAP}?{_PLAIN}"
     rf"|(?<![^\W_])(?:[وب]ـ?)?(?![0٠۰])\d{{5,12}}(?:[.٫]\d{{1,2}})?{_GAP}?{_AFTER}(?![^\W_]|[\s:\-]{{0,3}}(?:\d|\[pd:(?:number|phone))))"
     rf"|(?<![^\W_]){_PIECE}", re.I)
+
+# A change that names no number: "double it", "a bit higher", "it's too low", «ضاعفها», «ارفعها شوي», «قليل جدا».
+_NUDGE = re.compile(r"\b(?:double|triple|halve|twice|half) (?:it|that|this|of (?:it|that|this))\b|\b(?:raise(?! a flag)|increase|lower|reduce|decrease|bump|higher|bigger|smaller)\b|\btoo (?:low|high|small|big|little|much)\b|\btimes (?:that|this|it|as)\b"
+                    r"|(?<![^\W_])(?:ضاعف|دبل|(?:ال)?ضعف|(?:ال)?نصف?(?:ها|ه)?|(?:زود|زيد|ارفع|نزل|خفض|قلل|كبر|صغر)(?:ها|ه|وها)|اعلي|اقل)"
+                    r"|(?:^|[,\u060c;.!?\u061f\n])\W*(?:هذا |هاد |ده |مبلغ )?(?:قليل|كثير|كتير|عالي|واطي)[هة]?(?: (?:جدا|شوي[هة]?|اوي|قوي|علينا|مر[هة]))*\s*(?=[,\u060c;.!?\u061f\n]|$)")
 
 
 @dataclass
@@ -257,6 +262,15 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     return read is None or read == values
 
 
+def hide_private(text: str) -> str:
+    """`text` without the phone, card and id numbers that only their groups ("4111 - 1111 - ...") or the words beside them ("call 5550000") give away."""
+    copy, phrases = read(text)
+    for p in reversed(phrases):
+        if is_private(copy, p):
+            text = f"{text[:p.start]}[pd:number]{text[p.end:]}"
+    return text
+
+
 def hide_registration(text: str, asked: Optional[str] = None) -> str:
     """`text` without the numbers that may identify a company or a person.
 
@@ -269,7 +283,7 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
     is split in a message with none of those words, and one that is split in another way, such as by letters (`tell` takes
     that one out when it is the whole message)."""
-    text = without_personal(text, "[pd:number]")
+    text = hide_private(without_personal(text, "[pd:number]"))
     strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
     out, at = [], 0
     for m in (_SPLIT_CODE if strict else _CODE_OR_AMOUNT).finditer(text):
@@ -429,6 +443,11 @@ def _doubt(s: Session, qid: str, words) -> list:
     return s.doubts[qid]
 
 
+def nudge(text: str) -> str:
+    """The words of `text` that want a listed limit changed and name no amount for it, whatever other number stands beside them."""
+    return found[0].strip(" ,.!?\u060c\u061f\n") if (found := _NUDGE.search(read(text)[0])) else ""
+
+
 def hold(s: Session, text: str, placed: set = frozenset(), before: Optional[dict] = None) -> dict:
     """The rule that stands behind every reader (WEB-062): an amount written beside a list of limits, which is not in it and which nothing `placed`, holds the
     next yes until the owner says which number counts (`Talk._settle`). It needs no AI, no name of a limit and no word that corrects. So does "double it".
@@ -455,7 +474,8 @@ def _offer(q: Question, seen: dict, text: str, mask, open_: Optional[dict] = Non
     quote = next(_owner_words(words, text), "")
     around = tuple(_HIDDEN.sub("…", hide_registration(mask(x), q.id)) for x in _around(words, quote, text)) if quote else ()
     old = open_ or {}
-    return {"typed": _more(old.get("typed"), seen), "values": _more(old.get("values"), values if quote else []), **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
+    # an amount that cannot be kept is named, and then no other one is offered for a yes
+    return {"typed": _more(old.get("typed"), seen), "values": _more(old.get("values"), values) if quote else [], **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
 
 
 def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: bool = False) -> TellResult:
@@ -561,10 +581,14 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
                 for other in [x for x, (v, _) in limits.items() if x == qid or v == value]:
                     amount, words = limits.pop(other)
                     unsure.setdefault(other, {})[words] = amount
-    for qid, (value, quote) in limits.items():
+    for qid, (value, quote) in list(limits.items()):
         if qid not in kept:
             check({"qid": qid, "values": {qid: value}, "quote": quote}, text, by_code=True)
-            out.limits += [quote] if qid in kept else []
+            if qid in kept:
+                out.limits.append(quote)
+            elif (value := limits.pop(qid)[0]) and qid != asked:  # refused ("AED90,000": no words of their own): it is on no list, so it is asked about
+                unsure.setdefault(qid, {})[quote] = value  # at its own question that one comes back, and says how to write it
+                out.dropped -= 1
     named, before = {v["country"] for _, v, *_ in kept.get("q_country", ())}, s.pending.get("q_country") or s.answers.get("q_country", {}).get("values")
     new = named.pop() if len(named) == 1 else None
     if new and before and before["country"] != new:  # the owner corrects the country: the VAT number beside it is one of the new country

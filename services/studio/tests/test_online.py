@@ -20,7 +20,7 @@ from services.studio.online_store import Limits, Store
 from services.studio import apphost, sector
 from services.studio.server import StudioConfigError
 from services.studio.talk import NAMES, _norm, plain_yes_no
-from limit_rewordings import PRIVATE
+from limit_rewordings import PRIVATE, PRIVATE_GROUPED, SAID_PRIVATE
 from test_apphost_number_marks import SAMPLE
 
 ORIGIN, PASS = "https://demo.example.test", "correct-horse-battery-staple"
@@ -1159,7 +1159,7 @@ def test_an_open_question_about_an_amount_is_stored_with_phones_hidden_and_comes
     assert next(iter(next(iter(b.app.spaces._open.values()))._sessions.values()))[0].offers[limit]["values"] == [90000]
 
 
-@pytest.mark.parametrize("text", PRIVATE)
+@pytest.mark.parametrize("text", [*PRIVATE, *PRIVATE_GROUPED, *SAID_PRIVATE])
 def test_a_private_number_beside_a_limit_is_in_no_reply_and_in_nothing_that_is_saved(make, tmp_path, text):
     """End to end: typed beside the list, below the question which amount holds and after the yes, then looked for in the database file, however it is grouped."""
     language, digits = ("ar" if any("\u0600" < c < "\u06ff" for c in text) else "en"), "".join(str(int(c)) for c in text if c.isdigit())
@@ -1172,7 +1172,7 @@ def test_a_private_number_beside_a_limit_is_in_no_reply_and_in_nothing_that_is_s
     space = next(iter(b.app.spaces._open.values()))
     saved = json.dumps(b.app.store.load(space.sid), ensure_ascii=False, default=str) + "".join(replies)
     saved += "".join(f.read_bytes().decode("utf-8", "ignore") for f in tmp_path.glob("d.sqlite*"))
-    plain = re.sub(r"(?<=\d)[,. \u066c\u00a0-](?=\d)", "", saved.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")))
+    plain = re.sub(r"(?<=\d)[,. \u066c\u00a0_\u2010-\u2015-]{1,3}(?=\d)", "", saved.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")))
     assert "75,000" in saved and digits not in plain and f"{int(digits):,}" not in saved
     assert b.answers()["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 75000}
 

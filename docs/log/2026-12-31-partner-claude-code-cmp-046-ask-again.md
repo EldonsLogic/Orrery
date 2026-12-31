@@ -31,6 +31,24 @@ catalogue tests are green. An offline run of random multi-save sequences found n
 questions that a person last gave under other facts, other than a value equal to code's own suggestion for the facts
 at posting. The real-engine case `test_06` was not run here; CI runs it.
 
+## Step 2: an address record edited after the last save
+- What: an address now counts as changed also when its record was edited after the invoice was last saved, so a
+  person's answer to registration, reverse charge or Implementing State that rests on it is asked again once after any
+  edit of it (ADR-0142 addendum 2, bullets "Which facts" and "An address record edited"; the partner's side added it to
+  the same rule). It holds on a UAE draft save, on the save that posts and on a draft saved as a note or for another
+  company. The record's time is read with the saving user's own rights, at most once per address and save, and only
+  when such an answer is left as stored. Nothing stored changes its format; no other document is written; a draft that
+  was never a UAE company's is not changed.
+- Tests: written first and red before the build. New class `TestAddressRecordEdited` (eight tests: each answer and
+  each path, the way out after a refused posting, times that cannot be compared, one read per address, a read that
+  fails: it stops a UAE draft save and the save that posts, never a save that skips the defaults), and a new case in
+  the real-engine `test_06` (an address record edited, posted straight away, a save of the
+  customer, one draft save, answered again, posted). Twenty-one guards each switched off once: every one turned a
+  test red. `test_cmp_046_invoice_facts`, the label catalogue and every other test file that imports the module or its
+  neighbours are green. A random run of 30,000 save sequences with in-place edits of addresses: answers are asked
+  again only after an edit of an address they rest on, and without such an edit the results are unchanged; 30,000
+  sequences for companies in Saudi Arabia, Egypt and Qatar give unchanged results. The real-engine case runs in CI.
+
 ## Files touched
 - `apps/engine/change_engine/change_engine/print_formats/uae_invoice_facts.py`: the rule and the message
 - `apps/engine/change_engine/change_engine/i18n/document_labels.json`: the message's label
@@ -40,6 +58,7 @@ at posting. The real-engine case `test_06` was not run here; CI runs it.
   the one new label
 - `docs/decisions/ADR-0142-uae-tax-invoice-facts-on-the-invoice.md`: addendum 2 (the accepted text and the first
   addendum are not edited)
+- `docs/compliance/uae-tax-invoice.md`: the facts table's note names addendum 2
 - `docs/open-questions.md`: Q-1045
 - `docs/PLAN.md`: row CMP-046, the exact totals are merged
 

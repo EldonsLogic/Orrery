@@ -8,7 +8,7 @@ patch, the hooks and the labels. The engine is a small fake: Company and Address
 from __future__ import annotations
 
 import contextlib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import io
 import json
 import sys
@@ -48,17 +48,30 @@ class _Engine:
                                                                      "Paris office": "France",
                                                                      "Riyadh office": "Saudi Arabia",
                                                                      "No country office": None}).items()})
-        self.db = SimpleNamespace(get_value=lambda doctype, name, field: self.rows.get((doctype, name)),
+        self.db = SimpleNamespace(get_value=self._get_value,
                                   exists=lambda doctype, name: (doctype, name) in self.rows,
                                   get_single_value=lambda doctype, field: 0)  # tax rounding per row off
         self.unreadable = set()
         self.messages = []
+        self.edited = {}  # an Address's ``modified``, by name: the last time its record was saved
+        self.time_reads = []  # the Address records whose ``modified`` was read
+        self.broken_reads = False  # every read of an Address's ``modified`` raises
+
+    def _get_value(self, doctype, name, field):
+        """The country for any other field (as before); an Address's ``modified`` from ``edited``."""
+        if field == "modified":
+            self.time_reads.append(name)
+            if self.broken_reads:
+                raise RuntimeError("the database read failed")
+            return self.edited.get(name)
+        return self.rows.get((doctype, name))
 
     session = SimpleNamespace(user="Administrator")
 
     def has_permission(self, doctype, ptype="read", doc=None, throw=False):
         name = doc if isinstance(doc, str) else getattr(doc, "name", None)  # a name, or a loaded record
         if doctype != "Customer" and (doctype, name) not in self.rows:
+            self.messages.append(f"{doctype} {name} not found")  # the engine's throw shows it, also when caught
             raise LookupError("the engine loads the record and fails on a missing one")
         return ptype == "read" and name not in self.unreadable
 
@@ -702,6 +715,216 @@ class TestAskedAgain(unittest.TestCase):
                 cancelled = self._saved(posted, docstatus=2, shipping_address_name="Abu Dhabi office")
                 self.assertEqual(getattr(cancelled, IS), "Yes")
         self.assertEqual(self._asked(), [], "said on a UAE draft only")
+
+
+class TestAddressRecordEdited(unittest.TestCase):
+    """ADR-0142 addendum 2: an address counts as changed also when its record was edited after the invoice was last
+    saved; a person's answer that rests on it is asked again once after any edit of it, on every path. Times as the
+    engine gives them: the stored invoice's as read from the database (a datetime), this save's own as set before the
+    hooks run (a text), the Address's as read (a datetime)."""
+
+    START = datetime(2026, 12, 31, 9, 0, 0)
+
+    def setUp(self):
+        self.engine = _Engine()
+        self.seconds = 0
+
+    def _tick(self):
+        self.seconds += 1
+        return self.START + timedelta(seconds=self.seconds)
+
+    def _edit(self, address):
+        """Any edit of the record (a phone number too): only its time moves, its country stays."""
+        self.engine.edited[address] = self._tick()
+
+    def _saved(self, doc, **changes):
+        stored = _stored(doc)
+        when = stored.get("modified")
+        before = _Invoice(**{**stored, "modified": datetime.fromisoformat(when) if isinstance(when, str) else when})
+        current = _Invoice(before=before, **{**stored, "modified": self._tick().isoformat(" "), **changes})
+        facts.fill_defaults(current, frappe_module=self.engine)
+        return current
+
+    def _first(self, **values):
+        doc = _Invoice(modified=self._tick().isoformat(" "), **values)
+        facts.fill_defaults(doc, frappe_module=self.engine)
+        return doc
+
+    def _asked(self):
+        return [m for m in self.engine.messages if ASKED_AGAIN in m]
+
+    def _refusal(self, doc):
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(doc, frappe_module=self.engine)
+        return str(caught.exception)
+
+    def _given(self, **answers):
+        """A UAE draft, billing in Dubai and delivery in Abu Dhabi, every fact answered by a person or by code."""
+        first = self._first(shipping_address_name="Abu Dhabi office")
+        return self._saved(first, **{SUPPLY: "2026-12-20", **answers})
+
+    def test_each_answer_resting_on_the_edited_address_is_asked_again_once(self):
+        cases = (("Abu Dhabi office", (RC, IS)), ("Dubai office", (REG, RC, IS)))  # delivery; billing
+        for address, cleared in cases:
+            with self.subTest(edited=address):
+                self.engine.messages.clear()
+                given = self._saved(self._given(**{REG: ""}), **{REG: "Yes", RC: "Yes", IS: "Yes"})
+                self.assertEqual(getattr(given, SOURCE), "ppccpc")
+                self._edit(address)
+                after = self._saved(given)
+                self.assertEqual({f: getattr(after, f) for f in (REG, RC, IS)},
+                                 {f: "" if f in cleared else getattr(given, f) for f in (REG, RC, IS)})
+                self.assertEqual(getattr(after, SOURCE), "ppccpc", "still the person's to give")
+                self.assertEqual(self._asked(), [ASKED_AGAIN + " " + ", ".join(_label(f) for f in cleared)])
+                again = self._saved(after, **{REG: "Yes", RC: "Yes", IS: "Yes"})  # answered again: kept
+                kept = self._saved(again)  # once per edit: the next saves keep the answers
+                self.assertEqual((getattr(kept, REG), getattr(kept, RC), getattr(kept, IS)), ("Yes", "Yes", "Yes"))
+                self.assertEqual(len(self._asked()), 1)
+                facts.check_before_posting(self._saved(kept, docstatus=1), frappe_module=self.engine)  # posts
+
+    def test_answers_that_rest_on_no_address_stay_and_code_s_own_values_follow_the_record(self):
+        given = self._given(**{RBB: "Yes", AGENT: "", PM: "Yes", IS: "Yes"})
+        self._edit("Abu Dhabi office")
+        self._edit("Dubai office")
+        after = self._saved(given)
+        self.assertEqual((getattr(after, RBB), getattr(after, AGENT), getattr(after, PM)), ("Yes", "", "Yes"))
+        self.assertEqual((getattr(after, IS), getattr(after, REG)), ("", "Yes"), "IS was a person's; REG code's")
+        code = self._saved(self._given())  # code's own answers: renewed from the record, never asked
+        self._edit("Dubai office")
+        self.assertEqual(_answers(self._saved(code)), _answers(code))
+        self.assertEqual(self._asked(), [ASKED_AGAIN + " " + _label(IS)])
+
+    def test_an_answer_given_in_the_save_that_notices_the_edit_is_a_new_answer_and_stays(self):
+        given = self._given(**{IS: "Yes"})
+        self._edit("Abu Dhabi office")
+        changed = self._saved(given, **{IS: "No"})
+        self.assertEqual((getattr(changed, IS), self._asked()), ("No", []))
+        # On a note's save too: given there, it is tied to its facts from then on and stays.
+        note = self._saved(self._given(**{IS: "Yes"}), is_return=1)
+        self._edit("Abu Dhabi office")
+        typed = self._saved(note, **{IS: "No"})
+        self.assertEqual((getattr(typed, IS), getattr(typed, SOURCE)[4]), ("No", "c"))
+        blank = self._saved(self._saved(self._given(**{IS: ""})), is_return=1)  # cleared by a person
+        self._edit("Abu Dhabi office")
+        typed = self._saved(blank, **{IS: "Yes"})
+        self.assertEqual((getattr(typed, IS), getattr(typed, SOURCE)[4]), ("Yes", "c"))
+
+    def test_the_save_that_posts_notices_the_edit_and_one_round_of_draft_saves_lets_it_post(self):
+        given = self._given(**{IS: "Yes", RC: "No"})
+        self._edit("Abu Dhabi office")
+        posting = self._saved(given, docstatus=1)
+        self.assertEqual((getattr(posting, IS), getattr(posting, RC)), ("", ""))
+        self.assertIn(_label(IS), self._refusal(posting))
+        # A refused posting is rolled back: the stored draft is still ``given``. The way out: save the draft.
+        cleared = self._saved(given)
+        self.assertEqual(getattr(cleared, IS), "")
+        answered = self._saved(cleared, **{IS: "Yes", RC: "No"})
+        facts.check_before_posting(self._saved(answered, docstatus=1), frappe_module=self.engine)
+        # Or give another answer in that draft save: it is new and stays.
+        other = self._saved(given, **{IS: "No"})
+        facts.check_before_posting(self._saved(other, docstatus=1, **{RC: "No"}), frappe_module=self.engine)
+
+    def test_a_note_s_or_another_company_s_save_notices_the_edit_too(self):
+        for away in ({"is_return": 1}, {"is_debit_note": 1}, {"company": "Riyadh Co"}):
+            with self.subTest(away=away):
+                given = self._given(**{IS: "Yes", RC: "No"})
+                kept = self._saved(given, **away)
+                self.assertEqual(getattr(kept, IS), "Yes", "no edit: kept")
+                self._edit("Abu Dhabi office")
+                moved = self._saved(kept, **away)
+                letters = getattr(moved, SOURCE)[1] + getattr(moved, SOURCE)[4]
+                self.assertEqual((getattr(moved, IS), getattr(moved, RC), letters), ("", "", "pp"))
+                home = self._saved(moved, is_return=0, is_debit_note=0, company="Gulf LLC")
+                self.assertEqual(getattr(home, IS), "")
+                self.assertIn(_label(IS), self._refusal(self._saved(home, docstatus=1)))
+        # An answer given on a UAE company's note is recorded under code's letter; an edit after it asks it again.
+        typed = self._saved(self._given(), is_return=1, **{IS: "Yes"})
+        self.assertEqual(getattr(typed, SOURCE)[4], "c")
+        self._edit("Abu Dhabi office")
+        self.assertEqual(getattr(self._saved(typed), IS), "")
+        self.assertEqual(self._asked(), [], "said on a UAE draft only")
+        # Back on the UAE draft straight after the edit: cleared there, and named.
+        home = self._saved(typed, is_return=0)
+        self.assertEqual((getattr(home, IS), getattr(home, SOURCE)[4]), ("", "p"))
+        self.assertEqual(self._asked(), [ASKED_AGAIN + " " + _label(IS)])
+
+    def test_times_that_cannot_be_compared_count_as_not_edited_so_nobody_is_stuck(self):
+        given = self._given(**{IS: "Yes"})
+        stamp = datetime.fromisoformat(given.modified)
+        for name, edited, invoice in (("same time", stamp, {}), ("before the last save", stamp.replace(second=0), {}),
+                                      ("not a time", "yesterday", {}), ("no time", None, {}),
+                                      ("text", (stamp.replace(microsecond=1)).isoformat(" "), {"modified": None})):
+            with self.subTest(name):
+                self.engine.edited["Abu Dhabi office"] = edited
+                self.assertEqual(getattr(self._saved(_Invoice(**{**_stored(given), **invoice})), IS), "Yes")
+        self.engine.edited["Abu Dhabi office"] = stamp.replace(microsecond=1, tzinfo=timezone.utc)
+        self.assertEqual(getattr(self._saved(given), IS), "Yes", "a time with a zone cannot be compared")
+        self.engine.edited["Abu Dhabi office"] = stamp.replace(microsecond=1).isoformat(" ")
+        self.assertEqual(getattr(self._saved(given), IS), "", "a time given as text is read")
+        # An address the saving user may not read, or one deleted, is compared by its name only: posts.
+        for hide in ("unreadable", "deleted"):
+            with self.subTest(hide):
+                engine = self.engine = _Engine()
+                given = self._given(**{IS: "Yes", RC: "No"})
+                self._edit("Abu Dhabi office")
+                if hide == "unreadable":
+                    engine.unreadable.add("Abu Dhabi office")
+                else:
+                    del engine.rows[("Address", "Abu Dhabi office")]
+                saved = self._saved(self._saved(given))
+                self.assertEqual(getattr(saved, IS), "Yes")
+                self.assertNotIn(_label(IS), " ".join(engine.messages))
+                self.assertNotIn("not found", " ".join(engine.messages))
+        # A time later than this save's own (a clock set back) is used only once that time has passed: asked once.
+        self.engine = _Engine()
+        given = self._given(**{IS: "Yes"})
+        self.engine.edited["Abu Dhabi office"] = datetime.fromisoformat(given.modified).replace(minute=30)
+        early = self._saved(given)
+        self.assertEqual(getattr(early, IS), "Yes")
+        self.seconds += 40 * 60
+        late = self._saved(early)
+        self.assertEqual((getattr(late, IS), getattr(self._saved(late, **{IS: "Yes"}), IS)), ("", "Yes"))
+
+    def test_one_read_per_address_and_save_and_none_without_a_person_s_answer_to_protect(self):
+        same = self._saved(self._first(), **{IS: "Yes", RC: "No"})  # billing and delivery: one record
+        self.engine.time_reads.clear()
+        self._saved(same)
+        self.assertEqual(self.engine.time_reads, ["Dubai office"])
+        code = self._given()  # code's own answers only
+        self.engine.time_reads.clear()
+        self._saved(code)
+        self._saved(code, docstatus=1)
+        self._saved(code, is_return=1)
+        self._saved(code, shipping_address_name="Paris office", **{IS: "Yes"})  # a fact changed: no time needed
+        cleared = self._saved(code, is_return=1, **{IS: ""})  # code's value cleared on a note: blank, code's letter
+        self.assertEqual((getattr(cleared, IS), getattr(cleared, SOURCE)[4]), ("", "c"))
+        self._edit("Abu Dhabi office")
+        self.assertEqual(getattr(self._saved(cleared, is_return=0), SOURCE)[4], "c")
+        self._saved(_Invoice(**{**_stored(same), "modified": None}))  # no time of the stored invoice: no comparison
+        self.assertEqual(self.engine.time_reads, [])
+        # Another market's draft: no read, and a typed answer stays as before.
+        riyadh = self._first(company="Riyadh Co", **{IS: "Yes"})
+        self._edit("Dubai office")
+        self.engine.time_reads.clear()
+        self.assertEqual(getattr(self._saved(self._saved(riyadh)), IS), "Yes")
+        self.assertEqual(self.engine.time_reads, [])
+
+    def test_a_read_that_fails_stops_a_uae_draft_save_and_never_a_save_that_skips_the_defaults(self):
+        given = self._given(**{IS: "Yes"})
+        self._edit("Abu Dhabi office")
+        self.engine.broken_reads = True
+        for state in ({}, {"docstatus": 1}):  # a UAE draft save, the save that posts: fail closed
+            with self.subTest(state=state), self.assertRaises(RuntimeError):
+                self._saved(given, **state)
+        for away in ({"company": "Riyadh Co"}, {"is_return": 1}):
+            with self.subTest(away=away):
+                self.assertEqual(getattr(self._saved(given, **away), IS), "Yes", "counted as not edited")
+        # A note of another market with an answer typed on it: a failed read of its company counts as not the UAE's.
+        self.engine.broken_reads = False
+        note = self._saved(self._first(company="Riyadh Co", is_return=1), **{IS: "Yes"})
+        self._edit("Dubai office")
+        self.engine.db.get_value = mock.Mock(side_effect=RuntimeError("the database read failed"))
+        self.assertEqual(getattr(self._saved(note), IS), "Yes")
 
 
 class TestPosting(unittest.TestCase):

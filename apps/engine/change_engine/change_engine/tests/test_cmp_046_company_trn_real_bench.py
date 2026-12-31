@@ -16,6 +16,9 @@ what the offline suites can only assume (#1182 review Low 2):
 - on a save that suggests nothing (here a debit note), a new customer and an amendment's first save ask every answer
   again, and an Implementing State answer given there stays tied to the delivery address (ADR-0142 addendum of
   2026-12-31, Proposed).
+- a person's answer is asked again when its facts change, also when the address record it rests on is edited after the
+  invoice was last saved (ADR-0142 addendum 2): posting straight away is refused, a save of the customer changes
+  nothing, and after one draft save and the answers given again the invoice posts.
 
 The company, its addresses, the customer, the items and the invoices are made here and removed at the end, except
 the company, which stays as other bench classes' companies do; its default tax templates are default again at the end,
@@ -364,3 +367,35 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
             finally:
                 frappe.db.set_value("Customer", CUSTOMER, "tax_id", None)
                 frappe.db.commit()
+
+        with self.subTest("the address record is edited after the last save: asked again once, then it posts"):
+            registered = DOCUMENT_LABELS[facts.LABEL_KEYS[facts.BUYER_REGISTERED_FIELD]][1]
+            doc = self._reloaded(self._draft())  # registration "No" by a person; billing and delivery: one record
+            doc.set(IMPLEMENTING, "Yes")
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            address = frappe.get_doc("Address", self._buyer)
+            address.phone = "+971 4 000 0000"  # any edit of the record; its country stays
+            address.save(ignore_permissions=True)
+            frappe.db.commit()
+            frappe.local.message_log = []
+            self.assertIn(ASKED, self._refused(self._reloaded(doc)))  # posted straight away: asked again
+            self.assertIn(f"{again} {registered}, {ASKED}", _messages())
+            frappe.get_doc("Customer", CUSTOMER).save(ignore_permissions=True)  # a save of the customer: no edit
+            frappe.db.commit()
+            doc = self._reloaded(doc)
+            self.assertEqual(doc.get(IMPLEMENTING), "Yes", "a refused posting changes nothing")
+            frappe.local.message_log = []
+            doc.save(ignore_permissions=True)  # the way out: save the draft, then answer again
+            frappe.db.commit()
+            self.assertEqual(self._reloaded(doc).get(IMPLEMENTING) or "", "")
+            self.assertIn(f"{again} {registered}, {ASKED}", _messages())
+            doc = self._reloaded(doc)
+            doc.set(facts.BUYER_REGISTERED_FIELD, "No")
+            doc.set(IMPLEMENTING, "Yes")
+            doc.save(ignore_permissions=True)
+            frappe.db.commit()
+            self._reloaded(doc).submit()
+            frappe.db.commit()
+            posted = self._reloaded(doc)
+            self.assertEqual((posted.docstatus, posted.get(IMPLEMENTING)), (1, "Yes"))

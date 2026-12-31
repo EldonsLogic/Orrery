@@ -13,6 +13,7 @@ Last part of the test adapter for BPL-061: the text of engine adapter contract 0
 - services/blueprint/adapter: `fake.py`, `fake_plan.py`, `fake_run.py`, `fake_backward.py`, `fake_modules.py`, `fake_mapping.py`, `fake_rights.py`, `fake_model.py`, `fake_documents.py`, `README.md`.
 - services/blueprint/tests/adapter: `test_adp_module_undo.py` and `test_adp_module_first_try.py` are new; changes in the other module files, `module_build.py`, `test_adp_binding.py`, `test_fake_kept_documents.py`, `test_fake_selfcheck.py`.
 - services/blueprint/tests/compiler: `test_cmp_props.py`; two older rollback tests in `test_cmp_incremental.py`, see below.
+- services/studio: `session.py` and `tests/test_studio_incremental.py`, see below.
 - docs: ADR-0192 (Proposed) with its index line, Q-1038 and Q-1039, the row BPL-061.
 
 ## What is new in the adapter
@@ -21,6 +22,8 @@ Last part of the test adapter for BPL-061: the text of engine adapter contract 0
 - An artifact of schema 0.5.0 in which a step has no other half is refused before it runs.
 - A first switch-on that was undone may come again with corrected settings, as long as nothing on the site can hold the old ones.
 - A range that was narrowed while an entity was away does not come back with it. The entity is compared with every range that the role had since it left.
+
+- Studio read only the forward steps when it said "can be rolled back". It reads the undo too now, in all three places. No screen edits a field, so nobody could reach the difference. For such a plan the line under "compile" would give the reason of a first build ("no stored inverse"), which is not the reason here; the words are left for a later change.
 
 ## Version lists
 - The test adapter lists contract and artifact schema 0.5.0. No adapter that a customer uses does. The same code with the older lists still refuses every module artifact (a case holds that).

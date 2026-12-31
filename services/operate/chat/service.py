@@ -33,6 +33,11 @@ def _sha(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _audit_hash(thash: str) -> str:
+    """`text_sha256` as the event registry wants it: 64 hex characters, without the prefix the message store keeps."""
+    return thash.removeprefix("sha256:")
+
+
 class ChatService:
     def __init__(self, *, store, runtime_factory, ids, clock, audit=None, router=None, retention=None,
                  limits: ChatLimits = ChatLimits(), frame_for=default_frame, default_locale: str = "en",
@@ -201,8 +206,9 @@ class ChatService:
                                                                                lang.locale)))
         self.store.save_session(Session(**{**session.__dict__, "locale": lang.locale, "last_active": self.clock()}))
         self._audit(p, "chat.message_received", {
-            "session_id": session.session_id, "message_id": message_id, "run_id": run_id, "text_sha256": thash,
-            "text_len": len(text), "locale": lang.locale, "mixed": lang.mixed, "mode": mode}, {"audit_id": cid})
+            "session_id": session.session_id, "message_id": message_id, "run_id": run_id,
+            "text_sha256": _audit_hash(thash), "text_len": len(text), "locale": lang.locale, "mixed": lang.mixed,
+            "mode": mode}, {"audit_id": cid})
         log.info("chat message session=%s len=%d locale=%s mode=%s", session.session_id, len(text), lang.locale, mode)
         runtime = None if direct is not None else self.factory(RunSetup(window, mode, lang.locale, token))
         ctx = RuntimeContext(principal=p, thread_id=session.thread_id, run_id=run_id, user_text=text,
@@ -255,7 +261,7 @@ class ChatService:
         outcome = final["status"]
         self._audit(p, "chat.message_sent", {
             "session_id": session.session_id, "message_id": aid, "in_reply_to": message_id, "run_id": run_id,
-            "text_sha256": _sha(reply), "text_len": len(reply), "locale": lang.locale, "outcome": outcome},
+            "text_sha256": _audit_hash(_sha(reply)), "text_len": len(reply), "locale": lang.locale, "outcome": outcome},
             {"audit_id": cid})
         self._audit(p, "chat.turn_completed", {
             "mode": mode, "latency_ms": max(0, int(round((self.clock() - t0) * 1000))),

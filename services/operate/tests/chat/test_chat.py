@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 from chat_helpers import ALICE, BOB, OTHER, Audit, Factory, collect, last, make, text_events, texts
@@ -323,7 +324,7 @@ def test_audit_has_hash_and_length_never_bodies():
     for needle in (secret, "secret-reply-text", "IBAN", "الراتب"):
         assert needle not in blob
     rec = audit.items[0][3]
-    assert rec["text_len"] == len(secret) and rec["text_sha256"].startswith("sha256:") and rec["locale"] == "en"
+    assert rec["text_len"] == len(secret) and re.fullmatch("[0-9a-f]{64}", rec["text_sha256"]) and rec["locale"] == "en"
     sent = audit.items[1][3]
     assert sent["text_len"] == len("answer with secret-reply-text") and sent["outcome"] == "done"
     assert audit.items[0][0] == "t_acme" and audit.items[0][1] == "u_1"

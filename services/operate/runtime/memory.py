@@ -62,7 +62,8 @@ class TickClock:
 
 class StoreEventSink:
     """EventSink over an evstream store. A write fault is logged and swallowed: auditing never breaks a run. The
-    correlation id of an event is `trace.audit_id`; without one the event gets its own, never the run id."""
+    correlation id of an event is `trace.audit_id`; without one the event gets its own, never the run id. The line names
+    the event and the registry's code only: the error's own text, and so a traceback, quotes the refused value."""
 
     def __init__(self, store, ids, clock_dt=None, service: str = "operate.runtime", build_event=None, context=None):
         from agui.ports import new_audit_id  # lazy, as below: path set by the host
@@ -80,5 +81,5 @@ class StoreEventSink:
             if self._clock_dt:
                 kw["clock"] = self._clock_dt
             self._store.append(self._build(ctx, type, data, trace=trace, **kw))
-        except Exception:
-            log.exception("runtime event write failed type=%s", type)
+        except Exception as exc:
+            log.error("runtime event write failed type=%s code=%s", type, getattr(exc, "code", exc.__class__.__name__))

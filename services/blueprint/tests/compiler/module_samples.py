@@ -4,7 +4,7 @@ with bpdiff and the compiler's own validation, component gate, checks and sealin
 for `revisions(name)` must equal these files, and its steps for every other pair must equal these
 (test_cmp_modules.py). The ledger flag here is only as wide as the samples need.
 Below the samples: the example mapping as each revision needs it, and the rules of engine-adapter.md 5.6.6 and 9.4 item 8
-that the test adapter has still to take over. The ones it has are in adapter/fake_modules.py.
+that the test adapter has still to take over. The ones it has are in adapter/fake_modules.py and fake_mapping.py.
 
 Data: contracts/examples/blueprint-modules-minimal.json and its mapping, the fixture registry, and synthetic manifests
 for the three module components the registry has none for. Nothing here is a real company or component.
@@ -17,6 +17,7 @@ import hashlib
 import bpdiff
 import cmp_helpers as H
 from adapter import fake_modules
+from adapter.fake_mapping import _right
 from compiler import artifact as art
 from compiler.components import resolve_components
 from compiler.core import _ref
@@ -183,90 +184,6 @@ def mapping_for(bp: dict) -> dict:
     if "marketing" not in on:
         del m["marketingAudience"]
     return m
-
-
-def returned_conflicts(built: tuple[dict, dict], base: tuple[dict, dict], target: tuple[dict, dict]) -> list[str]:
-    """9.4 item 8: what has changed in the modules, and in the entries, that come back in this plan. Each argument is a
-    mapping with its Blueprint revision: the one the records were built on, the one without the modules, and the one that
-    brings them back. The adapter's check: the compiler has no `built`."""
-    (held, first), (was, off), (back, now) = built, base, target
-    on = [set(bp.get("modules", {})) for bp in (first, off, now)]
-    returned, stayed = (on[0] - on[1]) & on[2], {e["blueprintEntity"] for e in was["entities"]}
-    # an entry comes back with a module that it had, or under another one
-    names = {n for k in returned for n in first["modules"][k]["entities"].values()}
-    names |= {n for k in on[2] for n in now["modules"][k]["entities"].values()}
-    names &= {e["blueprintEntity"] for e in held["entities"]} - stayed
-    fields = [{e["id"]: {f["id"] for f in e["fields"]} for e in bp["entities"]} for bp in (first, now)]
-    out = []
-    for name in sorted(names & fields[0].keys() & fields[1].keys()):
-        same = fields[0][name] & fields[1][name]  # also what was removed meanwhile and is added again: its values were kept
-        out += _differ(_entry_parts(held, name, same), _entry_parts(back, name, same))
-        roles = sorted({r["blueprintRole"] for m in (held, back) for r in m["roles"]})
-        out += [f"grant {role}.{name}" for role in roles if _grant_conflict((held, first), (back, now), role, name, same)]
-    return sorted(out + _differ(_module_parts(held, first, returned), _module_parts(back, now, returned)))
-
-
-def _differ(a: list[tuple], b: list[tuple]) -> list[str]:
-    """The names that two lists of (name, value) do not say the same of; what is given twice counts twice."""
-    said: tuple[dict, dict] = ({}, {})
-    for side, pairs in zip(said, (a, b)):
-        for name, value in pairs:
-            side.setdefault(name, []).append(H.canonical(value))  # 1 and true are two values
-    return [k for k in said[0].keys() | said[1].keys() if said[0].get(k) != said[1].get(k)]
-
-
-def _entry_parts(m: dict, name: str, same: set) -> list[tuple]:
-    """The entry without its grants. A field counts when it is in `same`; the reason of an `unmapped` line is a remark."""
-    entries = [e for e in m["entities"] if e["blueprintEntity"] == name]
-    return ([(f"{name} {k}", v) for e in entries for k, v in e.items() if k not in ("concepts", "fields")]
-            + [(f"field {name}.{f['blueprintField']}", f) for e in entries for f in e["fields"] if f["blueprintField"] in same]
-            + [(f"operation {o['id']}", o) for o in m["operations"] if name in (o.get("fromEntity"), o.get("toEntity"))]
-            + [(f"unmapped {name}.{f}", None) for f in sorted({u["blueprintField"] for u in m.get("unmapped", [])
-                                                                if u["blueprintEntity"] == name} & same)])
-
-
-def _module_parts(m: dict, bp: dict, keys: set) -> list[tuple]:
-    return ([(f"module {k}", fake_modules.bare(bp["modules"][k])) for k in keys]
-            + [(f"setting {s['setting']}", s) for s in m.get("moduleSettings", []) if s["setting"].split(".")[0] in keys]
-            + [("marketingAudience", m.get("marketingAudience"))] * ("marketing" in keys))
-
-
-CLOSED = {None: 0, "read": 1, "none": 2}  # how closed a field is for a role: open, read-only, hidden
-
-
-def _role_right(bp: dict, role: str, name: str) -> tuple[set, dict | None]:
-    return _right(next((r for r in bp["roles"] if r["id"] == role), None), name)
-
-
-def _right(role: dict | None, name: str) -> tuple[set, dict | None]:
-    """(actions, field -> how closed) that a Blueprint role has on an entity; no row for it: no action, every field hidden."""
-    row = next((p for p in (role or {}).get("permissions", []) if p["entity"] == name), None)
-    if row is None:
-        return set(), None
-    return set(row["actions"]), {**{f: 1 for f in row.get("readOnlyFields", [])}, **{f: 2 for f in row.get("hiddenFields", [])}}
-
-
-def _granted(m: dict, role: str, name: str) -> tuple[set, list[dict]]:
-    """(actions, the masks of each grant) that a mapping gives; what is given twice counts together."""
-    grants = [g for r in m["roles"] if r["blueprintRole"] == role for g in r["grants"] if g["blueprintEntity"] == name]
-    return {a for g in grants for a in g["actions"]}, [
-        {f["blueprintField"]: CLOSED[f["access"]] for f in g.get("fieldMasks", [])} for g in grants]
-
-
-def _grant_conflict(built: tuple, target: tuple, role: str, name: str, same: set) -> bool:
-    """What the Blueprint did not change in the role comes back as it was. What it did change since the records were built,
-    an action or how closed a field is, comes back no wider than the role says now."""
-    (acts, masks), (again, now_masks) = _granted(built[0], role, name), _granted(target[0], role, name)
-    (may, closed), (may_now, closed_now) = _role_right(built[1], role, name), _role_right(target[1], role, name)
-    for action in acts | again:
-        if (action in again) != (action in acts) if (action in may) == (action in may_now) else action in again - may_now:
-            return True
-    for field in {f["id"] for e in target[1]["entities"] if e["id"] == name for f in e["fields"]}:
-        before, after = (2 if c is None else c.get(field, 0) for c in (closed, closed_now))
-        mask, now = (min((g.get(field, 0) for g in given), default=2) for given in (masks, now_masks))
-        if now != mask if field in same and before == after else now < after:
-            return True
-    return False
 
 
 # --- a role step while a module is off (engine-adapter.md 5.6.6); the test adapter takes this over

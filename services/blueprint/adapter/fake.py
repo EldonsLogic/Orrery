@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
-from . import fake_modules
+from . import fake_mapping, fake_modules
 from .fake_backward import out_of_order
 from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
@@ -84,7 +84,7 @@ class FakeAdapter(Planning, Running):
         self._lock_hook: Callable[[], None] | None = None
         self.dropped_data: list[str] = []  # nothing ever appends: the fake never removes stored data (ADP-C-050)
         self._exec_log: list[dict] = []  # every step run, forward or compensating, in order: independent execution evidence (ADP-C-047)
-        self._records: dict[str, set[str]] = {}  # entity -> its engine records, as a mapping gives them (use_mapping); internal
+        self._mappings: dict[int, dict] = {}  # Blueprint revision -> its mapping (use_mapping); internal
         self._kept: dict[str, dict] = {}  # auditId of a run -> the documents its `keptDocuments` counted (5.6.6); internal
 
     # ---------------------------------------------------------------- test hooks
@@ -141,11 +141,16 @@ class FakeAdapter(Planning, Running):
         self._need_hooks()
         self.sites[tenant_id].documents[(module, document_id)] = finished
 
-    def use_mapping(self, mapping):
-        """Which engine record holds each Blueprint entity (contracts/engine-mapping.md); without it, each has one of its own."""
+    def use_mapping(self, mapping, revision=0):
+        """The mapping (contracts/engine-mapping.md) from this Blueprint revision on, until a later one has its own. Without any,
+        each entity has a record of its own."""
         self._need_hooks()
-        self._records = {e["blueprintEntity"]: {r for r in (e.get("engineDocType"), *(x["engineDocType"] for x in e.get("engineRecords", []))) if r}
-                         for e in mapping["entities"]}
+        self._mappings[revision] = copy.deepcopy(mapping)
+
+    def _mapping(self, revision: dict | None) -> dict | None:
+        """The mapping that fits a revision ({hash, revision}, or None before the first one)."""
+        there = [n for n in self._mappings if n <= (revision["revision"] if revision else 0)]
+        return self._mappings[max(there)] if there else None
 
     def kept_record(self, audit_id):
         """The adapter's own record of the documents that a run counted (5.6.6). Never part of a response."""
@@ -421,7 +426,8 @@ class FakeAdapter(Planning, Running):
         unknown = sorted({r for m in inp["members"] for r in m["roleIds"] if r not in active_roles})
         if unknown:
             raise AdapterError("unknown_role", {"fields": ["/members/roleIds"]})
-        mixed = {m["memberRef"]: _mixed_ranges(site.config, m["roleIds"], self._records) for m in inp["members"] if m["status"] == "active"}
+        records = fake_mapping.records_of(site, self._mapping(site.applied and site.applied["revision"]))
+        mixed = {m["memberRef"]: _mixed_ranges(site.config, m["roleIds"], records) for m in inp["members"] if m["status"] == "active"}
         if any(mixed.values()):
             raise AdapterError("scope_conflict", {"fields": ["/members/roleIds"], "conflicts": [
                 {"memberRef": ref, "entities": mixed[ref][:100]} for ref in sorted(mixed) if mixed[ref]]})

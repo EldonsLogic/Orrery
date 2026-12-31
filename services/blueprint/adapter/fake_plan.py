@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 
-from . import fake_modules
+from . import fake_mapping, fake_modules
 from .contract import sha
 from .fake_backward import INLINE_SCHEMAS, detached, names_what_is_missing, restorable
 from .fake_model import (PLAN_TOKEN_TTL, PROTECTED_ENTITIES, SEMANTIC_PROPS, SETTINGS, STEP_KINDS, AdapterError, _cfg_segs, _key,
@@ -68,6 +68,11 @@ class Planning:
             if reason:
                 entry["reasonCode"] = reason
             steps.append(entry)
+        was, now = (self._mapping(ref) for ref in (artifact["blueprint"]["base"], artifact["blueprint"]["target"]))
+        refused = fake_mapping.refused(site, trial or site, artifact, was, now)
+        for entry in steps:
+            if entry["seq"] in refused and entry["disposition"] not in ("blocked", "unsupported"):
+                entry.update(disposition="blocked", reasonCode=refused[entry["seq"]])
         if site.state == "recovery_required":
             steps = [{"seq": s["seq"], "disposition": "blocked", "ddlImpact": s["ddlImpact"], "reasonCode": "recovery_required"} for s in steps]
         kinds = {s["disposition"] for s in steps}
@@ -100,7 +105,8 @@ class Planning:
                 return "blocked", "subject_missing", ddl
             held = site.retained.get(pointer)
             if held is not None:
-                if not restorable(held["definition"], split[0].get(pointer, [defn]), split[2].get(pointer)):
+                if not restorable(held["definition"], split[0].get(pointer, [defn]), split[2].get(pointer)) \
+                        or held.get("concepts", []) != params.get("concepts", []):  # part of the definition (9.3)
                     return "blocked", "definition_conflict", ddl
             elif elem is not _MISSING and kind.endswith(".add") and not (pointer in split[1] and elem == defn):
                 return "blocked", "subject_exists", ddl

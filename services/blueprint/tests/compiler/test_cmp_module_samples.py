@@ -9,10 +9,11 @@ import pytest
 import cmp_helpers as H
 import bpdiff
 import module_samples as M
+from adapter.fake_mapping import returned_conflicts, stays
 from compiler import artifact as art
 from compiler import compile_blueprint
 from compiler.components import resolve_components
-from compiler.mapping import check_mapping, mapping_conflicts
+from compiler.mapping import can_stay, check_mapping, mapping_conflicts
 from validator import ValidationContext, validate
 
 
@@ -269,8 +270,14 @@ def _again(on=KEYS, off=()):
         for m, _ in (pairs[0], pairs[2]):
             m["roles"][0]["grants"].append({"blueprintEntity": "bom", "actions": ["read", "create"],
                                             "fieldMasks": [{"blueprintField": "bom_item", "access": "none"}]})
-    assert M.returned_conflicts(*pairs) == []
+    assert returned_conflicts(*pairs) == []
     return pairs
+
+
+def test_the_adapter_and_the_compiler_agree_which_entry_stays_without_a_concept():
+    entries = [e for e in M.mapping()["entities"] if e.get("concepts")]
+    entries += [{**e, "fields": []} for e in entries]
+    assert {stays(e) for e in entries} == {True, False} and [stays(e) for e in entries] == [can_stay(e) for e in entries]
 
 
 def _passes(base, target):
@@ -320,49 +327,49 @@ def test_only_the_adapter_sees_what_comes_back_changed(edit, found):
     built, base, target = _again()
     edit(target[0])
     assert _passes(base, target)
-    assert M.returned_conflicts(built, base, target) == found
+    assert returned_conflicts(built, base, target) == found
 
 
 def test_a_number_and_a_yes_are_two_values_for_the_adapter_too():
     built, base, target = _again()
     for (m, _), value in ((built, 1), (target, True)):
         _entry(m, "crm_activity")["engineRecords"][1]["fixedValues"]["all_day"] = value
-    assert M.returned_conflicts(built, base, target) == ["crm_activity engineRecords"]
+    assert returned_conflicts(built, base, target) == ["crm_activity engineRecords"]
 
 
 def test_the_reason_of_an_unmapped_line_may_change_while_the_module_is_off():
     built, base, target = _again()
     next(u for u in target[0]["unmapped"] if u["blueprintEntity"] == "bom")["reason"] = "Another remark."
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
 
 
 def test_a_module_that_stays_on_or_is_new_does_not_come_back():
     """The compiler compares a module that is on in both revisions; one that was never on has nothing to be compared with."""
     built, base, target = _again(on=("manufacturing", "projects"), off=("projects",))
     _setting(target[0], "projects.taskStatuses")["engineTargets"].pop()
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     assert _conflicts(base[0], target[0], base[1], target[1]) == ["setting projects.taskStatuses"]
     _entry(target[0], "lead")["engineDocType"] = "Contact"  # an entry that stayed is the compiler's as well
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     assert "entity lead" in _conflicts(base[0], target[0], base[1], target[1])
     never = M._with((), 1)
     now = M._with(("manufacturing",), 3)
-    assert M.returned_conflicts((M.mapping_for(never), never), base, (M.mapping_for(now), now)) == []
+    assert returned_conflicts((M.mapping_for(never), never), base, (M.mapping_for(now), now)) == []
 
 
 def test_switching_modules_with_unchanged_mappings_reports_nothing_in_any_order():
     """Whatever was on when the records were built, whatever went off, and whatever comes back, alone or with others."""
     pairs = {c: (M.mapping_for(bp), bp) for c in SETS for bp in [M._with(c, 1)]}
-    assert [o for o in itertools.product(SETS, repeat=3) if M.returned_conflicts(*(pairs[c] for c in o))] == []
+    assert [o for o in itertools.product(SETS, repeat=3) if returned_conflicts(*(pairs[c] for c in o))] == []
 
 
 def test_what_belongs_to_a_module_that_stays_off_is_not_compared():
     docs = M._with(("manufacturing", "projects"), 1), M._with((), 2), M._with(("projects",), 3)
     built, base, target = ((M.mapping_for(bp), bp) for bp in docs)
     target[0]["moduleSettings"].append({**_setting(built[0], "manufacturing.materialTransfer"), "engineTargets": []})
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     _setting(target[0], "projects.taskStatuses")["engineTargets"] = []
-    assert M.returned_conflicts(built, base, target) == ["setting projects.taskStatuses"]
+    assert returned_conflicts(built, base, target) == ["setting projects.taskStatuses"]
 
 
 def _without(pair, name):
@@ -378,28 +385,28 @@ def test_an_entity_removed_while_its_module_was_off_and_added_again_is_compared(
     """Its records were kept (5.6, restore rule), so its entry and its grants come back as they were."""
     built, base, target = _again()
     base = _without(base, "bom")
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     _entry(target[0], "bom")["submittable"] = not _entry(target[0], "bom")["submittable"]
     _bom(target[0])["actions"].append("submit")
-    assert M.returned_conflicts(built, base, target) == ["bom submittable", "grant owner.bom"]
+    assert returned_conflicts(built, base, target) == ["bom submittable", "grant owner.bom"]
 
 
 def test_an_entry_that_could_have_stayed_is_compared_when_its_entity_was_removed_meanwhile():
     built, base, target = _again(on=("crm", "marketing"))
     base = _without(base, "lead")
     _entry(target[0], "lead")["engineDocType"] = "Contact"
-    assert M.returned_conflicts(built, base, target) == ["lead engineDocType"]
+    assert returned_conflicts(built, base, target) == ["lead engineDocType"]
     off = M._with(("manufacturing",), 3)  # added again while its module stays off: no module comes back
     m = M.mapping_for(off)
     _entry(m, "lead")["engineDocType"] = "Contact"
-    assert M.returned_conflicts(built, base, (m, off)) == []
+    assert returned_conflicts(built, base, (m, off)) == []
 
 
 def test_an_entry_that_stayed_while_its_module_was_off_is_left_to_the_compiler():
     built, base, target = _again(on=("crm", "marketing"))
     _entry(target[0], "lead")["engineDocType"] = "Contact"
     assert _conflicts(base[0], target[0], base[1], target[1]) == ["entity lead"]
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
 
 
 def test_an_entry_that_comes_back_under_another_module_is_compared():
@@ -407,12 +414,12 @@ def test_an_entry_that_comes_back_under_another_module_is_compared():
     bp = M._with(("projects",), 3)
     bp["modules"]["projects"]["entities"]["task"] = "crm_activity"
     m = M.mapping_for(bp)
-    assert "crm_activity engineRecords" not in M.returned_conflicts(built, base, (m, bp))
+    assert "crm_activity engineRecords" not in returned_conflicts(built, base, (m, bp))
     _entry(m, "crm_activity")["engineRecords"].pop()
-    assert "crm_activity engineRecords" in M.returned_conflicts(built, base, (m, bp))
+    assert "crm_activity engineRecords" in returned_conflicts(built, base, (m, bp))
     # also when that module was on all the time and only its concept moved
     base = M._with(("projects",), 2)
-    assert "crm_activity engineRecords" in M.returned_conflicts(built, (M.mapping_for(base), base), (m, bp))
+    assert "crm_activity engineRecords" in returned_conflicts(built, (M.mapping_for(base), base), (m, bp))
 
 
 def test_a_field_counts_when_the_records_have_it_and_the_newest_revision_still_does():
@@ -425,12 +432,12 @@ def test_a_field_counts_when_the_records_have_it_and_the_newest_revision_still_d
 
     built, base, target = _again()  # removed for good
     fields(base, "subject"), fields(target, "subject")
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     built, base, target = _again()  # removed while the module was off, and added again with it: its values were kept
     fields(base, "subject")
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     _entry(target[0], "crm_activity")["fields"][1]["engineType"] = "Date"
-    assert M.returned_conflicts(built, base, target) == ["field crm_activity.due_at"]
+    assert returned_conflicts(built, base, target) == ["field crm_activity.due_at"]
 
 
 def test_the_provenance_of_a_template_or_a_test_is_left_out():
@@ -438,18 +445,18 @@ def test_the_provenance_of_a_template_or_a_test_is_left_out():
     marketing = target[1]["modules"]["marketing"]
     for part in ("emailTemplates", "abTests"):
         marketing[part][0]["provenance"] = {"source": "human", "humanEdited": True}
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     marketing["abTests"][0]["testAudiencePercent"] += 1
-    assert M.returned_conflicts(built, base, target) == ["module marketing"]
+    assert returned_conflicts(built, base, target) == ["module marketing"]
 
 
 def test_the_module_itself_comes_back_as_it_was_its_viewers_included():
     built, base, target = _again()
     crm = target[1]["modules"]["crm"]
     crm["provenance"] = {"source": "template", "humanEdited": True}  # left out of every comparison of two nodes
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     crm["roles"]["view"] = ["sales_rep"]
-    assert M.returned_conflicts(built, base, target) == ["module crm"]
+    assert returned_conflicts(built, base, target) == ["module crm"]
 
 
 def _right(bp, **change):
@@ -487,7 +494,7 @@ def test_a_role_that_the_blueprint_changed_meanwhile_wins_and_nothing_comes_back
     _right(target[1], **after)
     _bom(target[0])["actions"] = back
     _masked(target[0], mask)
-    assert (M.returned_conflicts(built, base, target) == []) is ok
+    assert (returned_conflicts(built, base, target) == []) is ok
 
 
 def test_a_field_that_is_new_since_then_has_nothing_to_be_compared_with():
@@ -497,9 +504,9 @@ def test_a_field_that_is_new_since_then_has_nothing_to_be_compared_with():
     _entry(target[0], "bom")["fields"].append({"blueprintField": "note", "blueprintType": "text",
                                                "engineField": "company_note", "engineType": "Small Text"})
     _bom(target[0])["fieldMasks"].append({"blueprintField": "note", "access": "read"})
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
     _right(target[1], hiddenFields=["note"])  # but it is as closed as the role says
-    assert M.returned_conflicts(built, base, target) == ["grant owner.bom"]
+    assert returned_conflicts(built, base, target) == ["grant owner.bom"]
 
 
 def test_a_role_that_gained_the_entity_meanwhile_may_get_a_grant_on_it():
@@ -508,17 +515,17 @@ def test_a_role_that_gained_the_entity_meanwhile_may_get_a_grant_on_it():
     role["permissions"] = [p for p in role["permissions"] if p["entity"] != "bom"]
     built[0]["roles"][0]["grants"].remove(_bom(built[0]))
     _masked(target[0], None)
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
 
 
 def test_a_role_that_lost_the_entity_gets_no_grant_on_it_back():
     built, base, target = _again()
     role = target[1]["roles"][0]
     role["permissions"] = [p for p in role["permissions"] if p["entity"] != "bom"]
-    assert M.returned_conflicts(built, base, target) == ["grant owner.bom"]
+    assert returned_conflicts(built, base, target) == ["grant owner.bom"]
     assert "CMP-MAP-006" in {i.code for i in _checked(target[1], target[0])}
     target[0]["roles"][0]["grants"].remove(_bom(target[0]))
-    assert M.returned_conflicts(built, base, target) == []
+    assert returned_conflicts(built, base, target) == []
 
 
 def _role(bp, name):

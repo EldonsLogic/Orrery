@@ -38,9 +38,10 @@ def revision(on, number):
     return bp
 
 
-def compiled(target, base=None):
-    """The compiler's artifact for a change between two revisions, each with the example mapping as it needs it."""
-    r = compile_blueprint(target, H.registry(M.manifests()), M.mapping_for(target), environment="sandbox", base=base,
+def compiled(target, base=None, mapping=None):
+    """The compiler's artifact for a change between two revisions, each with the example mapping as it needs it (or `mapping`, that
+    of the target)."""
+    r = compile_blueprint(target, H.registry(M.manifests()), mapping or M.mapping_for(target), environment="sandbox", base=base,
                           base_mapping=M.mapping_for(base) if base else None, artifact_schemas=["0.3.0", "0.4.0", "0.5.0"],
                           adapter_features={"splitLinkCycles": True})
     assert r.ok, [str(i) for i in r.errors]
@@ -109,3 +110,35 @@ def rollback(h, forward):
 
 def modules(h):
     return t.export(h)["export"]["sections"].get("modules")
+
+
+def new_site(bp, adapter=None):
+    h = CheckedHarness(FakeHarness(adapter or WithCertified()))
+    assert t.provision(h, site_class="sandbox", target=bp["meta"]["engineTarget"], blueprint_id=bp["meta"]["id"])["ok"]
+    return h
+
+
+def through(*revisions, mappings=None, adapter=None):
+    """(a site on which these revisions were applied one after the other, the artifacts). The adapter has the example mapping as
+    each revision needs it, or the one of `mappings` for that revision number; the compiler always has the first."""
+    h, before, arts = new_site(revisions[0], adapter), None, []
+    for bp in revisions:
+        number = bp["meta"]["revision"]
+        h.adapter.use_mapping((mappings or {}).get(number) or M.mapping_for(bp), number)
+        arts.append(compiled(bp, before))
+        assert apply(h, arts[-1])["status"] == "applied", reasons(h, arts[-1])
+        before = bp
+    return h, arts
+
+
+def next_plan(h, base, target, mapping=None):
+    """The artifact of the next revision; the adapter gets `mapping` for it, or the example mapping as it needs it."""
+    h.adapter.use_mapping(mapping or M.mapping_for(target), target["meta"]["revision"])
+    return compiled(target, base)
+
+
+def judged(h, artifact):
+    """(kind, pointer) -> reason code of every step that `plan` blocks."""
+    steps = {s["seq"]: s for s in artifact["steps"]}
+    return {(steps[s["seq"]]["kind"], steps[s["seq"]]["pointer"]): s["reasonCode"] for s in plan(h, artifact)["steps"]
+            if s["disposition"] == "blocked"}

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 
-from . import fake_modules
+from . import fake_mapping, fake_modules
 from .contract import sha
 from .fake_backward import give_back, is_link, set_aside
 from .fake_model import PLAN_TOKEN_TTL, AdapterError, _Early, _key, _MISSING, _prune_empty, _segs, _set_path, _Site, _walk
@@ -37,8 +37,12 @@ class Running:
             give_back(site, pointer, coll[idx])
             site.retained[pointer] = {"state": "quarantined" if kind.endswith(".quarantine") else "disabled",
                                       "definition": coll.pop(idx), "index": idx}
+            if kind == "entity.quarantine":
+                site.retained[pointer]["concepts"] = site.bound.get(segs[1], [])
         else:  # add, upsert, enable
             coll = _walk(cfg, segs[:-1])
+            if kind == "entity.add":
+                site.bound[segs[1]] = params.get("concepts", [])
             held = site.retained.pop(pointer, None)
             defn = copy.deepcopy(params["definition"])
             idx = next((i for i, e in enumerate(coll) if _key(e) == segs[-1]), None)
@@ -196,6 +200,9 @@ class Running:
             return
         journal: list[dict] = []  # the durable step journal: one entry per step started, in execution order
         stages.append({"stage": "prepare", "status": "done"})
+        was, now = (self._mapping(ref) for ref in (artifact["blueprint"]["base"], artifact["blueprint"]["target"]))
+        site.built = fake_mapping.remember(site.built, (was or fake_mapping.NO_MAPPING, site.config))
+        site.bound = fake_mapping.bindings(site.config["modules"])
         failure: AdapterError | None = None
         comp_fault = False
         if self._lock_hook:
@@ -233,6 +240,7 @@ class Running:
                 failure = AdapterError("postcondition_failed", {"stepSeq": lost["seq"], "pointer": lost["pointer"]}, stage="reconcile")
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
         if failure:
+            site.built = fake_mapping.undone(site.built, (now or fake_mapping.NO_MAPPING, site.config))
             self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep)
             return
         site.waiting.clear()  # every step ran, so whatever a restored entity waited for is active again

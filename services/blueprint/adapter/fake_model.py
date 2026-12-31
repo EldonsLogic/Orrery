@@ -178,6 +178,8 @@ class _Site:
         self.config = {"settings": {}, "modules": {}, **{s: [] for s in SECTION_OF.values()}}  # modules by key, as in the Blueprint
         self.retained: dict[str, dict] = {}
         self.waiting: dict[str, dict] = {}  # restored entity -> its relations and link whose own steps have not run yet (5.6.4)
+        self.built: tuple[dict, dict] | None = None  # what the mappings and the Blueprint said when the records were built
+        self.bound: dict[str, list[str]] = {}  # entity -> its concepts, as a run finds them and its own entity.add steps say
         self.data: dict[str, Any] = {}
         self.members: dict[str, dict] = {}
         self.documents: dict[tuple[str, str], bool] = {}  # (module, id) of a document opened on the site -> finished

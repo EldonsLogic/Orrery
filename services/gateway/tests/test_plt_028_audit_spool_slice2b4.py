@@ -272,7 +272,7 @@ class ComparisonTests(Case):
         self.assertTrue(self.spools[-2].writes_ready)
 
     def test_malformed_answer_never_passes_and_never_escapes(self) -> None:
-        """Q-917 (3) (b), on recommendation (the partner's own yes to (3) (b) is on no record; Eldon's side: comment
+        """Q-917 (3) (b), on recommendation (the partner's own yes to (3) (b) came on 2026-12-30; Eldon's side: comment
         8202827930): an answer that cannot be read is no answer, asked again, paged at once; never a pass."""
         c = self.file_of(1)
         good = at(0, ZERO, 1, c[1])

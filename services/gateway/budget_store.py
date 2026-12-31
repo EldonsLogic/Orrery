@@ -94,6 +94,28 @@ class Spend:
 
 
 @dataclass(frozen=True)
+class OldestItem:
+    """The oldest owed item (`item_id` the owed id, `kind` its kind) or the oldest due release (`item_id` its operation
+    id, `kind` "release", `hold_id` its hold): ids and its age in seconds only (the housekeeper's alarm, slice D)."""
+
+    item_id: str
+    kind: str
+    tenant_id: str
+    age_s: float
+    hold_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Backlog:
+    """What a store still owes or has due, for the alarm: counts and the oldest of each, never an amount."""
+
+    owed: int
+    releases_due: int
+    oldest_owed: OldestItem | None
+    oldest_release: OldestItem | None
+
+
+@dataclass(frozen=True)
 class AttributionSummary:
     tenant_id: str
     committed_by_agent: dict[str, Spend]
@@ -194,6 +216,11 @@ class BudgetStore(ABC):
     def owed(self, tenant_id: str) -> tuple["OwedItem", ...]:
         """This tenant's owed events and alerts, held or not (README: who is owed what)."""
 
+    @abstractmethod
+    def backlog(self) -> Backlog:
+        """How many owed items (held or not) and written-down releases still due the whole store has, and the oldest
+        of each, aged from when it was owed or written down, never from its last try. Changes nothing."""
+
 
 def _over_cap(policy: BudgetPolicy, cur_cost: int, cur_tokens: int, add_cost: int,
               add_tokens: int) -> tuple[str, int, int, int] | None:
@@ -278,6 +305,7 @@ class LocalBudgetStore(BudgetStore):
         # commits made with `owed_by`, and replays, owe: the meter's own commits (GatewayMeter.record_call) have no
         # deliverer.
         self._owed: dict[tuple[str, str], list[Any]] = {}
+        self._owed_at: dict[tuple[str, str], float] = {}  # by the same key: when it was first owed (`backlog`)
         self._owed_lease_s = owed_lease_s
 
     def reserve(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int, tokens: int,
@@ -411,6 +439,7 @@ class LocalBudgetStore(BudgetStore):
         until = None if owed_by is None else self._clock() + self._owed_lease_s
         for item in items:
             self._owed.setdefault(item.key, [item, owed_by, until])
+            self._owed_at.setdefault(item.key, self._clock())
 
     def _backlog_locked(self, tenant_id: str, outcome: CommitOutcome) -> CommitOutcome:
         now = self._clock()
@@ -438,6 +467,7 @@ class LocalBudgetStore(BudgetStore):
             done = [k for k in set(keys) if (e := self._owed.get(k)) and e[0].tenant_id == tenant_id and e[1] == claim]
             for k in done:
                 del self._owed[k]
+                self._owed_at.pop(k, None)
             return len(done)
 
     def release_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
@@ -450,6 +480,15 @@ class LocalBudgetStore(BudgetStore):
     def owed(self, tenant_id: str) -> tuple[OwedItem, ...]:
         with self._lock:
             return tuple(e[0] for e in self._owed.values() if e[0].tenant_id == tenant_id)
+
+    def backlog(self) -> Backlog:
+        # A release here never fails, so none is ever due.
+        with self._lock:
+            now = self._clock()
+            oldest = min(self._owed, key=lambda k: (self._owed_at.get(k, now), k), default=None)
+            item = None if oldest is None else OldestItem(oldest[0], oldest[1], self._owed[oldest][0].tenant_id,
+                                                          now - self._owed_at.get(oldest, now))
+            return Backlog(len(self._owed), 0, item, None)
 
     def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int, now: float) -> CommitOutcome:
         h = hs.hold
@@ -519,6 +558,7 @@ class LocalBudgetStore(BudgetStore):
                 entry = self._owed.get(key)
                 if entry is None:  # failed once: any process may send it
                     self._owed[key] = [OwedItem(*key, charge.tenant_id, event=dict(charge.event), tries=1), None, None]
+                    self._owed_at.setdefault(key, self._clock())
                 elif entry[0].tenant_id == charge.tenant_id:  # held by the call that failed to send it: given up
                     entry[:] = [replace(entry[0], tries=max(entry[0].tries, 1)), None, self._clock()]
                 charge = replace(charge, event_due=False)
@@ -604,6 +644,7 @@ class LocalBudgetStore(BudgetStore):
                                  True)
             self._owed.setdefault((hold_id, alert.kind), [OwedItem(hold_id, alert.kind, alert.tenant_id, alert=alert),
                                                          None, None])
+            self._owed_at.setdefault((hold_id, alert.kind), now)
             self._released[hold_id] = now
             expired.append(hold_id)
         while self._released:
@@ -658,6 +699,11 @@ class RegionalBudgetStores:
         self._stores = dict(stores)
         self._tenant_region = tenant_region
 
+    @property
+    def stores(self) -> Mapping[str, BudgetStore]:
+        """Each region's store, as configured (the housekeeper runs one per store)."""
+        return dict(self._stores)
+
     def store_for(self, tenant_id: str) -> BudgetStore:
         try:
             region = self._tenant_region(tenant_id)
@@ -674,6 +720,10 @@ class SingleBudgetStore:
 
     def __init__(self, store: BudgetStore) -> None:
         self._store = store
+
+    @property
+    def stores(self) -> Mapping[str, BudgetStore]:
+        return {"single": self._store}
 
     def store_for(self, tenant_id: str) -> BudgetStore:
         return self._store

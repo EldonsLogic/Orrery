@@ -1,0 +1,216 @@
+"""The budget housekeeper (PLT-011 slice D, ADR-0138 decision 4): keeps each budget store clean on a schedule inside
+the gateway process, and raises an alarm when something it owes or has due grows old.
+
+Per store and pass, each step on its own, so one that fails never skips the next: `sweep()` (writes down the releases
+this process kept, retries written-down ones, prunes, ends holds past their TTL and charges sent ones their estimate,
+each charge owing its alert), then `router.deliver_owed(store)` for every tenant of the store, then `backlog()` for the
+alarm. It is off until it is configured and started: every value has to be given, and nothing runs before `start()`.
+It never raises into the gateway, and no call waits for it or for an outage it meets (a call may wait only for the
+sweep's short layer locks, as for any sweep): one daemon thread per store, so one region's outage or hanging alert sink
+never delays another region. Each step backs off on its own: one that failed is tried again later, waiting twice as
+long after each failure in a row up to `max_backoff_s`, while the other steps keep their interval. A watcher thread
+raises the alarm when a step runs too long (a sink that hangs). Several gateway processes may run it at once: the
+store's own locks and claims make every charge land once; owed items are sent at least once, as on every path (README,
+"Budget housekeeper"). Logs carry ids, ages, counts and error class names only.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import logging
+import math
+import threading
+import time
+from typing import Callable, Mapping
+
+from .budget_store import Backlog, BudgetStore
+
+_log = logging.getLogger(__name__)
+STEPS = ("sweep", "deliver", "backlog")
+
+
+@dataclass(frozen=True)
+class HousekeeperConfig:
+    """Every value is required; none is chosen here. Seconds unless the name says otherwise.
+
+    `interval_s`: between passes of one store. `owed_alarm_s`: an owed event or alert older than this raises the
+    alarm. `release_alarm_s`: so does a written-down release still due. `stale_alarm_s`: so does a step that has not
+    succeeded for longer than this. `delivery_limit`: owed items sent per pass and store. `delivery_deadline_s`: no new
+    item is claimed after this many seconds of a pass (a send that hangs is bounded only by the sink's own timeout,
+    which must stay well under the store's `owed_lease_s`). `max_backoff_s`: the longest wait of a step after it failed
+    (each step backs off on its own)."""
+
+    interval_s: float
+    owed_alarm_s: float
+    release_alarm_s: float
+    stale_alarm_s: float
+    delivery_limit: int
+    delivery_deadline_s: float
+    max_backoff_s: float
+
+    def __post_init__(self) -> None:
+        for name in ("interval_s", "owed_alarm_s", "release_alarm_s", "stale_alarm_s", "delivery_deadline_s",
+                     "max_backoff_s"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be a positive number of seconds")
+        if isinstance(self.delivery_limit, bool) or not isinstance(self.delivery_limit, int) or not (
+                1 <= self.delivery_limit <= 10_000):
+            raise ValueError("delivery_limit must be a whole number from 1 to 10000")
+        if self.max_backoff_s < self.interval_s:
+            raise ValueError("max_backoff_s must be at least interval_s")
+
+
+@dataclass
+class _State:
+    last_ok: dict[str, float]
+    failures: dict[str, int] = field(default_factory=lambda: dict.fromkeys(STEPS, 0))  # in a row, per step
+    retry_at: dict[str, float] = field(default_factory=lambda: dict.fromkeys(STEPS, 0.0))  # a failed step's next try
+    running: str | None = None  # the step now running and since when, for the watcher (a sink that hangs)
+    running_since: float = 0.0
+
+
+class BudgetHousekeeper:
+    """Runs the housekeeping of every budget store of `router` (its regional stores, as configured there).
+
+    `run_once(region)` is one pass of every step of one store and returns the steps that failed; `run_due(region)` is
+    the scheduled pass (a step that failed waits its own backoff); `start()` runs `run_due` every `interval_s` until
+    `stop()`. Close the stores only after `stop()` answered True."""
+
+    def __init__(self, router: object, config: HousekeeperConfig, *,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        if not isinstance(config, HousekeeperConfig):
+            raise ValueError("the budget housekeeper needs a HousekeeperConfig")
+        stores = getattr(router, "budget_stores", None)
+        stores = getattr(stores, "stores", None)
+        if not isinstance(stores, Mapping) or not stores or not all(
+                isinstance(s, BudgetStore) for s in stores.values()):
+            raise ValueError("the budget housekeeper needs a router with budget stores")
+        self._router = router
+        self._stores: dict[str, BudgetStore] = dict(stores)
+        self._config = config
+        self._clock = clock
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._state = self._fresh_state()
+
+    def _fresh_state(self) -> dict[str, _State]:
+        now = self._clock()
+        return {region: _State({step: now for step in STEPS}) for region in self._stores}
+
+    def run_once(self, region: str) -> tuple[str, ...]:
+        """One pass of every step of one store, backing off or not. Never raises; returns the steps that failed (each
+        logged once, class name only). After `stop()` it runs no further step until `start()`."""
+        return self._run(region, STEPS)
+
+    def run_due(self, region: str) -> tuple[str, ...]:
+        """The scheduled pass: every step that has not failed, and a failed one once its own wait is over (the other
+        steps keep their interval). Never raises; returns the steps that failed."""
+        state, now = self._state[region], self._clock()
+        return self._run(region, tuple(s for s in STEPS if not state.failures[s] or now >= state.retry_at[s]))
+
+    def _run(self, region: str, steps: tuple[str, ...]) -> tuple[str, ...]:
+        store, state, cfg = self._stores[region], self._state[region], self._config
+        failed: list[str] = []
+        for step in steps:
+            if self._stop.is_set():  # stop() ends a pass after its current step
+                break
+            state.running_since, state.running = self._clock(), step
+            try:
+                if step == "sweep":
+                    store.sweep()
+                elif step == "deliver":
+                    self._router.deliver_owed(store, None, limit=cfg.delivery_limit,
+                                              deadline_s=cfg.delivery_deadline_s)
+                else:
+                    self._alarm(region, store.backlog())
+            except Exception as exc:
+                failed.append(step)
+                state.failures[step] += 1
+                state.retry_at[step] = self._clock() + self.next_wait(region, step)  # from its failure
+                _log.warning("budget housekeeping step failed: region=%s step=%s error=%s", region, step,
+                             type(exc).__name__)
+            else:
+                state.last_ok[step] = self._clock()
+                state.failures[step] = 0
+            finally:
+                state.running = None
+        now = self._clock()
+        for step in STEPS:  # every pass while it fails, also a pass in which it waits out its backoff
+            since = now - state.last_ok[step]
+            if state.failures[step] and since > cfg.stale_alarm_s:
+                _log.error("budget housekeeping alarm: step failing: region=%s step=%s since_s=%d", region, step,
+                           since)
+        return tuple(failed)
+
+    def _alarm(self, region: str, backlog: Backlog) -> None:
+        cfg = self._config
+        owed, release = backlog.oldest_owed, backlog.oldest_release
+        if owed is not None and owed.age_s > cfg.owed_alarm_s:
+            _log.error("budget housekeeping alarm: owed item old: region=%s owed_id=%s kind=%s tenant=%s age_s=%d "
+                       "owed=%d", region, owed.item_id, owed.kind, owed.tenant_id, owed.age_s, backlog.owed)
+        if release is not None and release.age_s > cfg.release_alarm_s:
+            _log.error("budget housekeeping alarm: release due old: region=%s op=%s hold=%s tenant=%s age_s=%d due=%d",
+                       region, release.item_id, release.hold_id, release.tenant_id, release.age_s,
+                       backlog.releases_due)
+
+    def check_running(self) -> None:
+        """The watcher's check: a step still running for longer than `stale_alarm_s` (a sink or a database call that
+        hangs) raises the alarm, repeated each check while it runs. A step that has ended is the pass's own check."""
+        now = self._clock()
+        for region, state in self._state.items():
+            step, since = state.running, now - state.running_since
+            if step is not None and since > self._config.stale_alarm_s:
+                _log.error("budget housekeeping alarm: step running too long: region=%s step=%s since_s=%d", region,
+                           step, since)
+
+    def _watch(self) -> None:
+        while not self._stop.wait(self._config.interval_s):
+            try:
+                self.check_running()
+            except Exception:
+                _log.error("budget housekeeping watch failed")
+
+    def next_wait(self, region: str, step: str) -> float:
+        """How long a step waits after it failed before it runs again (the interval while it works): the interval,
+        doubled per failure of that step in a row, up to the maximum. Each step on its own, so a failing step never
+        slows another."""
+        cfg, failures = self._config, self._state[region].failures[step]
+        return cfg.interval_s if failures == 0 else min(cfg.max_backoff_s, cfg.interval_s * 2.0 ** min(failures, 30))
+
+    def _loop(self, region: str) -> None:
+        while not self._stop.is_set():
+            try:
+                self.run_due(region)
+            except Exception:  # run_due never raises; this keeps the thread alive if it ever does
+                _log.error("budget housekeeping pass failed: region=%s", region)
+            self._stop.wait(self._config.interval_s)
+
+    def start(self) -> None:
+        """One daemon thread per store, its first pass at once, and one watcher thread that raises the alarm when a step
+        runs too long. Starting twice is an error."""
+        if self._threads:
+            raise RuntimeError("the budget housekeeper is already started")
+        self._state = self._fresh_state()  # ages, failures and backoff count from start(), not from construction
+        self._stop.clear()
+        for region in self._stores:
+            thread = threading.Thread(target=self._loop, args=(region,), name=f"budget-housekeeper-{region}",
+                                      daemon=True)
+            self._threads.append(thread)
+            thread.start()
+        watcher = threading.Thread(target=self._watch, name="budget-housekeeper-watch", daemon=True)
+        self._threads.append(watcher)
+        watcher.start()
+
+    def stop(self, timeout_s: float = 30.0) -> bool:
+        """Ends every thread after the step it is running: a thread looks at the stop between steps, and a wait ends at
+        once. True when every thread has ended within `timeout_s`. False when a step still runs (a sink or a database
+        call that hangs): it is left to end by itself (the threads are daemons), and the stores must stay open until a
+        later `stop()` answers True."""
+        self._stop.set()
+        end = time.monotonic() + timeout_s
+        for thread in self._threads:
+            thread.join(max(0.0, end - time.monotonic()))
+        done = not any(t.is_alive() for t in self._threads)
+        if done:
+            self._threads = []
+        return done

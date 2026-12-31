@@ -1,8 +1,8 @@
 """BPL-050, the rest of the row (offline: the engine backend on the simulated runtime; the in-memory adapter where named).
 
 - On a production adapter over the engine, a new field on a type the site's record already holds comes with the reorder
-  of that type's fields (the compiler derives one for every add since schema 0.2.0); without it the change never plans
-  or applies. With it, the engine holds the record's field order after the apply. A restore of a removed field, a field
+  of that type's fields (the compiler derives one for every add since schema 0.2.0); without it the change never plans,
+  applies or rolls back. With it, the engine holds the record's field order after the apply. A restore of a removed field, a field
   of a type the same change adds, and pre-binding artifacts are not judged by this rule; neither is an adapter that is
   not production.
 - The phase order (contract 9.4 items 1 and 2): a step whose `phase` number is not its kind's is refused even when the
@@ -20,7 +20,7 @@ from change_engine.tests.test_bpl_012_engine_adapter import _seal
 from change_engine.tests.test_bpl_050_options_production import GSB, _production_site, _reasons
 from change_engine.tests.test_bpl_050_value_keys import _engine_site, _t_add, _t_art, _t_quarantine, _t_reorder
 from change_engine.tests.test_erp_046_component_binding import (
-    _at_rev1_with_options, _option_variant, bound, call, ctx, snapshot,
+    _at_rev1_with_options, _one_step_each, _option_variant, bound, call, ctx, snapshot,
 )
 
 CUSTOMER = "/entities/customer/fields"
@@ -32,8 +32,13 @@ def engine_env(monkeypatch):
     monkeypatch.setenv(engine_backend.ENGINE_ENV_VAR, "test")  # the simulated runtime is refused outside dev and test
 
 
+def _sample():
+    """The 0.3.0 sample with its field.add only (no reorder), whether or not the sample carries the derived reorder."""
+    return _seal(_one_step_each(bound()))
+
+
 def _field_add(field_id="payment_terms_days"):
-    step = copy.deepcopy(bound()["steps"][0])  # the sample's field.add (an integer field), under another id
+    step = copy.deepcopy(_sample()["steps"][0])  # the sample's field.add (an integer field), under another id
     step["pointer"], step["subject"]["id"] = f"{CUSTOMER}/{field_id}", field_id
     step["params"]["definition"]["id"], step["sourceOps"] = field_id, [f"{CUSTOMER}/{field_id}"]
     return step
@@ -85,7 +90,7 @@ def test_on_a_production_adapter_a_new_field_on_a_held_type_needs_the_reorder_of
     a = _production_site(monkeypatch)
     before = snapshot(a)
     other_list = _art([_field_add(), _t_reorder(GSB)], [_t_reorder(GSB), _field_quarantine()])  # reorders another list only
-    for art in (bound(), other_list):  # bound(): the 0.3.0 sample, one field.add and no reorder
+    for art in (_sample(), other_list):  # the 0.3.0 sample: one field.add and no reorder
         plan = call(a, "plan", art)["result"]
         assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("blocked", "definition_conflict"), plan
         out = call(a, "apply", art, token=plan["planToken"])
@@ -132,14 +137,39 @@ def test_a_restore_is_not_judged_so_the_rollback_of_a_single_field_removal_appli
 def test_the_rule_is_for_a_production_adapter_and_bound_artifacts_only(engine_env, monkeypatch):
     """Scope, as the README says: a sandbox engine site under a test adapter, and a pre-binding artifact, are not judged
     by this rule."""
-    plan = call(_engine_site(), "plan", bound())["result"]
+    plan = call(_engine_site(), "plan", _sample())["result"]
     assert plan["verdict"] != "rejected", plan
     b = _production_site(monkeypatch)
-    old = copy.deepcopy(bound())
+    old = _sample()
     old["artifactSchema"] = old["inverse"]["artifactSchema"] = "0.1.0"
     judged = b._evaluate(b.store.get_site("t_alpha"), _seal(old))
     assert judged["steps"][0].get("reasonCode") is None, judged
-    assert b._evaluate(b.store.get_site("t_alpha"), bound())["steps"][0].get("reasonCode") == "definition_conflict"
+    assert b._evaluate(b.store.get_site("t_alpha"), _sample())["steps"][0].get("reasonCode") == "definition_conflict"
+
+
+def test_only_a_field_reorder_of_the_same_type_places_the_new_field(engine_env, monkeypatch):
+    """A field reorder of another held type, an option step at the type's field list, or a field reorder at an option
+    list leaves the new field unplaced; the reorder of the same type places it."""
+    a = _production_site(monkeypatch)
+    site = copy.deepcopy(a.store.get_site("t_alpha"))
+    site.config["entities"].append({"id": "supplier", "fields": [{"id": "supplier_name", "type": "text"}]})
+    supplier = dict(_field_reorder(["supplier_name"], ["supplier_name"]), pointer="/entities/supplier/fields",
+                    subject={"kind": "entity", "id": "supplier", "parents": []})
+    after = [*HELD, "payment_terms_days"]
+    assert a._unplaced_field_adds(site, [_field_add(), _field_reorder(after, after, ["payment_terms_days"])]) == set()
+    assert a._unplaced_field_adds(site, [_field_add(), supplier]) == {0}
+    assert a._unplaced_field_adds(site, [_field_add(), dict(_field_reorder(after, after), kind="option.reorder")]) == {0}
+    assert a._unplaced_field_adds(site, [_field_add(), dict(_field_reorder(GSB, GSB), pointer=f"{CUSTOMER}/tier/options")]) == {0}
+    judged = a._evaluate(site, _art([_field_add(), supplier], [supplier, _field_quarantine()]))
+    assert judged["steps"][0].get("reasonCode") == "definition_conflict", judged
+
+
+def test_only_a_step_at_a_fields_own_pointer_is_judged_as_a_new_field(engine_env, monkeypatch):
+    """A `field.add` names its field at four pointer segments; any other pointer is left to the pointer checks."""
+    a = _production_site(monkeypatch)
+    site = a.store.get_site("t_alpha")
+    for pointer in (CUSTOMER, f"{CUSTOMER}/payment_terms_days/options"):
+        assert a._unplaced_field_adds(site, [dict(_field_add(), pointer=pointer)]) == set(), pointer
 
 
 def test_a_field_of_a_type_the_record_does_not_hold_yet_is_left_to_its_first_build(engine_env, monkeypatch):
@@ -152,11 +182,36 @@ def test_a_field_of_a_type_the_record_does_not_hold_yet_is_left_to_its_first_bui
 
 
 def test_a_stored_inverse_that_adds_a_field_the_forward_never_removed_never_plans(engine_env, monkeypatch):
+    """Refused by the older rule that the stored inverse undoes its forward, with or without this rule."""
     a = _production_site(monkeypatch)
     before = snapshot(a)
     art = _art([_t_reorder(list(reversed(GSB)))], [_field_add("zz_new"), _t_reorder(GSB)])
     plan = call(a, "plan", art)["result"]
     assert plan["verdict"] == "rejected", plan
+    assert snapshot(a) == before
+
+
+def test_at_rollback_the_stored_inverse_is_judged_too(engine_env, monkeypatch):
+    """A rollback whose inverse adds a field the record no longer retains, on a held type and without its reorder, is
+    refused before any write; the same rollback restores the field while the record retains it (the test above)."""
+    a = _production_site(monkeypatch)
+    assert call(a, "apply", _add_with_reorder(), token=call(a, "plan", _add_with_reorder())["result"]["planToken"])[
+        "result"]["status"] == "applied"
+    definition = copy.deepcopy(_field_add()["params"]["definition"])
+    removal = copy.deepcopy(_art([_field_quarantine("payment_terms_days", definition)], [_field_add()]))
+    removal["blueprint"]["base"] = copy.deepcopy(a.call("site_status", ctx(), {})["result"]["applied"]["revision"])
+    removal["blueprint"]["target"] = {**removal["blueprint"]["base"], "revision": removal["blueprint"]["base"]["revision"] + 1}
+    removal["inverse"]["blueprint"] = {**removal["inverse"]["blueprint"], "base": removal["blueprint"]["target"],
+                                       "target": removal["blueprint"]["base"]}
+    removal = _seal(removal)
+    assert call(a, "apply", removal, token=call(a, "plan", removal)["result"]["planToken"])["result"]["status"] == "applied"
+    site = a.store.get_site("t_alpha")
+    assert site.retained.pop(f"{CUSTOMER}/payment_terms_days")["state"] == "quarantined"
+    a.store.save_site(site)
+    before = snapshot(a)
+    back = call(a, "rollback", removal)["result"]
+    assert back["status"] == "rejected", back
+    assert (back["error"]["code"], back["error"]["details"]["reasonCode"]) == ("plan_rejected", "definition_conflict"), back
     assert snapshot(a) == before
 
 
@@ -171,9 +226,9 @@ def test_a_phase_number_other_than_the_kinds_is_refused_even_when_the_numbers_st
     assert plan["verdict"] == "rejected" and plan["steps"][1].get("reasonCode") == "definition_conflict", plan
 
 
-def test_an_order_step_only_in_the_stored_inverse_makes_the_forwards_phase_order_count_at_apply(engine_env):
+def test_an_order_step_only_in_the_stored_inverse_makes_the_forwards_phase_order_count_at_plan(engine_env):
     """The forward has no order step and is out of phase order; its stored inverse has a field reorder. The artifact
-    counts as one with an order step, so its apply is refused before any write."""
+    counts as one with an order step, so its plan judges the forward's phase order and refuses it."""
     a = ChangeEngineAdapter(test_hooks=True)
     _at_rev1_with_options(a)
     rename = {"seq": 1, "phase": 6, "kind": "field.set_property",

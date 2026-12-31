@@ -523,8 +523,10 @@ through the adapter there is never a moment with no workflow on its type:
   intent is written (the revert engine).
 - The direct workflow endpoints (`apply_workflow_change`, also reached through `apply_configuration_change`, and the
   revert of a workflow deployment) refuse inside the engine unless `CHANGE_ENGINE_ENV` names a dev or test machine (unset
-  or unknown counts as production; a check that cannot be read refuses): `DIRECT_WORKFLOW_CLOSED` before any write, and
-  `adapter_rollback_only` before the revert's hold (BPL-050). On such a site a workflow changes only through the adapter.
+  or unknown counts as production; a check that cannot be read refuses), with `DIRECT_WORKFLOW_CLOSED`: the deploy before
+  any workflow write (`adapter_only`), the revert before its hold (`direct_workflow_revert_closed`; a workflow deployment
+  the adapter made is refused earlier, `adapter_rollback_only`) (BPL-050). On such a site a workflow changes only through
+  the adapter.
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
   and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). It
@@ -797,10 +799,10 @@ a fault, each read on the engine itself. Before any write:
   judged by this rule;
 - on a production adapter, a bound artifact that adds a new field to a type the site's record already holds carries the
   `field.reorder` of that type (the compiler derives one for every add since schema 0.2.0), else the add is blocked
-  (`definition_conflict`), at plan and at apply; with it, the engine holds the record's field order. A restore of a
-  removed field and a field of a type the same artifact adds are not judged; neither are pre-binding artifacts nor an
-  adapter that is not production (for those, the field order section above says how the engine places a field until the
-  first reorder of its type);
+  (`definition_conflict`), at plan, at apply and at rollback (the stored inverse); with it, the engine holds the record's
+  field order. A restore of a removed field and a field of a type the same artifact adds are not judged; neither are
+  pre-binding artifacts nor an adapter that is not production (for those, the field order section above says how the
+  engine places a field until the first reorder of its type);
 - a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
   a Blueprint field the engine no longer holds stays `subject_missing`;
 - an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.

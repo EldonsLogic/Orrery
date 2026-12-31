@@ -3425,7 +3425,7 @@ def apply_workflow_change(
 
     if direct_workflow_closed(_in_frappe_request()):
         # BPL-050: on a site that is not a dev or test machine a workflow changes only through the adapter, whatever
-        # the caller passes; nothing is written here
+        # the caller passes; no workflow is written here
         return {
             "deployment_id": deployment_id,
             "status": "REJECTED",

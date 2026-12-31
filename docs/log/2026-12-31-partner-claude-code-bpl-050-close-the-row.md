@@ -13,11 +13,12 @@ README states the hand-set choice order as a known limit.
 
 ## Files touched
 - `apps/engine/change_engine/change_engine/adapter/engine.py`: `_unplaced_field_adds`, used by the plan on a production
-  adapter for bound artifacts (`definition_conflict`).
+  adapter for bound artifacts (`definition_conflict`), at plan, apply and rollback.
 - `apps/engine/change_engine/change_engine/api/endpoints.py`: `apply_workflow_change` refuses with `DIRECT_WORKFLOW_CLOSED`
-  after the role and site checks, before any write, inside the engine on a machine that is not dev or test.
+  after the role and site checks, before any workflow write, inside the engine on a machine that is not dev or test.
 - `apps/engine/change_engine/change_engine/guarded_apply/rollback_engine.py`: `direct_workflow_closed` (fails closed), and
-  the revert of a workflow deployment refuses with `adapter_rollback_only` before its hold under the same condition.
+  the revert of a direct workflow deployment refuses with `DIRECT_WORKFLOW_CLOSED` (`direct_workflow_revert_closed`)
+  before its hold under the same condition.
 - `apps/engine/change_engine/change_engine/adapter/README.md`: the field rule, the scope of the phase rule, the direct
   workflow endpoints, and the hand-set choice order under the option known limits.
 - `apps/engine/change_engine/change_engine/tests/test_bpl_050_close_the_row.py`,
@@ -26,9 +27,15 @@ README states the hand-set choice order as a known limit.
 - `apps/engine/change_engine/change_engine/tests/test_ce_sec_011_non_ddl_lock_discipline.py`,
   `apps/engine/change_engine/change_engine/tests/test_ce_sec_011_review_fixes.py`: three tests that run the direct
   workflow endpoint inside the engine now name a test machine.
+- `apps/engine/change_engine/change_engine/tests/test_phase3_workflow.py`: it runs with a stand-in engine site, so each of
+  its tests now names a test machine (restored after each test); the endpoints are unchanged.
 - `apps/engine/change_engine/change_engine/tests/test_erp_046_component_binding.py`: the production rollback test with a
   no-write inverse step gets the reorder the compiler derives for its added field (the refused step is now the second).
 - `.github/workflows/tests.yml`: the two new files in the BPL-050 step.
+- `apps/engine/change_engine/change_engine/tests/test_erp_046_component_binding.py`: also two test helpers that take
+  the derived reorder out of the 0.3.0 sample (a patch from Eldon's side, #950 comment 8265423766); the new BPL-050 test
+  file uses the same helper, so both files hold with the sample as it is and with the derived reorder added (that
+  sample simulated here, as it is not written yet).
 - `docs/PLAN.md`: the BPL-050 row, "Left" only (still `doing`).
 
 ## Decisions
@@ -38,8 +45,26 @@ README states the hand-set choice order as a known limit.
   compiler emits in the tests is refused; one hand-made test artifact needed the derived reorder.
 - The direct workflow endpoints run only on dev and test machines; an unset or unreadable machine name counts as
   production.
-- Tests: the engine test folder, with the four test changes above, has the one failure main already has
-  (`test_erp_025_render_worker`); the adapter conformance suite passes on the engine and in-memory harnesses.
+- Tests: every step of the `tests-engine` job run here in its CI form, one process per step as CI runs it, is green
+  (see Fix round 1); the adapter conformance suite passes on the engine and in-memory harnesses.
+
+## Fix round 1 (review of dd565de8)
+- Blocker 1: `test_phase3_workflow.py` runs alone in CI with a stand-in engine site, so the direct workflow endpoints
+  saw a site inside the engine and refused, as they should. The test now names a test machine for each of its tests;
+  the endpoints are unchanged.
+- Low 1: a field reorder of another held type, an option step at the type's field list and a field reorder at an option
+  list do not place a new field; only the same type's field reorder does. A step at any pointer other than a field's
+  own is left to the pointer checks.
+- Low 2: a rollback whose stored inverse adds a field the record no longer retains, on a held type and without its
+  reorder, is refused before any write (`definition_conflict`); the README says the rule holds at rollback too.
+- Low 3: the revert of a direct workflow deployment answers with its own code (`DIRECT_WORKFLOW_CLOSED`,
+  `direct_workflow_revert_closed`) and says the direct workflow endpoints are closed on this site.
+- Low 4: the comment says no workflow is written; the plan-only phase test is named for the plan.
+- Low 5: the BPL-050 row's "Left" list names the README known limit, the matching engine comment and the removal of
+  the three old 0.1.0 sample copies with their name test (Eldon's lane).
+- Each new test fails with its guard switched off (15 switches, all fail a test).
+- Every test step of the `tests-engine` job, in its CI form, one process per step: green (45 steps; the other five
+  install libraries or choose the suites).
 
 ## Tokens or cost
 Unknown.

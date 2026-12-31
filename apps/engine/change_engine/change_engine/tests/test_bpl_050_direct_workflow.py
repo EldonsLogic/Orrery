@@ -1,7 +1,7 @@
 """BPL-050: inside the engine, on a machine that is not a dev or test machine, a workflow changes only through the adapter.
 
 The direct workflow endpoints (deploy, also through the general change endpoint, and the revert of a workflow
-deployment) refuse there before anything is written; `CHANGE_ENGINE_ENV` unset or unknown counts as production, and a
+deployment) refuse there before any workflow is written; `CHANGE_ENGINE_ENV` unset or unknown counts as production, and a
 check that cannot be read refuses. On a dev or test machine, and outside the engine (no HTTP surface), they run as
 before. The engine is faked here: a Frappe runtime with a signed-in administrator and a site.
 """
@@ -52,7 +52,7 @@ class TestTheDirectWorkflowDeployment(_Base):
         return endpoints.apply_workflow_change(doctype="Sales Order", deployment_id=dep, workflow_def=_workflow(),
                                                adapter=self.db, user_roles=["System Manager"])
 
-    def test_inside_the_engine_on_a_production_machine_it_refuses_before_any_write(self):
+    def test_inside_the_engine_on_a_production_machine_it_refuses_before_any_workflow_write(self):
         for value in (None, "", "production", "staging", "prod"):
             with self.subTest(env=value), self.env(value), mock.patch.object(endpoints, "frappe", _engine()):
                 out = self.deploy()
@@ -120,7 +120,7 @@ class TestTheDirectWorkflowRevert(_Base):
             with self.subTest(env=value), self.env(value), mock.patch.object(rollback_engine, "frappe", _engine()):
                 out = self.revert(dep)
             self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
-                             ("REJECTED", "DEPLOYMENT_NOT_REVERTIBLE", "adapter_rollback_only"), out)
+                             ("REJECTED", "DIRECT_WORKFLOW_CLOSED", "direct_workflow_revert_closed"), out)
             self.assertEqual(self.db.get_active_workflow("Sales Order")["is_active"], 1, "still on")
             self.assertEqual(self.db.get_existing_deployment_by_idempotency("site1.localhost", dep), before, "no hold")
 

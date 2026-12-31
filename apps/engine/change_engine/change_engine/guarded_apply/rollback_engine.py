@@ -659,15 +659,16 @@ def execute_rollback(
         kind = ("report" if is_report else "workflow" if is_workflow
                 else "property_setter" if is_property_setter else "custom_field")
         if kind == "workflow" and direct_workflow_closed():
-            # BPL-050: on a site that is not a dev or test machine a workflow goes back only through the adapter
+            # BPL-050: the direct workflow endpoints are closed on a site that is not a dev or test machine; workflow
+            # deployments the adapter made were refused above (`adapter_rollback_only`), so only a direct one reaches here
             return {
                 "deployment_id": deployment_id,
                 "status": "REJECTED",
                 "success": False,
                 "stage": "INSPECT",
-                "disposition": "DEPLOYMENT_NOT_REVERTIBLE",
-                "reason_code": "adapter_rollback_only",
-                "reason": "A workflow is taken back by the change's own rollback, not by this endpoint.",
+                "disposition": "DIRECT_WORKFLOW_CLOSED",
+                "reason_code": "direct_workflow_revert_closed",
+                "reason": "The direct workflow endpoints are closed on this site, so this revert is refused.",
                 "doctype": doctype,
                 "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
             }

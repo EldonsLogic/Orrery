@@ -801,7 +801,7 @@ def test_rollback_never_runs_the_forward_artifact_in_place_of_a_missing_inverse(
 
 def _field_steps(shape):
     """The compiler's 0.3.0 shape for an added field (field.add, then a derived field.reorder), or a reorder alone."""
-    art = copy.deepcopy(bound())
+    art = _one_step_each(bound())
     add = next(s for s in art["steps"] if s["kind"] == "field.add")
     keys = ["customer_name", "vat_number", "phone", "credit_limit"]
     order = keys + [add["subject"]["id"]] if shape == "add_and_derived_reorder" else keys[::-1]
@@ -860,9 +860,17 @@ def _no_write_step(kind, seq=1):
             "impact": "config", "ddlImpact": "none", "reversible": True, "params": params, "sourceOps": [pointer]}
 
 
+def _one_step_each(art):
+    """The sample with its field step only: without the reorder the compiler derives for it, and without its check."""
+    for part in (art, art["inverse"]):
+        part["steps"] = [dict(s, seq=i) for i, s in enumerate((s for s in part["steps"] if not s.get("derivedFrom")), 1)]
+        part["postConditions"] = [c for c in part["postConditions"] if c["check"] != "order_equals"]
+    return art
+
+
 def _no_write_artifact(kind, inverse_kind=None):
     """The bound 0.3.0 sample carrying one no-write step (forward), or its field.add with a no-write inverse."""
-    art = copy.deepcopy(bound())
+    art = _one_step_each(bound())
     part = art["inverse"] if inverse_kind else art
     part["steps"], part["postConditions"] = [_no_write_step(inverse_kind or kind)], []
     # a component step's own component, and one the site runs, stands in each part's list, as on every production

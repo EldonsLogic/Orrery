@@ -52,6 +52,23 @@ MESSAGES = {
                        "وحدة هذا الصنف في الدفاتر لا تقبل إلا الأعداد الصحيحة، فلا يجوز أن تحتوي كميته على كسر. لم "
                        "يُرحَّل شيء. اكتب الكمية عددًا صحيحًا بلا كسور، أو أعطِ الصنف وحدة تقبل الكسور، ثم أرسل "
                        "الملف مرة أخرى."),
+    # Switch-on point 6 (partner, 2026-12-31, #950 comment 8253059538): a due date per opening invoice, never filled in.
+    # Switch-on point 10: the business, the company and the person come from the sign-in only.
+    "IMP-SESSION": ("This request named the business, the company or the person itself. These always come from your "
+                    "sign-in, never from the request. Nothing was changed.",
+                    "حدّد هذا الطلب النشاط التجاري أو الشركة أو الشخص بنفسه. تُؤخذ هذه البيانات دائمًا من تسجيل "
+                    "دخولك، ولا تُؤخذ من الطلب أبدًا. لم يتغيّر شيء."),
+    "IMP-DUE-DATE": ("Each customer or supplier line needs its own due date, written as year-month-day (for example "
+                     "2026-03-31). No date is filled in for you. Nothing was posted.",
+                     "يحتاج كل سطر عميل أو مورد إلى تاريخ استحقاقه، مكتوبًا بصيغة سنة-شهر-يوم (مثل 2026-03-31). لا "
+                     "يُملأ أي تاريخ نيابةً عنك. لم يُرحَّل شيء."),
+    # The books refuse an invoice due before its posting date, and opening invoices post on the opening date.
+    "IMP-DUE-DATE-EARLY": ("This due date is before the opening date. The books cannot yet hold an opening balance "
+                           "that fell due before the opening date, so this line cannot be brought in as it is. "
+                           "Nothing was posted. Ask us before you change the date.",
+                           "تاريخ الاستحقاق هذا قبل تاريخ الأرصدة الافتتاحية. لا تقبل الدفاتر بعدُ رصيدًا افتتاحيًا "
+                           "استحق قبل تاريخ الأرصدة الافتتاحية، فلا يمكن إدخال هذا السطر كما هو. لم يُرحَّل شيء. "
+                           "اسألنا قبل أن تغيّر التاريخ."),
     # #967 Eldon M5: a stock line with a quantity and the value 0.00 (the books refuse it); refused until decided.
     "IMP-STOCK-ZERO": ("A stock line with a quantity needs a value above zero. Nothing was posted.",
                        "سطر المخزون الذي له كمية يحتاج إلى قيمة أكبر من صفر. لم يُرحَّل شيء."),

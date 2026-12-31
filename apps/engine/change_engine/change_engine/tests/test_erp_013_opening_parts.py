@@ -10,7 +10,7 @@ import pytest
 from change_engine.importer import ImportFailure, OpeningImporter, SQLiteImportBackend
 from change_engine.importer.entry import call
 from change_engine.importer.validation import prepare, prepare_parts
-from change_engine.tests.test_erp_013_offline_answers import stock_batch
+from change_engine.tests.test_erp_013_offline_answers import session_body, stock_batch
 from change_engine.tests.test_erp_013_opening_importer import apply, batch
 
 CLAIM = {"tenant_id": "tenant-a", "company": "Synthetic Trading", "batch_id": "opening-1"}
@@ -51,7 +51,7 @@ def opening(customers=1000, per_part=200):
         here = slice(p * per_part, (p + 1) * per_part)
         there = range(((p + 1) % count) * per_part, ((p + 1) % count + 1) * per_part)
         datasets = {"Customer": [{"customer_code": c, "customer_name": f"Buyer {c[1:]}"} for c in codes[here]],
-                    "AR": [{"customer": codes[i], "amount": amounts[i]} for i in there]}
+                    "AR": [{"customer": codes[i], "amount": amounts[i], "due_date": "2026-03-31"} for i in there]}
         if p == 0:
             datasets["Account"] = [{"account_number": "1100", "account_type": "Receivable"},
                                    {"account_number": "3000", "account_type": "Other"}]
@@ -73,7 +73,7 @@ def small(**edits):
              1, 3),
         part({"Customer": [{"customer_code": "C1", "customer_name": "Alpha"},
                            {"customer_code": tb.get("c2", "C2"), "customer_name": "Gamma"}]}, 2, 3),
-        part({"AR": [{"customer": "C1", "amount": tb["ar1"]}, {"customer": tb.get("ar2_to", "C2"), "amount": tb["ar2"]}]},
+        part({"AR": [{"customer": "C1", "amount": tb["ar1"], "due_date": "2026-03-31"}, {"customer": tb.get("ar2_to", "C2"), "amount": tb["ar2"], "due_date": "2026-03-31"}]},
              3, 3),
     ]
 
@@ -384,9 +384,11 @@ def test_two_stagers_of_one_part_one_wins(store, tmp_path):
 
 # The one-part opening is unchanged and the two paths hold the company in turn.
 
-PINNED = {  # source_digest and plan_hash of HEAD e6c521f2, before this slice
-    "default": ("704c31d3a4603b3bd91ee9b053c51f904b3f02210a686833eecf44045438799e",
-                "76c67143e73716999377c0041c1ca0d4fad0244d4f7b7eab378b6f7056aa5d52"),
+PINNED = {  # source_digest and plan_hash of HEAD e6c521f2, before this slice; "default" re-pinned for point 6 only
+    # because its AR and AP lines now carry their due dates (a new field changes the source); "stock" has no such
+    # line and keeps the e6c521f2 values, which shows the hashing itself did not change.
+    "default": ("7998b9bd350cdb4e69c290c077fe933980cb428cc7fda034f61dc1d876a807ed",
+                "cd4c3026248204999a66f34075c3af05fa5ab0b368c756a6ce18389fd916a8b5"),
     "stock": ("01a167485c54523a517c9977b545fa8f557133259fed293f494b3644ca3a89f3",
               "ae5586af0de4fd7c7c2c433416354efb92d258cb843684d10002e871429aa078"),
 }
@@ -423,13 +425,13 @@ def test_staging_and_withdraw_after_posting_are_refused(store):
 
 def test_raw_body_entry_runs_the_part_stages(store):
     importer = OpeningImporter(store)
+    store._session = lambda: {**session(), "companies": ["Synthetic Trading"]}  # point 10: one company to fill in
     for p in small():
-        assert call(importer, "stage", json.dumps(p).encode())["status"] == "staged"
-    preview = call(importer, "preview_parts", json.dumps(CLAIM))
+        assert call(importer, "stage", session_body(p))["status"] == "staged"
+    preview = call(importer, "preview_parts", session_body(CLAIM))
     assert preview["ok"] and call(importer, "preview_parts", b"{")["errors"][0]["code"] == "IMP-SCHEMA"
     assert importer.preview_parts(dict(CLAIM, part=1))["errors"][0]["code"] == "IMP-SCHEMA"
-    assert call(importer, "apply_parts", json.dumps(CLAIM), confirmed_by="reviewer",
-                plan_hash=preview["plan_hash"])["status"] == "applied"
+    assert call(importer, "apply_parts", session_body(CLAIM), plan_hash=preview["plan_hash"])["status"] == "applied"
 
 
 # PR #932 review round 1 (H1, L1) and Eldon D19, D20 in parts.

@@ -23,11 +23,14 @@ KEYS = {"Customer": ("customer_code", "customer_name"), "Supplier": ("supplier_c
         "Item": ("item_code",), "Warehouse": ("warehouse_name",), "Account": ("account_number", "account_name")}
 OPENING_FIELDS = {
     "TrialBalance": {"account", "account_type", "debit", "credit"},
-    "AR": {"customer", "amount"}, "AP": {"supplier", "amount"},
+    "AR": {"customer", "amount", "due_date"}, "AP": {"supplier", "amount", "due_date"},
     "Stock": {"item_code", "warehouse", "qty", "amount"},
 }
 OPTIONAL_OPENING_FIELDS = {"AR": {"account"}, "AP": {"account"}, "Stock": {"account"}}
 CONTROL_TYPES = {"AR": "Receivable", "AP": "Payable", "Stock": "Stock"}
+# Point 6 of the switch-on list (partner, 2026-12-31, "A as recommended for all opened cards", #950 comment
+# 8253059538): every opening invoice line states its own due date; a missing one is refused, never filled in.
+DUE_DATE_LISTS = frozenset({"AR", "AP"})
 QTY_PLACES = 2  # Q-557, Q-514 (b): the stock ledger keeps quantities to 2 decimals (#952 M1)
 MAX_BATCH_ID = 140  # #952 Low 3: the live store keeps a batch id in 140 characters (live_schema.py)
 OPENING_LINKS = {
@@ -538,12 +541,18 @@ def _parse_row(entity, raw, fields, allowed, meta, precision, row_clears):
             numeric = {"debit", "credit", "amount", "qty"}
             row = {}
             for field, v in raw.items():
+                if field == "due_date":
+                    row[field] = v  # checked below with its own answer, never through text()
+                    continue
                 row[field] = (number(v, positive=field == "qty", currency_precision=None if field == "qty" else precision)
                               if field in numeric else text(v))
                 if field == "qty":
                     with localcontext(Context(prec=128)):
                         if -row[field].normalize().as_tuple().exponent > QTY_PLACES:
                             fail("IMP-NUMBER")  # #952 M1: never IMP-PRECISION, whose stock text is about the price
+            if entity in DUE_DATE_LISTS:
+                field = "due_date"
+                row[field] = due_date(row.get(field), meta["posting_date"])
             field = min(fields - row.keys(), default=None)
             if field is not None:
                 fail()
@@ -562,6 +571,21 @@ def _parse_row(entity, raw, fields, allowed, meta, precision, row_clears):
     if entity in MASTER_FIELDS:
         row_clears[entity].append(clears)
     return row
+
+
+def due_date(value, opening_date):
+    """An opening invoice's due date: year-month-day exactly, never guessed (IMP-DUE-DATE), and not before the opening
+    date (IMP-DUE-DATE-EARLY): the engine refuses an invoice due before its posting date (erpnext 15.129.2,
+    party.py:758-760, called from accounts_controller.py:1163-1185), and every opening invoice posts on that date."""
+    try:  # the round trip refuses every other spelling, other digits and impossible days
+        exact = isinstance(value, str) and dt.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        exact = False
+    if not exact:
+        fail("IMP-DUE-DATE")
+    if value < opening_date:  # both exact ISO dates, so text order is date order
+        fail("IMP-DUE-DATE-EARLY")
+    return value
 
 
 def _parse(source, max_rows, currency_lookup, *, part=False):

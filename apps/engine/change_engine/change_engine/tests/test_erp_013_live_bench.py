@@ -158,8 +158,8 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
                 {"account": "E13A2", "account_type": "Payable", "debit": "0", "credit": "400.00"},
                 {"account": "E13A3", "account_type": "Stock", "debit": "100.00", "credit": "0"},
                 {"account": "E13A4000", "account_type": "Other", "debit": "0", "credit": "700.00"}],
-            "AR": [{"customer": "E13AC1", "amount": "600.00"}, {"customer": "E13AC2", "amount": "400.00"}],
-            "AP": [{"supplier": "E13AS1", "amount": "400.00"}],
+            "AR": [{"customer": "E13AC1", "amount": "600.00", "due_date": "2026-03-31"}, {"customer": "E13AC2", "amount": "400.00", "due_date": "2026-03-31"}],
+            "AP": [{"supplier": "E13AS1", "amount": "400.00", "due_date": "2026-03-31"}],
             "Stock": [{"item_code": "E13A-SKU-000", "warehouse": "E13A Main", "qty": "3", "amount": "100.00"}]}
         source = _source(company, "E13A-opening", datasets)
         queued, before = _queued(), len(_Writes.seen)
@@ -233,7 +233,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
             "TrialBalance": [{"account": "E13C1", "account_type": "Receivable", "debit": "50.00", "credit": "0"},
                              {"account": "E13C3", "account_type": "Stock", "debit": "10.00", "credit": "0"},
                              {"account": "E13C4000", "account_type": "Other", "debit": "0", "credit": "60.00"}],
-            "AR": [{"customer": "E13CC1", "amount": "50.00"}],
+            "AR": [{"customer": "E13CC1", "amount": "50.00", "due_date": "2026-03-31"}],
             "Stock": [{"item_code": "E13C-SKU-000", "warehouse": "E13C Main", "qty": "1", "amount": "10.00"}]}
         queued = _queued()
         frappe.set_user(USER)
@@ -260,7 +260,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         datasets = {
             "TrialBalance": [{"account": "E13D1", "account_type": "Receivable", "debit": "70.00", "credit": "0"},
                              {"account": "E13D4000", "account_type": "Other", "debit": "0", "credit": "70.00"}],
-            "AR": [{"customer": "E13DC1", "amount": "70.00"}]}
+            "AR": [{"customer": "E13DC1", "amount": "70.00", "due_date": "2026-03-31"}]}
         source = _source(company, "E13D-opening", datasets)
         site, sites_path, results = frappe.local.site, os.getcwd(), []
         start = threading.Barrier(2)
@@ -326,7 +326,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         parts = [
             {"TrialBalance": [{"account": "E13F1", "account_type": "Receivable", "debit": "30.00", "credit": "0"},
                               {"account": "E13F4000", "account_type": "Other", "debit": "0", "credit": "30.00"}]},
-            {"AR": [{"customer": "E13FC1", "amount": "10.00"}, {"customer": "E13FC2", "amount": "20.00"}]}]
+            {"AR": [{"customer": "E13FC1", "amount": "10.00", "due_date": "2026-03-31"}, {"customer": "E13FC2", "amount": "20.00", "due_date": "2026-03-31"}]}]
         queued = _queued()
         frappe.set_user(USER)
         importer = OpeningImporter(_backend(company))
@@ -401,7 +401,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
             "TrialBalance": [{"account": "E13G1", "account_type": "Receivable", "debit": "70.00", "credit": "0"},
                              {"account": "E13G4000", "account_type": "Other", "debit": "0", "credit": "60.00"},
                              {"account": "E13G4001", "account_type": "Other", "debit": "0", "credit": "10.00"}],
-            "AR": [{"customer": "E13GC1", "amount": "70.00"}]}
+            "AR": [{"customer": "E13GC1", "amount": "70.00", "due_date": "2026-03-31"}]}
         queued = _queued()
 
         def refused(batch, patch):
@@ -503,7 +503,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         datasets = {
             "TrialBalance": [{"account": "E13I1", "account_type": "Receivable", "debit": "30.00", "credit": "0"},
                              {"account": "E13I4000", "account_type": "Other", "debit": "0", "credit": "30.00"}],
-            "AR": [{"customer": "E13IC1", "amount": "10.00"}, {"customer": "E13IC2", "amount": "20.00"}]}
+            "AR": [{"customer": "E13IC1", "amount": "10.00", "due_date": "2026-03-31"}, {"customer": "E13IC2", "amount": "20.00", "due_date": "2026-03-31"}]}
         original, first = live_post._invoice, {}
 
         def wrong_party(kind, company_, row, party, *rest, **kw):
@@ -539,7 +539,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         datasets = {"Customer": [{"customer_code": "E13JC9", "customer_name": name}],
                     "TrialBalance": [{"account": "E13J1", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
                                      {"account": "E13J4000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
-                    "AR": [{"customer": "E13JC9", "amount": "5.00"}]}
+                    "AR": [{"customer": "E13JC9", "amount": "5.00", "due_date": "2026-03-31"}]}
         queued, search = _queued(), frappe.cache.llen("global_search_queue")
         original = live_post.journal_lines
         live_post.journal_lines = lambda *a: [dict(line, credit_in_account_currency="4.00") if i == 0 else line
@@ -597,7 +597,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         datasets = {
             "TrialBalance": [{"account": "E13K1", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
                              {"account": "E13K4000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
-            "AR": [{"customer": "E13KC1", "amount": "5.00"}]}
+            "AR": [{"customer": "E13KC1", "amount": "5.00", "due_date": "2026-03-31"}]}
         error = self._refused(company, "E13K-opening", datasets)
         print("ERP013-EVIDENCE test_12", error.code, error.to_dict()["messages"]["en"], _vouchers(company))
         self.assertEqual(error.code, "IMP-OPENING-MANUAL")
@@ -836,7 +836,7 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
                                  {"customer_code": "E13NC6", "customer_name": "E13N Same Buyer"}],
                     "TrialBalance": [{"account": "E13N1", "account_type": "Receivable", "debit": "30.00", "credit": "0"},
                                      {"account": "E13N4000", "account_type": "Other", "debit": "0", "credit": "30.00"}],
-                    "AR": [{"customer": "E13NC5", "amount": "10.00"}, {"customer": "E13NC6", "amount": "20.00"}]}
+                    "AR": [{"customer": "E13NC5", "amount": "10.00", "due_date": "2026-03-31"}, {"customer": "E13NC6", "amount": "20.00", "due_date": "2026-03-31"}]}
         source = _source(company, "E13N-twins-ar", datasets)
         frappe.set_user(USER)
         try:

@@ -18,7 +18,7 @@ def test_offsetting_control_accounts_reject_dummy_zero_detail(backend):
             {"account": "1200", "account_type": "Receivable", "debit": "0", "credit": "100.00"},
         ],
         "Customer": [{"customer_code": "C1"}],
-        "AR": [{"customer": "C1", "amount": "0"}],
+        "AR": [{"customer": "C1", "amount": "0", "due_date": "2026-03-31"}],
     }
     importer = OpeningImporter(backend)
     refuses(importer, batch(datasets), "IMP-RECONCILE")
@@ -46,8 +46,8 @@ def test_per_account_reconciliation_and_account_link_validation(backend):
             {"account": "3000", "account_type": "Other", "debit": "0", "credit": "100.00"},
         ],
         "Customer": [{"customer_code": "C1"}, {"customer_code": "C2"}],
-        "AR": [{"customer": "C1", "account": "1100", "amount": "40.00"},
-               {"customer": "C2", "account": "1200", "amount": "60.00"}],
+        "AR": [{"customer": "C1", "account": "1100", "amount": "40.00", "due_date": "2026-03-31"},
+               {"customer": "C2", "account": "1200", "amount": "60.00", "due_date": "2026-03-31"}],
     }
     importer = OpeningImporter(backend)
     assert importer.preview(batch(datasets))["ok"]
@@ -62,7 +62,7 @@ def test_per_account_reconciliation_and_account_link_validation(backend):
     not_in_tb = copy.deepcopy(datasets)
     not_in_tb["Account"].append({"account_number": "1300", "account_type": "Receivable"})
     not_in_tb["Customer"].append({"customer_code": "C3"})
-    not_in_tb["AR"].append({"customer": "C3", "account": "1300", "amount": "0"})
+    not_in_tb["AR"].append({"customer": "C3", "account": "1300", "amount": "0", "due_date": "2026-03-31"})
     refuses(importer, batch(not_in_tb), "IMP-RECONCILE")
 
 
@@ -122,7 +122,7 @@ def test_similar_codes_are_not_name_findings_in_opening_details(backend):
     datasets = opening_details("50")
     datasets["Customer"] = [{"customer_code": f"CUST-{suffix}"} for suffix in ("A", "B")]
     datasets["Item"] = [{"item_code": f"SKU-RED-{size}"} for size in ("S", "M")]
-    datasets["AR"] = [{"customer": row["customer_code"], "amount": "25"} for row in datasets["Customer"]]
+    datasets["AR"] = [{"customer": row["customer_code"], "amount": "25", "due_date": "2026-03-31"} for row in datasets["Customer"]]
     datasets["Stock"] = [{"item_code": row["item_code"], "warehouse": "W1", "qty": "1", "amount": "50"}
                          for row in datasets["Item"]]
     assert OpeningImporter(backend).preview(batch(datasets))["ok"]
@@ -160,8 +160,8 @@ def _two_control_datasets(entity, link_field, master_entity, master_row,
                           acct1, acct2, acct_type, first_val, second_val):
     side, other = ("credit", "debit") if acct_type == "Payable" else ("debit", "credit")
     val_key = "qty" if entity == "Stock" else "amount"
-    extra = {"warehouse": "W1", "amount": "50.00"} if entity == "Stock" else {}
-    second_extra = {"warehouse": "W1", "amount": "25.00"} if entity == "Stock" else {}
+    extra = {"warehouse": "W1", "amount": "50.00"} if entity == "Stock" else {"due_date": "2026-03-31"}
+    second_extra = {"warehouse": "W1", "amount": "25.00"} if entity == "Stock" else {"due_date": "2026-03-31"}
     t1 = "50.00" if entity == "Stock" else first_val
     t2 = "25.00" if entity == "Stock" else second_val
     total = "75.00" if entity == "Stock" else "100.00"
@@ -251,9 +251,9 @@ def test_stock_ignores_control_account_while_ar_ap_key_on_party_and_account(back
     refuses(importer, batch(ar_swapped), "IMP-RECONCILE")
     ar_dup = copy.deepcopy(ar_ds)
     ar_dup["AR"] = [
-        {"customer": "C1", "account": "1100", "amount": "30.00"},
-        {"customer": "C1", "account": "1100", "amount": "30.00"},
-        {"customer": "C1", "account": "1110", "amount": "40.00"},
+        {"customer": "C1", "account": "1100", "amount": "30.00", "due_date": "2026-03-31"},
+        {"customer": "C1", "account": "1100", "amount": "30.00", "due_date": "2026-03-31"},
+        {"customer": "C1", "account": "1110", "amount": "40.00", "due_date": "2026-03-31"},
     ]
     refuses(importer, batch(ar_dup), "IMP-DUPLICATE")
     ap_ds = _two_control_datasets(
@@ -264,9 +264,9 @@ def test_stock_ignores_control_account_while_ar_ap_key_on_party_and_account(back
     assert ap_preview["ok"] and ap_preview["reconciliations"]["ap"] is True
     ap_dup = copy.deepcopy(ap_ds)
     ap_dup["AP"] = [
-        {"supplier": "S1", "account": "2100", "amount": "20.00"},
-        {"supplier": "S1", "account": "2100", "amount": "20.00"},
-        {"supplier": "S1", "account": "2200", "amount": "60.00"},
+        {"supplier": "S1", "account": "2100", "amount": "20.00", "due_date": "2026-03-31"},
+        {"supplier": "S1", "account": "2100", "amount": "20.00", "due_date": "2026-03-31"},
+        {"supplier": "S1", "account": "2200", "amount": "60.00", "due_date": "2026-03-31"},
     ]
     refuses(importer, batch(ap_dup), "IMP-DUPLICATE")
     assert apply(importer, batch(ar_ds))["status"] == "applied"

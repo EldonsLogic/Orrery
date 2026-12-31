@@ -5,6 +5,12 @@ import type { ApprovalPort, DecisionRequest, ReviewModel, SummarySection } from 
 
 export const fixtureReview = review as unknown as ReviewModel;
 
+/** The same sample under another company's name, so that no company is shown a plan that names a different one. */
+export const ofCompany = (view: ReviewModel, name: string): ReviewModel => ({
+  ...view,
+  sections: view.sections.map((s) => (s.id === 'summary' && name && s.company.legalName.en !== name ? { ...s, company: { ...s.company, legalName: { en: name, ar: name, cut: false }, tradeName: null } } : s)),
+});
+
 /** A state the model emits: the plan is too large to list, so approve is not allowed but the other two are. */
 export const fixtureBlockedReview: ReviewModel = {
   ...fixtureReview,

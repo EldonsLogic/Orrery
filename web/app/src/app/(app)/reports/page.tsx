@@ -19,10 +19,11 @@ import { liveServices, onlineDemo, type LiveServices } from '../../../lib/live';
 import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
+import { opensReport } from '../../../access/pages';
 import { ReportsMessages, ReportsView } from '../../../components/reports/ReportsView';
 import practiceStyles from '../../../components/practice/Practice.module.css';
 import styles from '../../../components/reports/Reports.module.css';
-import type { PeriodOption, ReportResult, ReportsPort, ResultRow } from '../../../reports/types';
+import type { PeriodOption, ReportParams, ReportResult, ReportsPort, ResultRow } from '../../../reports/types';
 import { Alert } from '../../../ui';
 
 // WEB-006: sample data by default. With the demo host's address the figures come from that host; the live flag is for the
@@ -130,7 +131,13 @@ function SamplePage({ claims }: { claims: SessionClaims }) {
   const t = useTranslations('reports');
   const demo = demoStoreEnabled();
   const td = useTranslations();
-  const port = useMemo(() => fakePort(claims.roles), [claims]);
+  const { access } = useSession();
+  // The sample stands in for the server: it lists and runs the reports that the table opens (access/pages.ts).
+  const port = useMemo(() => {
+    const all = fakePort();
+    const mine = async () => (await all.list()).filter((r) => opensReport(access.plan, claims.roles, r));
+    return { ...all, list: mine, run: async (id: string, params: ReportParams) => ((await mine()).some((r) => r.id === id) ? all.run(id, params) : { ok: false as const, code: 'RPT-005' as const }) };
+  }, [access.plan, claims]);
   if (!demo) return <ReportsView port={port} notice={onlineDemo() ? undefined : t('sampleNotice')} />;
   return <ReportsView port={port} notice={td('records.demo.reportsNote')} after={draftLine(claims.tenantId)} />;
 }

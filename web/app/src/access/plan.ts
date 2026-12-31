@@ -8,7 +8,7 @@ export type PlanRole = {
   function: string;
   scope: { type: string; values?: ReadonlyArray<string> };
   isAdmin?: boolean;
-  permissions: ReadonlyArray<{ entity: string; actions: ReadonlyArray<string> }>;
+  permissions: ReadonlyArray<{ entity: string; actions: ReadonlyArray<string>; hiddenFields?: ReadonlyArray<string> }>;
   homeView?: { layout: string };
 };
 export type PlanTool = { name: string; entity: string | null; requires: { roles: ReadonlyArray<string> } };
@@ -20,11 +20,15 @@ export type PlanModule = {
 };
 export type AccessPlan = {
   roles: ReadonlyArray<PlanRole>;
-  entities: ReadonlyArray<{ id: string; kind: string; pluralLabels: Loc }>;
+  /** With their fields and rows: a hidden field closes every figure and the export (access/pages.ts, `hides`). */
+  entities: ReadonlyArray<{
+    id: string; kind: string; pluralLabels: Loc;
+    fields: ReadonlyArray<{ id: string; visibleToRoles?: ReadonlyArray<string> }>;
+    relations?: ReadonlyArray<{ kind?: string; target: string }>;
+  }>;
   tools: ReadonlyArray<PlanTool>;
   modules: Readonly<Record<string, PlanModule>>;
-  departments: ReadonlyArray<{ id: string; visibleToRoles: ReadonlyArray<string> }>;
-  reports: ReadonlyArray<{ visibleToRoles: ReadonlyArray<string> }>;
+  reports: ReadonlyArray<{ visibleToRoles: ReadonlyArray<string>; metrics: ReadonlyArray<{ ref: string }> }>;
 };
 
 /**
@@ -47,24 +51,27 @@ const isRole = (r: Obj) =>
   isText(r.id) && isText(r.function) && isWords(r.labels) &&
   isObj(r.scope) && isText(r.scope.type) && optional(r.scope.values, isTexts) &&
   optional(r.isAdmin, (v) => typeof v === 'boolean') &&
-  list(r.permissions, (p) => isText(p.entity) && isTexts(p.actions)) &&
+  list(r.permissions, (p) => isText(p.entity) && isTexts(p.actions) && optional(p.hiddenFields, isTexts)) &&
   optional(r.homeView, (v) => isObj(v) && isText(v.layout));
+const isEntity = (e: Obj) =>
+  isText(e.id) && isText(e.kind) && isWords(e.pluralLabels) &&
+  list(e.fields, (f) => isText(f.id) && optional(f.visibleToRoles, isTexts)) &&
+  optional(e.relations, (v) => list(v, (x) => isText(x.target) && optional(x.kind, isText)));
 const isModule = (m: unknown) =>
   isObj(m) && isObj(m.entities) && Object.values(m.entities).every(isText) &&
   isObj(m.roles) && Object.values(m.roles).every(isTexts) &&
   optional(m.views, (v) => list(v, (x) => isText(x.concept) && isTexts(x.visibleToRoles)));
 const once = (v: unknown, key: string) => new Set((v as Obj[]).map((x) => x[key])).size === (v as Obj[]).length;
 
-/** The plan, or null when any part of it is missing, has another shape or names a role or a tool twice. */
+/** The plan, or null when any part of it is missing, has another shape or names a role, a record type or a tool twice. */
 export function readPlan(raw: unknown): AccessPlan | null {
   const ok =
     isObj(raw) &&
     list(raw.roles, isRole) && once(raw.roles, 'id') &&
-    list(raw.entities, (e) => isText(e.id) && isText(e.kind) && isWords(e.pluralLabels)) &&
+    list(raw.entities, isEntity) && once(raw.entities, 'id') &&
     list(raw.tools, (t) => isText(t.name) && (t.entity === null || isText(t.entity)) && isObj(t.requires) && isTexts(t.requires.roles)) && once(raw.tools, 'name') &&
     isObj(raw.modules) && Object.values(raw.modules).every(isModule) &&
-    list(raw.departments, (d) => isText(d.id) && isTexts(d.visibleToRoles)) &&
-    list(raw.reports, (r) => isTexts(r.visibleToRoles));
+    list(raw.reports, (r) => isTexts(r.visibleToRoles) && list(r.metrics, (m) => isText(m.ref)) && (r.metrics as unknown[]).length > 0);
   return ok ? (raw as unknown as AccessPlan) : null;
 }
 

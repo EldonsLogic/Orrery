@@ -9,9 +9,8 @@ import { fixtureBlueprint, fixturePending } from '../../blueprint/fixture';
 import { fixtureProposal } from '../../blueprint/fixture/proposal';
 import { buildProposalView, type ProposalView } from '../../blueprint/proposal';
 import type { Badges, BlueprintView as View, Msg, Section } from '../../blueprint/types';
-import { callerOf } from '../../lib/session';
-import { canDecideBlueprint } from '../../blueprint/access';
-import { useSession } from '../shell/SessionProvider';
+import { readerOf } from '../../blueprint/access';
+import { useOpens, useSession } from '../shell/SessionProvider';
 import { listComma } from '../../lib/format';
 import { liveServices, onlineDemo } from '../../lib/live';
 import { LiveBlueprint } from './LiveBlueprint';
@@ -26,13 +25,19 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 
 /** Blueprint review (DSC-007, design WEB-029). The caller comes from the session; the data is a fixture until the gateway exists. */
 export function BlueprintView() {
-  const { session } = useSession();
+  const { session, access } = useSession();
+  const opens = useOpens();
   const locale = useLocale();
   if (session.status !== 'ready') return null;
   const live = liveServices();
-  if (live) return <LiveBlueprint services={live} roles={session.claims.roles} locale={locale} />;
-  const view = buildBlueprintView(fixtureBlueprint, callerOf(session.claims), locale, fixturePending);
-  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={canDecideBlueprint(fixtureBlueprint, callerOf(session.claims))} locale={locale} />;
+  const roles = opens('/blueprint/') ? session.claims.roles : [];
+  const firstOwner = access.plan === 'first_owner';
+  if (live) return <LiveBlueprint services={live} roles={roles} firstOwner={firstOwner} locale={locale} />;
+  // A company without a plan of its own reads the sample draft under its own name.
+  const name = session.memberships.find((m) => m.tenantId === session.claims.tenantId)?.name ?? '';
+  const draft = firstOwner ? { ...fixtureBlueprint, company: { ...fixtureBlueprint.company, legalName: { en: name, ar: name }, tradeName: undefined } } : fixtureBlueprint;
+  const view = buildBlueprintView(draft, readerOf(draft, roles, firstOwner), locale, fixturePending);
+  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={opens('/approval/')} locale={locale} />;
 }
 
 const num = (i: number) => String(i + 1).padStart(2, '0');

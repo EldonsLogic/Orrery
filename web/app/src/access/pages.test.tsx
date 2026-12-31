@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../i18n';
-import { accessGivers, mayOpen, menuFor, opensOverview, pageOf, PAGES, waitsForLimit } from './pages';
+import { accessGivers, mayOpen, menuFor, METRICS, opensOverview, opensReport, pageOf, PAGES, waitsForLimit } from './pages';
 import { readAnswer, readPlan, type AccessPlan, type KnownPlan } from './plan';
 import { samplePlan } from './sample';
 
@@ -19,7 +19,7 @@ const SELL = ['owner', 'sales_rep'], FIN = ['owner', 'accountant'], BOOKS = ['ow
 const EXPECTED: Record<string, Array<[address: string, roles: ReadonlyArray<string>]>> = {
   'home': [['/home/', ALL]],
   'chat': [['/chat/', ALL]],
-  'departments/[dept]': [['/departments/sales/', FIN], ['/departments/purchasing/', FIN], ['/departments/inventory/', OWNER], ['/departments/accounting/', FIN], ['/departments/hr/', NONE]],
+  'departments/[dept]': [['/departments/sales/', FIN], ['/departments/purchasing/', NONE], ['/departments/inventory/', NONE], ['/departments/accounting/', FIN], ['/departments/hr/', NONE]],
   'reports': [['/reports/', FIN]],
   'crm': [['/crm/', SELL]],
   'crm/leads': [['/crm/leads/', SELL]],
@@ -58,7 +58,7 @@ const EXPECTED: Record<string, Array<[address: string, roles: ReadonlyArray<stri
   'records/[entity]': [['/records/customer/', BOOKS], ['/records/item/', SELL], ['/records/sales_order/', BOOKS], ['/records/sales_invoice/', FIN], ['/records/sales_order_item/', NONE], ['/records/salary/', NONE]],
   'records/[entity]/[id]': [['/records/customer/C-1/', BOOKS], ['/records/customer/new/', SELL], ['/records/item/new/', OWNER], ['/records/sales_invoice/new/', ['accountant']]],
   'records/[entity]/import': [['/records/customer/import/', SELL], ['/records/sales_order/import/', SELL]],
-  'records/[entity]/export': [['/records/customer/export/', BOOKS], ['/records/sales_invoice/export/', FIN]],
+  'records/[entity]/export': [['/records/customer/export/', OWNER], ['/records/sales_order/export/', FIN], ['/records/sales_invoice/export/', FIN], ['/records/sales_order_item/export/', NONE]],
 };
 /** Open for the first owner while the company has no applied plan (Eldon's answer of 2026-12-31, ADR-0159). */
 const BEFORE_PLAN = ['/home/', '/chat/', '/blueprint/', '/approval/', '/approval/blocked/', '/approval/try/', '/onboarding/'];
@@ -77,6 +77,11 @@ describe('every role on every page', () => {
   it('knows every page file, and no page that is gone', () => {
     expect([...Object.keys(EXPECTED), ...DEMO_ONLY].sort()).toEqual(files);
   });
+  it('has one line for every page file, and one for a new record, which is drawn by the page of a record', () => {
+    const lines = PAGES.map((p) => p.path);
+    expect(new Set(lines).size).toBe(lines.length);
+    expect(lines.filter((l) => l !== '/records/:entity/new/').sort()).toEqual(files.map((f) => `/${f.replace(/\[(\w+)\]/g, ':$1')}/`.replace('/departments/:dept/', '/departments/:id/')).sort());
+  });
   it.each(everyAddress)('%s opens for exactly: %s', (address, roles) => {
     expect(ROLES.filter((r) => open([r], address))).toEqual(ROLES.filter((r) => roles.includes(r)));
     expect(open([], address)).toBe(address === '/home/');
@@ -89,7 +94,7 @@ describe('every role on every page', () => {
     expect(() => Page()).toThrow('not found');
     for (const role of ROLES) expect(menuFor(plan, [role], 'en').flatMap((s) => s.items).some((i) => i.href === `/${id}/`)).toBe(false);
   });
-  it.each(['/', '', '/crm-old/', '/homes/', '/settings/', '/settings/billing/', '/console/', '/departments/', '/records/', '/RECORDS/customer/', '/constructor/'])('%s is closed even for the owner', (address) => {
+  it.each(['/', '', '/crm-old/', '/homes/', '/settings/', '/settings/billing/', '/console/', '/departments/', '/records/', '/RECORDS/customer/', '/constructor/', '/home/' + 'x/', '/chat/old/', '/crm/deals/', '/crm/leads/lead-1/edit/', '/payroll/exports/other/', '/approval/new/', '/settings/users/1/', '/records/customer/C-1/history/', '/departments/hr/', '/departments/sales/x/', '/departments/constructor/'])('%s is closed even for the owner', (address) => {
     expect(open(['owner'], address)).toBe(false);
   });
 });
@@ -161,8 +166,9 @@ describe('switched-off modules and narrower rights', () => {
     expect(open(['owner', 'sales_rep'], '/records/item/')).toBe(true);
     expect(open(['owner', 'accountant'], '/records/customer/')).toBe(true);
   });
-  it('one role that the plan does not have closes every figure (ADR-0126 item 17)', () => {
-    for (const a of ['/reports/', '/departments/sales/']) expect(open(['owner', 'left_over'], a), a).toBe(false);
+  it('one role that the plan does not have closes every figure, the overview and the export (ADR-0126 item 17)', () => {
+    for (const a of [...FIGURES, '/records/customer/export/']) expect([open(['owner'], a), open(['owner', 'left_over'], a)], a).toEqual([true, false]);
+    expect(opensOverview(plan, ['owner', 'left_over'])).toBe(false);
     expect(open(['owner', 'left_over'], '/records/customer/')).toBe(true);
   });
   it('names the roles that can give access, and shows the overview only to a role for the whole company', () => {
@@ -171,6 +177,71 @@ describe('switched-off modules and narrower rights', () => {
     expect(accessGivers(null, 'en')).toEqual([]);
     expect(ROLES.filter((r) => opensOverview(plan, [r]))).toEqual(['owner', 'accountant']);
     expect(opensOverview(null, ['owner'])).toBe(false);
+  });
+});
+
+const FIGURES = ['/reports/', '/departments/sales/', '/departments/accounting/'];
+/** Which of the figures these roles get, the overview last. */
+const figures = (roles: string[], p: AccessPlan = plan) => [...FIGURES.map((a) => open(roles, a, p)), opensOverview(p, roles)];
+const [ALL_FIGURES, NO_FIGURES] = [[true, true, true, true], [false, false, false, false]];
+const permit = (id: string, change: (p: AccessPlan['roles'][number]['permissions'][number]) => object | null) =>
+  only(id, { permissions: plan.roles.find((r) => r.id === id)!.permissions.map((p) => change(p)).filter((p) => p !== null) });
+
+describe('the rules of the server for figures, exports and the approval', () => {
+  it('a hidden field of any role closes every figure, in a record, in its rows or by the list on a field', () => {
+    expect(figures(['owner'])).toEqual(ALL_FIGURES);
+    expect(figures(['accountant'])).toEqual(ALL_FIGURES);
+    expect(figures(['owner', 'accountant'])).toEqual(ALL_FIGURES);
+    expect(figures(['owner', 'sales_rep'])).toEqual(NO_FIGURES); // a credit limit is hidden from the seller
+    expect(figures(['owner'], permit('owner', (p) => (p.entity === 'item' ? { ...p, hiddenFields: ['selling_price'] } : p)))).toEqual(NO_FIGURES);
+    const kept = (id: string) => change({ entities: plan.entities.map((e) => (e.id === id ? { ...e, fields: e.fields.map((f) => ({ ...f, visibleToRoles: ['accountant'] })) } : e)) });
+    expect(figures(['owner'], kept('sales_order_item'))).toEqual(NO_FIGURES);
+    expect(figures(['accountant'], kept('sales_order_item'))).toEqual(ALL_FIGURES);
+  });
+  it('a record type that the plan does not describe counts as one that hides', () => {
+    expect(figures(['owner'], change({ entities: plan.entities.filter((e) => e.id !== 'item') }))).toEqual(NO_FIGURES);
+  });
+  it('a role for a part of the company beside one for all of it closes them too', () => {
+    const p = change({ roles: plan.roles.map((r) => (r.id === 'general_manager' ? { ...r, scope: { type: 'branch', values: ['x'] } } : r)) });
+    expect(figures(['owner', 'general_manager'], p)).toEqual(NO_FIGURES);
+  });
+  it('a figure needs the right to read every record type it counts, in one role', () => {
+    const without = (entity: string) => permit('owner', (p) => (p.entity === entity ? null : p));
+    expect(figures(['owner'], without('payment')).slice(0, 3)).toEqual([false, true, false]); // both sample reports hold what is owed
+    expect(figures(['owner'], without('credit_note')).slice(0, 3)).toEqual([false, true, false]); // the number of orders is left
+    expect(figures(['owner'], without('sales_invoice')).slice(0, 3)).toEqual([false, false, false]);
+  });
+  it('a report opens for its readers, and only if each of its figures does', () => {
+    const [first] = plan.reports;
+    expect(ROLES.filter((r) => opensReport(plan, [r], first!))).toEqual(['owner', 'accountant']);
+    expect(opensReport(plan, ['owner'], { ...first!, metrics: [...first!.metrics, { ref: 'hr.salaries' }] })).toBe(false);
+    expect(opensReport(plan, ['owner'], { ...first!, metrics: [{ ref: 'constructor' }] })).toBe(false);
+    expect(opensReport(null, ['owner'], first!)).toBe(false);
+  });
+  it('an export needs the right to it, a role for the whole company and nothing hidden in that record type', () => {
+    const a = '/records/customer/export/';
+    expect(open(['owner'], a, permit('owner', (p) => ({ ...p, actions: p.actions.filter((x) => x !== 'export') })))).toBe(false);
+    expect(open(['owner'], a, permit('owner', (p) => (p.entity === 'customer' ? { ...p, hiddenFields: ['phone'] } : p)))).toBe(false);
+    expect(open(['owner'], a, permit('owner', (p) => (p.entity === 'item' ? { ...p, hiddenFields: ['item_code'] } : p)))).toBe(true);
+    expect(open(['sales_rep'], a, permit('sales_rep', (p) => ({ entity: p.entity, actions: [...p.actions, 'export'] })))).toBe(false); // own records only
+    expect(open(['owner'], '/records/sales_order/export/', change({ entities: plan.entities.map((e) => (e.id === 'sales_order_item' ? { ...e, fields: [{ id: 'rate', visibleToRoles: ['accountant'] }] } : e)) }))).toBe(false);
+  });
+  it('the approval asks for the role with the id "owner", and for nobody who also checks or builds plans', () => {
+    const boss = readPlan({ ...samplePlan, roles: plan.roles.map((r) => (r.id === 'owner' ? { ...r, id: 'boss' } : r)) })!;
+    for (const a of ['/approval/', '/approval/blocked/', '/approval/try/']) {
+      expect(open(['boss'], a, boss), a).toBe(false);
+      expect(open(['owner'], a, only('owner', { function: 'sales' })), a).toBe(false);
+      for (const other of ['team_reviewer', 'build_runner']) expect(open(['owner', other], a), a).toBe(false);
+      expect(open(['owner', 'accountant'], a), a).toBe(true);
+    }
+  });
+  it('a record page needs the right to read a record beside its own', () => {
+    const p = change({ tools: plan.tools.map((t) => (t.name === 'customer.get' ? { ...t, requires: { roles: ['accountant'] } } : t)) });
+    for (const a of ['/records/customer/', '/records/customer/C-1/', '/records/customer/new/', '/records/customer/import/', '/records/customer/export/']) expect([open(['owner'], a), open(['owner'], a, p)], a).toEqual([true, false]);
+  });
+  it('the rows of a record have no page, also with tools of their own', () => {
+    const tools = ['list', 'get', 'create'].map((v) => ({ name: `sales_order_item.${v}`, entity: 'sales_order_item', requires: { roles: ['owner'] } }));
+    for (const a of ['/records/sales_order_item/', '/records/sales_order_item/1/', '/records/sales_order_item/new/']) expect(open(['owner'], a, change({ tools: [...plan.tools, ...tools] })), a).toBe(false);
   });
 });
 
@@ -186,7 +257,13 @@ describe('the plan', () => {
     ['a tool twice', { ...samplePlan, tools: [...samplePlan.tools, samplePlan.tools[0]] }],
     ['a tool without roles', { ...samplePlan, tools: [{ name: 'a.b', entity: 'a', requires: {} }] }],
     ['a module that is only "true"', { ...samplePlan, modules: { crm: true } }],
-    ['a report without readers', { ...samplePlan, reports: [{}] }],
+    ['a report without readers', { ...samplePlan, reports: [{ metrics: [{ ref: 'sales.revenue' }] }] }],
+    ['a report without figures', { ...samplePlan, reports: [{ visibleToRoles: ['owner'], metrics: [] }] }],
+    ['a report that does not say its figures', { ...samplePlan, reports: [{ visibleToRoles: ['owner'] }] }],
+    ['hidden fields that are a text', { ...samplePlan, roles: [{ ...role, permissions: [{ entity: 'customer', actions: ['read'], hiddenFields: 'phone' }] }] }],
+    ['a record type without its fields', { ...samplePlan, entities: [{ id: 'customer', kind: 'master', pluralLabels: {} }] }],
+    ['a record type twice', { ...samplePlan, entities: [...samplePlan.entities, samplePlan.entities[0]] }],
+    ['rows that name no record type', { ...samplePlan, entities: [{ id: 'a', kind: 'master', pluralLabels: {}, fields: [], relations: [{ kind: 'child_table' }] }] }],
   ])('%s is no plan', (_name, raw) => {
     expect(readPlan(raw)).toBeNull();
   });
@@ -212,6 +289,22 @@ describe('the server checks that the table names', () => {
   it.each([...new Set(PAGES.map((p) => p.check).filter((c): c is string => c !== null))])('%s exists', (file) => {
     expect(existsSync(join(root, file))).toBe(true);
   });
+  it('holds the same figures as the server: which there are, their departments, roles and record types', () => {
+    const allowed = readFileSync(join(root, 'services/operate/readroutes/allowlist.py'), 'utf8').split('SERVED_METRICS = {')[1]!.split('}')[0]!;
+    expect(Object.fromEntries([...allowed.matchAll(/"([\w.]+)": "(\w+)"/g)].map((m) => [m[1], m[2]]))).toEqual(Object.fromEntries(Object.entries(METRICS).map(([k, m]) => [k, m.department])));
+    // The definitions are code, so this reads their text: a change there has to be looked at here.
+    const registry = readFileSync(join(root, 'services/operate/metrics/registry.py'), 'utf8').split('def default_registry')[1]!.split('return {')[0]!;
+    const words = (t: string) => [...t.matchAll(/"(\w+)"/g)].map((m) => m[1]!);
+    const named: Record<string, string[]> = { sales: words(/sales = frozenset\(\{(.*?)\}\)/.exec(registry)![1]!), documents: words(/documents = \((.*?)\)/.exec(registry)![1]!) };
+    const defs = registry.split('MetricDef(').slice(1).map((d) => d.replace(/\s+/g, ' '));
+    expect(defs).toHaveLength(Object.keys(METRICS).length);
+    for (const d of defs) {
+      const m = METRICS[/^"([\w.]+)"/.exec(d)![1]!]!;
+      expect(m.roles, d).toEqual(d.includes('frozenset({') ? words(/frozenset\(\{(.*?)\}\)/.exec(d)![1]!) : (expect(d).toContain('dims, sales,'), named.sales));
+      const [last] = /(documents|\([^()]*\))\)[, )]*$/.exec(d.trim())!.slice(1);
+      expect(m.records, d).toEqual(last === 'documents' ? named.documents : [...(last!.includes('*documents') ? named.documents! : []), ...words(last!)]);
+    }
+  });
   it('names a check for these pages and says "none yet" for the others that hold company data', () => {
     expect(PAGES.filter((p) => p.menu && !p.check).map((p) => p.path)).toEqual([
       '/home/', '/onboarding/', '/crm/', '/crm/leads/', '/inbox/', '/marketing/', '/marketing/email/', '/projects/', '/manufacturing/', '/manufacturing/boms/', '/payroll/', '/blueprint/', '/settings/branding/',
@@ -219,6 +312,6 @@ describe('the server checks that the table names', () => {
   });
   it('is asked by the layout of the signed-in area, around every page', () => {
     expect(readFileSync(join(__dirname, '../app/(app)/layout.tsx'), 'utf8')).toMatch(/<PageGate>\{children\}<\/PageGate>/);
-    expect(pageOf('/crm/leads/lead-1/')?.path).toBe('/crm/leads/');
+    expect(['/crm/leads/lead-1/', '/records/item/new/', '/records/item/I-1/', '/records/item/export/'].map((a) => pageOf(a)?.path)).toEqual(['/crm/leads/:id/', '/records/:entity/new/', '/records/:entity/:id/', '/records/:entity/export/']);
   });
 });

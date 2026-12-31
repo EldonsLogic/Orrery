@@ -9,7 +9,6 @@ import { marketing } from '../components/marketing/fixture';
 import { payrollRoles } from '../components/payroll/fixture';
 import { projectsFixture } from '../components/projects/fixture';
 import { NEW_COMPANY, type SessionClaims } from '../lib/session';
-import { fixtureHomes } from '../departments/fixture';
 import { fixtureData } from '../records/fixture/rows';
 import { fixtureDefinitions } from '../reports/fixture';
 import type { PlanModule } from './plan';
@@ -23,15 +22,18 @@ const modules: Record<string, PlanModule> = {
   inbox: { entities: same('conversation'), roles: { manage: ['owner'] } },
   payroll: { entities: same('payroll_run'), roles: { view: payrollRoles.view } },
 };
-const readsOf = (roleId: string) =>
+/** What the server's figures count besides the invoices (metrics/registry.py). The sample Blueprint has neither, and without them nobody would get a figure. */
+const COUNTED = ['credit_note', 'payment'];
+const readsOf = (roleId: string) => [...(['owner', 'accountant'].includes(roleId) ? COUNTED : []), ...moduleReads(roleId)];
+const moduleReads = (roleId: string) =>
   Object.values(modules).filter((m) => Object.values(m.roles).some((ids) => ids.includes(roleId))).flatMap((m) => Object.values(m.entities));
 
 export const samplePlan = {
   roles: fixtureBlueprint.roles.map((r) => ({ ...r, permissions: [...(r.permissions ?? []), ...readsOf(r.id).map((entity) => ({ entity, actions: ['read'] }))] })),
-  entities: fixtureData.entities,
+  // The added record types have no tools, so no record page opens for them.
+  entities: [...fixtureData.entities, ...[...COUNTED, ...Object.values(modules).flatMap((m) => Object.values(m.entities))].map((id) => ({ id, kind: 'document', pluralLabels: {}, fields: [] }))],
   tools: fixtureData.tools,
   modules,
-  departments: fixtureHomes,
   reports: fixtureDefinitions,
 };
 

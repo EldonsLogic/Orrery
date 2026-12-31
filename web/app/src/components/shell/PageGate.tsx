@@ -14,11 +14,15 @@ import styles from './Access.module.css';
 export function PlanFailed() {
   const t = useTranslations('shell.access.failed');
   const { retryPlan } = useSession();
+  const again = () => {
+    retryPlan();
+    document.getElementById('main')?.focus(); // this button goes away with the question; the page area stays
+  };
   return (
     <Alert tone="danger" title={t('title')}>
       <div className={styles.words}>
         <p>{t('body')}</p>
-        <Button onClick={retryPlan}>{t('retry')}</Button>
+        <Button onClick={again}>{t('retry')}</Button>
       </div>
     </Alert>
   );

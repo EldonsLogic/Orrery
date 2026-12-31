@@ -5,12 +5,15 @@
 // server's own check at every request, named in `check`; null means that no server route exists yet and the page shows
 // samples only. No check named here is reached by a deployed web app today: there is no real session yet.
 //
-// The rules copy the server's, so that the menu offers nothing the server would refuse:
+// The rules copy the server's, so that the menu offers nothing the server would refuse. Where a rule of the server needs more
+// than the plan says here, the table is the stricter of the two:
 // - a role the plan does not have gives nothing, and there is no default role (ADR-0039 item 7);
 // - a role limited to a branch, a warehouse, a department or assigned records gives nothing until the limit is built
 //   (ADR-0039 item 4; SEC-024);
 // - roles with different scopes on one record type give nothing on it (ADR-0153);
-// - a figure covers the whole company, so only a role for the whole company opens it (ADR-0126 item 17).
+// - a figure covers the whole company, so only a role for the whole company opens it, one that may read every record type it
+//   counts; a role that the plan does not have, or one with a hidden field anywhere, closes all of them (ADR-0126 item 17);
+// - an export is for a role for the whole company with nothing hidden in that record type (contracts/tool-api.md section 4).
 //
 // Before a company has an applied plan there are no roles. Then only the first owner, recorded at sign-up, opens the pages
 // marked `beforePlan` (Eldon's answer of 2026-12-31, ADR-0159). The server states that fact; a role called "owner" is not it.
@@ -19,10 +22,10 @@ import { liveServices } from '../lib/live';
 import { membersLive } from '../settings/users/httpPort';
 import type { AccessPlan, KnownPlan, PlanRole } from './plan';
 
-/** `held`: the caller's roles that the plan has. `strange`: the caller also holds one that it does not have. */
-type Who = { plan: AccessPlan; held: ReadonlyArray<PlanRole>; strange: boolean };
-/** `rest`: the parts of the address after the page's own path. */
-type Rule = (who: Who, rest: ReadonlyArray<string>) => boolean;
+/** `ids`: every role of the caller. `held`: those that the plan has. `strange`: there is one that it does not have. */
+type Who = { plan: AccessPlan; ids: ReadonlyArray<string>; held: ReadonlyArray<PlanRole>; strange: boolean };
+/** `args`: what stands in the address where the path has a `:name`. */
+type Rule = (who: Who, args: ReadonlyArray<string>) => boolean;
 
 const whole = (r: PlanRole) => r.scope.type === 'company';
 const applied = (r: PlanRole) => whole(r) || r.scope.type === 'own_records';
@@ -32,27 +35,54 @@ const usable = (roles: ReadonlyArray<PlanRole>) => roles.length > 0 && roles.eve
 
 const anyRole: Rule = ({ held }) => held.length > 0;
 const owner: Rule = ({ held }) => held.some((r) => r.function === 'owner' && whole(r));
+/** The approval asks for the role with the id `owner`, and for none of the two that check or build plans (owner_approval/ports.py). */
+const decides: Rule = ({ held, ids }) => held.some((r) => r.id === 'owner' && r.function === 'owner' && whole(r)) && !ids.some((id) => id === 'team_reviewer' || id === 'build_runner');
 /** Branding and document templates: `isAdmin` alone, as the contract and doctemplates/core.py say. */
 const admin: Rule = ({ held }) => held.some((r) => r.isAdmin === true);
 const givesAccess = (r: PlanRole) => whole(r) && (r.isAdmin === true || r.function === 'owner');
 /** ADR-0159 items 2 and 8: on the real port everybody signed in may ask, and the server decides. */
 const people: Rule = ({ held }) => membersLive() || held.some(givesAccess);
 
-const figures = ({ held, strange }: Who, readers: ReadonlyArray<string>) => {
-  const mine = held.filter((r) => readers.includes(r.id));
-  return !strange && mine.length > 0 && mine.every(whole);
+const reads = (r: PlanRole, entity: string) => r.permissions.some((p) => p.entity === entity && p.actions.includes('read'));
+/** Is a field of this record type, or of the rows inside it, kept from this role? A record type that the plan does not have counts as one that hides. */
+const hides = (plan: AccessPlan, r: PlanRole, entity: string, seen: ReadonlyArray<string> = []): boolean => {
+  if (seen.includes(entity)) return false;
+  const e = plan.entities.find((x) => x.id === entity);
+  return !e || r.permissions.some((p) => p.entity === entity && !!p.hiddenFields?.length) || e.fields.some((f) => !!f.visibleToRoles?.length && !f.visibleToRoles.includes(r.id)) ||
+    (e.relations ?? []).some((x) => x.kind === 'child_table' && hides(plan, r, x.target, [...seen, entity]));
 };
-const department: Rule = (who, [id]) => who.plan.departments.some((d) => d.id === id && figures(who, d.visibleToRoles));
-const reports: Rule = (who) => who.plan.reports.some((r) => figures(who, r.visibleToRoles));
+/** Can this person get any figure? Stricter than the server in one thing: beside a role for a part of the company there is none at all. */
+const clear = ({ plan, held, strange }: Who) => !strange && held.length > 0 && held.every((r) => whole(r) && r.permissions.every((p) => !hides(plan, r, p.entity)));
+
+const DOCUMENTS = ['sales_invoice', 'credit_note'];
+/** The figures that the server gives, a copy of readroutes/allowlist.py and metrics/registry.py; a test holds them together. */
+export const METRICS: Readonly<Record<string, { department: string; roles: ReadonlyArray<string>; records: ReadonlyArray<string> }>> = {
+  'sales.revenue': { department: 'sales', roles: ['owner', 'accountant'], records: DOCUMENTS },
+  'sales.revenue_net': { department: 'sales', roles: ['owner', 'accountant'], records: DOCUMENTS },
+  'sales.order_count': { department: 'sales', roles: ['owner', 'accountant'], records: ['sales_invoice'] },
+  'finance.receivables_outstanding': { department: 'accounting', roles: ['owner', 'accountant'], records: [...DOCUMENTS, 'payment'] },
+};
+const figure = (who: Who, id: string) => {
+  const m = Object.hasOwn(METRICS, id) ? METRICS[id]! : undefined;
+  return !!m && clear(who) && who.held.some((r) => m.roles.includes(r.id) && m.records.every((e) => reads(r, e)));
+};
+/** A department is there for whoever gets one of its figures; one without figures on the server is there for nobody. */
+const department: Rule = (who, [id]) => Object.entries(METRICS).some(([k, m]) => m.department === id && figure(who, k));
+const report = (who: Who, r: AccessPlan['reports'][number]) => who.held.some((x) => r.visibleToRoles.includes(x.id)) && r.metrics.every((m) => figure(who, m.ref));
+const reports: Rule = (who) => who.plan.reports.some((r) => report(who, r));
 
 /** By the generated tools of the plan, as toolapi/authorize.py: a role that may not read a record type gives none of its tools. */
-const record: Rule = ({ plan, held }, [entity, page]) => {
+const record = (verb: 'list' | 'get' | 'create'): Rule => ({ plan, held }, [entity]) => {
   if (!plan.entities.some((e) => e.id === entity && e.kind !== 'child')) return false;
-  const verb = page === undefined || page === 'export' ? 'list' : page === 'new' || page === 'import' ? 'create' : 'get';
   const rolesOf = (v: string) => plan.tools.find((t) => t.name === `${entity}.${v}` && t.entity === entity)?.requires.roles ?? [];
   const mine = held.filter((r) => rolesOf(verb).includes(r.id) && rolesOf('get').includes(r.id));
   // Whoever may read items reads all of them (`SHARED` in toolapi/made_of.py), so their scopes need not be the same.
   return entity === 'item' && verb !== 'create' ? mine.some(applied) : usable(mine);
+};
+/** The right to export, in roles for the whole company alone, and no field of the record type hidden by any role of the caller. */
+const exported: Rule = (who, args) => {
+  const mine = who.held.filter((r) => r.permissions.some((p) => p.entity === args[0] && p.actions.includes('export')));
+  return record('list')(who, args) && mine.length > 0 && mine.every(whole) && !who.strange && !who.held.some((r) => hides(who.plan, r, args[0]!));
 };
 
 /** The module is on, one of the caller's roles is in its list (or in that of a view) and may read the record type. */
@@ -61,12 +91,12 @@ const inModule = (key: string, concept: string): Rule => ({ plan, held }) => {
   const entity = m && Object.hasOwn(m.entities, concept) ? m.entities[concept] : undefined;
   if (!m || !entity) return false;
   const listed = m.views ? m.views.filter((v) => v.concept === concept).flatMap((v) => v.visibleToRoles) : Object.values(m.roles).flat();
-  const readers = held.filter((r) => r.permissions.some((p) => p.entity === entity && p.actions.includes('read')));
+  const readers = held.filter((r) => reads(r, entity));
   return usable(readers) && readers.some((r) => listed.includes(r.id));
 };
 
 export type Page = {
-  /** The start of an address in whole parts; the closest one counts. */
+  /** The whole address; `:name` stands for any one part. An address without a line of its own is closed, also one below a line. */
   path: string;
   opens: Rule;
   /** The file that checks the caller on the server, or null. */
@@ -74,7 +104,7 @@ export type Page = {
   /** The menu entry it belongs to: a word of `shell.nav`. An entry leads to its first page that is open. */
   menu?: string;
   /** Where the entry may lead when the path itself is no page. */
-  addresses?: (plan: AccessPlan) => ReadonlyArray<string>;
+  addresses?: ReadonlyArray<string>;
   /** The entry shows only while this is true; the address is not affected. */
   offered?: (plan: KnownPlan) => boolean;
   /** Open for the first owner while the company has no applied plan. */
@@ -83,6 +113,12 @@ export type Page = {
 
 const FIGURES = 'services/operate/readroutes/core.py'; // switched off until OPR-047
 const RECORDS = 'services/operate/toolapi/authorize.py';
+const APPROVAL = 'services/discovery/owner_approval/flow.py';
+const deals = inModule('crm', 'opportunity'), leads = inModule('crm', 'lead'), inbox = inModule('inbox', 'conversation');
+const campaigns = inModule('marketing', 'campaign'), emails = inModule('marketing', 'email_campaign');
+const orders = inModule('manufacturing', 'work_order'), boms = inModule('manufacturing', 'bom'), payroll = inModule('payroll', 'payroll_run');
+/** Pages that a link on another page leads to: no menu entry, and no server check yet. */
+const inside = (opens: Rule, ...paths: string[]): Page[] => paths.map((path) => ({ path, opens, check: null }));
 
 /** In the order of the menu. The start page is the least that anybody signed in sees. */
 export const PAGES: ReadonlyArray<Page> = [
@@ -90,39 +126,53 @@ export const PAGES: ReadonlyArray<Page> = [
   { path: '/onboarding/', opens: owner, check: null, menu: 'onboarding', offered: (p) => p === 'first_owner', beforePlan: true }, // a guide without company data
   // The chat's check is on the person and the company; each tool it calls has its own check.
   { path: '/chat/', opens: anyRole, check: 'services/operate/agui/core.py', menu: 'chat', beforePlan: true },
-  { path: '/departments/', opens: department, check: FIGURES, menu: 'departments', addresses: (p) => p.departments.map((d) => `/departments/${d.id}/`) },
+  { path: '/departments/:id/', opens: department, check: FIGURES, menu: 'departments', addresses: ['sales', 'accounting'].map((id) => `/departments/${id}/`) },
   { path: '/reports/', opens: reports, check: FIGURES, menu: 'reports' },
-  { path: '/crm/', opens: inModule('crm', 'opportunity'), check: null, menu: 'crm' },
-  { path: '/crm/leads/', opens: inModule('crm', 'lead'), check: null, menu: 'crm' },
-  { path: '/inbox/', opens: inModule('inbox', 'conversation'), check: null, menu: 'inbox' },
-  { path: '/marketing/', opens: inModule('marketing', 'campaign'), check: null, menu: 'marketing' },
-  { path: '/marketing/email/', opens: inModule('marketing', 'email_campaign'), check: null, menu: 'marketing' },
+  { path: '/crm/', opens: deals, check: null, menu: 'crm' },
+  { path: '/crm/leads/', opens: leads, check: null, menu: 'crm' },
+  ...inside(deals, '/crm/opportunities/:id/'), ...inside(leads, '/crm/leads/:id/'),
+  { path: '/inbox/', opens: inbox, check: null, menu: 'inbox' },
+  ...inside(inbox, '/inbox/:id/'),
+  { path: '/marketing/', opens: campaigns, check: null, menu: 'marketing' },
+  { path: '/marketing/email/', opens: emails, check: null, menu: 'marketing' },
+  ...inside(campaigns, '/marketing/campaigns/:id/', '/marketing/consent/', '/marketing/segments/'), ...inside(emails, '/marketing/email/:id/'),
   { path: '/projects/', opens: inModule('projects', 'task'), check: null, menu: 'projects' },
-  { path: '/manufacturing/', opens: inModule('manufacturing', 'work_order'), check: null, menu: 'manufacturing' },
-  { path: '/manufacturing/boms/', opens: inModule('manufacturing', 'bom'), check: null, menu: 'manufacturing' },
-  { path: '/payroll/', opens: inModule('payroll', 'payroll_run'), check: null, menu: 'payroll' },
+  { path: '/manufacturing/', opens: orders, check: null, menu: 'manufacturing' },
+  { path: '/manufacturing/boms/', opens: boms, check: null, menu: 'manufacturing' },
+  ...inside(orders, '/manufacturing/work-orders/:id/'), ...inside(boms, '/manufacturing/boms/:id/'),
+  { path: '/payroll/', opens: payroll, check: null, menu: 'payroll' },
+  ...inside(payroll, '/payroll/runs/:id/', '/payroll/runs/:id/payslips/:employee/'),
+  ...inside(payroll, '/payroll/exports/', '/payroll/exports/egypt-forms/', '/payroll/exports/qatar-wps/', '/payroll/exports/saudi-mudad/', '/payroll/exports/uae-wps/'),
   { path: '/blueprint/', opens: anyRole, check: null, menu: 'blueprint', beforePlan: true },
   // The decision reaches a server only against the local demo host (WEB-062), so only then does the menu offer it.
-  { path: '/approval/', opens: owner, check: 'services/discovery/owner_approval/flow.py', menu: 'approval', offered: () => liveServices() !== null, beforePlan: true },
+  { path: '/approval/', opens: decides, check: APPROVAL, menu: 'approval', offered: () => liveServices() !== null, beforePlan: true },
+  { path: '/approval/blocked/', opens: decides, check: APPROVAL, beforePlan: true },
+  { path: '/approval/try/', opens: decides, check: APPROVAL, beforePlan: true },
   { path: '/settings/users/', opens: people, check: 'services/control-plane/members/routes.py', menu: 'users' }, // no gateway serves it yet
   { path: '/settings/branding/', opens: admin, check: null, menu: 'branding' },
   { path: '/settings/documents/', opens: admin, check: 'services/operate/doctemplates/core.py', menu: 'documents' },
-  { path: '/records/', opens: record, check: RECORDS },
+  { path: '/records/:entity/', opens: record('list'), check: RECORDS },
+  { path: '/records/:entity/:id/', opens: record('get'), check: RECORDS },
+  { path: '/records/:entity/new/', opens: record('create'), check: RECORDS },
+  { path: '/records/:entity/import/', opens: record('create'), check: RECORDS },
+  { path: '/records/:entity/export/', opens: exported, check: RECORDS },
+  ...inside(() => false, '/records/'), // the demo's list of all record types; the product's lists are in the menu
   // Pages of the online judge demo alone (WEB-062): in every other build they answer "not found" themselves.
-  ...['accountant', 'approvals', 'ask', 'connections', 'documents', 'files', 'memory', 'notifications', 'practice', 'reminders', 'search', 'tools']
-    .map((id): Page => ({ path: `/${id}/`, opens: () => true, check: null })),
+  ...inside(() => true, ...['accountant', 'approvals', 'ask', 'connections', 'documents', 'files', 'memory', 'notifications', 'practice', 'reminders', 'search', 'tools'].map((id) => `/${id}/`)),
 ];
 
 const partsOf = (address: string) => address.split('/').filter(Boolean);
-const startsWith = (at: ReadonlyArray<string>, path: ReadonlyArray<string>) => path.every((p, i) => at[i] === p);
+const isArg = (part: string) => part.startsWith(':');
 
+/** The line of an address. Of two that fit, the one with more words of its own counts: `/records/item/new/` is no record. */
 export const pageOf = (address: string): Page | undefined => {
   const at = partsOf(address);
-  return PAGES.filter((p) => startsWith(at, partsOf(p.path))).sort((a, b) => partsOf(b.path).length - partsOf(a.path).length)[0];
+  const own = (p: Page) => partsOf(p.path).filter((x) => !isArg(x)).length;
+  return PAGES.filter((p) => partsOf(p.path).length === at.length && partsOf(p.path).every((x, i) => isArg(x) || x === at[i])).sort((a, b) => own(b) - own(a))[0];
 };
 
 const whoIs = (plan: AccessPlan, roleIds: ReadonlyArray<string>): Who => ({
-  plan, held: plan.roles.filter((r) => roleIds.includes(r.id)), strange: roleIds.some((id) => !plan.roles.some((r) => r.id === id)),
+  plan, ids: roleIds, held: plan.roles.filter((r) => roleIds.includes(r.id)), strange: roleIds.some((id) => !plan.roles.some((r) => r.id === id)),
 });
 
 const planOf = (known: KnownPlan): AccessPlan | null => (known === 'first_owner' ? null : known);
@@ -133,7 +183,8 @@ export function mayOpen(plan: KnownPlan, roleIds: ReadonlyArray<string>, address
   if (!page) return false;
   if (plan === 'first_owner') return page.beforePlan === true;
   if (!plan) return page.path === '/home/';
-  return page.opens(whoIs(plan, roleIds), partsOf(address).slice(partsOf(page.path).length));
+  const path = partsOf(page.path);
+  return page.opens(whoIs(plan, roleIds), partsOf(address).filter((_, i) => isArg(path[i]!)));
 }
 
 /** `id`: a word of `shell.nav`, or a record type with its own `label`. `under`: the addresses that mark the entry as the current one. */
@@ -145,8 +196,8 @@ export function menuFor(plan: KnownPlan, roleIds: ReadonlyArray<string>, locale:
   const inUse = planOf(plan);
   for (const page of PAGES) {
     if (!page.menu || items.some((i) => i.id === page.menu) || page.offered?.(plan) === false) continue;
-    const href = (inUse && page.addresses ? page.addresses(inUse) : [page.path]).find((a) => mayOpen(plan, roleIds, a));
-    if (href) items.push({ id: page.menu, href, under: PAGES.find((p) => p.menu === page.menu)!.path });
+    const href = (page.addresses ?? [page.path]).find((a) => mayOpen(plan, roleIds, a));
+    if (href) items.push({ id: page.menu, href, under: PAGES.find((p) => p.menu === page.menu)!.path.replace(/:.*$/, '') });
   }
   const records = (inUse?.entities ?? [])
     .map((e) => ({ id: e.id, href: `/records/${e.id}/`, under: `/records/${e.id}/`, label: pick(e.pluralLabels, locale, e.id) }))
@@ -169,9 +220,18 @@ export function sampleNotices(plan: KnownPlan, roleIds: ReadonlyArray<string>): 
 }
 
 const OVERVIEW = ['owner_overview', 'worklist_and_kpis'];
-/** Does the plan give one of these roles the start page with the company's figures? They cover the whole company, so the role has to as well. */
-export const opensOverview = (plan: KnownPlan, roleIds: ReadonlyArray<string>): boolean =>
-  plan !== null && plan !== 'first_owner' && whoIs(plan, roleIds).held.some((r) => whole(r) && OVERVIEW.includes(r.homeView?.layout ?? ''));
+/** Does the plan give one of these roles the start page with the company's figures? Whoever gets no figure anywhere else gets none there. */
+export const opensOverview = (plan: KnownPlan, roleIds: ReadonlyArray<string>): boolean => {
+  const known = planOf(plan);
+  const who = known && whoIs(known, roleIds);
+  return !!who && clear(who) && who.held.some((r) => OVERVIEW.includes(r.homeView?.layout ?? ''));
+};
+
+/** Is this report open to these roles? For the sample port, which stands in for the server. */
+export const opensReport = (plan: KnownPlan, roleIds: ReadonlyArray<string>, r: AccessPlan['reports'][number]): boolean => {
+  const known = planOf(plan);
+  return known !== null && report(whoIs(known, roleIds), r);
+};
 
 /** The names of the roles whose people can give access. */
 export const accessGivers = (plan: KnownPlan, locale: string): string[] => (planOf(plan)?.roles ?? []).filter(givesAccess).map((r) => pick(r.labels, locale, r.id));

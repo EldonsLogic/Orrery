@@ -15,7 +15,6 @@ import { Providers } from '../Providers';
 import { AppShell } from '../shell/AppShell';
 import { SessionProvider } from '../shell/SessionProvider';
 import { BlueprintDocument, BlueprintView } from './BlueprintView';
-import { canDecideBlueprint } from '../../blueprint/access';
 
 const ENGINE = new RegExp(['fra' + 'ppe', 'ERP' + 'Next'].join('|'), 'i');
 const doc = (roles: string[], locale: 'ar' | 'en', decide = roles.includes('owner')) =>
@@ -117,9 +116,6 @@ describe('blueprint viewer', () => {
     const gm = doc(['general_manager'], 'en');
     expect(gm).toContain('id="bp-price"');
     expect(gm).not.toContain('id="bp-decision"');
-    expect(canDecideBlueprint(fixtureBlueprint, { roleIds: ['general_manager'] })).toBe(false);
-    expect(canDecideBlueprint(fixtureBlueprint, { roleIds: ['sales_rep', 'owner'] })).toBe(true);
-    expect(canDecideBlueprint(fixtureBlueprint, { roleIds: ['nobody'] })).toBe(false);
   });
   it('sits inside the app shell with one main landmark and a nav item', () => {
     const out = shell(<BlueprintView />);

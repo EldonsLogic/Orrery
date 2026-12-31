@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { mayOpen } from '../../access/pages';
 import { readAnswer, type PlanAnswer } from '../../access/plan';
 import { sampleAnswer } from '../../access/sample';
 import {
@@ -42,6 +43,13 @@ export function useSession(): SessionApi {
   if (!ctx) throw new Error('useSession outside SessionProvider');
   return ctx;
 }
+
+type Opens = (address: string) => boolean;
+/** The one table (access/pages.ts), asked for the person signed in. A screen that decides whether it is open asks here (WEB-011). */
+export const useOpens = (): Opens => {
+  const { session, access } = useSession();
+  return (address) => session.status === 'ready' && mayOpen(access.plan, session.claims.roles, address);
+};
 
 export type SessionProviderProps = {
   children: ReactNode;

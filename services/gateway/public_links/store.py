@@ -19,8 +19,8 @@ from typing import Any, Callable, Mapping
 _log = logging.getLogger(__name__)
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-FUNCTIONS = ("claim_request", "note_refusal", "pay_begin", "pay_finish", "unsubscribe", "accept_document", "accept",
-             "storefront_of", "refusal_of")
+FUNCTIONS = ("claim_request", "note_refusal", "pay_begin", "pay_finish", "pay_failed", "pay_told", "unsubscribe",
+             "accept_document", "accept", "storefront_of", "refusal_of")
 # A login that can do more than run these functions is a deployment mistake: refuse to work with it. It may be a member
 # of gateway_public_runtime only, and neither of the two, nor PUBLIC, may own or be granted anything on a table, column
 # or sequence of the schema (the check of budget_postgres.py). Rights in other schemas are not looked at.
@@ -72,7 +72,7 @@ class PostgresLinkStore:
         self._call("note_refusal", request_id, action, reason, ref)
 
     def pay_begin(self, request_id: str, ref: str, nonce: str) -> Mapping[str, Any]:
-        """`status` (`begun` or a refusal of `_use`), `tenant_id`, `invoice_id`, `idempotency_key`, `asked_before`."""
+        """`status` (`begun` or a refusal of `_use`), `tenant_id`, `invoice_id`, `idempotency_key`."""
         status, row = self._use("pay_begin", request_id, ref, nonce)
         return {**row, "status": status}
 
@@ -80,6 +80,13 @@ class PostgresLinkStore:
                    expires_at: datetime | None) -> str:
         """`ok`, `used`, `pending`, `expired`, `mismatch` or a refusal of `_use`."""
         return self._use("pay_finish", request_id, ref, nonce, key, state, checkout_id, expires_at)[0]
+
+    def pay_failed(self, request_id: str, ref: str, key: str, reason: str) -> bool:
+        """True: tell a person that this checkout is stuck, then call `pay_told`."""
+        return self._call("pay_failed", request_id, ref, key, reason)["pay_failed"]
+
+    def pay_told(self, request_id: str, ref: str, key: str) -> None:
+        self._call("pay_told", request_id, ref, key)
 
     def unsubscribe(self, request_id: str, ref: str, nonce: str) -> str:
         """`ok`, `used` or a refusal of `_use`."""

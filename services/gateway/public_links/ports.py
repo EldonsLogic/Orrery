@@ -38,7 +38,8 @@ class Payments(Protocol):
         end cannot be confirmed: raise. `ended` is for good, and every later call with that key gets it again.
 
         What we do: at `ended`, and at nothing else before `expires_at`, the invoice gets a new key. After an error or a
-        late answer the key stays, because its checkout may be payable, and at the second failure an alert goes out. So
-        an invoice can be stuck until a person ends the old checkout, and is not open for payment twice. Both hold only
-        as long as `ended` is true: we cannot check it, and no payments service exists yet."""
+        late answer the key stays, because its checkout may be payable, and at the second failure in a row an alert goes
+        out, once until the key has worked again. So an invoice can be stuck until a person ends the old checkout, and is
+        not open for payment twice. Both hold only as long as `ended` is true: we cannot check it, and no payments
+        service exists yet."""
         ...

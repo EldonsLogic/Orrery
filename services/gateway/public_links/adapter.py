@@ -11,8 +11,10 @@ gateway secret has leaked, or whoever signs links does not use what the store ga
 - `public_links_other_kind`: a ref of a link of another kind.
 - `public_links_unsubscribe_unknown`: the visitor saw "done" and no opt-out was stored.
 - `public_links_payments_mismatch`: the payments service answered for another company, invoice or checkout.
-- `public_links_checkout_stuck`: an invoice could not be paid at a second try either. Someone has to look at its checkout
-  in the payments service and end it there; the next click then opens a new one.
+- `public_links_checkout_stuck`: the payments service failed for the same checkout twice in a row, or a new checkout could
+  not be paid either. Someone has to look at the invoice there. If the service was down and the checkout is fine, it
+  stays; if payers cannot pay with it, for example because the amount changed, end it there, and the next click opens a
+  new one. Raised once per checkout, until it has worked again.
 A real link of a contact or company that was removed gets `unknown` and a log line, and no alert.
 """
 from __future__ import annotations
@@ -154,11 +156,10 @@ class PublicLinks:
             if got is not None and (not isinstance(got, Checkout)
                                     or (got.tenant_id, got.invoice_id) != (tenant_id, invoice_id)):
                 self._no_payment(request_id, ref, "payments_other_answer", _MISMATCH)
-            stuck = (_STUCK,) if begun["asked_before"] else ()
             if got is None or self._clock() > end - self._store.timeout_s:
-                self._no_payment(request_id, ref, "payments_unavailable", *stuck)
+                self._checkout_failed(request_id, ref, key, "payments_unavailable")
             if not _well_formed(got):
-                self._no_payment(request_id, ref, "payments_bad_answer", *stuck)
+                self._checkout_failed(request_id, ref, key, "payments_bad_answer")
             status = self._store.pay_finish(request_id, ref, nonce, key, got.state, got.checkout_id,
                                             got.expires_at)
             if status == "mismatch":
@@ -177,6 +178,12 @@ class PublicLinks:
             self._store.note_refusal(request_id, "pay-start", reason, ref)
         finally:  # also when the store is down
             self._raise_alerts(ref, *events)
+        raise PublicLinksUnavailable(reason)
+
+    def _checkout_failed(self, request_id: str, ref: str, key: str, reason: str) -> NoReturn:
+        if self._store.pay_failed(request_id, ref, key, reason) is True:
+            self._raise_alerts(ref, _STUCK)
+            self._store.pay_told(request_id, ref, key)
         raise PublicLinksUnavailable(reason)
 
     def _raise_alerts(self, ref: str, *events: str) -> None:

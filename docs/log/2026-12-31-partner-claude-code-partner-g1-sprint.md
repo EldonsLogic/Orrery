@@ -64,6 +64,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 05:47Z: our technical view on the three contract points of 8245445662 posted on #950 (c429-contract-view, Sonnet 5.5, reading only); it corrects our answer 8244712112: apply of a bare inverse is not refused by our adapter today, we add the refusal with the 0.5.0 step.
 - 05:49Z: coordinator 430 takes over (automatic start 296 of 325). The builder on the third part of ERP-008 (DENY-63, the hidden-field guard and the answers of the first reads) still runs; #1212 and #1213 wait for their tests.
 - 05:56Z: **#1214** opened (ERP-008, third part: hidden fields in list requests, DENY-63, and the answers on #1207 and #1212; e2f073c5, stands on #1212). The second read by the same reader (Sonnet 5.5) starts.
+- 06:07Z: #1214: second read PASS (RULES 42, Sonnet 5.5, two rounds) posted at e2f073c5, only Lows; the text of the pull request brought in line (test numbers per head); his side asked for the read. N1 (wrong number in four test comments) and N3 (no test for an alias without `as`) go with the join of main.
+- 06:08Z: **#1213 MERGED** (ERP-025, test fix for a race; 324aa3ae as 568215b1; approval 6570941980 of his side, 8 required checks green). One Low stays for the next ERP-025 change: test_erp_025_render_worker.py line 382 can still go red in a narrow window (a finished process that is not cleaned up yet still takes a signal).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

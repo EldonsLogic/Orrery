@@ -8,7 +8,7 @@ import re
 from datetime import timedelta
 from decimal import Decimal
 
-from evals.harness.tenant_acceptance import dec, load_tenants, run_tenant
+from evals.harness.tenant_acceptance import dec, run_tenant
 
 MARK = "QA018-RESULT "  # the one line the runner reads from the engine container
 SITE = re.compile(r"t-qa018x[0-9]+-[0-9a-f]{8}\.localhost")  # the throwaway sites the runner makes, and no other
@@ -16,40 +16,6 @@ SITE = re.compile(r"t-qa018x[0-9]+-[0-9a-f]{8}\.localhost")  # the throwaway sit
 # settings step, a wrong value there would agree with itself.
 SETTINGS = {"valuation_method": "Moving Average", "rounding_method": "Commercial Rounding",
             "enable_immutable_ledger": 1, "allow_negative_stock": 0}
-# Further steps of two companies of tenants.json, after the steps they have there. Worked out by hand, in minor units.
-MORE = {
-    # A sale whose total is not a whole riyal.
-    #   DN-3: 7 units at the one cost of 10.00 = 70.00. Left: 90 - 7 = 83 units, 900.00 - 70.00 = 830.00.
-    #   SI-3: 7 x 15.05 = 105.35, owed in full. A total rounded to whole riyals would be 105.00.
-    #   Receivable 150.00 + 105.35 = 255.35 = sales. Cost of goods sold 100.00 + 70.00 = 170.00.
-    #   Check: 830.00 + 255.35 + 170.00 - 255.35 - 1000.00 = 0.
-    "golden_sar": {
-        "txns": [
-            {"op": "deliver", "key": "DN-3", "item": "ITEM-001", "warehouse": "W1", "qty": "7"},
-            {"op": "invoice", "key": "SI-3", "delivery": "DN-3", "qty": "7", "rate": "15.05", "discount_pct": "0"}],
-        "postings": [
-            ["DN-3", "Cost of goods sold", 7000, 0], ["DN-3", "Inventory", 0, 7000],
-            ["SI-3", "Accounts receivable", 10535, 0], ["SI-3", "Sales", 0, 10535]],
-        "trial_balance": {"Inventory": 83000, "Accounts receivable": 25535, "Cost of goods sold": 17000,
-                          "Sales": -25535, "Opening equity": -100000},
-        "stock": {"ITEM-001@W1": "83"}},
-    # A second lot at another cost, so that the valuation methods give different figures.
-    #   Before: 90 units, 900.00 (100 at 10.00, 10 delivered).
-    #   OPEN-2: 30 x 14.00 = 420.00. Now 120 units, 1320.00: moving average 1320.00 / 120 = 11.00.
-    #   DN-2: 20 x 11.00 = 220.00. First in, first out would take 20 x 10.00 = 200.00; last in, first out 20 x 14.00 = 280.00.
-    #   Left: 100 units, 1320.00 - 220.00 = 1100.00. Cost of goods sold 100.00 + 220.00 = 320.00. Opening 1000.00 + 420.00.
-    #   Check: 1100.00 + 135.00 + 320.00 - 135.00 - 1420.00 = 0.
-    "discount_sar": {
-        "txns": [
-            {"op": "opening_stock", "key": "OPEN-2", "item": "ITEM-001", "warehouse": "W1", "qty": "30", "unit_cost": "14.00"},
-            {"op": "deliver", "key": "DN-2", "item": "ITEM-001", "warehouse": "W1", "qty": "20"}],
-        "postings": [
-            ["OPEN-2", "Inventory", 42000, 0], ["OPEN-2", "Opening equity", 0, 42000],
-            ["DN-2", "Cost of goods sold", 22000, 0], ["DN-2", "Inventory", 0, 22000]],
-        "trial_balance": {"Inventory": 110000, "Accounts receivable": 13500, "Cost of goods sold": 32000,
-                          "Sales": -13500, "Opening equity": -142000},
-        "stock": {"ITEM-001@W1": "100"}},
-}
 # A wrong setup a real company could have, each on its own fresh site; the run must fail with this very reason. A
 # setting is (doctype, field, value), with the record's name as a fourth part where the doctype has records.
 FAULTS = {
@@ -69,19 +35,6 @@ FAULTS = {
         "tenant": "half_away_and_cancel", "setting": ("Accounts Settings", "enable_immutable_ledger", "0"),
         "reason": "cancelled ledger row: SI-1 Sales"},
 }
-
-
-def bench_tenants():
-    """The companies of tenants.json, each with its further steps from MORE."""
-    out = []
-    for t in load_tenants():
-        more = MORE.get(t["id"])
-        if more:
-            t = {**t, "txns": t["txns"] + more["txns"], "expected": {
-                "postings": t["expected"]["postings"] + more["postings"],
-                "trial_balance": more["trial_balance"], "stock": more["stock"]}}
-        out.append(t)
-    return out
 
 
 def wrong_settings(facts, exponent):
@@ -106,19 +59,23 @@ def refuse_other_sites(fr, companies):
 
 
 def set_fault(fr, fault):
-    """Give the site one wrong setting of FAULTS and read it back; `fr` is the engine's own module."""
+    """Give the site one wrong setting of FAULTS and read it back; `fr` is the engine's own module. A site that has the
+    wrong setting already is an error: its red lines would say nothing about the fault."""
     doctype, field, value, *record = FAULTS[fault]["setting"]
+
+    def is_set():
+        if record:  # an amount of a record: 0 is read back as 0.0
+            return Decimal(str(fr.db.get_value(doctype, record[0], field) or 0)) == Decimal(value)
+        return str(fr.db.get_single_value(doctype, field)) == value
+    if is_set():
+        raise RuntimeError(f"the site already has the fault: {doctype}.{field} is {value}")
     if record:
         fr.db.set_value(doctype, record[0], field, value)
     else:
         fr.db.set_single_value(doctype, field, value)
     fr.db.commit()
     fr.clear_cache()
-    if record:  # an amount of a record: 0 is read back as 0.0
-        stuck = Decimal(str(fr.db.get_value(doctype, record[0], field) or 0)) == Decimal(value)
-    else:
-        stuck = str(fr.db.get_single_value(doctype, field)) == value
-    if not stuck:
+    if not is_set():
         raise RuntimeError(f"the fault did not stick: {doctype}.{field}")
 
 

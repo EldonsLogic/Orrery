@@ -13,7 +13,7 @@ from evals.harness import tenant_acceptance as ta
 from evals.harness.tenant_bench import port, runner
 
 REPO = Path(__file__).resolve().parents[2]
-TENANTS = {t["id"]: t for t in port.bench_tenants()}
+TENANTS = {t["id"]: t for t in ta.load_tenants()}
 WORKFLOW = (REPO / ".github/workflows/tenant-acceptance-bench.yml").read_text(encoding="utf-8")
 OVERLAY = (REPO / "evals/harness/tenant_bench/docker-compose.qa018-test.yml").read_text(encoding="utf-8")
 
@@ -31,19 +31,15 @@ def ledger_row(account, debit="0", credit="0", party="", posting_date=DAY):
 
 
 class Lots(ta.ReferencePort):
-    """The reference ledger with more than one lot per item; valued by moving average, or first in, first out."""
+    """The reference ledger, which values by moving average; or, when asked, first in, first out."""
 
     def __init__(self, exponent, fifo=False):
         super().__init__(exponent)
         self.fifo, self.lots = fifo, []
 
     def _opening_stock(self, t):
-        slot = (t["item"], t["warehouse"])
-        qty, value = self.stock.get(slot, (Decimal(0), 0))
-        status = super()._opening_stock(t)
-        self.lots.append([self.stock[slot][0], ta.dec(t["unit_cost"]) * self.scale])
-        self.stock[slot] = [self.stock[slot][0] + qty, self.stock[slot][1] + value]
-        return status
+        self.lots.append([ta.dec(t["qty"]), ta.dec(t["unit_cost"]) * self.scale])
+        return super()._opening_stock(t)
 
     def _deliver(self, t):
         if not self.fifo:
@@ -117,17 +113,6 @@ def run(tenant_id, books=None):
 def test_the_reference_ledger_behind_the_port_matches_every_tenant(tenant_id):
     result = run(tenant_id)
     assert result["failures"] == [] and result["postings"] == TENANTS[tenant_id]["expected"]["postings"]
-
-
-def test_the_further_steps_balance_and_keep_the_four_companies_and_their_steps():
-    assert [t["id"] for t in ta.load_tenants()] == list(TENANTS) and len(TENANTS) == 4 and set(port.MORE) <= set(TENANTS)
-    for old in ta.load_tenants():
-        new = TENANTS[old["id"]]
-        assert new["txns"][:len(old["txns"])] == old["txns"]
-        rows = new["expected"]["postings"]
-        assert rows[:len(old["expected"]["postings"])] == old["expected"]["postings"]
-        assert sum(r[2] for r in rows) == sum(r[3] for r in rows) and sum(new["expected"]["trial_balance"].values()) == 0
-        assert ta.trial_balance(rows) == new["expected"]["trial_balance"]
 
 
 def test_a_company_left_on_first_in_first_out_fails_with_both_figures():
@@ -313,10 +298,10 @@ class FakeEngine:
         self.values[doctype, name, field] = value if self.sticks else "5"
 
     def get_single_value(self, doctype, field):
-        return self.values[doctype, None, field]
+        return self.values.get((doctype, None, field), "5")
 
     def get_value(self, doctype, name, field):
-        return float(self.values[doctype, name, field])
+        return float(self.values.get((doctype, name, field), "5"))
 
     def commit(self):
         pass
@@ -347,12 +332,23 @@ def test_a_site_that_is_not_a_fresh_test_site_is_refused(wrong):
 
 @pytest.mark.parametrize("fault", port.FAULTS)
 def test_every_fault_is_set_and_read_back(fault):
+    doctype, field, value, *record = port.FAULTS[fault]["setting"]
     engine = FakeEngine()
     port.set_fault(engine, fault)
-    doctype, field, value, *record = port.FAULTS[fault]["setting"]
     assert engine.writes == [(doctype, record[0] if record else None, field, value)]
     with pytest.raises(RuntimeError, match="the fault did not stick"):
         port.set_fault(FakeEngine(sticks=False), fault)
+
+
+@pytest.mark.parametrize("fault", port.FAULTS)
+def test_a_fault_the_site_already_has_is_refused_because_it_would_prove_nothing(fault):
+    """A site without the exact totals setting has the fraction 0 already: its red lines would not come from the fault."""
+    doctype, field, value, *record = port.FAULTS[fault]["setting"]
+    engine = FakeEngine()
+    engine.values[doctype, record[0] if record else None, field] = value
+    with pytest.raises(RuntimeError, match="the site already has the fault"):
+        port.set_fault(engine, fault)
+    assert engine.writes == []
 
 
 def second_submit(draft_error=None):

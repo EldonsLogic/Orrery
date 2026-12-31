@@ -2,11 +2,11 @@
 
   python3 -m evals.harness.tenant_bench.runner    # needs Docker; used by .github/workflows/tenant-acceptance-bench.yml
 
-Every tenant of evals/sets/tenant_acceptance/tenants.json, with its further steps in port.MORE, gets a fresh site: the
-engine's own company setup, then the product's ledger settings step, then the scripted transactions. More fresh sites,
-one per entry of port.FAULTS, carry a wrong setting each and must fail with the reason named there. Exit 1 on a tenant
-with a failure, a fault that passes or fails for another reason, a crash or a missing result. The compose, provisioning,
-redaction, signal and teardown helpers are those of infra/dev/docker (imported, not copied); the stack is always removed.
+Every tenant of evals/sets/tenant_acceptance/tenants.json gets a fresh site: the engine's own company setup, then the
+product's ledger settings step, then the scripted transactions. More fresh sites, one per entry of port.FAULTS, carry a
+wrong setting each and must fail with the reason named there. Exit 1 on a tenant with a failure, a fault that passes or
+fails for another reason, a crash or a missing result. The compose, provisioning, redaction, signal and teardown
+helpers are those of infra/dev/docker (imported, not copied); the stack is always removed.
 """
 import json
 import os
@@ -17,7 +17,8 @@ import traceback
 import uuid
 from pathlib import Path
 
-from evals.harness.tenant_bench.port import FAULTS, MARK, bench_tenants
+from evals.harness.tenant_acceptance import load_tenants
+from evals.harness.tenant_bench.port import FAULTS, MARK
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "infra" / "dev" / "docker"))
@@ -31,7 +32,7 @@ BOOKS = "change_engine/change_engine/tests/qa_018_bench_books.py"  # under apps/
 ENGINE_PROGRAM = REPO / "apps" / "engine" / BOOKS
 IN_ENGINE = f'export PYTHONPATH="$HOME/frappe-bench/platform-repo"; exec env/bin/python apps/{BOOKS} "$@"'
 STEP_TIMEOUT = 300
-RUNS = tuple((t["id"], t["id"], None) for t in bench_tenants()) + tuple(
+RUNS = tuple((t["id"], t["id"], None) for t in load_tenants()) + tuple(
     (f"{f['tenant']} with {name}", f["tenant"], name) for name, f in FAULTS.items())
 
 

@@ -47,3 +47,13 @@ Unknown.
 
 ## Next step
 QA-018: after #1199 is merged, join main and run the bench again. The row stays `doing` until all four companies match in the same run that catches the five faults by name.
+
+## Round 2, 2026-12-31: main joined after #1199 (writer W72, Claude Opus 5.6)
+1. #1199 (exact totals) is on main at 11bdc03a6. Joined with a merge commit; no conflict, so no file was joined by hand.
+2. Second bench run ([run 52848919684](https://github.com/EldonsLogic/Orrery/actions/runs/52848919684), head fb44b692d, before the join): 7 of 9 as wanted, red on exactly the two sales of step 13. The review at that head (Claude Sonnet 5.6) approved the code and noted that `whole_unit_totals` proved nothing there: the clean site had the fraction 0 too.
+3. The further steps of `golden_sar` and `discount_sar` moved from `port.py` into `evals/sets/tenant_acceptance/tenants.json`, with their sums under `working`. No amount changed in the move. The offline runner now checks them too, so its reference ledger adds a later lot to the first one. `kwd_three_decimals` SI-1 stays 16.625, as it always was.
+4. The offline golden path test compares the steps of the spec (OPEN-1, DN-1, SI-1) with the spec's trial balance; two new tests hold the trial balances with the further steps.
+5. A fault site that already has its wrong setting is now an error of the run. `whole_unit_totals` can therefore only be caught on a site that had the exact totals setting first.
+6. Partner's lane: in `qa_018_bench_books.py` one line reads the companies from the shared loader, with its import. The file is new in this PR and falls under the yes quoted at the top ("New files only"). No existing file of that lane is touched.
+7. The row stays `doing`. Eldon's answer (8234567846) makes four sample companies enough, and says with it: "The row closes only when the four companies match on the real bench." That run starts with this push. When it is green (four companies match, five faults caught by name), the row can be set done.
+8. Tests before the push: the new tests on the old code, 10 red; five planted code and figure faults, each red. Then `evals/tests` 1,000 passed, 22 expected failures (83 of the passed are in the two tenant files); the bench-runner tests that read workflows, 76 passed. Security read of this round's own diff: test code and synthetic figures only, no new input, secret, network call or permission; the workflow is unchanged.

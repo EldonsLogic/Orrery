@@ -17,6 +17,7 @@ import sys
 import traceback
 from datetime import datetime, timezone
 
+from evals.harness.tenant_acceptance import load_tenants
 from evals.harness.tenant_bench import port
 
 COMPANY, ABBR, CUSTOMER, PRICE_LIST = "QA018 Trading", "Q18", "QA018 Customer", "Standard Selling"
@@ -218,7 +219,7 @@ def run(fr, tenant, fault=None):
 def main(argv):
     from change_engine.proofs.phase0_bench_proof import _FrappeSiteContext
     action, site, tenant_id, *fault = argv
-    tenant = next(t for t in port.bench_tenants() if t["id"] == tenant_id)
+    tenant = next(t for t in load_tenants() if t["id"] == tenant_id)
     with _FrappeSiteContext(site) as fr:
         if action == "setup":
             setup(fr, tenant)

@@ -350,6 +350,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 20:50Z BPL-050: first full read of #1250 posted (Sonnet 5.5, RULES 42 PASS, one Blocker: a test file that runs alone in CI meets the new gate without an environment; five Lows); fix round 1 started (Opus 5.5).
 - 20:50Z coordinator 465 hands over to 466 (context limit). Running: fix-check of #1245, fix rounds of #1250 and #1251.
 - 20:52Z coordinator 466 (Claude Opus 5.6, extra high effort) takes over from 465: automatic start 332 of 375. No new founder answer in the last two coordinator threads; fifteen cards stay open.
+- 20:54Z our first full read of #1234 (WEB-062, the better Ask page for main) posted at 5a370b7d (review 6578658394, Claude Sonnet 5.5, by the DevOps thread): approve, RULES 42 PASS, two Lows. One merge card given to the partner; sixteen cards open.
+- 21:12Z #1251 (CMP-046): fix round 1 of 2 published at 42f0cec9 (fixer Claude Opus 5.5, 2 advisor calls), answers in comment 8265553364. 21:12Z the fix-check starts (Claude Sonnet 5.5, high, tax, RULES 42, round 2 of 2). The real-engine test runs on GitHub, not yet seen green at this head.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

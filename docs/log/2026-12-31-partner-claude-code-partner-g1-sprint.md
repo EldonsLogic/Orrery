@@ -95,6 +95,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 09:58Z #1217 merged (6465b7ed0, documents only, all 8 required checks green): PLT-028 is DONE, the first row finished today; ERP-051 added as `todo`.
 - 09:58Z SEC-024: ADR-0185 with both founders' answers is written (nine cards). Three points that Eldon accepted by button (8235633028) were never put to the partner: a card goes to them now. A small second part runs: the stricter outcome of ADR-0184 for an entry that is missing from the log.
 - 09:55Z #1199: 8 of 8 green at b0e14f9f; waits for the new approval of Eldon's side.
+- 10:03Z #1218 opened (SEC-024, ADR-0185 with both founders' answers, text only, stays Proposed; merges after #1208). Security read next.
+- 10:04Z #1199 merged (11bdc03a, CMP-046, exact invoice totals in the four markets): approved by Eldon's side at b0e14f9f (6572868654), 8 of 8 green, real engine test green.
+- 10:06Z correction to `2026-12-31-partner-claude-code-plt-028-row-done.md` (read of #1217, 8250788889): the closing scope of PLT-028 is the partner's answer (8151770593), not an answer of both founders; and each company's share of the security reserve is a request of Eldon's side written under Eldon's answer (8235453173), not Eldon's own answer.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

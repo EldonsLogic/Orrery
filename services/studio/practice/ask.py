@@ -386,6 +386,7 @@ BESIDE_OUTSIDE = {"future", "other_time", "today", "when", "who", "need", "state
 OF_DOCUMENT = {side: sides.spelled({side: forms}, _plain) for side, forms in sides.OF_DOCUMENT.items()}
 NAMED_NEAR = ("customer_orders", "receivables", "payables")   # "what do we owe Al Khaima", who is a customer
 OF_A_SIDE = frozenset("owe to_us by_us paid unpaid due late aging invoice bill order buy sell".split())   # beside one of these the buttons begin with one of each side
+BESIDE_THE_BANK = frozenset("owe to_us by_us sales sell stock item vat".split())   # the bank balance answers none of these: "what do customers owe the bank", "cash sales", «رصيد المخزون»
 
 
 BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|مورد)\b|\bلكل مورد\b")   # Purchasing has no such split
@@ -467,6 +468,7 @@ ALONE = frozenset("total right".split())   # may stand between two signs and nam
 
 SUBJECT = frozenset("money business فلوس مال عمل اعمال".split())   # words about the company as a whole: an AI may pick any question
 AND = re.compile(r" (?:and|also|plus|ثم|كذلك|ايضا) ")
+AND_ASKS = frozenset("و" + w for w in _plain("كم كام ما ماذا من مين متى هل أي لمن أين فين إيش إيه شو كيف"))   # "and how much": a second question begins («كم المبيعات وكم رصيد البنك»)
 
 
 def _behind_party(words: list) -> list:
@@ -520,7 +522,7 @@ def _asked(lines: list) -> list:
     for line in lines:
         words = []
         for w in line.split():   # an Arabic "and" is written onto its word
-            words += ["and", w[1:]] if w.startswith("و") and len(w) > 3 and w not in SAID and any(s in SAID for s in _stems(w[1:])) else [w]
+            words += ["and", w[1:]] if w in AND_ASKS or (w.startswith("و") and len(w) > 3 and w not in SAID and any(s in SAID for s in _stems(w[1:]))) else [w]
         for part in AND.split(f" {' '.join(words)} "):
             said = part.split()
             if out == ["record_state"] and not IT.isdisjoint(said):   # "and who approves it": still about that document
@@ -589,7 +591,7 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
     if has("today") and has("sales", "sell", "buy", "vat"):
         return None, "other_time"
     if has("cash") and not has("customer", "supplier", "owe", "to_us", "by_us"):
-        return (None if has("sales", "sell", "buy", "paid", "invoice", "order", "flow", "branch") else "bank_balance"), None
+        return (None if has("sales", "sell", "buy", "paid", "invoice", "order", "flow", "branch", "stock", "item", "vat") else "bank_balance"), None
     if has("flow"):   # a loan, a fee: no question of the list
         return None, None
     if has("low"):   # items below what the company wants to keep; low sales or a low balance are something else
@@ -807,7 +809,7 @@ def find(text: str, month: dict) -> Found:
     # An AI's pick is an answer only when a word of the visitor is about it, and never when its figure has a side: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(
         q for q in IDS if any(q in NEAR.get(concept, "").split() for concept in c))
-    pickable = tuple(q for q in pickable if not sides.SIDE[q])
+    pickable = () if "flow" in c or ("cash" in c and not c.isdisjoint(BESIDE_THE_BANK)) else tuple(q for q in pickable if not sides.SIDE[q])   # a loan or a fee: nothing here has a figure for it
     near = _nearest(c, person)
     near = (guess, *(q for q in near if q != guess)) if guess else near
     hints = () if people or papers or missing or one else _hinted(line)

@@ -397,7 +397,7 @@ HINTS = (
     # the month as a whole
     ("purchases_month payables", r"\b(?:spend|spent|purchas\w*|bought)\b|\bwent (?:on|to|into)\b|\b(?:صرفنا|أنفقنا|اشترينا|شرينا|جبنا|شراء|الشراء)\b", rf"\b(?:{_BUYER}|with us|from us)\b"),
     ("bank_balance", r"\bin (?:the|our|my) (?:accounts?|till|safe|box|hand|bank)\b|\b(?:cash|liquid\w*|funds|till)\b|\bmoney (?:is |do we have )?left\b|\b(?:do we have|have we got) (?:any |enough )?money\b|\b(?:فلوس|الفلوس|مال)\b.*\b(?:عندنا|معانا|لدينا)\b|\b(?:عندنا|معانا|لدينا) (?:فلوس|مال)\b|\b(?:ال)?(?:سيولة|كاش|نقد|خزنة|خزينة|صندوق)\b|\bب?الحساب\b|\bب?البنك\b", ""),
-    ("stock_on_hand", rf"\b(?:shel(?:f|ves)|storage|store ?room|on hand)\b|\b(?:how (?:much|many)|value|worth|left)\b.*\b(?:goods|merchandise|stock)\b|\b(?:goods|merchandise|stock)\b.*\b(?:worth|value|left)\b|\b{_THING}\b.*\bleft\b|\b(?:ال)?(?:بضاعة|بضاعتنا|مخزن|مخازن|مستودع|رف|رفوف)\b",
+    ("stock_on_hand", rf"\b(?:shel(?:f|ves)|storage|store ?room|on hand)\b|\b(?:how (?:much|many)|value|worth|left)\b.*\b(?:goods|merchandise|stock)\b|\b(?:goods|merchandise|stock)\b.*\b(?:worth|value|left)\b|\b{_THING}\b.*\bleft\b|\bرصيد {_THING}\b|\b{_THING} balances?\b|\b(?:ال)?(?:بضاعة|بضاعتنا|مخزن|مخازن|مستودع|رف|رفوف)\b",
      rf"\b(?:{_BUYER}|sell|sold|spent|went|bought|صرفنا|اشترينا|شراء|{_MOST})\b"),
     ("sales_month", r"\bhows?\b.*\b(?:business|trade|trading|things|we doing|we do|it going|company|performing|shop)\b|\bhow (?:\w+ )?(?:did|do|are|have|were) we (?:do|doing|done|perform\w*|trad\w*)\b|\b(?:bring|brings|brought|bringing|take|took|taken|taking) in\b|"
                     r"\b(?:made|make|makes|earn\w*|income|takings|performance|performing)\b|\b(?:دخلنا|دخل|الدخل|حققنا|عملنا|سوينا|كسبنا|البيع|بعنا|الشغل|شغلنا|أداء|أداؤنا|السوق)\b|"

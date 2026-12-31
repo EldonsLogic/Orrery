@@ -72,6 +72,8 @@ FIRST = {   # certain enough for the first button, not for a figure
     "sales_month": "How is business?|كيف حال الشغل؟|How are we doing this month?|What did we make this month?",
     "waiting": "sign|my signature|ما المطلوب مني",
     "low_stock": "order again|which goods do we have to get more of|What do I need to buy more of?",
+    "stock_on_hand": "stock balance|item balance|كم رصيد المخزون|رصيد الأصناف",
+    "vat_month": "VAT balance|رصيد الضريبة",
 }
 
 
@@ -169,6 +171,35 @@ def test_the_sentence_holds_no_figure_and_is_short():
     for lang in ("en", "ar"):
         said = A.WORDS[lang]["cannot.outside"]
         assert not re.search(r"\d", said) and len(said) < 180
+
+
+# ----- what no pick of an AI may answer ------------------------------------------------------------------------------
+# Money that the practice company does not hold, and two things asked in one: a figure would be of something else, or drop one of the two without a word.
+NEVER = split("what do our customers owe the bank|how much money do customers owe the bank|what do we owe the bank|how much money do we have left in the loan|how much money is in the loan|what is our cash flow|how much money goes on bank fees|"
+              "cash sales|sales with the bank balance|كم يدين العملاء للبنك|كم ديوننا للبنك|كم المبيعات وكم رصيد البنك|المبيعات مع رصيد البنك|كم رصيدنا في البنك وكم لنا عند العملاء|كم رصيد البنك وكم علينا للموردين|كم المبيعات وكم المخزون|"
+              "كم المخزون وكم رصيد البنك|كم رصيد البنك وكم الضريبة|ما الذي ينتظر موافقتي وكم رصيد البنك|كم رصيد البنك وما الذي ينتظر موافقتي|كم الضريبة وكم المبيعات|stock bank balance|VAT bank balance|how much stock do we have how much is in the bank|cash in stock|"
+              "stock balance|item balance|VAT balance|how much VAT is in the bank|كم رصيد المخزون|رصيد المستودع|كم رصيد الأصناف|رصيد الضريبة")
+
+
+@pytest.mark.parametrize("text", NEVER)
+def test_a_question_that_no_figure_answers_gets_none_whatever_the_ai_names(text):
+    for pick in ("none", *A.IDS):
+        out = ask(text, PLAN, MONTH, HELD, "en", choose := Chooser(pick))
+        assert out["kind"] in ("unsure", "cannot") and "figure" not in out and len(near(out)) == 3, (text, pick, out.get("question"))
+        if choose.seen and pick != "none":
+            assert near(out)[0] == pick
+
+
+@pytest.mark.parametrize("text,two", [("كم المبيعات وكم رصيد البنك", "sales_month bank_balance"), ("كم المخزون وكم رصيد البنك", "stock_on_hand bank_balance"), ("كم الضريبة وكم المبيعات", "vat_month sales_month"),
+                                      ("ما الذي ينتظر موافقتي وكم رصيد البنك", "waiting bank_balance"), ("كم رصيد البنك ومن يعتمد الطلبات الكبيرة", "bank_balance who_approves")])
+def test_two_arabic_questions_written_as_one_are_both_offered(text, two):
+    assert near(ask(text, PLAN, MONTH, HELD, "ar"))[:2] == two.split()
+
+
+@pytest.mark.parametrize("text,pick", [("bank and customers", "bank_balance"), ("do we have enough cash to pay suppliers", "bank_balance"), ("كم فلوس عندنا الحين؟", "bank_balance"), ("Do we have money?", "bank_balance"), ("what is left in the bank for purchases", "bank_balance")])
+def test_a_pick_that_fits_is_still_an_answer(text, pick):
+    out = ask(text, PLAN, MONTH, HELD, "en", Chooser(pick))
+    assert (out["kind"], out["question"], out["by"]) == ("answer", pick, "ai")
 
 
 # ----- the numbers ----------------------------------------------------------------------------------------------------

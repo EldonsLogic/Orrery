@@ -248,6 +248,16 @@ def test_adp_c_077_a_workflow_that_no_step_creates_blocks_the_link(b):
     refused_step(site(b), artifact, wrong)
 
 
+@pytest.mark.parametrize("kind,wrong", [("role.upsert", {"permissions": [{}]}), ("role.upsert", {"scope": []}), ("entity.add", {"fields": [{"id": "x"}]}),
+                                        ("workflow.upsert", {"transitions": ["x"]}), ("approval.upsert", {"appliesTo": None})])
+def test_adp_c_077_a_definition_whose_names_cannot_be_read_blocks_the_step(b, kind, wrong):
+    """The schema leaves a definition open, so the adapter meets shapes that no compiler makes: a refusal, never a crash."""
+    artifact = art("first")
+    bad = step(artifact, kind, _first(kind, lambda d: True))
+    bad["params"][D].update(wrong)
+    refused_step(site(b), artifact, bad)
+
+
 def test_adp_c_077_a_name_is_never_looked_up_in_a_later_step(b):
     """The same steps with the link before the workflow it names: the phase is right for its kind, the order is not."""
     artifact = art("first")

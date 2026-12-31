@@ -51,9 +51,14 @@ def named(step: dict) -> list[str]:
 
 
 def names_what_is_missing(site: _Site, step: dict) -> bool:
-    """Whether a named element is not active on the site as this step finds it. An entity may link to itself."""
+    """Whether a named element is not active on the site as this step finds it. An entity may link to itself. A definition of a
+    shape in which the names cannot be read counts as naming what is missing: the closed side."""
     own = step["pointer"] if step["kind"] == "entity.add" else None
-    return any(_walk(site.config, _cfg_segs(ref)) is _MISSING for ref in named(step)
+    try:
+        refs = named(step)
+    except (AttributeError, KeyError, TypeError):
+        return True
+    return any(_walk(site.config, _cfg_segs(ref)) is _MISSING for ref in refs
                if ref != own and ref.removeprefix("/entities/") not in BUILT_IN)
 
 

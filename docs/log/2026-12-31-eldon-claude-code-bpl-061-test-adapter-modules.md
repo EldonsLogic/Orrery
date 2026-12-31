@@ -21,8 +21,12 @@ Third part of BPL-061, on top of #1206 at 767fa66c: the test adapter learns to a
 - Found while testing, fixed: after a restore the kept relations stayed noted, so a relation removed later came back with the entity.
 - The undo of an `entity.quarantine` in a 0.4.0 artifact has to bring back relations and link although no step of the inverse at that pointer has them; 5.6.4 does not say this in words. Built so, with a case.
 
+- Security look by the author, one thing fixed: a definition of a shape that no compiler makes (a permission without an entity) raised in the new check; now the step is blocked.
+
 ## Tests
-See the commits. Red first, then each new check broken once in a scratch copy.
+- Red first (46 for the duties, 1 for the kept relations, 5 for the unreadable definitions), then 14 checks broken once in scratch copies: 13 red, a case added for the one that stayed green.
+- Blueprint suites, contracts, both engine harnesses, studio, the evals rehearsal and the operate report test: green. The last fix came after the engine, contracts and most studio runs; it is reached by 0.4.0 artifacts only.
+- Not checked: CI, a real bench, Docker. No second model has read this.
 
 ## Tokens or cost
 Unknown.

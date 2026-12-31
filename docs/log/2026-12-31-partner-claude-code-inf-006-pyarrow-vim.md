@@ -1,0 +1,39 @@
+# Session log: inf-006-pyarrow-vim
+
+Date: 2026-12-31
+Author: partner
+Tool and model: claude-code, Claude Opus 5.6
+Plan IDs: INF-006
+
+## Summary
+The engine image scan has been red on every pull request since 2026-12-29, with 7 lines that no exception covers. Four of them are removed here: the Critical one (pyarrow) and three for vim. The three for OpenSSL have no fix yet and need the partner's decision.
+
+## What was found (GitHub advisory, Debian security tracker, PyPI and the Frappe repository, accessed 2026-12-31)
+- pyarrow 25.0.1: GHSA-9v8h-qqgm-4m35 (CVE-2026-111497), a write outside a buffer in the Brotli decoder it bundles. Critical, and on CISA's list of exploited flaws. Fixed in 26.0.1.
+- vim: CVE-2026-160591 (High), a crafted file can run commands when it is opened. No Debian 12 fix.
+- OpenSSL: CVE-2026-72896 (High), a program that sets a CCM key before the nonce length can use one nonce twice. No Debian 12 fix.
+- Updating the engine would not fix pyarrow: the newest Frappe v15 (`version-15` branch) still asks for `pyarrow~=25.0.0`.
+
+## Files touched
+- infra/dev/docker/Dockerfile: pyarrow 26.0.1 by hash in both images; vim, vim-common and vim-runtime removed from the headless image, under the build check that already guards curl and git.
+- infra/image-scan-waivers.json: the 99 waivers for vim removed (they would hide the package if it came back). None added.
+- scripts/licence_policy.json, docs/legal/licence-register.md: pyarrow, Apache-2.0.
+- infra/dev/docker/HEADLESS.md: vim named with the other missing tools.
+
+## Decisions
+- pyarrow 26.0.1, not the newest 27.0.0: the smallest step that carries the fix.
+- vim removed, not waived: nothing in the runtime uses an editor. The development image keeps it, and its scan only reports.
+- OpenSSL: open. The partner has been asked for an exception of 30 days.
+
+## Tests
+- Headless image built here. pyarrow 26.0.1 and DuckDB 1.4.5 work together (a query over a table, a Brotli round trip), and the three Frappe modules that use pyarrow import. Our own code uses neither.
+- In the image: no vim, vi, curl or git. `pip check` reports that Frappe asks for pyarrow 25.0 and pypdf 6.21.4; that is expected.
+- `smoke_headless_engine.py` on the new image: ALL PASSED.
+- `infra/dev/docker/tests` (271 tests), the scan, licence gate, licence inventory and pin copy tests: OK.
+- Not run here: the scan itself and the real bench (CI runs both).
+
+## Tokens or cost
+Unknown.
+
+## Next step
+INF-006: the OpenSSL exception once the partner has answered. The waivers of 2027-01-18 and 2027-01-22 need their re-check in the first half of January.

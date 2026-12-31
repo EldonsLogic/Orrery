@@ -152,7 +152,8 @@ class TestSalesDiscountRuleOffline(unittest.TestCase):
         self.assertIn("change_engine.patches.erp_009_create_event_outbox.execute", hooks.after_install)
         self.assertEqual(hooks.never_skip_patches, [PATCH, "change_engine.patches.cmp_046_uae_invoice_facts",
                                                    "change_engine.patches.cmp_046_uae_profit_margin",
-                                                   "change_engine.patches.cmp_046_uae_party_facts"])
+                                                   "change_engine.patches.cmp_046_uae_party_facts",
+                                                   "change_engine.patches.cmp_046_exact_totals"])  # ADR-0188
         lines = (backend_module.Path(hooks.__file__).parent / "patches.txt").read_text(encoding="utf-8").splitlines()
         self.assertGreater(lines.index(PATCH), lines.index("[post_model_sync]"))
 

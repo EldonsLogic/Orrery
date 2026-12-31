@@ -5,8 +5,10 @@ looks at the record, judges what it saw, and hands the write over with exactly t
 when the record still is what was judged, compared and written in one transaction. Judged is, in this order:
 - the record is there and inside every scope on the tool, by the one rule of the tool calls (`authorize.reads`);
 - it is at the call's `expected_version`;
-- for a workflow move, it is in the move's `from` state.
-The store compares and knows no rule of ours: the scope rule stays in one place.
+- it is in a state in which the plan allows this (`_allows`): for a workflow move the move's `from` state;
+- every record named in a field is there and inside the scope in which this caller may name it.
+The store compares and knows no rule of ours: the scope rule stays in one place. What the store owes is in
+`services/operate/README.md`, "What the record store behind the engine port owes".
 
 Whatever stops a write before the store was asked, or that the store says it did not write, raises `EngineRefused`: nothing
 was written. Everything else after the store was asked raises something else, and the call service keeps the outcome as
@@ -20,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
-from .authorize import AppliedPlan, RecordFacts, reads
+from .authorize import AppliedPlan, RecordFacts, RecordReader, _leaves, reads
 from .calls import EngineRefused
 
 _NOTED = ("submit", "cancel", "transition")  # their only free argument is the person's `reason`
@@ -33,7 +35,8 @@ class RecordSnapshot:
     record, its rows, its owner, its assignees or its locations."""
     facts: RecordFacts
     version: int
-    state: str | None = None  # the plan's state id; None for a record type without a workflow
+    state: str | None = None  # the plan's state id; without a workflow a document is `draft`, `submitted` or `cancelled`
+                              # and a master record has none
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,8 @@ class RecordWrite:
     id: str
     action: str             # one of `_ACTIONS`
     expect: RecordSnapshot  # write only when the record equals this; the order of assignees and places does not count
+    plan_revision: int      # write only while this Blueprint revision is the applied one
+    named: tuple = ()       # `RecordFacts` of every record named in `values`: write only when each still sits there
     values: dict = field(default_factory=dict)  # the changed fields of an update
     transition_id: str | None = None
     to_state: str | None = None
@@ -66,13 +71,14 @@ class NotWritten:
     reason: str
 
 
-class RecordStore(Protocol):
+class RecordStore(RecordReader, Protocol):
     def snapshot(self, tenant_id: str, member_id: str, entity: str, record_id: str) -> RecordSnapshot | None:
-        """Read live, never from a copy that can lag; None when there is no such record."""
+        """Read live, never from a copy that can lag; None only when there is no such record. A look that fails, or meets
+        something it cannot translate into the plan's words, raises."""
 
     def write_if(self, order: RecordWrite) -> Written | NotWritten:
-        """Compare with `order.expect` and write in one transaction that no other writer can come between. An error means
-        that the outcome is not known."""
+        """Compare with `order.expect`, `order.named` and `order.plan_revision` and write, in one transaction that no other
+        writer can come between. An error means that the outcome is not known."""
 
 
 class _Unproven(Exception):
@@ -86,6 +92,26 @@ def _need(ok: bool) -> None:
 
 def _text(value) -> bool:
     return isinstance(value, str) and bool(value)
+
+
+def _allows(plan: AppliedPlan, entity: str, action: str, state: str | None, move: dict | None) -> bool:
+    """Does the plan allow this on a record in this state? An edit where the plan says that the state does not lock it
+    (`locksEditing` is false). Where the plan does not say it, only in the state a record starts in; a delete always only
+    there, because the plan has no word about deleting."""
+    kind, = [e for e in plan.entities if e["id"] == entity]
+    flows = [w for w in plan.workflows if w["entity"] == entity]
+    _need(len(flows) <= 1 and bool(kind.get("workflow")) == bool(flows) and kind["kind"] in ("master", "document"))
+    if flows:
+        states = [s for s in flows[0]["states"] if s["id"] == state]
+        if len(states) != 1 or move:
+            return len(states) == 1 and state == move["from"]
+        locks, first = states[0].get("locksEditing"), states[0]["kind"] == "initial"
+        return action in ("update", "delete") and (
+            (first and (locks is None or locks is False)) or (action == "update" and locks is False))
+    _need(move is None)
+    if kind["kind"] == "master":
+        return state is None and action in ("update", "delete")
+    return state == ("submitted" if action == "cancel" else "draft")
 
 
 class EnginePort:
@@ -104,35 +130,62 @@ class EnginePort:
         except EngineRefused:
             raise _Unproven from None  # only `NotWritten` says that nothing was written
         if type(answer) is NotWritten:
-            raise self._why(order, tool, answer)
+            raise self._why(order, tool, arguments, answer)
         return self._proven(order, answer)
 
     def _order(self, tenant_id, user_id, tool, args) -> RecordWrite:
         _need(_text(tenant_id) and _text(user_id))
         entity, permission = tool["entity"], tool["requires"]["permission"]
         action, move = permission["action"], None
-        if tool["kind"] != "write" or action not in _ACTIONS or "id" not in args:
+        if tool["kind"] != "write" or action not in _ACTIONS:
             raise EngineRefused("not_built")
-        _need(_text(entity) and permission["entity"] == entity and _text(args["id"]))
+        _need(permission["entity"] == entity and _text(args["id"]))
         version = args["expected_version"]
         _need(type(version) is int)
         _need((action == "transition") == ("transitions" in tool))
         if action == "transition":
             move, = tool["transitions"]  # the call service narrowed the tool to the one move
-            _need(_text(move["id"]) and move["id"] == args["transition_id"] and _text(move["from"]) and _text(move["to"]))
-        seen = self._judge(tenant_id, user_id, tool, args["id"])
-        if seen.version != version or (move and seen.state != move["from"]):
-            raise EngineRefused("changed", "conflict")
+            _need(move["id"] == args["transition_id"] and _text(move["to"]))
+        revision = tool["source"]["blueprint_revision"]
+        _need(type(revision) is int)
+        plan = self._plan(tenant_id)
+        seen = self._judge(plan, user_id, tool, args["id"])
+        if seen.version != version:
+            raise EngineRefused("version", "conflict")
+        if not _allows(plan, entity, action, seen.state, move):
+            raise EngineRefused("state", "guard_failed")
+        named = self._named(plan, user_id, tool, args)
         noted = action in _NOTED
         values = {} if noted else {k: v for k, v in args.items() if k not in ("id", "expected_version")}
-        return RecordWrite(tenant_id, user_id, entity, args["id"], action, seen, values,
+        return RecordWrite(tenant_id, user_id, entity, args["id"], action, seen, revision, named, values,
                            transition_id=move and move["id"], to_state=move and move["to"],
                            note=args.get("reason") if noted else None)
 
-    def _judge(self, tenant_id, user_id, tool, record_id) -> RecordSnapshot:
+    def _plan(self, tenant_id) -> AppliedPlan:
+        plan = self._plans(tenant_id)
+        _need(type(plan) is AppliedPlan and plan.tenant_id == tenant_id)
+        return plan
+
+    def _named(self, plan, user_id, tool, args) -> tuple:
+        """Where the records named in the fields sit now, when this caller may name each of them."""
+        links = sorted({(s["x-entity-ref"], v) for s, v, _ in _leaves(tool["input_schema"], args) if "x-entity-ref" in s})
+        out = []
+        for entity in sorted({e for e, _ in links}):
+            ids = tuple(v for e, v in links if e == entity)
+            scope = tool["requires"]["linked_scopes"][entity]
+            found = self._records.facts(plan.tenant_id, entity, ids)
+            for i in ids:
+                facts = found.get(i)
+                if facts is None or (facts.tenant_id, facts.entity, facts.id) != (plan.tenant_id, entity, i) \
+                        or not reads(plan, facts, scope, user_id):
+                    raise EngineRefused("linked_record", "not_found")
+                out.append(facts)
+        return tuple(out)
+
+    def _judge(self, plan, user_id, tool, record_id) -> RecordSnapshot:
         """The record as it is now, when it is inside every scope on the tool."""
-        plan, scopes = self._plans(tenant_id), tool["requires"]["scopes_by_role"]
-        _need(type(plan) is AppliedPlan and plan.tenant_id == tenant_id and bool(scopes))
+        tenant_id, scopes = plan.tenant_id, tool["requires"]["scopes_by_role"]
+        _need(bool(scopes))
         seen = self._records.snapshot(tenant_id, user_id, tool["entity"], record_id)
         if seen is None:
             raise EngineRefused("record", "not_found")
@@ -142,13 +195,15 @@ class EnginePort:
             raise EngineRefused("record", "not_found")
         return seen
 
-    def _why(self, order, tool, answer) -> EngineRefused:
+    def _why(self, order, tool, args, answer) -> EngineRefused:
         """What the person hears when the store wrote nothing. Looked up again, because the record may have left the scope;
         only the answer depends on it, the write is not tried again."""
         if answer.reason != "changed":
             return EngineRefused("refused")
         try:
-            self._judge(order.tenant_id, order.member_id, tool, order.id)
+            plan = self._plan(order.tenant_id)
+            self._judge(plan, order.member_id, tool, order.id)
+            self._named(plan, order.member_id, tool, args)
         except EngineRefused as e:
             return e
         except Exception:
@@ -157,8 +212,10 @@ class EnginePort:
 
     @staticmethod
     def _proven(order, answer) -> dict:
-        record = answer.record if type(answer) is Written else None
-        if not isinstance(record, dict) or record.get("id") != order.id:
+        if type(answer) is not Written:
+            raise _Unproven
+        record = answer.record
+        if record.get("id") != order.id:
             raise _Unproven
         if order.action == "delete":
             if record.get("deleted") is not True:

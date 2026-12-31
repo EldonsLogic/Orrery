@@ -56,10 +56,14 @@ class Allowed:
 
 @dataclass(frozen=True)
 class AppliedPlan:
-    """The tenant's live plan: `tools` from `signing.load_signed_set`, `locations` of the same Blueprint revision."""
+    """The tenant's live plan: `tools` from `signing.load_signed_set`; `locations`, `entities` and `workflows` of the same
+    Blueprint revision. The last two say in which state a record may be changed (`engine_port.py`): without them no stored
+    record is written."""
     tenant_id: str
     tools: list
     locations: list
+    entities: list = ()
+    workflows: list = ()
 
 
 @dataclass(frozen=True)
@@ -170,6 +174,7 @@ class _Check:
         different scopes deny, so an agent never gets more than its person."""
         self.req, self.plan, self.held, self.records, self.only = req, plan, held, records, only
         self.places = {loc["id"]: loc for loc in plan.locations}
+        self.linked: dict = {}  # entity -> the scope in which this caller may name its records
 
     def run(self, tool: dict, stored) -> Allowed:
         args, live = self.req.arguments, self.tool(self.req.tool)
@@ -190,6 +195,7 @@ class _Check:
         cut, given = copy.deepcopy(mine), mine["requires"]["scopes_by_role"]
         cut["requires"]["roles"] = list(roles)
         cut["requires"]["scopes_by_role"] = {r: {"type": "company"} if self.shared(mine) else given[r] for r in roles}
+        cut["requires"]["linked_scopes"] = self.linked  # the engine port asks once more, together with the write
         return Allowed(cut, self.held, partial(self.show, mine, scope, hidden))
 
     def tool(self, name: str) -> dict:
@@ -277,6 +283,9 @@ class _Check:
                 and not self.inside(entity, [stored["result"]["id"]], scope):
             raise Denied("record", "not_found")  # the record this key created has left the caller's scope
         leaves = list(_leaves(tool["input_schema"], args))
+        files = [at for s, _, at in leaves if "x-attachment" in s]
+        if files:  # a person attaches only what they uploaded, and nothing here can prove that yet
+            raise Denied("file_unproven", "invalid_arguments", files)
         self.check_links([(s["x-entity-ref"], v, at) for s, v, at in leaves if "x-entity-ref" in s])
         typed = [(v, at, {self.places[o]["kind"] for o in s.get("enum") or () if o in self.places}) for s, v, at in leaves]
         self.check_place(scope, [t for t in typed if t[2]], new=not named)
@@ -310,8 +319,9 @@ class _Check:
             refs = [(v, at) for e, v, at in links if e == entity]
             try:
                 reader = self.tool(f"{entity}.get")
-                roles = self.granting(reader)
-                ok = self.inside(entity, [v for v, _ in refs], self.scope(reader, roles))
+                scope = self.scope(reader, self.granting(reader))
+                ok = self.inside(entity, [v for v, _ in refs], scope)
+                self.linked[entity] = {"type": scope.type, **({"values": list(scope.values)} if scope.values else {})}
             except Denied:
                 ok = False
             if not ok:

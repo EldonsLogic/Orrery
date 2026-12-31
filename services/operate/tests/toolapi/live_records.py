@@ -9,11 +9,12 @@ from toolapi.authorize import RecordFacts
 from toolapi.engine_port import NotWritten, RecordSnapshot, Written
 
 
+def _place(f: RecordFacts) -> tuple:
+    return f.tenant_id, f.entity, f.id, f.owner, sorted(set(f.assignees)), sorted(set(f.places))
+
+
 def _same(a: RecordSnapshot, b: RecordSnapshot) -> bool:
-    def plain(s):
-        return (s.facts.tenant_id, s.facts.entity, s.facts.id, s.facts.owner, sorted(set(s.facts.assignees)),
-                sorted(set(s.facts.places)), s.version, s.state)
-    return plain(a) == plain(b)
+    return (_place(a.facts), a.version, a.state) == (_place(b.facts), b.version, b.state)
 
 
 class LiveRecords:
@@ -21,6 +22,7 @@ class LiveRecords:
         self.rows, self.lock = {}, threading.RLock()
         self.orders, self.written = [], []
         self.before_write = self.after_look = self.answer = self.look = None
+        self.plan_revision = 1  # of the plan that is applied where the records live
 
     def put(self, entity, rid, *, tenant="t-a", owner="", assignees=(), places=(), version=1, state="draft", **fields):
         facts = RecordFacts(tenant, entity, rid, owner, tuple(assignees), tuple(places))
@@ -57,7 +59,9 @@ class LiveRecords:
         with self.lock:
             key = (order.tenant_id, order.entity, order.id)
             snap, fields = self.rows.get(key, (None, None))
-            if snap is None or not _same(snap, order.expect):
+            named = [self.rows.get((f.tenant_id, f.entity, f.id), (None,))[0] for f in order.named]
+            if snap is None or not _same(snap, order.expect) or order.plan_revision != self.plan_revision or \
+                    not all(n and _place(n.facts) == _place(f) for n, f in zip(named, order.named)):
                 return NotWritten("changed")
             if self.answer is not None:
                 return self.answer() if callable(self.answer) else self.answer

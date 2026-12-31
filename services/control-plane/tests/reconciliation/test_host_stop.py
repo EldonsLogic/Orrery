@@ -58,7 +58,7 @@ def unnoticed():
     signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
 
 
-@pytest.mark.parametrize("where", ["collector", "ledger", "between two steps"])
+@pytest.mark.parametrize("where", ["collector", "ledger", "an earlier ledger read", "between two steps"])
 def test_a_stop_that_does_not_wake_the_wait_still_ends_the_host_soon(where):
     go = threading.Event()
 
@@ -67,7 +67,9 @@ def test_a_stop_that_does_not_wake_the_wait_still_ends_the_host_soon(where):
         go.wait(60)
         return []
     s, alerts, later = program(hangs, collector_limit_seconds=LONG, missed_check_limit_seconds=LONG)
+    s._watch = threading.Thread(target=hangs, daemon=True) if where == "an earlier ledger read" else None
     step = {"collector": s.tick, "ledger": s.check_missed,
+            "an earlier ledger read": lambda: (s._watch.start(), s.check_missed()),
             "between two steps": threading.Thread(target=unnoticed, daemon=True).start}[where]
     if where == "ledger":
         s.ledger.keys = hangs
@@ -270,6 +272,41 @@ def test_a_job_that_failed_before_the_stop_is_still_reported(where):
     serve_once(s.tick, alerts)
     assert [(k, d["error"]) for k, d in alerts] == [("job_failed", "OSError")] and later == []
     assert not s.ledger.attempt_open(FIRST) and s.lease._held == {}
+
+
+@pytest.mark.parametrize("first", ["the job fails", "a stop in the journal", "a stop in the wait for the answer",
+                                   "a stop that the ledger turns into its own error"])
+def test_a_lease_that_cannot_be_given_back_is_reported_also_after_a_stop(first):
+    """The stop waits while the lease is given back, so an error there is never its own."""
+    go = threading.Event()
+
+    def collect(_):
+        if first == "the job fails":
+            raise OSError
+        if first == "a stop in the wait for the answer":
+            unnoticed()
+            go.wait(60)
+        return []
+    s, alerts, later = program(collect)
+    if first == "a stop in the journal":
+        s.journal.verify = lambda *_: stop()
+    elif first == "a stop that the ledger turns into its own error":
+        s.ledger.record_attempt = turned()
+
+    def release(*_):
+        if first == "the job fails":
+            stop()
+        try:
+            raise TimeoutError
+        except TimeoutError:
+            raise ConnectionError
+    s.lease.release = release
+    try:
+        serve_once(s.tick, alerts)
+    finally:
+        go.set()
+    assert [(k, d["tenant_id"], d["error"]) for k, d in alerts] == [("job_failed", "t1", "ConnectionError")]
+    assert later == [] and s.ledger.last_success(FIRST) is None
 
 
 def test_a_step_that_failed_before_the_stop_is_still_reported():

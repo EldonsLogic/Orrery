@@ -67,7 +67,7 @@ Required before real collectors are connected:
 - every job enrolled with its `provider`;
 - stores and an alert channel that give up by themselves (they are called in the tick's thread without a limit here,
   because a write given up from outside could still land later), and well within the time that the supervisor leaves
-  between SIGTERM and SIGKILL, because a stop waits for a lease call and for the report of a failure (`stop.py`);
+  between SIGTERM and SIGKILL, because a stop waits for up to three of these calls in a row (`stop.py`);
 - in every collector: its own connection, session and client; a total time limit of its own that ends its thread (a
   limit per network call does not stop endless paging or a slow drip); an error when it could not read everything; no
   call that keeps Python's lock (for example a slow regular expression on provider text), because it stops the tick
@@ -483,10 +483,15 @@ class Scheduler:
                 raise
             return OK
         finally:
+            # First line on purpose. A stop cannot land before it: Python 3.12 runs a signal handler only at the start
+            # of a function, after a call and at a loop's jump back, and none of these lies between the `try` and here.
             STOP.held = True
             try:
                 if token is not None:
                     self.lease.release(tenant_id, account, token)
+            except BaseException as exc:
+                exc.__context__ = None  # the stop waits here and cannot have caused it, so `_contained` reports it
+                raise
             finally:
                 STOP.held = False
 

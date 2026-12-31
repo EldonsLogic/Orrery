@@ -36,6 +36,14 @@ A stop signal no longer gets lost in the check host: it leaves within about a se
 - Info: the GTM-006 row names the time limit of the lease store; `serve` outside the main thread refuses before it changes anything.
 - Evidence: 37 stop tests, each of 20 removals of a part of the fix turns a test red; reconciliation suite 391 passed, twice; 4,000 stops and 1,500 at random moments: no hang, no lease held.
 
+## Third round (second read of Eldon's side and the partner's two texts at 5838fc24: both pass, Lows only)
+- A lease that could not be given back after a stop is reported as `job_failed`, whichever came first, the stop or the failure of the job. The stop waits during that call, so the error is cut off from the stop's chain. An error that a store made out of the stop is still no alert.
+- A stop waits for up to three calls in a row (`close_attempt`, `release`, the alert). `stop.py`, `serve`, record-ownership.md and the GTM-006 clause say so, and the clause names a time limit for the lease store, the run ledger and the alert channel. The host does not cut off a hanging alert channel.
+- `STOP.held` as the first line of the `finally` stays: on Python 3.12 no signal handler runs between the end of the `try` and that line. Measured with 1.9 million timer signals: 7,542 fell into the two functions, all at their first line.
+- The child program of the SIGTERM test writes its line with `os.write`. With `print` in a daemon thread 1 of 1,500 stops ended with -6 (48 at a time); now 0 of 4,500.
+- The first join in `_read_ledger` has a test. A store that swallows the stop and then fails with its own error is a real failure on purpose; `stop.py` says it.
+- Evidence: 42 stop tests, 3 of the 5 new ones red before the fix, and each of 24 removals turns a test red. Child program of the test: 2,000 SIGTERM and 2,000 SIGINT stops, slowest 1.05 seconds. 300 quick jobs of which every third fails, stop at a random moment: 1,500 of each signal. No hang, no lease held, no false or missing alert. Reconciliation suite: 396 passed.
+
 ## Decisions
 - None. `packupgrade/scheduler.py` has a similar name and is not affected: it has no thread, wait, signal or lease.
 

@@ -39,8 +39,9 @@ def serve(step: Callable[[], object], on_alert: Callable[[str, dict], None],
           wait_seconds: float = STEP_SECONDS) -> None:
     """Run `step` until SIGTERM or Ctrl-C, then return. Both stop it the same way: the run that goes on frees its lease
     and its job runs once more after the restart (`Scheduler`, "cut off"). It returns within about `SLICE_SECONDS`, or
-    once the store or alert call that is under way ends (`stop.py`). A step that fails is an alert, and the next one
-    still runs. Call it in the main thread: Python hands signals to no other."""
+    once the calls that a stop waits for have ended: up to three in a row, `close_attempt`, `release` and the alert of a
+    failure (`stop.py`). It cannot cut them off, so the stores and the alert channel give up by themselves. A step that
+    fails is an alert, and the next one still runs. Call it in the main thread: Python hands signals to no other."""
     if threading.current_thread() is not threading.main_thread():
         raise ValueError("serve runs in the main thread only")
     before = {signal.SIGTERM: signal.getsignal(signal.SIGTERM)}

@@ -127,7 +127,7 @@ def test_a_second_stop_does_not_cut_off_the_cleaning_up_of_the_first():
 
 
 CHILD = """
-import json, sys, threading
+import json, os, sys, threading
 sys.path.insert(0, sys.argv[1])
 from reconciliation import host, scheduler as sc
 from reconciliation.fakes import FakeApprovals, FakeJournal, FakeLease, FakeRunLedger
@@ -139,7 +139,7 @@ def program(collect):
     return s
 
 def hangs(ctx):
-    print("running", flush=True)
+    os.write(1, b"running\\n")  # print in a daemon thread can hold the lock of stdout at exit, and Python then aborts
     threading.Event().wait()
 
 host.serve(program(hangs).tick, lambda *a: alerts.append(a))

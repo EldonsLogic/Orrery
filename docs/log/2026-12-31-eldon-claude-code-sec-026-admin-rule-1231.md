@@ -33,6 +33,10 @@ When a role with admin rights is given or taken, one of the two people is an own
 - The guard in CI runs the cases through the write of each listed store, so a call in dead code does not pass. IDN-091 names the authenticator app.
 - `main` was not joined in this round, as asked.
 
+## Round 3, after the review at 0f8a3c446 (approved, one Medium in the test)
+- The store cases read the stored rows back through a second handle, after a refusal (nothing left) and after a change (it is there), and ask that code of the listed file ran. Five cases more. A small store in a file shows it: right once, and wrong in seven ways that all turn red, a write before the check among them. A faked write turns red too.
+- Q-975, fifth question, covers a role that loses admin rights too and names the price. ADR-0194 says what the test cannot see.
+
 ## Tokens or cost
 Unknown.
 

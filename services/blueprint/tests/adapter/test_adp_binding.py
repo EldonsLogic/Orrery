@@ -457,6 +457,24 @@ def test_adp_c_079_an_adapter_without_0_5_refuses_a_module_artifact(h, name):
     assert speaks == ("0.5.0" in caps["artifactSchemaVersions"])
     if speaks:
         return  # it then owes the rest of ADP-C-079 to ADP-C-081
+    refuses_modules(h, name)
+
+
+@pytest.mark.parametrize("name", ["enable", "configure", "disable", "enable-new-entities"])
+def test_adp_c_079_the_test_adapter_without_0_5_in_its_lists_refuses_too(name):
+    """The lists alone decide: the same code, with the lists it had before 0.5.0."""
+    class Before05(F.FakeAdapter):
+        contract_versions = F.CONTRACT_VERSIONS[:-1]
+        artifact_schemas = F.ARTIFACT_SCHEMA_VERSIONS[:-1]
+
+    h = CheckedHarness(FakeHarness(Before05()))
+    t.site_at_rev1(h)
+    caps = h.call("capabilities", t.ctx("platform"), {})["result"]
+    assert "module" not in caps["exportedProperties"] and not [k for k in caps["stepKinds"] if k["kind"].startswith("module.")]
+    refuses_modules(h, name)
+
+
+def refuses_modules(h, name):
     art = json.loads((BLUEPRINT.parents[1] / "contracts" / "examples" /
                       f"compiled-artifact-v0-5-module-{name}.json").read_text(encoding="utf-8"))
     before, events = t.snapshot(h), len(h.events())

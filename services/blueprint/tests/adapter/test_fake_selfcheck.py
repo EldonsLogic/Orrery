@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator
 from adapter import testkit as t
 from conftest import optional
 from adapter.contract import _REGISTRY, artifact_hashes, canon
-from adapter.harness import FakeHarness, make_harness
+from adapter.harness import AdapterHarness, FakeHarness, make_harness
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "diff"))
 
@@ -61,6 +61,14 @@ def test_a_missing_required_capability_fails_the_run_instead_of_skipping():
         optional(Bare().advance_time, 1)
 
 
+def test_the_fake_lists_the_versions_whose_every_duty_it_has():
+    """4.3 and 5.1: a schema and its contract version are listed together, and with 0.5.0 the module steps."""
+    caps = FakeHarness().call("capabilities", t.ctx("platform"), {})["result"]
+    assert caps["contractVersions"] == ["0.1.3", "0.2.1", "0.3.0", "0.4.3", "0.5.0"]
+    assert caps["artifactSchemaVersions"] == ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"] and caps["features"]["splitLinkCycles"] is True
+    assert "component" in caps["exportedProperties"]["module"] and len([k for k in caps["stepKinds"] if k["kind"].startswith("module.")]) == 3
+
+
 def test_the_fake_provides_every_harness_extension():
     h = FakeHarness()
     t.provision(h)
@@ -69,3 +77,5 @@ def test_the_fake_provides_every_harness_extension():
     h.set_site_state("t_alpha", "failed")
     assert isinstance(h.audit_log(), list) and h.dropped_data() == [] and isinstance(h.execution_journal(), list)
     assert isinstance(h.without_test_hooks(), FakeHarness)
+    doors = {name for name, value in vars(AdapterHarness).items() if callable(value) and not name.startswith("_")}
+    assert {"jobs", "use_mapping", "call"} <= doors <= set(vars(FakeHarness))

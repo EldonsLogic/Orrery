@@ -12,10 +12,12 @@ import hashlib
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from gateway.public_links import PostgresLinkStore, PublicLinksUnavailable  # noqa: E402
@@ -228,6 +230,25 @@ class RightsTests(PgCase):
             finally:
                 DB.admin(take, script=True)
         self.assertEqual(self.status("unsubscribe", ref, store=self.open()), "ok")
+
+    def test_the_way_back_to_the_code_of_0001_and_forward_again(self):
+        """As the head of 0002 says it. The code of 0001 knew six functions and refuses a login that may run more."""
+        head = MIGRATIONS[1].read_text(encoding="utf-8").split("BEGIN;")[0]
+        back = " ".join(re.search(r"(REVOKE EXECUTE .*?);", head.replace("--", ""), re.DOTALL)[1].split())
+        forward = back.replace("REVOKE", "GRANT").replace("FROM", "TO")
+        ref, known = self.each_kind()["unsubscribe"], ("claim_request", "note_refusal", "unsubscribe", "accept_document",
+                                                       "accept", "storefront_of")
+        number = hashlib.sha256(self.numbers[ref].encode()).digest()
+        with mock.patch("gateway.public_links.store.FUNCTIONS", known):
+            with self.assertRaises(PublicLinksUnavailable):
+                self.open().claim_request(secrets.token_urlsafe(16), "g1")
+            DB.admin(back, script=True)
+            try:
+                old = self.open()
+                self.assertEqual(old._call("unsubscribe", self.claimed(old), ref, number)["unsubscribe"], "ok")
+            finally:
+                DB.admin(forward, script=True)
+        self.assertEqual(self.status("unsubscribe", ref, store=self.open()), "used")
 
     def test_records_are_only_added(self):
         self.assertEqual(self.status("accept", self.each_kind()["accept"]), "ok")

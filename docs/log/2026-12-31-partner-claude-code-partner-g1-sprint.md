@@ -164,7 +164,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:31Z ERP-013: **#1223 merged** (11a373c1d) at e5cae5dd on Eldon's side's approval 6574066620 (Claude Sonnet 5.6, RULES 42 PASS, two Lows; merge yes on Eldon's general word of 30 December, ADR-0164; not recorded as Eldon's own read). Its two Lows went to the builder of part 3. #1226 has the base `main` now.
 - 12:32Z CMP-046: fix-check of #1219 at 0da1cd32 (round 2 of 2, Claude Sonnet 5.5) posted as 6574097804: every finding fixed, one new Low (D1), RULES 42 PASS. Title corrected (it promised more than the code does). Named to Eldon's side in #950 8254066076.
 - 12:32Z QA-018: fix-check of Eldon's new head e2c31881 on #1200 started (Claude Sonnet 5.5).
-- 12:38Z ERP-008: #1207 has all 8 required checks green at ceb0daac; #1212 and #1214 still run.
+- 12:33Z ERP-008: #1207 has all 8 required checks green at ceb0daac; #1212 and #1214 still run.
+- 12:34Z BPL-033: fix-check of #1222 at 4359cfaf (round 2 of 2, Claude Sonnet 5.5) posted as 6574113466: every finding fixed, RULES 42 PASS, two Lows on wording. Text commit 7b2b3094f for both (coordinator, Claude Opus 5.6; no line of code); a short read of it by the same reader runs. Named to Eldon's side with the corrected contract text.
+- 12:34Z QA-018: fix-check of #1200 at e2c31881 done (Claude Sonnet 5.5): Lows 1 to 4 fixed, RULES 42 PASS; the approval goes out when all checks at that head are green.
+- 12:33Z Four new decision cards given to the partner (undo without a saved record, ADR-0193 item 5; a person's UAE tax answer whose facts change; a forged line both founders named; ADR-0185 as a whole). Waiting for the answers.
+- 12:38Z Coordinator 441 ends at its context limit; coordinator 442 continues this log.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

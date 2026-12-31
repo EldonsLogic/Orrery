@@ -687,6 +687,21 @@ ONE_LINE = (("SKU", "Main", "3", "60.00"),)
 CROSS = (("SKU", "W2", "3", "60.00"), ("SKU2", "W1", "2", "40.00"))
 
 
+def test_f1_the_same_item_in_two_warehouses_holds_only_the_held_row(monkeypatch):
+    """#1223 read L1: the query returns the batch's held pairs; only the exact pair filter maps them to rows."""
+    rows = stock_lines(("SKU", "W1", "3", "60.00"), ("SKU", "W2", "2", "40.00"))
+    error, _ = run_stock(monkeypatch, rows, history=[("SKU", "W1 - Co", "2025-12-15 10:00:00", 0)])
+    assert error.where == {"list": "Stock", "rows": [1], "field": "warehouse"}
+
+
+def test_f1_three_rows_cross_pairs_name_only_the_held_ones(monkeypatch):
+    """#1223 read L1: neither "item held" nor "item among held items and warehouse among held warehouses" is a pair."""
+    rows = stock_lines(("SKU", "W1", "3", "60.00"), ("SKU", "W2", "2", "40.00"), ("SKU2", "W1", "1", "10.00"))
+    error, _ = run_stock(monkeypatch, rows, history=[("SKU", "W2 - Co", "2025-12-15 10:00:00", 0),
+                                                     ("SKU2", "W1 - Co", "2025-12-15 10:00:00", 0)])
+    assert error.where == {"list": "Stock", "rows": [2, 3], "field": "warehouse"}
+
+
 @pytest.mark.parametrize("stock,history", [
     (ONE_LINE, [("SKU", "Main - Co", "2026-01-01 09:00:00", 0)]),  # later that day: IMP-STOCK-LATER's case, not this one
     (ONE_LINE, [("SKU", "Main - Co", "2025-12-15 10:00:00", 1)]),  # cancelled

@@ -156,7 +156,7 @@ def ulid():
 def test_schema_is_valid_and_versioned():
     Draft202012Validator.check_schema(SCHEMA)
     assert SCHEMA["version"] == "0.1.0"
-    assert "Version: 0.1.0" in (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "Version: 0.2.0" in (C / "connector-payments.md").read_text(encoding="utf-8")
 
 
 def test_every_kind_has_valid_and_invalid_examples():

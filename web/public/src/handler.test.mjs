@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
+import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createHandler } from './handler.mjs';
 import { LIMITS, memoryStore } from './ratelimit.mjs';
@@ -18,7 +19,8 @@ const port = {
   async storefront(slug) { return slug === 'demo-shop' ? { slug } : null; },
 };
 const mkHandler = (over = {}) => createHandler({ keys, port, payHosts: ['pay.example.test'], store: memoryStore(), now, ...over });
-const tok = (purpose, ttl = 3600) => signToken(keys, { purpose, ref: 'ref_synth_0001', ttlSeconds: ttl, now });
+const num = () => randomBytes(9).toString('base64url');
+const tok = (purpose, ttl = 3600) => signToken(keys, { purpose, ref: 'ref_synth_0001', nonce: num(), ttlSeconds: ttl, now });
 const proof = (t, rev = 'v7') => { const p = JSON.parse(Buffer.from(t.split('.')[3], 'base64url').toString()); return signConfirmation(keys, { ref: p.r, nonce: p.n, rev }); };
 const acceptForm = (t, rev = 'v7') => form(`v=${rev}&c=${proof(t, rev)}`);
 const get = (h, path, init = {}) => h(new Request(`https://public.test${path}`, init));
@@ -131,7 +133,7 @@ test('rate limit: a verified token is limited per ref, not per address', async (
   assert.ok(Number(r.headers.get('retry-after')) > 0);
   // same ref from another address is still limited; another ref from the limited address is not
   assert.equal((await get(h, `/pay/${t}`, { headers: { 'x-vercel-forwarded-for': '198.51.100.8' } })).status, 429);
-  const other = signToken(keys, { purpose: 'pay', ref: 'ref_synth_0002', ttlSeconds: 3600, now });
+  const other = signToken(keys, { purpose: 'pay', ref: 'ref_synth_0002', nonce: num(), ttlSeconds: 3600, now });
   assert.equal((await get(h, `/pay/${other}`, hdr)).status, 200);
 });
 
@@ -141,7 +143,7 @@ test('a shared address full of failed guesses never blocks an unsubscribe, and m
   for (let i = 0; i < LIMITS.invalid.limit + 5; i++) await get(h, `/unsubscribe/bad${i}`, hdr);
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`, hdr)).status, 200);
   for (let i = 0; i < LIMITS.unsubscribe.limit + 5; i++) {
-    const u = signToken(keys, { purpose: 'unsubscribe', ref: `ref_synth_u${String(i).padStart(4, '0')}`, ttlSeconds: 3600, now });
+    const u = signToken(keys, { purpose: 'unsubscribe', ref: `ref_synth_u${String(i).padStart(4, '0')}`, nonce: num(), ttlSeconds: 3600, now });
     assert.equal((await post(h, `/unsubscribe/${u}`, hdr)).status, 200);
   }
 });

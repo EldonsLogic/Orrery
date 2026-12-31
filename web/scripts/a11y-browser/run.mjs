@@ -125,7 +125,7 @@ const TARGETS = {
       seed.storefront('sample');
       return createHandler({ keys, port, payHosts: ['pay.example.test'], logger: { error() {} } })(request);
     });
-    const link = (purpose) => `/${purpose}/${signToken(keys, { purpose, ref: SYNTHETIC_REFS[purpose], ttlSeconds: 3600 })}`;
+    const link = (purpose) => `/${purpose}/${signToken(keys, { purpose, ref: SYNTHETIC_REFS[purpose], nonce: 'synthetic001', ttlSeconds: 3600 })}`;
     const paths = [link('pay'), link('unsubscribe'), link('accept'), '/store/sample', '/store/none', '/pay/broken'];
     const visits = LOCALES.flatMap((locale) => [
       ...paths.map((p) => ({ path: `${p}?lang=${locale}`, locale })),

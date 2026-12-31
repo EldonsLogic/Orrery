@@ -1,6 +1,6 @@
-"""The PostgreSQL store of the public links (WEB-061). The rules live in `migrations/0001_public_links.sql`: each call
-here is one statement and so one transaction, with its audit row in it. Every failure is `PublicLinksUnavailable`; no
-driver text leaves this module, it can carry a row's values.
+"""The PostgreSQL store of the public links (WEB-061). The rules live in `migrations/`: each call here is one statement
+and so one transaction, with its audit row in it. Every failure is `PublicLinksUnavailable`; no driver text leaves this
+module, it can carry a row's values.
 
 Nothing is tried twice: a call whose answer was lost may have taken effect, and only the visitor's next try can tell.
 asyncpg is imported on first use, so the gateway package works without it.
@@ -19,7 +19,8 @@ from typing import Any, Callable, Mapping
 _log = logging.getLogger(__name__)
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-FUNCTIONS = ("claim_request", "note_refusal", "unsubscribe", "accept_document", "accept", "storefront_of")
+FUNCTIONS = ("claim_request", "note_refusal", "pay_begin", "pay_finish", "pay_failed", "pay_told", "unsubscribe",
+             "accept_document", "accept", "storefront_of", "refusal_of")
 # A login that can do more than run these functions is a deployment mistake: refuse to work with it. It may be a member
 # of gateway_public_runtime only, and neither of the two, nor PUBLIC, may own or be granted anything on a table, column
 # or sequence of the schema (the check of budget_postgres.py). Rights in other schemas are not looked at.
@@ -70,24 +71,51 @@ class PostgresLinkStore:
     def note_refusal(self, request_id: str, action: str, reason: str, ref: str | None = None) -> None:
         self._call("note_refusal", request_id, action, reason, ref)
 
+    def pay_begin(self, request_id: str, ref: str, nonce: str) -> Mapping[str, Any]:
+        """`status` (`begun` or a refusal of `_use`), `tenant_id`, `invoice_id`, `idempotency_key`."""
+        status, row = self._use("pay_begin", request_id, ref, nonce)
+        return {**row, "status": status}
+
+    def pay_finish(self, request_id: str, ref: str, nonce: str, key: str, state: str, checkout_id: str | None,
+                   expires_at: datetime | None) -> str:
+        """`ok`, `used`, `pending`, `expired`, `mismatch` or a refusal of `_use`."""
+        return self._use("pay_finish", request_id, ref, nonce, key, state, checkout_id, expires_at)[0]
+
+    def pay_failed(self, request_id: str, ref: str, key: str, reason: str) -> bool:
+        """True: tell a person that this checkout is stuck, then call `pay_told`."""
+        return self._call("pay_failed", request_id, ref, key, reason)["pay_failed"]
+
+    def pay_told(self, request_id: str, ref: str, key: str) -> None:
+        self._call("pay_told", request_id, ref, key)
+
     def unsubscribe(self, request_id: str, ref: str, nonce: str) -> str:
-        """`ok`, `used` or `unknown`."""
-        return self._call("unsubscribe", request_id, ref, _hash(nonce))["unsubscribe"]
+        """`ok`, `used` or a refusal of `_use`."""
+        return self._use("unsubscribe", request_id, ref, nonce)[0]
 
     def accept_document(self, request_id: str, ref: str) -> Mapping[str, Any]:
-        """`status` (`ok` or `unknown`), `title`, `version`."""
-        return self._call("accept_document", request_id, ref)
+        """`status` (`ok` or a refusal of `_use`), `title`, `version`."""
+        status, row = self._use("accept_document", request_id, ref)
+        return {**row, "status": status}
 
     def accept(self, request_id: str, ref: str, nonce: str, *, page_at: datetime, version: str, locale: str,
                link_kid: str | None) -> str:
-        """`ok`, `used`, `unknown` or `stale`. `page_at` is the page's clock: kept, never judged."""
-        return self._call("accept", request_id, ref, _hash(nonce), page_at, version, locale, link_kid)["accept"]
+        """`ok`, `used`, `stale` or a refusal of `_use`. `page_at` is the page's clock: kept, never judged."""
+        return self._use("accept", request_id, ref, nonce, page_at, version, locale, link_kid)[0]
 
     def storefront(self, request_id: str, slug: str) -> str:
         """`ok` or `unknown`."""
         return self._call("storefront_of", request_id, slug)["storefront_of"]
 
-    def _call(self, function: str, *args: Any) -> Mapping[str, Any]:
+    def _use(self, function: str, request_id: str, ref: str, nonce: str | None = None,
+             *args: Any) -> tuple[str, Mapping[str, Any]]:
+        """A call on a link: its status and its row. A refused link is `not_issued`, `no_link`, `other_kind`, `removed`
+        (what they mean: `refusal_of` in 0003) or, for any other reason, `unknown`. The page gets `unknown` for all."""
+        number = () if nonce is None else (_hash(nonce),)
+        row = self._call(function, request_id, ref, *number, *args,
+                         columns="*, gateway_public.refusal_of($1, $2)")
+        return (row["refusal_of"] or "unknown") if row[0] == "unknown" else row[0], row
+
+    def _call(self, function: str, *args: Any, columns: str = "*") -> Mapping[str, Any]:
         marks = ", ".join(f"${i + 1}" for i in range(len(args) + 1))
         with self._lock:
             if self._closed or (self._loop is not None and self._pid != os.getpid()):
@@ -95,8 +123,8 @@ class PostgresLinkStore:
             if self._loop is None:
                 self._loop, self._pid = asyncio.new_event_loop(), os.getpid()
                 threading.Thread(target=self._loop.run_forever, name="public-links-store", daemon=True).start()
-            future = asyncio.run_coroutine_threadsafe(
-                self._once(f"SELECT * FROM gateway_public.{function}({marks})", (self.region, *args)), self._loop)
+            sql = f"SELECT {columns} FROM gateway_public.{function}({marks})"
+            future = asyncio.run_coroutine_threadsafe(self._once(sql, (self.region, *args)), self._loop)
         try:
             rows = future.result(self.timeout_s + 0.2)  # the loop's own limit comes first
             if len(rows) == 1:

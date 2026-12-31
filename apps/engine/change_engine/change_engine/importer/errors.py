@@ -37,12 +37,21 @@ MESSAGES = {
                         "ما زالت منتظرة أو فشلت. لم يُرحَّل شيء. ألغِ تلك الحركات في الدفاتر، أو اترك إعادة التقييم "
                         "تكتمل في الدفاتر، ثم أرسل الملف مرة أخرى."),
     # #967 Eldon M3: quantity and value are right, but the warehouse already held this item before the opening.
-    "IMP-STOCK-HELD": ("This warehouse already holds stock of this item in the books, so the opening would not add "
-                       "up. Nothing was posted. Cancel that stock movement in the books, or take this line out and "
+    # F1 (bench job): read before any opening document; the books refuse an earlier movement even back at zero.
+    "IMP-STOCK-HELD": ("This warehouse already holds stock of this item in the books, or had a stock movement of it "
+                       "before the opening date, so the opening would not add up. Nothing was posted. Cancel that stock movement in the books, or take this line out and "
                        "correct the stock in the trial balance to match, then send the file again.",
-                       "يحتوي هذا المستودع في الدفاتر على مخزون من هذا الصنف بالفعل، فلن تتطابق الأرصدة الافتتاحية. "
+                       "يحتوي هذا المستودع في الدفاتر على مخزون من هذا الصنف بالفعل، أو جرت فيه حركة مخزون لهذا "
+                       "الصنف قبل تاريخ الأرصدة الافتتاحية، فلن تتطابق الأرصدة الافتتاحية. "
                        "لم يُرحَّل شيء. ألغِ حركة المخزون تلك في الدفاتر، أو احذف هذا السطر وصحّح المخزون في ميزان "
                        "المراجعة ليتطابق، ثم أرسل الملف مرة أخرى."),
+    # F2 (bench job): the item's stock unit in the books must be a whole number; read before any opening document.
+    "IMP-WHOLE-UNIT": ("This item's unit in the books allows only whole numbers, so its quantity cannot hold a "
+                       "fraction. Nothing was posted. Write the quantity as a whole number, or give the item a unit "
+                       "that allows fractions, then send the file again.",
+                       "وحدة هذا الصنف في الدفاتر لا تقبل إلا الأعداد الصحيحة، فلا يجوز أن تحتوي كميته على كسر. لم "
+                       "يُرحَّل شيء. اكتب الكمية عددًا صحيحًا بلا كسور، أو أعطِ الصنف وحدة تقبل الكسور، ثم أرسل "
+                       "الملف مرة أخرى."),
     # #967 Eldon M5: a stock line with a quantity and the value 0.00 (the books refuse it); refused until decided.
     "IMP-STOCK-ZERO": ("A stock line with a quantity needs a value above zero. Nothing was posted.",
                        "سطر المخزون الذي له كمية يحتاج إلى قيمة أكبر من صفر. لم يُرحَّل شيء."),

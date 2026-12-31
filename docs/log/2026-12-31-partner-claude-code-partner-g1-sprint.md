@@ -45,6 +45,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 03:08Z: coordinator 427 takes over (automatic start 293 of 325).
 - 03:20Z: check of #1207 at the local head 25825790 (Claude Sonnet 5.5): no Blocker or High, RULES 42 PASS; one Medium older than the PR and also on main (a `full` member sync left an account the store never knew enabled). Kept inside ERP-008, no new row; Eldon's side asked for the same (#950 8242756093).
 - 03:33Z: the gap is closed locally by a new builder (Claude Opus 5.5, advisor twice): commit c2842374, S2 file 65 passed, adapter suite 432 twice; real bench not run yet. The check of this commit, with a real bench run, has started (Claude Sonnet 5.5).
+- 03:42Z: fix round 1 of ERP-008 S4 committed locally (df5e94ac; S4 file 47 passed, real engine 198 passed and the S4 class 7 of 7), #1207's last step joined (6773d69a). Its fix-check has started (Claude Sonnet 5.5).
+- 03:43Z: builder started for DENY-63 (Claude Opus 5.5): a hidden field is never a filter, sort or group-by; the last gate ADR-0039 item 24 asks for before ERP-008 can be done.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

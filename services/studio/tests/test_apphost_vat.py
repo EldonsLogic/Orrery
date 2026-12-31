@@ -185,6 +185,10 @@ def test_the_vat_answer_for_the_old_country_is_asked_again(host, ai, old, new, a
     assert W["en"]["vat_again"] in reply and REGISTERED["en"] in reply
     assert not {"q_vat_registered", "q_vat_number"} & set(s.answers) and draft(host)[1] == {"status": "incomplete"}
     say(host, W["en"]["usual_reply"])
+    if answer == "yes":  # they had given a VAT number: the company stays registered, and the number for the new country is asked for once
+        assert s.current == "q_vat_number" and draft(host)[1] == {"status": "incomplete"}
+        say(host, W["en"]["no_number_reply"])
+        assert draft(host)[1]["blueprint"]["compliance"]["vat"]["registered"] is True
     assert says_tax_invoice(host) and VAT not in json.dumps(draft(host)[1])  # not without an own No for the new country
 
 

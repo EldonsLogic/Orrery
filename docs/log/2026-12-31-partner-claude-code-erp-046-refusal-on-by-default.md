@@ -25,3 +25,6 @@ Unknown.
 
 ## Next step
 The two points ADR-0106 also gives ERP-046: the 0.1.0 samples, and callers that name `artifact_schemas`. Eldon decides when R-036 closes; the row is still `doing`. ERP-053 (the served entry point) and ERP-054 (signature check) carry what follows.
+
+## Fix round 2 (review of 6c2b85e5: one Medium, one Low, both in the runbook)
+- The held case of a stopped workflow replacement now says which audit rows it is for, that the active workflow must differ from the step's id, that the rest of the configuration must equal base, and never to delete a workflow that is on; the adapter README points to these conditions. Line 56 says "the plan's two steps". Text only (Claude Opus 5.6, coordinator); checked by Claude Sonnet 5.5.

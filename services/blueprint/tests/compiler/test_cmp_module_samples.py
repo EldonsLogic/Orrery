@@ -111,63 +111,6 @@ def test_crm_and_marketing_go_off_and_come_back_in_one_artifact():
     assert [s["pointer"] for s in a["inverse"]["steps"]] == ["/modules/crm", "/modules/marketing"]
 
 
-WORK_ORDER, TASK = {"kind": "work_order", "status": "not_started"}, {"kind": "task", "status": "working"}
-
-
-def _sheet(*hours, status="submitted"):
-    return {"kind": "timesheet", "status": status, "hours": [{"billable": b, "billed": done} for b, done in hours]}
-
-
-@pytest.mark.parametrize("document,blocks,counted", [
-    (WORK_ORDER, True, True),  # submitted, and nobody has started it
-    ({"kind": "work_order", "status": "in_process"}, True, True),
-    *(({"kind": "work_order", "status": s}, False, False) for s in ("draft", "completed", "stopped", "closed", "cancelled")),
-    (_sheet((True, False)), True, True),
-    (_sheet((True, False), status="draft"), True, True),
-    (_sheet((True, True), (True, False), (True, False)), True, True),  # one timesheet is one document
-    (_sheet((True, True)), False, False),
-    (_sheet((False, False), (True, True)), False, False),  # hours that nobody bills block nothing
-    (_sheet((True, False), status="cancelled"), False, False),
-    (TASK, False, True),
-    ({"kind": "task", "status": "completed"}, False, False),
-    ({"kind": "opportunity", "status": "open"}, False, True),
-    ({"kind": "send", "status": "approved"}, False, True),
-])
-def test_what_blocks_a_switch_off_and_what_is_only_counted(document, blocks, counted):
-    """engine-adapter.md 5.6.6; what blocks is Eldon's side of ADR-0187 open point 4: open work orders and unbilled hours."""
-    on = copy.deepcopy(M._with(KEYS, 1)["modules"])
-    on["projects"]["timesheets"].update(billable=True)
-    module = M.MODULE_OF[document["kind"]]
-    del on["marketing"]  # crm cannot go off while it is on
-    on.setdefault(module, {})
-    off = {"kind": "module.disable", "subject": {"id": module}}
-    assert M.refusal(on, off, [off], {"doc": document}) == ("subject_in_use" if blocks else None)
-    assert M.kept_documents({"doc": document}, on, {}) == ({module: 1} if counted else None)
-
-
-def test_hours_count_only_while_the_module_bills_them():
-    on = M._with(("projects",), 1)["modules"]
-    off = {"kind": "module.disable", "subject": {"id": "projects"}}
-    assert on["projects"]["timesheets"]["billable"] is False
-    assert M.refusal(on, off, [off], {"doc": _sheet((True, False))}) is None
-    assert M.kept_documents({"doc": _sheet((True, False)), "task": TASK}, on, {}) == {"projects": 1}
-
-
-def test_work_that_blocks_a_plan_is_counted_when_an_undo_leaves_its_module_off():
-    """ADR-0187 open point 4: such work blocks a plan that switches the module off, but not the undo of a failed run
-    (`test_fake_kept_documents.py`), which keeps the documents and counts them for a person."""
-    base, target = M._with((), 1), M._with(("manufacturing", "projects"), 2)
-    a = M.between(base, target)
-    on, opened = target["modules"], {"work_order_7": WORK_ORDER}
-    assert M.refusal(on, a["inverse"]["steps"][0], a["inverse"]["steps"], opened) == "subject_in_use"
-    assert M.kept_documents(opened, on, {}) == {"manufacturing": 1}
-    # nothing to name when the undo leaves the module of the document on
-    assert M.kept_documents(opened, on, {"manufacturing": on["manufacturing"]}) is None
-    # a number for each module that is off now; an id never leaves the site
-    more = {**opened, "work_order_8": WORK_ORDER, "Order of Huda": TASK}
-    assert M.kept_documents(more, on, {}) == {"manufacturing": 2, "projects": 1}
-
-
 def _conflicts(was, now, base, target):
     """What CMP-MAP-013 names, without the reason."""
     issues = mapping_conflicts(was, now, base, target)

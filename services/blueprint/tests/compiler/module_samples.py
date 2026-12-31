@@ -3,8 +3,8 @@ with bpdiff and the compiler's own validation, component gate, checks and sealin
 `concepts` of a new entity are written out here a second time, apart from `compiler/modules.py`: the compiler's output
 for `revisions(name)` must equal these files, and its steps for every other pair must equal these
 (test_cmp_modules.py). The ledger flag here is only as wide as the samples need.
-Below the samples: the example mapping as each revision needs it, and the rules of engine-adapter.md 5.6.6 and 9.4 item 8
-that the test adapter has still to take over. The ones it has are in adapter/fake_modules.py, fake_mapping.py and fake_rights.py.
+Below the samples: the example mapping as each revision needs it. The rules of engine-adapter.md 5.6.6 and 9.4 item 8 are the test
+adapter's: adapter/fake_modules.py, fake_mapping.py, fake_rights.py and fake_documents.py.
 
 Data: contracts/examples/blueprint-modules-minimal.json and its mapping, the fixture registry, and synthetic manifests
 for the three module components the registry has none for. Nothing here is a real company or component.
@@ -16,7 +16,6 @@ import hashlib
 
 import bpdiff
 import cmp_helpers as H
-from adapter import fake_modules
 from adapter.fake_rights import gone_entries, role_change, role_refusal  # noqa: F401  (the cases ask them of this module)
 from compiler import artifact as art
 from compiler.components import resolve_components
@@ -184,32 +183,3 @@ def mapping_for(bp: dict) -> dict:
     if "marketing" not in on:
         del m["marketingAudience"]
     return m
-
-
-# --- documents while a module goes off (engine-adapter.md 5.6.6, ADR-0187 open point 4); the test adapter takes this over
-MODULE_OF = {"work_order": "manufacturing", "timesheet": "projects", "task": "projects", "opportunity": "crm", "send": "marketing"}
-OPEN = {"task": {"open", "working", "pending_review"}, "opportunity": {"open"}, "send": {"approved"}}  # counted, and nothing more
-
-
-def blocks(document: dict, on: dict) -> bool:
-    """An open work order, or a timesheet with a billable hour that is not billed yet, while `projects` bills hours."""
-    if document["kind"] == "work_order":
-        return document["status"] not in ("draft", "completed", "stopped", "closed", "cancelled")
-    bills = (on.get("projects", {}).get("timesheets") or {}).get("billable") is True
-    return document["kind"] == "timesheet" and bills and document["status"] != "cancelled" and any(
-        h["billable"] and not h["billed"] for h in document["hours"])
-
-
-def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None) -> str | None:
-    """The test adapter's own answer, and then the check for documents that block, which it takes over as well. `opened`: id to document."""
-    key = step["subject"]["id"]
-    return fake_modules.refusal(on, step, steps) or ("subject_in_use" if step["kind"] == "module.disable" and any(
-        MODULE_OF[d["kind"]] == key and blocks(d, on) for d in (opened or {}).values()) else None)
-
-
-def kept_documents(opened: dict, was: dict, on: dict) -> dict | None:
-    """5.6.6: how many documents stay in each module that is off now: what blocks, and what is only counted. `was`: the
-    modules as they were. None: the field is left out."""
-    left = [MODULE_OF[d["kind"]] for d in opened.values() if MODULE_OF[d["kind"]] not in on
-            and (blocks(d, was) or d["status"] in OPEN.get(d["kind"], ()))]
-    return {module: left.count(module) for module in sorted(set(left))} or None

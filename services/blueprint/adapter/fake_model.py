@@ -183,7 +183,7 @@ class _Site:
         self.bound: dict[str, list[str]] = {}  # entity -> its concepts, as a run finds them and its own entity.add steps say
         self.data: dict[str, Any] = {}
         self.members: dict[str, dict] = {}
-        self.documents: dict[tuple[str, str], bool] = {}  # (module, id) of a document opened on the site -> finished
+        self.documents: dict[tuple[str, str], dict] = {}  # (kind, id) of a document on the site -> its kind, status and hours
         self.sync_version = 0
         self.tokens: dict[str, int] = {}
         self.idem: dict[tuple, tuple[str, dict]] = {}

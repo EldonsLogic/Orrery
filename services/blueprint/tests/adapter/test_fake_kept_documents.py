@@ -33,13 +33,14 @@ def opens(h, *documents):
     h.on_lock_held(lambda: [h.adapter.open_document("t_alpha", *d) for d in documents])
 
 
-WORK = [("manufacturing", "WO-2"), ("manufacturing", "WO-1"), ("projects", HUDA), ("manufacturing", "WO-3", True)]  # WO-3 is finished
+WORK = [("work_order", "WO-2", "in_process"), ("work_order", "WO-1", "not_started"), ("task", HUDA, "open"),
+        ("work_order", "WO-3", "completed"), ("work_order", "WO-4", "draft")]  # the last two are not counted
 
 
 def test_adp_c_083_the_adapter_can_name_the_documents_it_counted():
     art = sample(ENABLE)
     h = harness(ENABLE)
-    h.adapter.open_document("t_alpha", "crm", "LEAD-1")  # of a module that this undo did not switch off
+    h.adapter.open_document("t_alpha", "opportunity", "OPP-1", "open")  # of a module that this undo did not switch off
     before = t.export(h)["exportHash"]
     opens(h, *WORK)
     h.fault("reconcile")
@@ -51,7 +52,7 @@ def test_adp_c_083_the_adapter_can_name_the_documents_it_counted():
     assert record == {"operationId": out["operationId"], "documents": {"manufacturing": ["WO-1", "WO-2"], "projects": [HUDA]}}
     # the ids stay inside: no response, no event, no line of the audit log
     seen = json.dumps([resp, h.events(), h.audit_log(), t.export(h), t.status(h)])
-    assert not [i for i in ("WO-1", "WO-2", "WO-3", HUDA) if i in seen]
+    assert not [i for i in ("WO-1", "WO-2", "WO-3", "WO-4", "OPP-1", HUDA) if i in seen]
 
 
 def test_adp_c_083_a_replay_repeats_the_numbers_and_writes_no_second_record():
@@ -62,7 +63,7 @@ def test_adp_c_083_a_replay_repeats_the_numbers_and_writes_no_second_record():
     planned = plan(h, art)
     inp = {"idempotencyKey": t.key(), "planToken": planned["planToken"], "approvals": t.approvals_for(planned, art)}
     first = send(h, "apply", art, **inp)
-    h.adapter.open_document("t_alpha", "manufacturing", "WO-1", True)  # finished after the run
+    h.adapter.open_document("t_alpha", "work_order", "WO-1", "completed")  # finished after the run
     again = send(h, "apply", art, **inp)
     assert again["replayed"] and again["result"] == first["result"] and again["result"]["keptDocuments"]["manufacturing"] == 2
     assert again["auditId"] != first["auditId"] and h.adapter.kept_record(again["auditId"]) is None
@@ -72,12 +73,12 @@ def test_adp_c_083_a_replay_repeats_the_numbers_and_writes_no_second_record():
 def test_adp_c_083_documents_on_an_entity_that_the_undo_quarantines_are_named_too():
     art = sample(NEW)
     h = harness(NEW)
-    opens(h, ("projects", "TS-1"))
+    opens(h, ("task", "TASK-1", "open"))
     h.fault("reconcile")
     resp = apply_call(h, art)
     assert resp["result"]["keptDocuments"] == {"projects": 1}
     assert {"pointer": "/entities/timesheet", "state": "quarantined"} in t.export(h)["retained"]
-    assert h.adapter.kept_record(resp["auditId"])["documents"] == {"projects": ["TS-1"]}
+    assert h.adapter.kept_record(resp["auditId"])["documents"] == {"projects": ["TASK-1"]}
 
 
 def test_adp_c_083_without_the_record_the_run_gives_no_number_and_blocks_the_site():
@@ -101,7 +102,7 @@ def test_adp_c_083_without_the_record_the_run_gives_no_number_and_blocks_the_sit
     assert t.status(h)["state"] == "recovery_required" and plan(h, art)["verdict"] == "rejected"
 
 
-@pytest.mark.parametrize("documents", [[], [("manufacturing", "WO-3", True)]])
+@pytest.mark.parametrize("documents", [[], [("work_order", "WO-3", "completed"), ("work_order", "WO-4", "draft")]])
 def test_adp_c_083_nothing_unfinished_leaves_the_field_and_the_record_out(documents):
     art = sample(ENABLE)
     h = harness(ENABLE)
@@ -116,7 +117,7 @@ def test_adp_c_083_nothing_unfinished_leaves_the_field_and_the_record_out(docume
 def test_adp_c_083_only_a_module_that_this_undo_switched_off_is_counted():
     art = sample(ENABLE)
     h = harness(ENABLE)
-    opens(h, ("manufacturing", "WO-1"), ("projects", "TASK-0"))  # projects never came on: its step failed
+    opens(h, ("work_order", "WO-1", "in_process"), ("task", "TASK-0", "open"))  # projects never came on: its step failed
     h.fault("execute", step_seq=2)
     resp = apply_call(h, art)
     assert resp["result"]["keptDocuments"] == {"manufacturing": 1}
@@ -128,7 +129,7 @@ def test_adp_c_083_only_a_module_that_this_undo_switched_off_is_counted():
 def test_adp_c_083_a_failed_rollback_that_had_switched_the_module_on_counts_too():
     art = sample(DISABLE)
     h = harness(DISABLE, applied=True)
-    opens(h, ("manufacturing", "WO-1"), ("projects", "TASK-1"))
+    opens(h, ("work_order", "WO-1", "in_process"), ("task", "TASK-1", "open"))
     h.fault("reconcile")
     resp = rollback_call(h, art)
     assert resp["result"]["status"] == "compensated" and resp["result"]["keptDocuments"] == {"manufacturing": 1}
@@ -136,6 +137,6 @@ def test_adp_c_083_a_failed_rollback_that_had_switched_the_module_on_counts_too(
 
 
 def test_adp_c_083_a_production_build_has_no_door_to_the_record():
-    for call in (lambda a: a.kept_record("aud_000000000001"), lambda a: a.open_document("t_alpha", "crm", "LEAD-1")):
+    for call in (lambda a: a.kept_record("aud_000000000001"), lambda a: a.open_document("t_alpha", "opportunity", "OPP-1", "open")):
         with pytest.raises(HooksDisabled):
             call(FakeAdapter(test_hooks=False))

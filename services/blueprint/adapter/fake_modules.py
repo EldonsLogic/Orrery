@@ -7,6 +7,7 @@ import copy
 from validator.versions import load_versions
 
 from .contract import canon, validator_for
+from .fake_documents import in_use
 from .fake_model import _Site
 
 # Always held for the gate (9.5): the storage a module needs is the adapter's own, and the artifact cannot know it.
@@ -75,7 +76,7 @@ def judge(site: _Site, step: dict, steps: list[dict], certified_only) -> tuple[s
     if not all(known(key, node) for node in step["params"].values()) or (
             (kind != "module.disable" and certified_only(key, step["params"].get("after", step["params"].get("definition"))))):
         return "blocked", "unsupported_value_type", ddl
-    reason = refusal(on, step, steps)
+    reason = refusal(on, step, steps) or ("subject_in_use" if in_use(site, step) else None)
     if reason is None:
         held = _retained(site, step) if kind == "module.enable" else on[key]
         if held is not None and not same(held, step["params"].get("before", step["params"].get("definition"))):

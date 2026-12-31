@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 
-from . import fake_mapping, fake_modules
+from . import fake_documents, fake_mapping, fake_modules
 from .contract import sha
 from .fake_backward import give_back, is_link, set_aside
 from .fake_model import PLAN_TOKEN_TTL, AdapterError, _Early, _key, _MISSING, _prune_empty, _segs, _set_path, _Site, _walk
@@ -222,6 +222,9 @@ class Running:
             if fault:
                 entry["status"], failure, comp_fault = "failed", AdapterError("engine_unavailable", {"stepSeq": seq}, stage="execute"), fault["comp"]
                 break
+            if fake_documents.in_use(site, step):  # somebody opened it after `inspect` had asked
+                entry["status"], failure = "failed", AdapterError("plan_rejected", {"stepSeq": seq, "reasonCode": "subject_in_use"}, stage="execute")
+                break
             self._exec_log.append({"artifactId": artifact["artifactId"], "seq": seq, "phase": "execute"})
             self._exec(site, step)
             entry_j["executed"] = True
@@ -342,11 +345,8 @@ class Running:
     def _keep_documents(self, site: _Site, audit_id: str, op_id: str, journal: list[dict]) -> dict[str, int]:
         """5.6.6: the unfinished documents of each module that this undo switched off, by the adapter's own ids. The record
         is written first and the numbers are taken from it, so a run never reports a number that nobody can back."""
-        off = {e["step"]["subject"]["id"] for e in journal if e["executed"] and e["step"]["kind"] == "module.enable"}
-        left: dict[str, list[str]] = {}
-        for (module, document_id), finished in sorted(site.documents.items()):
-            if module in off and not finished:
-                left.setdefault(module, []).append(document_id)
+        left = fake_documents.left_behind(site, {e["step"]["subject"]["id"]: e["step"]["params"]["definition"] for e in journal
+                                                 if e["executed"] and e["step"]["kind"] == "module.enable"})
         if left:
             self._write_kept(audit_id, {"operationId": op_id, "documents": left})
         return {module: len(ids) for module, ids in left.items()}

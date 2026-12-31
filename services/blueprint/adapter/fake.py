@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
-from . import fake_mapping, fake_modules, fake_rights
+from . import fake_documents, fake_mapping, fake_modules, fake_rights
 from .fake_backward import out_of_order
 from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
@@ -136,10 +136,13 @@ class FakeAdapter(Planning, Running):
         member = self.sites[tenant_id].members.get(member_ref)
         return {"allowed": bool(member and member["status"] == "active" and member["roleIds"])}
 
-    def open_document(self, tenant_id, module, document_id, finished=False):
-        """Someone opens a document of a module on the site, or finishes it (5.6.6). `document_id` is the adapter's own."""
+    def open_document(self, tenant_id, kind, document_id, status, hours=()):
+        """Someone opens a document on the site or brings it into another status (5.6.6). `document_id` is the adapter's own; `hours`
+        are those of a timesheet: {"billable", "billed"} each."""
         self._need_hooks()
-        self.sites[tenant_id].documents[(module, document_id)] = finished
+        if kind not in fake_documents.MODULE_OF:
+            raise ValueError("no module has documents of this kind")
+        self.sites[tenant_id].documents[(kind, document_id)] = {"kind": kind, "status": status, "hours": copy.deepcopy(list(hours))}
 
     def use_mapping(self, mapping, revision=0):
         """The mapping (contracts/engine-mapping.md) from this Blueprint revision on, until a later one has its own. Without any,

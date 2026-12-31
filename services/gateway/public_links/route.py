@@ -37,7 +37,9 @@ _log = logging.getLogger(__name__)
 MAX_BODY = 2048
 WINDOW_S = 60
 READ_S = 5.0  # for the whole body; the page gives up after as long
-LINES_A_MINUTE = 60  # for calls nobody has signed, per process
+LINES_A_MINUTE = 60  # for calls nobody has signed, per process: so many with status 401 and so many with any other
+LEAST_CHARACTERS = 16  # different ones in a secret; 32 random bytes as base64url have about 31 and practically never under 16
+_PUBLISHED = "gateway-port-test-vector-secret-not-a-real-key0"  # gateway-port.vectors.json: anyone can read it
 _PATH = re.compile(r"/public-links/v1/([a-z-]{1,32})")
 _JSON = re.compile(r"application/json(\s*;\s*charset=\"?utf-8\"?)?", re.IGNORECASE)
 _KEY_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
@@ -74,14 +76,15 @@ def _parsed(text: str | bytes) -> Any:
 class GatewayKeys:
     """The secrets the pages of one environment may sign with, by key id: `{"prod-1": "<secret>"}`, two of them while a
     key is being changed (docs/runbooks/public-gateway-keys.md). Every id is the environment's name, a hyphen and a number,
-    so a key set of another environment is refused at the start."""
+    so a key set of another environment is refused at the start, and so is a secret that is no random value."""
 
     def __init__(self, text: str, *, environment: str) -> None:
         named = isinstance(environment, str) and re.fullmatch(r"[a-z0-9]{1,12}", environment)
         found = _parsed(text)
         if not (named and isinstance(found, dict) and found and len(set(map(str, found.values()))) == len(found) and all(
                 _KEY_ID.fullmatch(key_id) and re.fullmatch(rf"{environment}-[1-9][0-9]*", key_id)
-                and isinstance(secret, str) and _SECRET.fullmatch(secret) for key_id, secret in found.items())):
+                and isinstance(secret, str) and _SECRET.fullmatch(secret)
+                and secret != _PUBLISHED and len(set(secret)) >= LEAST_CHARACTERS for key_id, secret in found.items())):
             raise ValueError("the gateway keys of the public pages are not set up as the runbook says")
         self._secrets: Mapping[str, str] = found
 
@@ -99,7 +102,8 @@ class PublicLinksRoute:
     def __init__(self, links: PublicLinks, keys: GatewayKeys, *, clock: Callable[[], float] = time.time,
                  ticks: Callable[[], float] = time.monotonic) -> None:
         self._links, self._keys, self._clock, self._ticks = links, keys, clock, ticks
-        self._lock, self._minute, self._unsigned = threading.Lock(), ticks(), 0
+        self._lock = threading.Lock()
+        self._unsigned = {kind: (ticks(), 0) for kind in ("status 401", "other statuses")}  # its minute, its calls
 
     def __call__(self, environ: Mapping[str, Any], start_response: Callable[..., Any]) -> Iterable[bytes]:
         key_id, request_id = environ.get("HTTP_X_SESHNA_KEY_ID", ""), environ.get("HTTP_X_SESHNA_REQUEST_ID", "")
@@ -112,7 +116,7 @@ class PublicLinksRoute:
             answer = self._answer(environ, path, named[1], key_id, request_id)
             body = json.dumps({"request_id": request_id, **answer}).encode()
         except _Refused as exc:
-            status, reason, written = exc.status, exc.reason, self._one_more_unsigned()
+            status, reason, written = exc.status, exc.reason, self._one_more_unsigned(exc.status)
         except RequestRefused:  # why is in the audit
             status, reason = 400, "refused"
         except PublicLinksUnavailable:
@@ -130,18 +134,22 @@ class PublicLinksRoute:
         start_response(f"{status} {_REASONS[status]}", headers + ([("Allow", "POST")] if status == 405 else []))
         return [body]
 
-    def _one_more_unsigned(self) -> bool:
-        """Whether this call still gets a line of its own. Anyone can make such calls, and they must not fill the log."""
+    def _one_more_unsigned(self, status: int) -> bool:
+        """Whether this call still gets a line of its own. Anyone can make such calls, and they must not fill the log. The
+        lines of 401 tell of a wrong or a removed key, so calls with any other status do not use them up."""
+        kind = "status 401" if status == 401 else "other statuses"
         with self._lock:
             now, left_out = self._ticks(), 0
-            if now - self._minute >= 60:
-                left_out, self._minute, self._unsigned = max(0, self._unsigned - LINES_A_MINUTE), now, 0
-            self._unsigned += 1
-            count = self._unsigned
+            minute, count = self._unsigned[kind]
+            if now - minute >= 60:
+                left_out, minute, count = max(0, count - LINES_A_MINUTE), now, 0
+            count += 1
+            self._unsigned[kind] = minute, count
         if left_out:
-            _log.warning("public_links_route unsigned calls not written in the last minute: %d", left_out)
+            _log.warning("public_links_route unsigned calls with %s not written in the last minute: %d", kind, left_out)
         if count == LINES_A_MINUTE + 1:
-            _log.warning("public_links_route unsigned calls are not written one by one for the rest of this minute")
+            _log.warning("public_links_route unsigned calls with %s are not written one by one for the rest of this "
+                         "minute", kind)
         return count <= LINES_A_MINUTE
 
     def _body(self, stream: Any, length: int) -> bytes:

@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import select
@@ -13,6 +14,7 @@ import socket
 import sys
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 from wsgiref.simple_server import WSGIRequestHandler, make_server
@@ -23,7 +25,7 @@ from gateway.public_links import GatewayKeys, PublicLinks, PublicLinksRoute  # n
 from gateway.public_links.route import signature  # noqa: E402
 
 NOW = 1893456000
-SECRET, OLD = "synthetic-secret-of-the-route-tests-AAAAAAAA", "synthetic-secret-of-the-route-tests-BBBBBBBB"
+SECRET, OLD = "synthetic-secret-of-the-route-tests-1-gkmpuv", "synthetic-secret-of-the-route-tests-2-gkmpuv"
 RUNBOOK = Path(__file__).resolve().parents[3] / "docs/runbooks/public-gateway-keys.md"
 VECTORS = json.loads((Path(__file__).resolve().parents[3] / "web/public/src/gateway-port.vectors.json").read_text("utf-8"))
 
@@ -71,8 +73,19 @@ class RouteCase(unittest.TestCase):
 
 
 class SignatureTests(RouteCase):
+    def test_the_signature_is_compared_in_constant_time_and_nothing_else_decides(self):
+        """`==` gives the same answers and tells a caller by its time how much of a signature is right."""
+        sent = request()
+        good = sent["HTTP_X_SESHNA_SIGNATURE"].encode()
+        for verdict, status in ((True, 200), (False, 401)):
+            with self.subTest(verdict=verdict), mock.patch("gateway.public_links.route.hmac.compare_digest",
+                                                           return_value=verdict) as compare:
+                self.make()
+                self.assertEqual(self.send(request())[0], status)
+                self.assertEqual([set(call.args) for call in compare.call_args_list], [{good}])
+
     def test_the_shared_vectors_pass(self):
-        keys = GatewayKeys(json.dumps({VECTORS["key_id"]: VECTORS["secret"]}), environment="vector")
+        keys = SimpleNamespace(secret={VECTORS["key_id"]: VECTORS["secret"]}.get)  # GatewayKeys refuses a published secret
         self.assertEqual(len(VECTORS["vectors"]), 3)
         for v in VECTORS["vectors"]:
             with self.subTest(path=v["path"]):
@@ -254,7 +267,7 @@ class CallerNobodyKnowsTests(RouteCase):
             self.assertEqual(self.send(request(secret="x" * 43))[0], 401)
             lines += self.lines
         self.assertEqual(len(lines), 61)
-        self.assertIn("unsigned calls are not written one by one for the rest of this minute", lines[-1])
+        self.assertIn("unsigned calls with status 401 are not written one by one for the rest of this minute", lines[-1])
         self.make(FakeStore(unsubscribe=KeyError("x")))  # a fault of a signed call is always written
         route = PublicLinksRoute(self.route._links, self.route._keys, clock=lambda: NOW, ticks=lambda: clock[0])
         self.route = route
@@ -266,8 +279,30 @@ class CallerNobodyKnowsTests(RouteCase):
         clock[0] = 60.0
         self.send(request(secret="x" * 43))
         self.assertEqual(len(self.lines), 2)
-        self.assertIn("unsigned calls not written in the last minute: 10", self.lines[0])
+        self.assertIn("unsigned calls with status 401 not written in the last minute: 10", self.lines[0])
         self.assertIn("reason=bad_signature", self.lines[1])
+
+    def test_calls_that_got_another_status_do_not_use_up_the_lines_of_401_and_the_other_way_round(self):
+        """The runbook finds a wrong or a removed key by the lines of 401."""
+        junk, wrong = {"PATH_INFO": "/nope"}, {"key_id": "test-9"}
+        for first, then, reason, named in ((junk, wrong, "unknown_key", "other statuses"), (wrong, junk, "path", "status 401")):
+            with self.subTest(reason=reason):
+                clock = [0.0]
+                self.make()
+                self.route = PublicLinksRoute(self.route._links, self.route._keys, clock=lambda: NOW, ticks=lambda: clock[0])
+                lines = []
+                for _ in range(100):
+                    self.send(request(**first))
+                    lines += self.lines
+                self.assertEqual(len(lines), 61)
+                self.assertIn(f"unsigned calls with {named} are not written one by one", lines[-1])
+                self.send(request(**then))
+                self.assertEqual([f"reason={reason} " in line for line in self.lines], [True])
+                clock[0] = 60.0  # what was left out is counted for each of the two by itself
+                self.send(request(**then))
+                self.assertEqual(len(self.lines), 1)
+                self.send(request(**first))
+                self.assertIn(f"unsigned calls with {named} not written in the last minute: 40", self.lines[0])
 
 
 class RunbookTests(RouteCase):
@@ -348,6 +383,7 @@ class KeyTests(unittest.TestCase):
                 "only the environment": {"test-": SECRET}, "a region": {"test-eu-1": SECRET}, "a word": {"test-abc": SECRET},
                 "a number and more": {"test-1x": SECRET}, "a line break": {"test-1\n": SECRET}, "zero": {"test-0": SECRET},
                 "a zero in front": {"test-01": SECRET}, "other digits": {"test-\u0661": SECRET}, "long id": {"test-567890123456": SECRET},
+                "one character": {"test-1": "a" * 43}, "two characters": {"test-1": "ab" * 22}, "the published one": {"test-1": VECTORS["secret"]},
                 "an id twice": f'{{"test-1": "{SECRET}", "test-1": "{OLD}"}}', "deep": "[" * 100000}.items():
             with self.subTest(name), self.assertRaises(ValueError) as caught:
                 GatewayKeys(text if isinstance(text, str) else json.dumps(text), environment="test")
@@ -356,6 +392,8 @@ class KeyTests(unittest.TestCase):
         for environment in ("", "Test", "a-b", None):
             with self.subTest(environment=environment), self.assertRaises(ValueError):
                 GatewayKeys(json.dumps({f"{environment}-1": SECRET}), environment=environment)
+        for _ in range(200):  # what the runbook's command makes always fits
+            GatewayKeys(json.dumps({"test-1": base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")}), environment="test")
         self.assertNotIn(SECRET, repr(GatewayKeys(json.dumps({"test-1": SECRET}), environment="test")))
 
 

@@ -27,7 +27,7 @@ from gateway.public_links import GatewayKeys, PublicLinks, PublicLinksRoute  # n
 from gateway.public_links.route import signature  # noqa: E402
 
 PAGES = Path(__file__).resolve().parents[3] / "web/public/src"
-SECRET = "synthetic-secret-of-the-route-tests-AAAAAAAA"
+SECRET = "synthetic-secret-of-the-route-tests-1-gkmpuv"
 
 
 class Server(ThreadingMixIn, WSGIServer):

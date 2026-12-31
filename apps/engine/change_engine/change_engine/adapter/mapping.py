@@ -190,9 +190,16 @@ def engine_state_name(state_id: Any) -> str:
 
 
 # BPL-032 / ADR-0039 section 2 as narrowed by ADR-0051: the flags of an engine permission rule. The adapter sets
-# each one explicitly; report, print, share, import, email and set_user_permissions are always 0.
+# each one explicitly; report, print, share, import, email and select are always 0. ERP-008 S2 (B1 of review 6567903311
+# on #1207): exactly the flag columns the pinned engine's rule table has (frappe v15.131.0, core/doctype/custom_docperm/
+# custom_docperm.json); it has no `set_user_permissions`, and the read-back selects these names, so a name the table
+# lacks fails every role write on the real engine.
 RULE_FLAGS = ("read", "write", "create", "delete", "submit", "cancel", "amend", "report", "export", "import", "share",
-              "print", "email", "set_user_permissions")
+              "print", "email", "select")
+
+
+# The Blueprint role schema's action table (contracts/blueprint.schema.json, a grant's `actions`).
+BLUEPRINT_ACTIONS = frozenset({"read", "create", "update", "delete", "submit", "cancel", "approve", "export"})
 
 
 def rule_flags(actions: Any, *, masked: bool, submittable: bool, scope: Any) -> dict[str, int]:
@@ -321,6 +328,11 @@ def grant_plan_reason(
     for p in perms or []:
         entity = p.get("entity") if isinstance(p, dict) else None
         if not is_valid_entity_id(entity):
+            return "unsupported_value_type"
+        # ERP-008 S2, DENY-08: an action outside the action table (a future enum value) is blocked at plan, never dropped;
+        # the role write refuses it again (`_role_grants`)
+        actions = p.get("actions")
+        if not isinstance(actions, list) or not all(isinstance(a, str) and a in BLUEPRINT_ACTIONS for a in actions):
             return "unsupported_value_type"
         reviewed = reviewed_grant_doctype(entity) is not None
         own = (

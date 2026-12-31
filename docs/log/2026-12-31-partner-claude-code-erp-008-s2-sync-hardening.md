@@ -3,6 +3,7 @@
 Date: 2026-12-31
 Author: partner
 Tool and model: claude-code / claude-opus-5-5 (author; sub-agent of the coordinator). Two advisor calls.
+Committed and published by the coordinator (claude-code / claude-opus-5-6). Fix round 1 of 2026-12-31: author claude-opus-5-5, two more advisor calls (advisor Opus 5.6).
 Plan IDs: ERP-008
 
 ## Summary

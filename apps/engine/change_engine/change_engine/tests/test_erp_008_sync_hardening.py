@@ -15,6 +15,9 @@ from unittest import mock
 
 from change_engine.adapter import ChangeEngineAdapter, FrappeBackendError, FrappeRuntimeBackend
 from change_engine.adapter.frappe_backend import shadow_user_email
+from change_engine.adapter.mapping import RULE_FLAGS, grant_plan_reason
+from change_engine.adapter.simulated_frappe import ENGINE_TABLE_COLUMNS, SimulatedUnknownColumn
+from change_engine.tests.ci_engine_fake import CaseInsensitiveEngine
 from change_engine.adapter.role_scopes import ScopeRefusal, plan_member
 from change_engine.adapter.storage import SQLiteAdapterStore
 from change_engine.tests.test_bpl_012_engine_adapter import _ctx
@@ -93,8 +96,32 @@ class SyncAtTheAdapter(unittest.TestCase):
         self.refused(self.sync(2, [("m_aaaaaaaa", "active", ["r_e"])]), "invalid_request", "scope_values_empty")
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"])])["ok"])
 
-    def test_a_removal_or_a_pause_is_never_blocked_by_a_conflict(self):
+    def test_a_call_of_only_pauses_and_removals_is_never_refused_for_a_conflict(self):
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "disabled", ["r_a", "r_b"]), ("m_bbbbbbbb", "active", [])])["ok"])
+
+    def test_a_mixed_call_is_refused_whole_and_names_the_member_and_the_pause_alone_goes_through(self):
+        # review 6567858383 M2: all or nothing per call (contract 5.9); the pause is sent on its own first
+        self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"]), ("m_bbbbbbbb", "active", ["r_b"])])["ok"])
+        out = self.sync(3, [("m_aaaaaaaa", "disabled", ["r_a"]), ("m_bbbbbbbb", "active", ["r_a", "r_b"])])
+        self.refused(out, "invalid_request", "scope_conflict")
+        self.assertEqual(out["error"]["details"]["fields"], ["/members/1/roleIds"])
+        self.assertEqual(self.members(), {"m_aaaaaaaa": ("active", ["r_a"]), "m_bbbbbbbb": ("active", ["r_b"])})
+        self.assertTrue(self.sync(3, [("m_aaaaaaaa", "disabled", ["r_a"])])["ok"])  # the pause alone, as a delta
+        self.assertEqual(self.members()["m_aaaaaaaa"], ("disabled", ["r_a"]))
+
+    def test_a_paused_member_listed_with_a_role_that_is_gone_refuses_and_with_no_role_passes(self):
+        # contract 5.9 and ADP-C-064: every roleId, a paused member's too, must be an active role
+        self.refused(self.sync(2, [("m_aaaaaaaa", "disabled", ["r_gone"])]), "unknown_role")
+        self.assertEqual(self.members(), {})
+        self.assertTrue(self.sync(2, [("m_aaaaaaaa", "disabled", [])])["ok"])
+
+    def test_the_same_member_twice_in_one_call_is_refused_when_either_entry_is_refused(self):
+        # review 6567858383 L5: kept, fails closed; with no refusal the last entry wins, as before
+        out = self.sync(2, [("m_aaaaaaaa", "active", ["r_a", "r_b"]), ("m_aaaaaaaa", "disabled", [])])
+        self.refused(out, "invalid_request", "scope_conflict")
+        self.assertEqual((out["error"]["details"]["fields"], self.members()), (["/members/0/roleIds"], {}))
+        self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"]), ("m_aaaaaaaa", "disabled", [])])["ok"])
+        self.assertEqual(self.members(), {"m_aaaaaaaa": ("disabled", [])})
 
     def test_an_older_snapshot_never_brings_back_a_removed_right(self):
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_a"])])["ok"])
@@ -117,15 +144,20 @@ class SyncAtTheAdapter(unittest.TestCase):
         self.assertEqual(self.backend.checked[-1], {"r_c": ["supplier"]})  # allowed control; a removal is never judged
 
     def test_the_sync_plans_from_the_stored_role_not_the_engine_step(self):
-        # review 6567657782 on #1203, point 1: the step the engine gets carries `_quarantinedHides`
+        # review 6567657782 on #1203, point 1; M3 of review 6567903311: a field with a rule on the role's type is put aside,
+        # so the step the engine is given for that role carries `_quarantinedHides`, which the planner refuses
+        site = self.store.get_site("t_alpha")
+        site.retained = {**site.retained, "/entities/supplier/fields/secret": {
+            "state": "quarantined", "definition": {"id": "secret", "type": "string", "visibleToRoles": ["owner"]}}}
+        self.store.save_site(site)
         site = self.store.get_site("t_alpha")
         stored = next(r for r in site.config["roles"] if r["id"] == "r_c")
-        given = ChangeEngineAdapter._engine_role_step(site, step("role.upsert", "r_c", stored), [("supplier", "secret", {"owner"})])
+        given = ChangeEngineAdapter._engine_role_step(site, step("role.upsert", "r_c", stored),
+                                                      ChangeEngineAdapter._quarantined_rules(site))
         engine_defn = given["params"]["definition"]
-        self.assertEqual(engine_defn["permissions"][0]["_quarantinedHides"], ["secret"])
-        as_step = {**site.config, "roles": [engine_defn]}
+        self.assertEqual(engine_defn["permissions"][0]["_quarantinedHides"], ["secret"])  # not vacuous
         with self.assertRaises(ScopeRefusal) as err:  # what planning from the step would do
-            plan_member(as_step, ["r_c"])
+            plan_member({**site.config, "roles": [engine_defn]}, ["r_c"])
         self.assertEqual(err.exception.code, "config_unreadable")
         self.assertTrue(self.sync(2, [("m_aaaaaaaa", "active", ["r_c"])])["ok"])  # the stored role plans clean
 
@@ -154,6 +186,17 @@ class SyncAtTheAdapter(unittest.TestCase):
         self.assertTrue(self.sync(3, [("m_aaaaaaaa", "disabled", ["r_a"])])["ok"])
         site = self.store.get_site("t_alpha")
         self.assertEqual(judge("r_a"), ("gated", "protected_subject"))
+
+    def test_deny_08_an_action_outside_the_table_is_blocked_at_plan(self):
+        site = self.store.get_site("t_alpha")
+        defn = {"id": "r_f", "scope": {"type": "company"}, "permissions": [{"entity": "customer", "actions": ["read", "fly"]}]}
+        st = {"kind": "role.upsert", "pointer": "/roles/r_f", "subject": {"kind": "role", "id": "r_f", "parents": []},
+              "params": {"definition": defn}, "ddlImpact": "none"}
+        self.assertEqual(self.adapter._judge(site, st, set())[:2], ("blocked", "unsupported_value_type"))
+        self.assertEqual(grant_plan_reason(defn, set()), "unsupported_value_type")
+        ok = {**defn, "permissions": [{"entity": "customer", "actions": ["read", "export"]}]}  # allowed control
+        self.assertIsNone(grant_plan_reason(ok, set()))
+        self.assertNotEqual(self.adapter._judge(site, {**st, "params": {"definition": ok}}, set())[0], "blocked")
 
     def test_deny_02_an_artifact_naming_a_user_or_an_assignment_refuses_at_plan(self):
         from change_engine.tests.test_erp_012_frappe_adapter import _make_initial_build
@@ -288,7 +331,8 @@ class GrantsAndUsersInTheEngine(_Base):
         for row in self.rules().values():
             self.assertEqual((row["report"], row["print"]), (0, 0))
 
-    def test_a_rule_the_engine_did_not_store_refuses_and_rolls_back(self):
+    def test_a_rule_the_engine_did_not_store_refuses_with_its_effects_flagged(self):
+        # review 6567858383 L2: this engine has no transaction; the rollback itself is shown in TransactionalEngine below
         with mock.patch.object(FrappeRuntimeBackend, "_write_rules", lambda self, f, plan: None):
             with self.assertRaises(FrappeBackendError) as err:
                 self.upsert(role("clerk", [grant("customer", "read")]))
@@ -296,6 +340,16 @@ class GrantsAndUsersInTheEngine(_Base):
         self.assertFalse(err.exception.side_effect_free)
         self.upsert(role("clerk", [grant("customer", "read")]))  # allowed control
         self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+
+    def test_the_read_back_selects_only_columns_the_pinned_engine_has(self):
+        # B1 of review 6567903311: the simulator refuses an unknown column as the engine does
+        self.assertLessEqual({*RULE_FLAGS, "if_owner", "permlevel", "role", "parent", "name"}, ENGINE_TABLE_COLUMNS["Custom DocPerm"])
+        self.assertNotIn("set_user_permissions", RULE_FLAGS)
+        with self.assertRaises(SimulatedUnknownColumn):
+            self.engine.get_all("Custom DocPerm", filters={"role": "x"}, fields=["set_user_permissions"])
+        self.upsert(role("clerk", [grant("customer", "read")]))  # allowed control: the read-back runs on this engine
+        self.run_step(step("role.disable", "clerk"))
+        self.assertEqual(self.granted("bp-clerk", "Customer"), set())
 
     def test_a_member_without_a_role_or_paused_gets_a_disabled_user_with_no_role(self):
         self.upsert(role("sales_rep", [grant("customer", "read")]))
@@ -339,6 +393,34 @@ class GrantsAndUsersInTheEngine(_Base):
             self.sync({"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}})
         self.assertEqual(err.exception.code, "engine_unavailable")  # retryable: the caller's store rolls back
 
+    def test_a_failed_clear_tries_every_user_and_leaves_every_written_user_disabled(self):
+        # M1 of reviews 6567858383 and 6567903311; the failure is on a user who is not the last one
+        self.upsert(role("sales_rep", [grant("customer", "read")]))
+        listed = {"m_aaaa0001": {"status": "active", "roleIds": ["sales_rep"]},
+                  "m_bbbb0001": {"status": "active", "roleIds": ["sales_rep"]}}
+        tried, real = [], self.engine.clear_cache
+
+        def failing(user=None, doctype=None):
+            tried.append(user or doctype)
+            if user == shadow_user_email("m_aaaa0001"):
+                raise RuntimeError("cache down")
+            return real(user, doctype)
+        real_set = self.engine.db.set_value
+
+        def set_value(doctype, *args, **kwargs):  # the engine's set_value clears a cache first, which is down
+            if doctype == "User":
+                raise RuntimeError("cache down")
+            return real_set(doctype, *args, **kwargs)
+        with mock.patch.object(self.engine, "clear_cache", failing), mock.patch.object(self.engine.db, "set_value", set_value), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.sync(listed)
+        self.assertEqual(err.exception.code, "engine_unavailable")
+        self.assertEqual([t for t in tried if "@" in str(t)], [shadow_user_email("m_aaaa0001"), shadow_user_email("m_bbbb0001")])
+        users = {u["name"]: int(u["enabled"]) for u in self.engine.rows("User")}
+        self.assertEqual({users[shadow_user_email(r)] for r in listed}, {0})
+        again = self.sync(listed)  # the same call again brings everybody back
+        self.assertEqual({again[shadow_user_email(r)][0] for r in listed}, {1})
+
     def test_the_allowlist_check_refuses_a_type_this_adapter_did_not_make(self):
         self.backend.check_role_grants(TENANT, {"clerk": ["customer", "supplier"]})  # allowed control
         for entity in ("employee", "company", "warehouse", "general_ledger", 7):
@@ -371,3 +453,216 @@ class GrantsAndUsersInTheEngine(_Base):
         self.upsert({**role("admin", [grant("customer", "read")]), "isAdmin": True, "canUseChatActions": True})
         self.assertEqual(self.granted("bp-admin", "Customer"), self.granted("bp-plain", "Customer"))
         self.assertEqual({k[1] for k in self.rules("bp-admin")}, {"Customer"})
+
+
+class _TxEngine(CaseInsensitiveEngine):
+    """The simulated engine with a transaction: a commit keeps the rows, a rollback puts back the last committed ones.
+    Commits, rollbacks and cache clears are logged in order (review 6567858383 L2, M3 of review 6567903311)."""
+
+    def __init__(self, site_name):
+        super().__init__(site_name)
+        self.log = []
+        self._kept = copy.deepcopy(self.current_site_db().rows)
+        self.db.commit = self._commit
+        self.db.rollback = self._rollback
+
+    def _commit(self):
+        self.log.append("commit")
+        self._kept = copy.deepcopy(self.current_site_db().rows)
+
+    def _rollback(self):
+        self.log.append("rollback")
+        rows = self.current_site_db().rows
+        rows.clear()
+        rows.update(copy.deepcopy(self._kept))
+
+    def clear_cache(self, user=None, doctype=None):
+        self.log.append(("clear", doctype or user))
+        super().clear_cache(user, doctype)
+
+
+class ReadBackOnATransactionalEngine(_Base):
+    """The read-back runs before the commit, row by row, on every planned row, setter and level; a difference rolls back
+    and clears the touched types. Each test goes red when its guard is taken out."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine = _TxEngine("ci.localhost")
+
+    def doc_rows(self):
+        return self.engine.current_site_db().rows["tabCustom DocPerm"]
+
+    def with_after_write(self, change):
+        real = FrappeRuntimeBackend._write_rules
+
+        def write(backend, f, plan):
+            real(backend, f, plan)
+            change(plan)
+        return mock.patch.object(FrappeRuntimeBackend, "_write_rules", write)
+
+    def refused_and_put_back(self, fn):
+        before = copy.deepcopy(self.engine.current_site_db().rows)
+        self.engine.log.clear()
+        with self.assertRaises(FrappeBackendError) as err:
+            fn()
+        self.assertEqual((err.exception.code, err.exception.details.get("reasonCode")), ("postcondition_failed", "rule_readback"))
+        self.assertNotIn("commit", self.engine.log, "read back before the commit")
+        self.assertIn("rollback", self.engine.log)
+        after_rollback = self.engine.log[self.engine.log.index("rollback"):]
+        self.assertTrue(any(isinstance(e, tuple) for e in after_rollback), "touched types cleared after the rollback")
+        self.assertEqual(self.engine.current_site_db().rows, before, "rolled back")
+
+    def test_a_stray_unrestricted_row_beside_an_own_records_row_refuses_and_rolls_back(self):
+        def stray(plan):
+            if plan["doctype"] == "Customer":
+                self.engine.get_doc({"doctype": "Custom DocPerm", "parent": "Customer", "role": "bp-rep", "permlevel": 0,
+                                     "read": 1, "if_owner": 0}).insert(ignore_permissions=True)
+        with self.with_after_write(stray):
+            self.refused_and_put_back(lambda: self.upsert(role("rep", [grant("customer", "read")], scope="own_records")))
+        self.upsert(role("rep", [grant("customer", "read")], scope="own_records"))  # allowed control
+        self.assertEqual(self.rules("bp-rep", "Customer")[("bp-rep", "Customer", 0)]["if_owner"], 1)
+
+    def test_a_stray_extra_level_refuses(self):
+        def stray(plan):
+            self.engine.get_doc({"doctype": "Custom DocPerm", "parent": plan["doctype"], "role": "bp-clerk", "permlevel": 3,
+                                 "read": 1}).insert(ignore_permissions=True)
+        with self.with_after_write(stray):
+            self.refused_and_put_back(lambda: self.upsert(role("clerk", [grant("customer", "read")])))
+
+    def test_a_lost_owner_only_flag_refuses(self):
+        def flip(plan):
+            for r in self.doc_rows().values():
+                if r.get("role") == "bp-rep":
+                    r["if_owner"] = 0
+        with self.with_after_write(flip):
+            self.refused_and_put_back(lambda: self.upsert(role("rep", [grant("customer", "read")], scope="own_records")))
+
+    def test_a_role_disable_is_read_back_too(self):
+        self.upsert(role("clerk", [grant("customer", "read")]))
+        with mock.patch.object(FrappeRuntimeBackend, "_write_rules", lambda self, f, plan: None):
+            self.refused_and_put_back(lambda: self.run_step(step("role.disable", "clerk")))
+        self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+        self.assertEqual(self.roles()["bp-clerk"]["disabled"], 0)
+        self.run_step(step("role.disable", "clerk"))  # allowed control
+        self.assertEqual(self.granted("bp-clerk", "Customer"), set())
+
+    def test_another_role_s_lost_level_row_and_a_lost_level_setter_refuse(self):
+        self.add_entity("widget", "cost", "note")
+        self.upsert(role("reader", [grant("widget", "read")]))
+
+        def drop_other(plan):
+            for r in self.doc_rows().values():
+                if r.get("role") == "bp-reader" and int(r.get("permlevel") or 0) >= 1:
+                    r["read"] = 0
+        with self.with_after_write(drop_other):
+            self.refused_and_put_back(lambda: self.upsert(role("hider", [grant("widget", "read", hidden=("cost",))])))
+        with mock.patch.object(self.engine, "make_property_setter", lambda *a, **k: None):
+            self.refused_and_put_back(lambda: self.upsert(role("hider", [grant("widget", "read", hidden=("cost",))])))
+        self.upsert(role("hider", [grant("widget", "read", hidden=("cost",))]))  # allowed control
+        lvl = self.level("Widget", "custom_cost")
+        self.assertGreaterEqual(lvl, 1)
+        self.assertEqual((self.granted("bp-reader", "Widget", lvl), self.granted("bp-hider", "Widget", lvl)), ({"read"}, set()))
+
+    def test_each_written_user_is_cleared_after_the_commit(self):
+        self.upsert(role("sales_rep", [grant("customer", "read")]))
+        self.engine.log.clear()
+        self.backend.sync_members(TENANT, [{"memberRef": "m_rep00001"}], "delta",
+                                  {"m_rep00001": {"status": "active", "roleIds": ["sales_rep"]}})
+        email = shadow_user_email("m_rep00001")
+        self.assertLess(self.engine.log.index("commit"), self.engine.log.index(("clear", email)))
+
+
+    def test_a_failed_user_write_rolls_back_and_clears_the_users_written_before_it(self):
+        self.upsert(role("sales_rep", [grant("customer", "read")]))
+        site = self.engine.current_site_db()
+        plain, second = site.upsert_doc, shadow_user_email("m_bbbb0001")
+
+        def upsert_doc(data, is_insert):
+            if data.get("doctype") == "User" and data.get("email") == second:
+                raise RuntimeError("engine write failed")
+            return plain(data, is_insert)
+        site.upsert_doc = upsert_doc
+        self.engine.log.clear()
+        with self.assertRaises(FrappeBackendError):
+            self.backend.sync_members(TENANT, [{"memberRef": "m_aaaa0001"}, {"memberRef": "m_bbbb0001"}], "delta",
+                                      {r: {"status": "active", "roleIds": ["sales_rep"]} for r in ("m_aaaa0001", "m_bbbb0001")})
+        log = self.engine.log
+        self.assertNotIn("commit", log)
+        self.assertIn(("clear", shadow_user_email("m_aaaa0001")), log[log.index("rollback"):])
+        self.assertNotIn(shadow_user_email("m_aaaa0001"), {u["name"] for u in self.engine.rows("User")}, "rolled back")
+
+
+class FailedClearAtTheAdapter(unittest.TestCase):
+    """M1 of reviews 6567858383 and 6567903311, end to end: a failed user cache clear after the engine commit leaves no
+    user enabled that the store does not know, and the same call again brings everybody back."""
+
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
+        env.start()
+        self.addCleanup(env.stop)
+        from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
+        from change_engine.tests.test_erp_012_frappe_adapter import _provision_and_build
+
+        self.sim = SimulatedFrappeRuntime()
+        backend = FrappeRuntimeBackend(frappe_factory=lambda: self.sim, auto_create_sites=True, offline_ddl_simulator=True)
+        self.adapter = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+        _provision_and_build(self.adapter, "t_alpha")
+        from change_engine.adapter.mapping import engine_role_name
+        self.sim.sites["t-alpha.localhost"].doctype_meta["Item"]["perms"][engine_role_name("sales_rep")] = {"read": 1}
+        self.assertTrue(self.sync("sync_erp008_m1_00001", 1, ["m_old00001"])["ok"])
+
+    def sync(self, key, version, refs):
+        return self.adapter.call("sync_members", _ctx("t_alpha", service="identity"), {
+            "idempotencyKey": key, "mode": "full", "syncVersion": version,
+            "members": [{"memberRef": r, "status": "active", "roleIds": ["sales_rep"]} for r in refs]})
+
+    def enabled(self, ref):
+        row = self.sim.sites["t-alpha.localhost"].rows["tabUser"].get(shadow_user_email(ref)) or {}
+        return int(row.get("enabled") or 0)
+
+    def acts(self, ref):
+        try:
+            self.adapter._execute_as_caller("t_alpha", {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": ref}},
+                                            lambda f: f.get_list("Item", fields=["item_code"]))
+            return True
+        except Exception:  # noqa: BLE001 - only refused or not matters
+            return False
+
+    def failing_clear(self):
+        real = self.sim.clear_cache
+
+        def clear(user=None, doctype=None):
+            if user == shadow_user_email("m_new00001"):
+                raise RuntimeError("cache down")
+            return real(user, doctype)
+        return mock.patch.object(self.sim, "clear_cache", clear)
+
+    def test_the_disabling_write_needs_no_cache(self):
+        # the engine's set_value clears a document cache before its update; with the cache down it would fail too
+        real_set = self.sim.db.set_value
+
+        def set_value(doctype, *args, **kwargs):
+            if doctype == "User":
+                raise RuntimeError("cache down")
+            return real_set(doctype, *args, **kwargs)
+        with self.failing_clear(), mock.patch.object(self.sim.db, "set_value", set_value):
+            self.assertFalse(self.sync("sync_erp008_m1_00002", 2, ["m_new00001", "m_old00001"])["ok"])
+        self.assertEqual((self.enabled("m_new00001"), self.acts("m_new00001")), (0, False))
+
+    def test_a_full_snapshot_without_the_new_member_leaves_it_unable_to_act(self):
+        self.assertTrue(self.acts("m_old00001"))  # allowed control
+        with self.failing_clear():
+            out = self.sync("sync_erp008_m1_00002", 2, ["m_new00001", "m_old00001"])
+        self.assertEqual(out["error"]["code"], "engine_unavailable", out)
+        self.assertNotIn("m_new00001", self.adapter.store.get_members("t_alpha"))
+        self.assertEqual((self.enabled("m_new00001"), self.acts("m_new00001")), (0, False))
+        self.assertTrue(self.sync("sync_erp008_m1_00003", 2, ["m_old00001"])["ok"])
+        self.assertEqual((self.enabled("m_new00001"), self.acts("m_new00001")), (0, False))
+        self.assertTrue(self.acts("m_old00001"))
+
+    def test_the_same_call_again_brings_everybody_back(self):
+        with self.failing_clear():
+            self.assertFalse(self.sync("sync_erp008_m1_00002", 2, ["m_new00001", "m_old00001"])["ok"])
+        self.assertEqual((self.enabled("m_new00001"), self.enabled("m_old00001")), (0, 0))
+        self.assertTrue(self.sync("sync_erp008_m1_00002", 2, ["m_new00001", "m_old00001"])["ok"])
+        self.assertEqual((self.enabled("m_new00001"), self.acts("m_new00001"), self.acts("m_old00001")), (1, True, True))

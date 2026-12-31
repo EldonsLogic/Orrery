@@ -2968,30 +2968,42 @@ class ChangeEngineAdapter:
                 if inp["syncVersion"] <= site.sync_version:
                     raise AdapterError("stale_sync_version")
 
+                # Every roleId, a paused member's as well, must be an active role (contract 5.9, ADP-C-064): a paused member
+                # listed with a role that has left the configuration refuses the call; the sender lists it with no role.
                 active_roles = {e["id"] for e in site.config["roles"]}
                 unknown = sorted({r for m in inp["members"] for r in m["roleIds"] if r not in active_roles})
                 if unknown:
                     raise AdapterError("unknown_role", {"fields": ["/members/roleIds"]})
                 # ERP-008 S2 (RM-015, DENY-34; ADR-0039 items 4 and 14): every role set an active member is given is
                 # planned before anything is written; different scopes on one shared type, empty place values or any
-                # other planner refusal refuse the whole call, so no member is half written and no right widens. A
-                # member left with no role, or paused, is never judged: a removal is never blocked. The contract has no
-                # `scope_conflict` code yet (Eldon's follow-up), so the planner's code goes in `reasonCode`.
+                # other planner refusal refuse the WHOLE call (all or nothing per call, contract 5.9), so no member is
+                # half written and no right widens. A paused member, or one left with no role, is never judged, so a
+                # call that only pauses or removes members is never refused for a conflict. A mixed call is refused
+                # whole, pauses and removals included: the sender sends those first on their own, as a `delta` call
+                # (review 6567858383 M2). `fields` names the first refused member by its index in `members`. The
+                # contract has no `scope_conflict` code yet (Eldon's follow-up), so the planner's code goes in `reasonCode`.
                 # Planned from the STORED roles (`site.config`), never from the step the engine was given: that step can
                 # carry the engine-only key `_quarantinedHides`, which the planner refuses (review 6567657782 on #1203).
                 # Place values are held to the id grammar here, as the gateway holds them (the planner checks only that
                 # each names an applied place).
-                for held_role in site.config["roles"]:
-                    vals = (held_role.get("scope") or {}).get("values") if isinstance(held_role.get("scope"), dict) else None
-                    if any(held_role["id"] in m["roleIds"] for m in inp["members"] if m["status"] == "active") \
-                            and isinstance(vals, list) and not all(is_valid_entity_id(v) for v in vals):
-                        raise AdapterError("invalid_request", {"fields": ["/members/roleIds"], "reasonCode": "config_unreadable"})
-                for role_set in sorted({tuple(sorted(m["roleIds"])) for m in inp["members"]
-                                        if m["status"] == "active" and m["roleIds"]}):
-                    try:
-                        plan_member(site.config, list(role_set))
-                    except ScopeRefusal as exc:
-                        raise AdapterError("invalid_request", {"fields": ["/members/roleIds"], "reasonCode": exc.code})
+                active = [(i, m) for i, m in enumerate(inp["members"]) if m["status"] == "active"]
+                odd = {r["id"] for r in site.config["roles"] if isinstance(r.get("scope"), dict)
+                       and isinstance(r["scope"].get("values"), list)
+                       and not all(is_valid_entity_id(v) for v in r["scope"]["values"])}
+                for i, m in active:
+                    if odd & set(m["roleIds"]):
+                        raise AdapterError("invalid_request", {"fields": [f"/members/{i}/roleIds"], "reasonCode": "config_unreadable"})
+                judged: dict[tuple[str, ...], str | None] = {}
+                for i, m in active:
+                    role_set = tuple(sorted(m["roleIds"]))
+                    if role_set and role_set not in judged:
+                        try:
+                            plan_member(site.config, list(role_set))
+                            judged[role_set] = None
+                        except ScopeRefusal as exc:
+                            judged[role_set] = exc.code
+                    if judged.get(role_set):
+                        raise AdapterError("invalid_request", {"fields": [f"/members/{i}/roleIds"], "reasonCode": judged[role_set]})
                 # ERP-008 S2 (review 6567356399): "no place limit" is no right to a type. Every entity a held role grants
                 # passes the engine allowlist (`_grant_doctype`) before anything is written; a refusal changes nobody.
                 held = sorted({r for m in inp["members"] if m["status"] == "active" for r in m["roleIds"]})

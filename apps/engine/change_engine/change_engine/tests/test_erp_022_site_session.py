@@ -614,9 +614,11 @@ class TestSiteSession(unittest.TestCase):
         self.assertIsNone(self.backend.load_site_state(TB), "before its site exists: not found")
         self._make_b(with_row=False)  # the setup script made the folder and its file; no copy yet
         self.assertIsNone(self.backend.load_site_state(TB), "a new site with no copy reads as new")
-        # the fake holds only the state table: the audit table and the ERP-030 rule (tested elsewhere) are stood in
+        # the fake holds only the state table: the audit table, the ERP-030 rule and the ERP-008 automatic-role clean-up
+        # (each tested elsewhere) are stood in
         with mock.patch.object(FrappeRuntimeBackend, "_ensure_audit_table"), \
-                mock.patch("change_engine.adapter.frappe_backend.apply_sales_discount_rule"):
+                mock.patch("change_engine.adapter.frappe_backend.apply_sales_discount_rule"), \
+                mock.patch.object(FrappeRuntimeBackend, "_strip_automatic_roles", return_value=set()):
             self.backend.provision_tenant_site(TB, {"countryPack": "sa"}, _state("bp-b"))
         self.assertEqual(self.backend.load_site_state(TB)["blueprint_id"], "bp-b")
         self.assertNotIn(TB, self.eng.databases["db_a"])

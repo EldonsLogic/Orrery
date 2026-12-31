@@ -10,11 +10,13 @@
   its pointer; on the engine so does every forward reorder, and an inverse option reorder, derived or not, needs a
   forward reorder at its pointer.
 - Contract 9.4 item 6: a field reorder that names a key the Blueprint does not hold is `definition_conflict`.
+- Contract 9.4 items 1 and 2: steps out of the contract's phase order are refused.
 - An embedded inverse has its forward's `artifactSchema`, with and without the schema validator.
 """
 from __future__ import annotations
 
 import copy
+import itertools
 
 import pytest
 
@@ -345,3 +347,209 @@ def test_on_the_engine_adapter_contract_and_artifact_minors_must_match(version, 
     r = a.call("plan", ctx(version=version), {"artifact": art})
     assert not r["ok"] and r["error"]["code"] == "unsupported_contract_version", r
     assert snapshot(a) == before
+
+
+# ------------------------------------------------------------------ every order of the steps keeps the phase order
+def _order_steps(kinds, base, target, adds, removes):
+    """The option steps in the order `kinds` names (`add`, `reorder`, `quarantine`): every add of `adds`, one reorder,
+    every quarantine of `removes`; the reorder lists the keys active where it stands, `target` order first."""
+    active, steps = list(base), []
+    for kind in kinds:
+        if kind == "add":
+            for v in adds:
+                steps.append(_t_add(v))
+                active.append(v)
+        elif kind == "quarantine":
+            for v in removes:
+                steps.append(_t_quarantine(v))
+                active.remove(v)
+        else:
+            order = [k for k in target if k in active] + [k for k in active if k not in target]
+            steps.append(dict(_t_reorder(order), params={"order": order, "previousOrder": list(active)}))
+    return steps
+
+
+_COMPILED = ("add", "reorder", "quarantine")
+_ORDERS = sorted(set(itertools.permutations(_COMPILED)))
+_CHANGES = {  # base GSB: (adds, removes, target)
+    "add_and_remove": (["platinum"], ["silver"], ["platinum", "gold", "bronze"]),
+    "remove_two": ([], ["silver", "bronze"], ["gold"]),  # its reorder names the list as it stands
+    "remove_last_two": ([], ["bronze", "silver"], ["gold"]),
+    "remove_one": ([], ["silver"], ["gold", "bronze"]),
+}
+
+
+def _option_order_case(change, fwd_kinds, inv_kinds):
+    adds, removes, target = _CHANGES[change]
+    fwd = _order_steps(fwd_kinds, GSB, target, adds, removes)
+    inv = _order_steps(inv_kinds, target, GSB, removes, adds)
+    art = copy.deepcopy(_t_art(fwd, inverse=inv))
+    art["postConditions"] = [{"id": "pc_001", "check": "exists", "pointer": _TIER}]
+    return _seal(art), len(fwd), len(inv)
+
+
+def _every_order(case, site, orders_ok, fwd_kinds, held=lambda _a: None):
+    """For each inverse order: plan once; a planned artifact runs with a fault at every step and after the last one, and
+    a rollback with a fault at every step; `orders_ok(site, held(site) before the run)` must hold after each faulted run
+    that does not stop for a person. Returns the end of each run."""
+    ends = []
+    for inv_kinds in _ORDERS:
+        art, n_fwd, n_inv = case(fwd_kinds, inv_kinds)
+        if call(site(), "plan", art)["result"]["verdict"] == "rejected":
+            ends.append((inv_kinds, "refused"))
+            continue
+        for fault in [*range(1, n_fwd + 1), "reconcile", None]:
+            a = site()
+            before = held(a)
+            if fault is not None:
+                a.fault("execute", step_seq=fault) if fault != "reconcile" else a.fault("reconcile")
+            out = apply(a, art)["result"]
+            ends.append((inv_kinds, out["status"]))
+            if out["status"] not in ("recovery_required", "applied"):
+                assert orders_ok(a, before), (inv_kinds, fault, out["status"])
+            if fault is not None or out["status"] != "applied":
+                continue
+            for back_fault in range(1, n_inv + 1):
+                b = site()
+                assert apply(b, art)["result"]["status"] == "applied"
+                before = held(b)
+                b.fault("execute", step_seq=back_fault)
+                out = call(b, "rollback", art)["result"]
+                ends.append((inv_kinds, "rollback_" + out["status"]))
+                if out["status"] != "recovery_required":
+                    assert orders_ok(b, before), (inv_kinds, "rollback", back_fault, out["status"])
+    if fwd_kinds == _COMPILED:  # not vacuous: the compiler's order runs and compensates
+        assert (_COMPILED, "compensated") in ends, ends
+    return ends
+
+
+@pytest.mark.parametrize("change", sorted(_CHANGES))
+@pytest.mark.parametrize("fwd_kinds", _ORDERS, ids="-".join)
+def test_option_steps_in_any_order_keep_the_contracts_phase_order_or_are_refused(change, fwd_kinds, engine_env):
+    """Steps out of the contract's phase order are refused (option steps, each order, forward and inverse)."""
+    def same(a, _before):
+        return _tier_values(a) == _engine_values(a)
+
+    _every_order(lambda f, i: _option_order_case(change, f, i), _engine_site, same, fwd_kinds)
+
+
+def _field_order_case(fwd_kinds, inv_kinds):
+    """Customer fields (rev 1 order `V1`): add `zone`, remove `phone`, target order with `zone` second; each reorder lists
+    the fields active where it stands, `target` order first."""
+    from change_engine.tests.test_bpl_033_slice5b_field_order import V1, _add, _quarantine, _reorder
+
+    def build(kinds, base, target, adds, removes):
+        active, steps = list(base), []
+        for kind in kinds:
+            if kind == "add":
+                steps += [_add(v) for v in adds]
+                active += adds
+            elif kind == "quarantine":
+                steps += [_quarantine(v) for v in removes]
+                active = [k for k in active if k not in removes]
+            else:
+                order = [k for k in target if k in active] + [k for k in active if k not in target]
+                steps.append(_reorder(order, active, (adds or removes)[0]))
+        return [dict(step, seq=i) for i, step in enumerate(steps, 1)]
+
+    target = ["customer_name", "zone", "vat_number", "credit_limit"]
+    art = copy.deepcopy(bound())
+    art["blueprint"]["target"] = {"hash": "sha256:" + "2" * 64, "revision": 2}
+    art["inverse"]["blueprint"].update(base=art["blueprint"]["target"], target=art["blueprint"]["base"])
+    art["steps"], art["inverse"]["steps"] = build(fwd_kinds, V1, target, ["zone"], ["phone"]), \
+        build(inv_kinds, target, V1, ["phone"], ["zone"])
+    art["postConditions"] = [{"id": "pc_001", "check": "exists", "pointer": "/entities/customer/fields"}]
+    art["inverse"]["postConditions"] = []
+    return _seal(art), len(art["steps"]), len(art["inverse"]["steps"])
+
+
+def _field_orders(a):
+    """(the record's Customer field order, the engine's), each over the Blueprint fields of this case; on the engine
+    those it shows (a removed field stays there, hidden)."""
+    from change_engine.tests.test_bpl_033_slice5b_field_order import _engine, _engine_name
+    keys = ["customer_name", "vat_number", "phone", "credit_limit", "zone"]
+    export = a.call("export_config", ctx(), {})["result"]["export"]["sections"]
+    customer = next(e for e in export["entities"] if e["id"] == "customer")
+    record = [f["id"] for f in customer["fields"] if f["id"] in keys]
+    by_name = {_engine_name(k): k for k in keys}
+    names, _, hidden = _engine(a)
+    return record, [by_name[n] for n in names if n in by_name and n not in hidden]
+
+
+@pytest.mark.parametrize("fwd_kinds", _ORDERS, ids="-".join)
+def test_field_steps_in_any_order_keep_the_contracts_phase_order_or_are_refused(fwd_kinds, engine_env):
+    """Steps out of the contract's phase order are refused (field steps of one type, each order, forward and inverse)."""
+    from change_engine.tests.test_bpl_033_slice5b_field_order import _site
+
+    def back(a, before):
+        # a new site's engine may list its fields in another order than the record until a first reorder places them
+        record, engine = _field_orders(a)
+        return record == before[0] and engine in (record, before[1])
+
+    _every_order(_field_order_case, _site, back, fwd_kinds, held=_field_orders)
+
+
+# ------------------------------------------------------------------ the contract's phase order (9.4 items 1, 2 and 6)
+def _phase_cases():
+    q = _t_quarantine("silver")
+    add, back = _t_add("silver"), _t_reorder(GSB)
+    late = dict(_t_reorder(["gold", "bronze"]), params={"order": ["gold", "bronze"], "previousOrder": ["gold", "bronze"]})
+    return {
+        "forward_out_of_order": ([q, late], [add, back]),
+        "inverse_out_of_order": (_order_steps(_COMPILED, GSB, ["platinum", "gold", "bronze"], ["platinum"], ["silver"]),
+                                 _order_steps(("add", "quarantine", "reorder"), ["platinum", "gold", "bronze"], GSB,
+                                              ["silver"], ["platinum"])),
+        "false_phase_number": ([dict(q, phase=6), late], [add, back]),
+    }
+
+
+@pytest.mark.parametrize("schema", ["with_validator", "without_validator"])
+@pytest.mark.parametrize("case", sorted(_phase_cases()))
+def test_steps_out_of_the_contracts_phase_order_are_refused(case, schema, engine_env, monkeypatch):
+    if schema == "without_validator":
+        monkeypatch.setattr(cs, "_validator_for", lambda _ref: None)
+    a = _engine_site()
+    fwd, inv = _phase_cases()[case]
+    before = (_tier_values(a), _engine_values(a))
+    r = call(a, "plan", _t_art(fwd, inverse=inv))
+    if not r["ok"]:  # the schema validator knows each kind's phase number
+        assert case == "false_phase_number" and schema == "with_validator" and r["error"]["code"] == "invalid_request", r
+    else:
+        assert r["result"]["verdict"] == "rejected", r
+        assert ("blocked", "definition_conflict") in _reasons(r["result"]), r
+    assert (_tier_values(a), _engine_values(a)) == before
+
+
+@pytest.mark.parametrize("schema", ["with_validator", "without_validator"])
+def test_steps_whose_seq_is_not_their_place_are_refused(schema, engine_env, monkeypatch):
+    if schema == "without_validator":
+        monkeypatch.setattr(cs, "_validator_for", lambda _ref: None)
+    a = _engine_site()
+    fwd = [dict(_t_reorder(["gold", "bronze"]), params={"order": ["gold", "bronze", "silver"], "previousOrder": GSB}),
+           _t_quarantine("silver")]
+    art = copy.deepcopy(_t_art(fwd, inverse=[_t_add("silver"), _t_reorder(GSB)]))
+    art["steps"][0]["seq"], art["steps"][1]["seq"] = 2, 1
+    r = call(a, "plan", _seal(art))
+    assert (not r["ok"] and r["error"]["code"] == "invalid_request") or r["result"]["verdict"] == "rejected", r
+
+
+def test_steps_in_the_contracts_phase_order_still_plan(engine_env):
+    a = _engine_site()
+    fwd = [dict(_t_reorder(["gold", "bronze"]), params={"order": ["gold", "bronze", "silver"], "previousOrder": GSB}),
+           _t_quarantine("silver")]
+    assert call(a, "plan", _t_art(fwd, inverse=[_t_add("silver"), _t_reorder(GSB)]))["result"]["verdict"] != "rejected"
+
+
+def test_the_adapter_s_phase_table_is_the_contract_s_for_every_artifact_schema_it_takes():
+    import json
+    import pathlib
+
+    from change_engine.adapter.engine import ARTIFACT_SCHEMA_VERSIONS, STEP_PHASES_V1
+    root = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "contracts").is_dir())
+    schema = json.loads((root / "contracts" / "compiled-artifact.schema.json").read_text(encoding="utf-8"))
+    table = {}
+    for rule in schema["$defs"]["phasesV1"]["allOf"]:
+        kind, phase = rule["if"]["properties"]["kind"], rule["then"]["properties"]["phase"]["const"]
+        table.update({k: phase for k in ([kind["const"]] if "const" in kind else kind["enum"])})
+    assert STEP_PHASES_V1 == table
+    assert set(ARTIFACT_SCHEMA_VERSIONS) <= {"0.1.0", "0.2.0", "0.3.0"}  # the schemas phasesV1 applies to

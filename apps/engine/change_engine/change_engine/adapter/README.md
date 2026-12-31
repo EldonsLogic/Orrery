@@ -785,6 +785,11 @@ a fault, each read on the engine itself. Before any write:
   reorder needs an inverse reorder of the same kind at its pointer, and every inverse option reorder a forward reorder
   at its pointer, derived or not; else the step is blocked (`definition_conflict`). The in-memory adapter asks this of
   derived forward reorders;
+- steps keep the contract's order (9.4 items 1 and 2): in an artifact with a field reorder or an option step (forward
+  or stored inverse), a step whose `seq` is not its place, whose `phase` is not its kind's, or whose phase is below an
+  earlier step's is blocked (`definition_conflict`) on both adapters, so a reorder runs after the additions and before
+  the removals. The phase comes from the kind (`STEP_PHASES_V1`, the schema's `phasesV1`), so it holds without the
+  schema validator too;
 - a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
   a Blueprint field the engine no longer holds stays `subject_missing`;
 - an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.

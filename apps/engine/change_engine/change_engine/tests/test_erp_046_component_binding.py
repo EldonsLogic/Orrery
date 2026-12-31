@@ -655,7 +655,8 @@ def test_an_option_reorder_must_list_exactly_the_active_values(order, build):
 
 def _paired(art):
     """BPL-050: a forward reorder needs an inverse reorder at its pointer (the compiler emits one both ways, derived
-    or not); each one gets it here, its order the forward's with the added keys last (they leave in a later phase)."""
+    or not); each one gets it here, its order the forward's with the added keys last (they leave in a later phase), and
+    the inverse keeps the contract's phase order."""
     art = copy.deepcopy(art)
     added = {s["pointer"].rsplit("/", 1)[1] for s in art["steps"] if s["kind"] in ("field.add", "option.add")}
     for s in art["steps"]:
@@ -664,6 +665,9 @@ def _paired(art):
             back = [k for k in order if k not in added] + [k for k in order if k in added]
             art["inverse"]["steps"].append({**copy.deepcopy(s), "seq": len(art["inverse"]["steps"]) + 1,
                                             "params": {"order": back, "previousOrder": order}})
+    # in the contract's phase order (9.4 item 2), as the compiler sorts it
+    ordered = sorted(art["inverse"]["steps"], key=lambda step: step["phase"])
+    art["inverse"]["steps"] = [dict(step, seq=i) for i, step in enumerate(ordered, 1)]
     return _seal(art)
 
 

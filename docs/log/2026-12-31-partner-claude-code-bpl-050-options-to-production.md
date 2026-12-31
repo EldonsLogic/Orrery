@@ -48,6 +48,11 @@ option reorder in both directions.
   for an adapter that states `splitLinkCycles` (this one does not); each new guard switched off once turns a named test
   red. The real bench was not run again after this round: the CI real-bench job confirms the new head.
 
+### Fix round 2 (2026-12-31)
+- 2026-12-31: steps out of the contract's phase order (9.4 items 1 and 2) are refused at plan in an artifact with a
+  field reorder or an option step, forward and stored inverse (engine.py `_out_of_phase`, `STEP_PHASES_V1`; README;
+  tests in test_bpl_050_options_production.py; the ERP-046 `_paired` helper keeps the inverse in phase order).
+
 ## Decisions
 - None new. Contract 4.3 has overtaken the row's "list 0.2.0": an adapter that lists 0.3.0 receives 0.3.0 artifacts,
   which may carry derived reorders, so this adapter keeps contract 0.1.2 and 0.3.0 and does not list 0.2.0. Mixed minors

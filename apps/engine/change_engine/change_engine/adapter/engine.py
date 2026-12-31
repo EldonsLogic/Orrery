@@ -56,6 +56,17 @@ ADAPTER_VERSION = "0.1.0"
 # 0.3 (ADR-0106, ERP-046): component eligibility (4.4) and the 9.4 reorder key check. 0.2 stays unlisted (BPL-050).
 CONTRACT_VERSIONS = ["0.1.2", "0.3.0"]
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.3.0"]
+# BPL-050 fix round 2: the phase of each step kind in the artifact schemas this adapter takes (0.1.0 to 0.3.0:
+# compiled-artifact `$defs.phasesV1`, contract 9.4 item 2), kept here so the order check needs no schema at run time
+STEP_PHASES_V1: dict[str, int] = {
+    "settings.set": 1, "component.enable": 2, "component.configure": 2, "location.upsert": 3, "entity.add": 4,
+    "field.add": 5, "relation.add": 5, "option.add": 5, "binding.add": 5,
+    "entity.set_property": 6, "field.set_property": 6, "relation.set_property": 6, "binding.set_property": 6,
+    "field.reorder": 6, "option.reorder": 6, "role.upsert": 7, "workflow.upsert": 8, "approval.upsert": 9,
+    "report.upsert": 10, "report.disable": 11, "approval.disable": 12, "workflow.disable": 13, "role.disable": 14,
+    "binding.disable": 15, "option.quarantine": 15, "relation.quarantine": 15, "field.quarantine": 15,
+    "entity.quarantine": 16, "location.disable": 17, "component.disable": 18,
+}
 PRE_BINDING_SCHEMAS = ("0.1.0", "0.2.0")
 # The input key holding the artifact each operation runs (rollback runs the inverse of `forwardArtifact`). Every check
 # reads the artifact through this map, never `artifact or forwardArtifact` (RULES 42 H1 on ERP-046).
@@ -1394,13 +1405,21 @@ class ChangeEngineAdapter:
             else {}
         )
         unpaired = self._unpaired_reorders(artifact) if forward else set()
+        # BPL-050 fix round 2 (contract 9.4 items 1, 2 and 6): in an artifact with an order step (a field reorder or an
+        # option step, forward or inverse), steps out of the contract's phase order never plan, the forward's nor (on
+        # apply) the stored inverse's: a reorder runs after the additions and before the removals
+        ordered = any(
+            isinstance(s, dict) and (s.get("kind") == "field.reorder" or str(s.get("kind")).startswith("option."))
+            for s in [*artifact["steps"], *inv_list])
+        out_of_order = self._out_of_phase(artifact["steps"]) if ordered else set()
+        inverse_out_of_order = bool(forward and ordered and self._out_of_phase(inv_list))
         for index, step in enumerate(artifact["steps"]):
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
             if index in bad_defaults and disp in ("ok", "gated"):
                 disp, reason = "blocked", "unsupported_value_type"
             if index in bad_options and disp in ("ok", "gated"):
                 disp, reason = "blocked", bad_options[index]
-            if index in unpaired and disp in ("ok", "gated"):
+            if (index in unpaired or index in out_of_order) and disp in ("ok", "gated"):
                 disp, reason = "blocked", "definition_conflict"
             if index in bad_orders and disp in ("ok", "gated"):
                 # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict;
@@ -1449,6 +1468,10 @@ class ChangeEngineAdapter:
             self._refuse_flow_gaps(site, artifact["steps"], steps, trial)
             self._refuse_unenforced(site, artifact["steps"], steps, trial)
             whole_refused = self._refuse_loose_inverse(site, artifact, steps)
+        if inverse_out_of_order:
+            whole_refused = True  # an empty forward is refused too
+            if steps and steps[0]["disposition"] in ("ok", "gated"):
+                steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
         if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
             # no forward option step of that list to name: block the first step, so the forward never plans (fail closed)
             steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
@@ -1475,6 +1498,28 @@ class ChangeEngineAdapter:
             "verdict": verdict,
             "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic},
         }
+
+    @staticmethod
+    def _out_of_phase(steps: Any) -> set[int]:
+        """BPL-050 fix round 2: the indices of the steps that leave the contract's order (9.4 items 1 and 2, schema
+        x-validator-rules): `seq` other than its place (1..n), a `phase` other than its kind's (`STEP_PHASES_V1`, so a
+        false number does not pass when no schema validator runs), or a phase below an earlier step's. A kind outside the
+        table is left to the kind checks. Steps that cannot be read are judged elsewhere."""
+        if not isinstance(steps, list):
+            return set()
+        bad, highest = set(), 0
+        for i, step in enumerate(steps):
+            if not isinstance(step, dict):
+                continue
+            phase = STEP_PHASES_V1.get(step.get("kind")) if isinstance(step.get("kind"), str) else None
+            if step.get("seq") != i + 1:
+                bad.add(i)
+            if phase is None:
+                continue
+            if step.get("phase") != phase or phase < highest:
+                bad.add(i)
+            highest = max(highest, phase)
+        return bad
 
     def _unpaired_reorders(self, artifact: dict[str, Any]) -> set[int]:
         """BPL-050 (#348 re-review, fix round 1): the forward steps to block because a reorder has no partner. A

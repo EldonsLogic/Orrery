@@ -160,6 +160,7 @@ type RecordProps = { allowed: boolean; id: string; settings?: typeof manufacturi
 
 export function WorkOrderRecord({ allowed, id, settings = manufacturing }: RecordProps) {
   const { t, locale, itemName, label } = useText();
+  const opens = useOpens();
   const order = workOrders.find((o) => o.id === id);
   const bom = boms.find((b) => b.id === order?.bomId);
   if (!allowed || !order || !bom) return <Blocked title={t('workOrders.record')} message={allowed ? 'notFound' : 'denied'} />;
@@ -172,7 +173,7 @@ export function WorkOrderRecord({ allowed, id, settings = manufacturing }: Recor
           ['planned', <span key="q" className={styles.figure}><Quantity value={order.quantity} itemId={bom.itemId} /></span>],
           ['produced', <span key="p" className={styles.figure}><Quantity value={order.produced} itemId={bom.itemId} /></span>],
           ['start', <time key="d" className={styles.number} dateTime={order.start}>{dayText(order.start, locale)}</time>],
-          ['bom', <Link key="b" href={bomHref(bom.id)} className={styles.link}><Code>{bom.code}</Code></Link>],
+          ['bom', opens(bomHref(bom.id)) ? <Link key="b" href={bomHref(bom.id)} className={styles.link}><Code>{bom.code}</Code></Link> : <Code key="b">{bom.code}</Code>],
         ]}
       />
       <Table

@@ -61,10 +61,20 @@ describe('a closed address', () => {
     expect(host.querySelector('main a')?.getAttribute('href')).toMatch(/^\/home\/?$/);
     expect(host.querySelector('[data-page-state="error"]')).not.toBeNull();
   });
-  it('gives the same answer for a module that is off, a role outside its list and an address nobody knows', async () => {
-    const modules = Object.fromEntries(Object.entries(samplePlan.modules).filter(([k]) => k !== 'crm'));
+  const modules = Object.fromEntries(Object.entries(samplePlan.modules).filter(([k]) => k !== 'crm'));
+  it.each((['en', 'ar'] as const).flatMap((l) => ([
+    ['/departments/inventory/', 'owner', undefined], ['/departments/purchasing/', 'accountant', undefined], ['/departments/purchasing/', 'warehouse_keeper', undefined],
+    ['/crm/', 'owner', { now: () => ({ ...samplePlan, modules }) }], ['/nothing/', 'owner', undefined],
+  ] as const).map(([address, role, port]) => [address, role, l, port] as const)))('%s, which no role opens, sends %s to nobody, in %s', async (address, role, l, port) => {
+    const main = (await at(address, as(role), port, l)).querySelector('main')!;
+    const t = messages[l].shell.access;
+    expect(main.querySelector('h1')!.textContent).toBe(t.title);
+    expect([...main.querySelectorAll('p')].map((p) => p.textContent)).toEqual([t.noRole, t.home]);
+    expect(main.textContent).not.toContain('SECRET');
+  });
+  it('gives the same answer for a module that is off, a role outside its list and an address nobody knows, to whoever cannot give access', async () => {
     const answers = [];
-    for (const [address, role, port] of [['/crm/', 'owner', { now: () => ({ ...samplePlan, modules }) }], ['/crm/', 'accountant', undefined], ['/nothing/', 'owner', undefined]] as const) {
+    for (const [address, role, port] of [['/crm/', 'accountant', { now: () => ({ ...samplePlan, modules }) }], ['/crm/', 'accountant', undefined], ['/nothing/', 'accountant', undefined]] as const) {
       answers.push((await at(address, as(role), port)).querySelector('main')!.innerHTML);
       act(() => root!.unmount());
     }

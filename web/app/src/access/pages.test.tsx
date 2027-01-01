@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../i18n';
 import { recordHref } from '../records/href';
-import { accessGivers, homeParts, mayOpen, menuFor, METRICS, openTools, opensOverview, opensReport, pageOf, PAGES, viewsOf, waitsForLimit } from './pages';
+import { accessGivers, closedToAll, homeParts, mayOpen, menuFor, METRICS, openTools, opensOverview, opensReport, pageOf, PAGES, viewsOf, waitsForLimit } from './pages';
 import { readAnswer, readPlan, type AccessPlan, type KnownPlan } from './plan';
 import { samplePlan } from './sample';
 
@@ -104,7 +104,7 @@ describe('every role on every page', () => {
   });
   it.each([
     ['a part that cannot be decoded', ['/records/customer/%/', '/records/customer/%zz/', '/records/customer/%C3/', '/%E0%A4%A/']], ['an encoded slash', ['/records/customer%2Fnew/', '/records%2fcustomer/', '/records/customer/C-1%2F..%2Fexport/', '/records/customer/C-1%2F.%2F2/', '/records/customer/new%2F/', '/records/customer/%2Fnew/', '/records/customer/C%2F%2F1/', '/records/customer/C%2F1%5C2/', '/records/customer/C%2F' + 'x'.repeat(63) + '/', '/records/customer/C-1%2F1/history/', '/crm/leads/L%2F1/', '/departments/sales%2F1/', '/crm%5Cleads/', '/records/customer/..%5Cnew/']],
-    ['an address encoded twice', ['/records/customer/%256eew/', '/records/customer/%2565xport/', '/%2570ayroll/']], ['dot parts', ['/records/customer/./', '/records/customer/../item/', '/records/customer/%2e%2e/', '/crm/%2E/', '/./home/']],
+    ['an address encoded twice', ['/records/customer/%256eew/', '/records/customer/%2565xport/', '/%2570ayroll/', '/crm/opportunities/a%252Fb/', '/crm/opportunities/a%2541/']], ['dot parts', ['/records/customer/./', '/records/customer/../item/', '/records/customer/%2e%2e/', '/crm/%2E/', '/./home/', '/crm/opportunities/%2e%2e/', '/crm/opportunities/%2E/']],
     ['doubled slashes', ['//home/', '/records//customer/', '/records/customer//', '/home//']], ['a control character', ['/records/customer/C-1%00/', '/records/customer/new%0A/']],
     ['a word in other capitals', ['/Home/', '/records/customer/NEW/', '/records/customer/Export/', '/records/customer/%4Eew/', '/PAYROLL/', '/crm/Leads/', '/records/Customer/']],
   ])('is closed with %s', (_what, addresses) => {
@@ -230,6 +230,23 @@ describe('switched-off modules and narrower rights', () => {
     expect(accessGivers(null, 'en')).toEqual([]);
     expect(ROLES.filter((r) => opensOverview(plan, [r]))).toEqual(['owner', 'accountant']);
     expect(opensOverview(null, ['owner'])).toBe(false);
+  });
+});
+
+describe('a page that no role opens', () => {
+  const noCrm = change({ modules: Object.fromEntries(Object.entries(plan.modules).filter(([k]) => k !== 'crm')) });
+  it.each(['/departments/purchasing/', '/departments/inventory/', '/departments/hr/'])('%s is one for everybody: the server has no figures for it', (address) => {
+    for (const r of [...ROLES, 'nobody']) expect(closedToAll(plan, [r], address), r).toBe(true);
+  });
+  it('is told apart from a page that another role opens only for whoever can give access', () => {
+    for (const [p, address] of [[noCrm, '/crm/'], [plan, '/nothing/'], [plan, '/records/salary/']] as const) {
+      expect(ROLES.filter((r) => closedToAll(p, [r], address)), address).toEqual(OWNER);
+    }
+    for (const address of ['/crm/', '/payroll/', '/departments/sales/']) for (const r of [...ROLES, 'nobody']) expect(closedToAll(plan, [r], address), `${address} as ${r}`).toBe(false);
+    expect(closedToAll(plan, ['owner', 'sales_rep'], '/crm/')).toBe(false); // closed for the two together, open for each of them
+  });
+  it('is not known without a plan', () => {
+    for (const p of [null, 'first_owner'] as const) expect(closedToAll(p, ['owner'], '/departments/inventory/')).toBe(false);
   });
 });
 
@@ -394,6 +411,16 @@ describe('the rules that came from the screens', () => {
     expect(viewsOf(plan, ['owner'], 'projects')).toHaveLength(3);
     expect(viewsOf(plan, ['sales_rep'], 'projects')).toHaveLength(2);
     for (const [p, roles, key] of [[plan, ['accountant'], 'projects'], [plan, [], 'projects'], [null, OWNER, 'projects'], ['first_owner', OWNER, 'projects'], [plan, OWNER, 'crm'], [plan, OWNER, 'constructor']] as const) expect(viewsOf(p, roles, key)).toEqual([]);
+  });
+  it('shows no view to a role that the plan does not have, also if a view names it', () => {
+    const projects = plan.modules.projects!;
+    const p = change({ modules: { ...plan.modules, projects: { ...projects, views: projects.views!.map((v) => ({ ...v, visibleToRoles: ['left_over'] })) } } });
+    expect(viewsOf(p, ['left_over'], 'projects')).toEqual([]);
+  });
+  it('takes a tool with a word of the language itself for any other tool of a record', () => {
+    const odd = ['toString', 'constructor', 'submit'].map((v) => ({ name: `customer.${v}`, entity: 'customer' }));
+    expect(openTools(plan, ['owner'], odd)).toEqual(odd);
+    expect(openTools(plan, ['nobody'], odd)).toEqual([]);
   });
   it('leaves only the tools whose page opens', () => {
     const left = (...roles: string[]) => openTools(plan, roles, plan.tools).filter((t) => t.entity !== null).map((t) => t.name);

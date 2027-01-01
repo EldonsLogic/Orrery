@@ -7,9 +7,12 @@
 // samples only. No check named here is reached by a deployed web app today: there is no real session yet.
 //
 // The rules follow the server's. Where a rule of the server needs more than the plan says here, the table is the stricter of the
-// two, but for one case: a value made, through a link, of a record type that hides a field from somebody and that no role of the
-// person with the chat reads. The server closes the figures and the export then (toolapi/made_of.py); the plan here does not say
-// what a value is made of.
+// two, but for two cases, both about links between record types, which the plan here does not tell:
+// - a value made, through a link, of a record type that hides a field from somebody and that no role of the person with the chat
+//   reads. The server closes the figures and the export then (toolapi/made_of.py);
+// - a new record of a type that links to one the person may not read. The page opens, and the server refuses a record that names
+//   one of those (`check_links` in toolapi/authorize.py).
+// The rules, and where they are the stricter ones:
 // - a role the plan does not have gives nothing, and there is no default role (ADR-0039 item 7);
 // - a role limited to a branch, a warehouse, a department or assigned records gives nothing until the limit is built
 //   (ADR-0039 item 4; SEC-024);
@@ -18,10 +21,12 @@
 //   counts; a role that the plan does not have, or one with a hidden field anywhere, closes all of them (ADR-0126 item 17). So does,
 //   for the figures that count it, a record type that no role with the chat reads, in a plan that hides any field from anybody;
 // - an export is for a role that has its tool and may read a record as well, and only if every role of the caller covers the whole
-//   company and no role hides a field. The server looks at the exported record type, and at what is made of a hidden value;
+//   company, the plan has all of them and no role hides a field. The server asks for the whole company only of the roles that give
+//   the export, passes over a role that the plan does not have, and looks at the exported record type and what is made of a hidden value;
 // - a new record and an import are for who also sees the list and the record that they lead back to;
 // - document templates open only for who may change them; the server lets every member read them;
-// - a record whose id starts with the name of a page has no page (`PAGE_NAME`); the server takes such an id.
+// - a record whose id starts with the name of a page has no page (`PAGE_NAME`), and neither has one whose id has an empty piece or
+//   one of dots only beside a slash (`RECORD_ID`); the server takes such ids.
 //
 // Before a company has an applied plan there are no roles. Then only the first owner, recorded at sign-up, opens the pages
 // marked `beforePlan` (both founders' answer, ADR-0159). The server states that fact; a role called "owner" is not it.
@@ -284,10 +289,12 @@ const HOME: Readonly<Record<HomePart, Given>> = {
   receivables: METRICS['finance.receivables_outstanding']!,
   cash: { roles: COMPANY, records: ['payment'] },
   awaiting_approval: { roles: COMPANY, records: WAITING_RECORDS },
+  // Deliveries scheduled are to be counted from the sales orders that are due. A source that counts delivery notes has to add that type here.
   today: { roles: COMPANY, records: ['sales_order', 'sales_invoice', 'purchase_invoice', 'payment'] },
   invoice_paid: { roles: COMPANY, records: ['sales_invoice', 'payment'] },
   approved: { roles: COMPANY, records: WAITING_RECORDS },
   drafted: { roles: COMPANY, records: WAITING_RECORDS },
+  // The event names an item and no quantity or warehouse. A source that sends one of these has to add the record type it comes from.
   stock_low: { roles: COMPANY, records: ['item'] },
   order_created: { roles: COMPANY, records: ['sales_order'] },
 };
@@ -307,6 +314,20 @@ export const opensReport = (plan: KnownPlan, roleIds: ReadonlyArray<string>, r: 
   return known !== null && report(whoIs(known, roleIds), r);
 };
 
+const SERVED = new Set(Object.values(METRICS).map((m) => m.department));
+/**
+ * Is this closed page one that no role opens, so that there is nobody to ask? Everybody is told of a department without figures on
+ * the server: that is so in every company. Of any other address only whoever can give access is told, since the answer says
+ * something about the plan (a module that is off).
+ */
+export const closedToAll = (plan: KnownPlan, roleIds: ReadonlyArray<string>, address: string): boolean => {
+  const known = planOf(plan);
+  if (!known) return false;
+  const line = lineOf(address);
+  if (line?.page.path === '/departments/:id/' && !SERVED.has(line.args[0]!)) return true;
+  return whoIs(known, roleIds).held.some(givesAccess) && !known.roles.some((r) => mayOpen(known, [r.id], address));
+};
+
 /** The names of the roles whose people can give access. */
 export const accessGivers = (plan: KnownPlan, locale: string): string[] => (planOf(plan)?.roles ?? []).filter(givesAccess).map((r) => pick(r.labels, locale, r.id));
 
@@ -317,13 +338,15 @@ export const waitsForLimit = (plan: KnownPlan, roleIds: ReadonlyArray<string>): 
   return held.length > 0 && !held.some(applied);
 };
 
-/** The views of a module that name one of these roles, by id. Whether the module's page opens is `mayOpen`. */
+/** The views of a module that name one of these roles, by id; a role that the plan does not have counts for nothing. Whether the module's page opens is `mayOpen`. */
 export const viewsOf = (plan: KnownPlan, roleIds: ReadonlyArray<string>, key: string): string[] => {
-  const modules = planOf(plan)?.modules ?? {};
-  return (Object.hasOwn(modules, key) ? (modules[key]!.views ?? []) : []).filter((v) => v.visibleToRoles.some((r) => roleIds.includes(r))).map((v) => v.id);
+  const known = planOf(plan);
+  if (!known || !Object.hasOwn(known.modules, key)) return [];
+  const { held } = whoIs(known, roleIds);
+  return (known.modules[key]!.views ?? []).filter((v) => held.some((r) => v.visibleToRoles.includes(r.id))).map((v) => v.id);
 };
 
-const PAGE_OF: Readonly<Record<string, string>> = { list: '', create: 'new/', export: 'export/' };
+const PAGE_OF: ReadonlyMap<string, string> = new Map([['list', ''], ['create', 'new/'], ['export', 'export/']]);
 /** The tools of record types whose page is open, so that no list or form links to a page that is closed. */
 export const openTools = <T extends { name: string; entity: string | null }>(plan: KnownPlan, roleIds: ReadonlyArray<string>, tools: ReadonlyArray<T>): T[] =>
-  tools.filter((t) => t.entity === null || mayOpen(plan, roleIds, `/records/${t.entity}/${PAGE_OF[t.name.slice(t.entity.length + 1)] ?? 'one/'}`));
+  tools.filter((t) => t.entity === null || mayOpen(plan, roleIds, `/records/${t.entity}/${PAGE_OF.get(t.name.slice(t.entity.length + 1)) ?? 'one/'}`));

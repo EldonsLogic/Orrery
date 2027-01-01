@@ -101,6 +101,32 @@ describe('the links on a page that is open', () => {
   });
 });
 
+describe('a person who may read only one of the record types of a module', () => {
+  const split = Object.entries(plan.modules).flatMap(([key, m]) => Object.values(m.entities).map((entity) => [key, entity, Object.values(m.entities).filter((e) => e !== entity)] as const)).filter(([, , rest]) => rest.length > 0);
+  it.each(split)('of %s, %s, finds no link to a page that is closed', async (key, entity, closed) => {
+    const narrow = readPlan({ ...samplePlan, roles: samplePlan.roles.map((r) => (r.id === 'owner' ? { ...r, permissions: r.permissions.filter((p) => !closed.includes(p.entity)) } : r)) })!;
+    let drawn = 0;
+    for (const page of asking.filter((p) => p.name.split('/')[0] === key)) {
+      for (const { address, node } of (await examples(page)).filter((x) => mayOpen(narrow, ['owner'], x.address))) {
+        const to = [...(await draw(node, ['owner'], { now: () => narrow })).querySelectorAll('a[href^="/"]')].map((a) => a.getAttribute('href')!.replace(/[?#].*$/, ''));
+        expect(to.filter((h) => !mayOpen(narrow, ['owner'], h)), address).toEqual([]);
+        drawn += 1;
+      }
+    }
+    // The projects open by their tasks alone.
+    expect(drawn > 0, entity).toBe(entity !== 'project');
+  });
+  it('sees the code of the bill of materials on a work order, without a link', async () => {
+    const narrow = { ...samplePlan, roles: samplePlan.roles.map((r) => (r.id === 'owner' ? { ...r, permissions: r.permissions.filter((p) => p.entity !== 'bom') } : r)) };
+    const { node } = (await examples(pages.find((p) => p.name === 'manufacturing/work-orders/[id]')!))[0]!;
+    const link = 'dd a[href^="/manufacturing/boms/"]';
+    const code = (await draw(node, ['owner'])).querySelector(link)!.textContent!;
+    const host = await draw(node, ['owner'], { now: () => narrow });
+    expect(host.querySelector(link)).toBeNull();
+    expect([...host.querySelectorAll('dd')].map((d) => d.textContent)).toContain(code);
+  });
+});
+
 describe('the tabs of a module', () => {
   it.each([
     ['crm/leads', 'lead', '/crm/'], ['manufacturing/boms', 'bom', '/manufacturing/'], ['marketing/email', 'email_campaign', '/marketing/'],

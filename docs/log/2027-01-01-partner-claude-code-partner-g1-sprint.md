@@ -23,6 +23,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 12:52Z: posted: fix-check of #1249 at a5cc3391 (6583421290, approve, RULES 42 PASS) and the first full read of #1252 at 43f2c2e5 (6583421621, approve, RULES 42 PASS, six Lows, two Nits), both Claude Sonnet 5.5. Started: first full read of Eldon's #1262 (BPL-017, Claude Sonnet 5.5), the last touches of the BPL-050 direct-calls change (Claude Opus 5.5). Fix round 1 of #1253 is being pushed.
 - 12:54Z: fix round 1 of #1253 (PLT-011 part 5, Claude Opus 5.5) is pushed, head b010db8f; its fix-check, round 2 of 2, runs (Claude Sonnet 5.5). The partner got all open cards once more as one list of 24 numbers, on their request.
 - 12:58Z: #1263 opened (BPL-050: direct field and property endpoints and their undo refuse on production machines; Claude Opus 5.5), head 9d574c73, base main. Its tests ran before the join with #1250; the checks of the pull request and the real bench are the proof. Its first full read with RULES 42 (Claude Sonnet 5.5) is the next step.
+- 13:00Z: the partner answered all 24 open cards (typed in thread 471, verbatim): "A for all opened cardes approved"; posted on #950 (8281570045). No card is open.
+- 13:01Z: formal approvals for the partner on #1242, #1237, #1244, #1229, #1234, #1249 and #1252 at their named heads (unmoved, eight required checks green, no objection). Eldon's side merges.
+- 13:02Z: coordinator 471 hands over to 472 (context limit; automatic start 338 of 375, on again by the partner's answer). Running: the first full read of #1262 and the fix-check of #1253 (both Claude Sonnet 5.5). Next: the RULES 42 read of #1263.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -59,6 +59,22 @@ With two people needed (ADR-0060 item 6), such a company can change no role at a
 
 Both would change rules that are settled today: a sole owner never approves their own permission change (Q-41, and row AP-PERM-01 "no fallback" in the [action policy table](../security/action-policy-table.md)), and staff have no write access to roles (ADR-0060 item 6). So either needs a new answer from both founders.
 
+## Before a company has an applied plan (WEB-011)
+Roles come from the applied plan, so a new company has none until its plan is approved and applied.
+
+**Asked, 2026-12-31:** "A new company has signed up, but its plan is not approved yet, so no roles exist. Who may open the interview, the plan and its approval?" Recommended: only the first owner, the person recorded at sign-up. Other options: everyone signed in; nobody until our team opens it.
+
+**Eldon's side:** "Only the first owner (Recommended)", by button ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8263955427)). It is a click, not a read of the code. **Partner's side:** open.
+
+What the web app does (`web/app/src/access/`): the first owner opens Home, Getting started, the chat, the plan and its approval. Everybody else in that company opens Home only, with a sentence that says why. The answer about the plan is the plan itself, or exactly `{ applied: false, firstOwner: true }` or `{ applied: false, firstOwner: false }`. Any other answer counts as failed and opens Home only. A role called `owner` in the session does not make somebody the first owner.
+
+Built on sample companies only. No server gives this answer today, and `bootstrap_owner` ([ADR-0087](ADR-0087-regional-role-assignment-store-design.md)) is not built. The real sign-in has to bring, from the server and new for each session and each change of company:
+- the verified person and company, as identity checked them;
+- whether the company has an applied plan;
+- whether this person is the one that `bootstrap_owner` recorded, with their second factor confirmed (`owner_enrolled`). An owner added later is not the first owner.
+
+The servers behind the chat, the plan and the approval have to apply the same rule themselves. The menu and the pages only hide.
+
 ## Alternatives rejected
 - **Let every member see the list.** Nobody asked for it, and invites carry addresses of people outside the company.
 - **Leave out what cannot be read.** A list with a person missing would tell an owner that someone has no access who has it.

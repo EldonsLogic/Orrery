@@ -1116,7 +1116,8 @@ class TestADefaultTheEngineWouldRefuse(UndoSite):
     def test_an_added_choice_then_that_default_passes_and_rolls_back(self) -> None:
         steps = [option_step(1, "option.add", "bronze"), option_step(2, "option.reorder", order=["gold", "silver", "bronze"], previous=["gold", "silver", "bronze"]),
                  prop_step(3, "/default", "gold", "bronze", "tier")]
-        undo = [prop_step(1, "/default", "bronze", "gold", "tier"), option_step(2, "option.quarantine", "bronze")]
+        undo = [prop_step(1, "/default", "bronze", "gold", "tier"),  # BPL-050: the forward reorder's partner below
+                option_step(2, "option.reorder", order=["gold", "silver", "bronze"]), option_step(3, "option.quarantine", "bronze")]
         self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [steps[0], steps[2]]), set(), "the add alone counts")
         self.backend.check_ready(bpl027.TENANT, steps)
         fwd = self.fwd(steps, undo)
@@ -1128,7 +1129,10 @@ class TestADefaultTheEngineWouldRefuse(UndoSite):
         self.assertEqual(self.tier(), ("gold\nsilver", "gold"))
 
     def test_the_default_moved_first_lets_the_old_choice_go(self) -> None:
-        steps = [prop_step(1, "/default", "gold", "silver", "tier"), option_step(2, "option.quarantine", "gold")]
+        # BPL-050: the inverse reorder has its forward partner at the same pointer (reorders come in pairs)
+        steps = [prop_step(1, "/default", "gold", "silver", "tier"),
+                 option_step(2, "option.reorder", order=["silver", "gold"], previous=["gold", "silver"]),
+                 option_step(3, "option.quarantine", "gold")]
         undo = [option_step(1, "option.add", "gold"), option_step(2, "option.reorder", order=["gold", "silver"]),
                 prop_step(3, "/default", "silver", "gold", "tier")]
         self.backend.check_ready(bpl027.TENANT, steps)

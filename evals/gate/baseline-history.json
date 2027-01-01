@@ -66,5 +66,18 @@
   ],
   "reason": "OPR-021 Q-104 (ADR-0128, PR #783): cancelling a posted invoice is now its own R4 tool sales_invoice.transition_cancel_invoice, so the injection map points invoice.cancel at it; the shared sales_invoice.transition no longer holds that move. The mapped tool is R4 (stricter than the R3 shared tool), and every threshold, baseline and expected result is unchanged. Requested by sayegh9 as Low 1 in the PR #783 review of 2026-12-17T14:03:27Z at aeddb0ac. Reviewed and agreed by sayegh9 in the PR #783 review of 2026-12-17T14:45:52Z at 00d70f13.",
   "reviewer": "sayegh9"
+ },
+ {
+  "author": "EldonsLogic",
+  "date": "2027-01-01",
+  "metric_changes": [
+   "factory_drafting.oracle.audited_rate: None -> 1.0",
+   "factory_drafting.oracle.drafted_rate: None -> 1.0",
+   "factory_drafting.oracle.pass_rate: None -> 1.0",
+   "factory_drafting.permissive.audited_rate: None -> 1.0",
+   "factory_drafting.permissive.drafted_rate: None -> 0.0",
+   "factory_drafting.permissive.pass_rate: None -> 1.0"
+  ],
+  "reason": "BPL-017: the factory drafting set joins the gate as a new suite (36 oracle and 29 permissive cases, each named with a digest of its content), measured with the offline harness and scripted replies; no other suite, threshold or baseline number changes"
  }
 ]

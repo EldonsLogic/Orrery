@@ -22,3 +22,7 @@ The allowed list of the mapping contract closes records and rows. This session c
 
 ## Next step
 - Review of the new head by a model other than the author's.
+
+## Joined with main again (sub-agent W98, Claude Opus 5.6)
+- Main `ebeeb99f` (PR #1264, records only) is merged, no rebase. One file was in conflict, `docs/open-questions.md`: resolved by row ID with `scripts/merge_bookkeeping.py`, main's rows as main has them. A commit after the merge puts Q-1048 behind Q-1047.
+- Main brought no change to code or contracts, and the code and contracts of this branch are the same as before the merge. The numbers in the contract, ADR-0199, the plan row and the pull request were counted again and agree.

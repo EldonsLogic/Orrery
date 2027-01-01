@@ -801,7 +801,7 @@ def test_rollback_never_runs_the_forward_artifact_in_place_of_a_missing_inverse(
 
 def _field_steps(shape):
     """The compiler's 0.3.0 shape for an added field (field.add, then a derived field.reorder), or a reorder alone."""
-    art = copy.deepcopy(bound())
+    art = _one_step_each(bound())
     add = next(s for s in art["steps"] if s["kind"] == "field.add")
     keys = ["customer_name", "vat_number", "phone", "credit_limit"]
     order = keys + [add["subject"]["id"]] if shape == "add_and_derived_reorder" else keys[::-1]
@@ -860,15 +860,36 @@ def _no_write_step(kind, seq=1):
             "impact": "config", "ddlImpact": "none", "reversible": True, "params": params, "sourceOps": [pointer]}
 
 
+def _one_step_each(art):
+    """The sample with its field step only: without the reorder the compiler derives for it, and without its check."""
+    for part in (art, art["inverse"]):
+        part["steps"] = [dict(s, seq=i) for i, s in enumerate((s for s in part["steps"] if not s.get("derivedFrom")), 1)]
+        part["postConditions"] = [c for c in part["postConditions"] if c["check"] != "order_equals"]
+    return art
+
+
 def _no_write_artifact(kind, inverse_kind=None):
     """The bound 0.3.0 sample carrying one no-write step (forward), or its field.add with a no-write inverse."""
-    art = copy.deepcopy(bound())
+    art = _one_step_each(bound())
     part = art["inverse"] if inverse_kind else art
     part["steps"], part["postConditions"] = [_no_write_step(inverse_kind or kind)], []
     # a component step's own component, and one the site runs, stands in each part's list, as on every production
     # artifact (4.4)
     for each in (art, art["inverse"]):
         each["components"].append({**each["components"][0], "id": "core.widget"})
+    return _seal(art)
+
+
+def _with_derived_reorder(art):
+    """BPL-050: the forward's field.add followed by the reorder the compiler derives for it (the added key last)."""
+    art = copy.deepcopy(art)
+    add = next(s for s in art["steps"] if s["kind"] == "field.add")
+    keys = ["customer_name", "vat_number", "phone", "credit_limit", add["subject"]["id"]]
+    art["steps"].append({"seq": len(art["steps"]) + 1, "phase": 6, "kind": "field.reorder",
+                         "subject": {"kind": "entity", "id": "customer", "parents": []},
+                         "pointer": "/entities/customer/fields", "impact": "cosmetic", "ddlImpact": "none",
+                         "reversible": True, "params": {"order": keys, "previousOrder": keys[:-1]}, "sourceOps": [],
+                         "derivedFrom": [add["pointer"]]})
     return _seal(art)
 
 
@@ -981,14 +1002,15 @@ def test_on_production_a_rollback_whose_inverse_carries_a_no_write_kind_is_refus
     a = _PRODUCTION_BUILDS["production"](_engine_backend())
     at_rev1(a, initial=bound_initial())
     _seed_widgets(a)
-    art = _no_write_artifact(None, inverse_kind="component.disable")
+    # BPL-050: in production a new field on a held type comes with its derived reorder, as the compiler emits it
+    art = _paired(_with_derived_reorder(_no_write_artifact(None, inverse_kind="component.disable")))
     assert apply(a, art)["result"]["status"] == "applied"  # the forward is a field add the engine writes
     before, events = snapshot(a), len(a.events())
     out = call(a, "rollback", art)
     assert out["ok"] and out["result"]["status"] == "rejected", out
     err = out["result"]["error"]
     assert (err["code"], err["stage"], err["retryable"], err["details"]) == (
-        "plan_rejected", "inspect", False, {"stepSeq": 1, "reasonCode": "unsupported_step_kind"}), err
+        "plan_rejected", "inspect", False, {"stepSeq": 2, "reasonCode": "unsupported_step_kind"}), err
     assert all(s["status"] == "not_run" for s in out["result"]["steps"]), out
     assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
 

@@ -189,8 +189,16 @@ engine, unless `CHANGE_ENGINE_ENV` names a dev or test machine (unset or unknown
 be read refuses), the direct field endpoint (`apply_configuration_change` with a field) and the direct property endpoint
 (`apply_property_setter_change`, also reached through `apply_configuration_change` with a property) answer
 `DIRECT_CHANGE_CLOSED` (`adapter_only`) after the role and site checks (the field endpoint also after the zone rules) and
-before anything is written. The direct workflow endpoints do the same with their own code (`DIRECT_WORKFLOW_CLOSED`,
-below).
+before anything is written. The revert endpoint does the same for the undo of a direct field or property deployment:
+after the role and site checks, before its hold, with nothing written (`DIRECT_CHANGE_CLOSED`,
+`direct_change_revert_closed`); a deployment this adapter made is refused earlier (`adapter_rollback_only`, below), and an
+unknown id is `DEPLOYMENT_NOT_FOUND`. The direct workflow endpoints do the same with their own code
+(`DIRECT_WORKFLOW_CLOSED`, below). A field or property change that the direct endpoints made on a machine that now runs as
+such a site has no undo through the revert endpoint. This adapter does not change, hide or restore a field it did not
+place, and refuses an add of a field with that name (`protected_subject`), so such a field and a direct property change
+on it stay as they are: to take them back, a person stops and asks both founders; no plan row covers it yet. A direct
+property change on a field this adapter placed is written over by the next approved change of that property through the
+adapter (read in the code, not run; ADR-0197).
 **Changes this adapter made never go back through the revert endpoint** (#979 M3, Eldon's answer of 2026-12-24, option 1).
 The endpoint refuses them before any hold, with nothing written (`adapter_rollback_only`): fields, property setters,
 workflows, reports and field orders alike. They go back only by the adapter's own rollback, which asks for approval
@@ -533,12 +541,15 @@ through the adapter there is never a moment with no workflow on its type:
   or unknown counts as production; a check that cannot be read refuses), with `DIRECT_WORKFLOW_CLOSED`: the deploy before
   any workflow write (`adapter_only`), the revert before its hold (`direct_workflow_revert_closed`; a workflow deployment
   the adapter made is refused earlier, `adapter_rollback_only`) (BPL-050, ADR-0197). On such a site a workflow changes only
-  through the adapter. A workflow that the direct endpoint put on a machine that now runs as such a site is no longer
-  reverted by that endpoint. If it has the name and type of a workflow the record holds, the next approved change of
-  that workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). If the record
-  does not hold it and it is on, every workflow step on its type is refused (`protected_subject`, below) and this code
-  has no way back: a person stops and asks both founders; no plan row covers it yet. One that is off and has another
-  name does not stop the adapter's steps and stays on the engine as it is.
+  through the adapter. A workflow that the direct endpoint put on a machine that now runs as such a site has no undo
+  through the revert endpoint. If it has the name and type of a workflow the record holds live, the next approved change
+  of that workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). Where the
+  direct deploy runs (a dev or test machine), it switches off the workflow that was on for the type, so after one under a
+  new name the approved workflow is off and only the direct one is on. If a direct workflow is on and the record does not
+  hold it live (one the record does not hold, or one the record holds put aside that the direct endpoint switched on
+  again), every workflow step of the adapter on its type is refused (`protected_subject`, below) with nothing written,
+  and this code has no way back: a person stops and asks both founders; no plan row covers it yet. A workflow the direct
+  endpoint made that is off and has another name does not stop the adapter's steps and stays on the engine as it is.
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
   and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). It

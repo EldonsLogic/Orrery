@@ -639,6 +639,13 @@ class TestCeSec005RealBench(RealBenchTestCase):
         self.assertFalse(conflict_res["success"])
         self.assertEqual(conflict_res["disposition"], "IDEMPOTENCY_CONFLICT")
 
+        # BPL-050: with no machine name set, the revert of this direct field deployment refuses before its hold
+        with mock.patch.dict(os.environ, unset, clear=True):
+            closed_rb = endpoints.revert_configuration_change(deployment_id=dep_id)
+        self.assertEqual((closed_rb["status"], closed_rb["disposition"], closed_rb["reason_code"]),
+                         ("REJECTED", "DIRECT_CHANGE_CLOSED", "direct_change_revert_closed"), closed_rb)
+        self.assertEqual(endpoints.FrappeDeploymentAdapter().get_deployment_record(dep_id)["status"], "APPLIED")
+
         # Soft-quarantine rollback preserves column and customer data while hiding field
         rb_res = endpoints.revert_configuration_change(deployment_id=dep_id)
         self.assertTrue(rb_res["success"], rb_res)

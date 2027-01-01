@@ -55,3 +55,32 @@ Unknown.
 ## Next step
 BPL-050: after #1244 is on main, the bench case of a single option removal in the compiler's shape with its rollback,
 and the engine test files and the phase-0 proofs script moved to the versioned 0.1.0 sample names.
+
+## Second part: the revert of a direct field or property deployment
+- `apps/engine/change_engine/change_engine/guarded_apply/rollback_engine.py`: the check is now named `adapter_only_here`
+  (it covers the direct field, property and workflow endpoints). The revert endpoint refuses the undo of a direct field
+  or property deployment inside the engine on a machine that is not dev or test, in the same place as the undo of a
+  direct workflow deployment (after the role and site checks, before its hold), with `DIRECT_CHANGE_CLOSED`
+  (`direct_change_revert_closed`) and nothing written. A deployment the adapter made answers `adapter_rollback_only` and
+  an unknown id `DEPLOYMENT_NOT_FOUND`, as before.
+- `apps/engine/change_engine/change_engine/api/endpoints.py`: uses the new name.
+- `apps/engine/change_engine/change_engine/tests/test_bpl_050_direct_changes.py`: the revert of a direct field and a
+  direct property deployment, through the engine and through the endpoint; the answers that stay as they were.
+- `apps/engine/change_engine/change_engine/tests/test_ce_sec_005_real_bench.py`: test_03 also checks that the revert of
+  its direct field deployment refuses with no machine name set and leaves the deployment applied.
+- `docs/decisions/ADR-0197-new-fields-carry-their-reorder-and-workflows-change-only-through-the-adapter.md` (Proposed):
+  title, item 1 (every artifact schema the adapter takes), item 2 (fields, properties and workflows, and their undo) and
+  the consequences follow the code.
+- `apps/engine/change_engine/change_engine/adapter/README.md`: the revert of a direct field or property deployment.
+- `apps/engine/change_engine/change_engine/tests/test_phase2_property_setter.py`: the class runs the revert inside a
+  stand-in engine with a site, so it names a test machine (as `test_phase3_workflow.py` does).
+- ADR-0197 and the README, the workflow cases (findings 1 and 2 of Eldon's side's read of #1250, checked in the code): a
+  workflow the record holds put aside and switched on again by the direct endpoint stops the adapter's workflow steps
+  on its type, like one the record does not hold; where it runs, a direct deploy under a new name switches the approved
+  workflow off.
+- Base: main after #1250.
+
+Tests: every test step of the `tests-engine` job from the security tests to the cross-tenant isolation tests, in CI
+form, one process per step: all green with the property setter test change (the BPL-050 step: 508 passed; the policy
+unit step: 13, 11 and 18 tests OK). No older test is answered by the new refusal; the property setter tests name a test
+machine. Docs, hygiene and secret checks pass. Not run here: the real bench (test_03 changed).

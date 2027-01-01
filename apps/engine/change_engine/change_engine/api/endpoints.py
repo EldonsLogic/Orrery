@@ -72,7 +72,7 @@ from change_engine.guarded_apply.property_setter_engine import execute_property_
 from change_engine.guarded_apply.rollback_engine import (
     AUTHORIZED_ROLLBACK_ROLES,
     adapter_made,
-    direct_workflow_closed,
+    adapter_only_here,
     execute_rollback,
     inspection_failed as rollback_inspection_failed,
 )
@@ -2830,7 +2830,7 @@ def _direct_change_closed(deployment_id: Any, start_time: float, **extra: Any) -
     """BPL-050: inside the engine, on a site that is not a dev or test machine, the direct field and property endpoints
     answer this refusal before anything is written. The same test as the direct workflow endpoints (`CHANGE_ENGINE_ENV`
     unset or unknown counts as production; a check that cannot be read refuses). None: the endpoint runs."""
-    if not direct_workflow_closed(_in_frappe_request()):
+    if not adapter_only_here(_in_frappe_request()):
         return None
     return {
         "deployment_id": deployment_id,
@@ -3448,7 +3448,7 @@ def apply_workflow_change(
     if site_rejection:
         return site_rejection
 
-    if direct_workflow_closed(_in_frappe_request()):
+    if adapter_only_here(_in_frappe_request()):
         # BPL-050: on a site that is not a dev or test machine a workflow changes only through the adapter, whatever
         # the caller passes; no workflow is written here
         return {

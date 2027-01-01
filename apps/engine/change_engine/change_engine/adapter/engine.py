@@ -1339,7 +1339,7 @@ class ChangeEngineAdapter:
                 if named is None or not listed.issuperset(named):
                     raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/steps/{i}"})
         if answered():
-            return  # ADR-0041: a finished apply or rollback sent again, same key and input, gets its stored outcome
+            return  # ADR-0041: a retry with the same key gets its stored outcome
         held = _held_components(site)
         if held is None:
             raise AdapterError("component_not_eligible", {"pointer": "/components"})
@@ -1352,8 +1352,8 @@ class ChangeEngineAdapter:
                 raise AdapterError("component_not_eligible", {"pointer": prefix + "/components"})
 
     def _answered_before(self, tenant: str, op: str, inp: dict[str, Any]) -> bool:
-        """True when `_acquire` will answer this apply or rollback from a stored outcome: its key is finished (`done`, a
-        row that is never deleted) with the same input. A run still in progress is not finished."""
+        """True when this apply or rollback key has a stored outcome for the same input (ADR-0041); a run still in
+        progress has none."""
         key = inp.get("idempotencyKey")
         if op not in ("apply", "rollback") or not isinstance(key, str):
             return False
@@ -1679,10 +1679,9 @@ class ChangeEngineAdapter:
         )
         unpaired = self._unpaired_reorders(artifact) if forward else set()
         # BPL-050: on the engine, for a production adapter, a new field on a type the record holds comes with the reorder
-        # of that type (the compiler derives it since schema 0.2.0); older and pre-binding artifacts are not judged here
+        # of that type (the compiler derives it since schema 0.2.0), in every artifact schema this adapter takes
         unplaced = (self._unplaced_field_adds(site, artifact["steps"])
-                    if self.frappe_backend is not None and self._production
-                    and artifact.get("artifactSchema") not in PRE_BINDING_SCHEMAS else set())
+                    if self.frappe_backend is not None and self._production else set())
         # BPL-050 fix round 2 (contract 9.4 items 1, 2 and 6): in an artifact with an order step (a field reorder or an
         # option step, forward or inverse), steps out of the contract's phase order never plan, the forward's nor (on
         # apply) the stored inverse's: a reorder runs after the additions and before the removals

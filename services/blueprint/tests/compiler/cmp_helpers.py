@@ -45,9 +45,9 @@ def registry(mans: list[dict] | None = None) -> Registry:
 _DEFAULT = object()
 
 
-def compile_fixture(bp=_DEFAULT, reg=_DEFAULT, mp=_DEFAULT, environment="sandbox"):
+def compile_fixture(bp=_DEFAULT, reg=_DEFAULT, mp=_DEFAULT, environment="sandbox", **more):
     return compile_blueprint(blueprint() if bp is _DEFAULT else bp, registry() if reg is _DEFAULT else reg,
-                             mapping() if mp is _DEFAULT else mp, environment=environment)
+                             mapping() if mp is _DEFAULT else mp, environment=environment, **more)
 
 
 def codes(result) -> set[str]:

@@ -2,9 +2,10 @@
 
 - On a production adapter over the engine, a new field on a type the site's record already holds comes with the reorder
   of that type's fields (the compiler derives one for every add since schema 0.2.0); without it the change never plans,
-  applies or rolls back. With it, the engine holds the record's field order after the apply. A restore of a removed field, a field
-  of a type the same change adds, and pre-binding artifacts are not judged by this rule; neither is an adapter that is
-  not production.
+  applies or rolls back. With it, the engine holds the record's field order after the apply. A restore of a removed field
+  and a field of a type the same change adds are not judged by this rule; neither is an adapter that is not production.
+  A pre-binding 0.1.0 artifact, which a production adapter takes on a sandbox site only, is judged the same way (this
+  adapter does not take schema 0.2.0).
 - The phase order (contract 9.4 items 1 and 2): a step whose `phase` number is not its kind's is refused even when the
   numbers still rise; the stored inverse decides too whether an artifact has an order step.
 """
@@ -17,10 +18,11 @@ import pytest
 from change_engine.adapter import frappe_backend as engine_backend
 from change_engine.adapter.engine import ChangeEngineAdapter
 from change_engine.tests.test_bpl_012_engine_adapter import _seal
-from change_engine.tests.test_bpl_050_options_production import GSB, _production_site, _reasons
-from change_engine.tests.test_bpl_050_value_keys import _engine_site, _t_add, _t_art, _t_quarantine, _t_reorder
+from change_engine.tests.erp_046_harness import DurableStandIn
+from change_engine.tests.test_bpl_050_options_production import GSB, _production_site, _reasons, _tier_initial
+from change_engine.tests.test_bpl_050_value_keys import _backend, _engine_site, _t_add, _t_art, _t_quarantine, _t_reorder
 from change_engine.tests.test_erp_046_component_binding import (
-    _at_rev1_with_options, _one_step_each, _option_variant, bound, call, ctx, snapshot,
+    _at_rev1_with_options, _one_step_each, _option_variant, at_rev1, bound, call, ctx, snapshot,
 )
 
 CUSTOMER = "/entities/customer/fields"
@@ -134,17 +136,91 @@ def test_a_restore_is_not_judged_so_the_rollback_of_a_single_field_removal_appli
     assert _record_fields(a) == held
 
 
-def test_the_rule_is_for_a_production_adapter_and_bound_artifacts_only(engine_env, monkeypatch):
-    """Scope, as the README says: a sandbox engine site under a test adapter, and a pre-binding artifact, are not judged
-    by this rule."""
+def test_the_rule_is_for_a_production_adapter_only(engine_env, monkeypatch):
+    """Scope, as the README says: a sandbox engine site under a test adapter is not judged by this rule."""
     plan = call(_engine_site(), "plan", _sample())["result"]
     assert plan["verdict"] != "rejected", plan
     b = _production_site(monkeypatch)
-    old = _sample()
-    old["artifactSchema"] = old["inverse"]["artifactSchema"] = "0.1.0"
-    judged = b._evaluate(b.store.get_site("t_alpha"), _seal(old))
-    assert judged["steps"][0].get("reasonCode") is None, judged
     assert b._evaluate(b.store.get_site("t_alpha"), _sample())["steps"][0].get("reasonCode") == "definition_conflict"
+
+
+def _production_adapter(monkeypatch, site_class, initial):
+    """A production adapter over a production backend, on a site of `site_class` built from `initial`."""
+    backend, _sim = _backend()
+    monkeypatch.setattr(backend, "_production", True)
+    a = ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"), frappe_backend=backend)
+    assert a._production and a.require_binding
+    at_rev1(a, site_class=site_class, initial=initial)
+    return a
+
+
+def _production_adapter_on_a_sandbox_site(monkeypatch):
+    """A sandbox-class site: the only place a production adapter takes a pre-binding artifact (contract 4.4)."""
+    return _production_adapter(monkeypatch, "sandbox", _tier_initial())
+
+
+def _pre_binding(art, schema):
+    old = copy.deepcopy(art)
+    for part in (old, old["inverse"]):
+        part["artifactSchema"] = schema
+        part["components"] = [{k: v for k, v in c.items() if k in ("id", "version")} for c in part["components"]]
+    return _seal(old)
+
+
+def test_a_pre_binding_artifact_on_a_production_adapter_needs_the_reorder_of_that_type_too(engine_env, monkeypatch):
+    """Schema 0.1.0 on a sandbox site: a new field on a held type without the reorder of that type never plans or
+    applies; with an explicit reorder it applies and the engine holds the record's order. Schema 0.2.0 is not taken by
+    this adapter at all."""
+    a = _production_adapter_on_a_sandbox_site(monkeypatch)
+    before = snapshot(a)
+    art = _pre_binding(_sample(), "0.1.0")
+    plan = call(a, "plan", art)["result"]
+    assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("blocked", "definition_conflict"), plan
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] == "rejected", out
+    assert snapshot(a) == before
+    refused = call(a, "plan", _pre_binding(_sample(), "0.2.0"))
+    assert not refused["ok"] and refused["error"]["code"] == "unsupported_contract_version", refused
+    after = [*HELD, "payment_terms_days"]
+    explicit = {k: v for k, v in _field_reorder(after, after).items() if k != "derivedFrom"} | {"sourceOps": [CUSTOMER]}
+    art = _pre_binding(_art([_field_add(), explicit], [copy.deepcopy(explicit), _field_quarantine()]), "0.1.0")
+    plan = call(a, "plan", art)["result"]
+    assert plan["verdict"] != "rejected", plan
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _engine_fields(a, _record_fields(a)) == _record_fields(a) == after
+
+
+def test_a_relation_added_after_the_first_reorder_leaves_the_field_order_the_record_and_the_engine_share(engine_env, monkeypatch):
+    """A relation is not part of the field order (the record keeps relations in their own list; there is no relation
+    reorder): its reference field goes where the engine puts a new field, and the order of the record's fields on the
+    engine does not change, at apply and at rollback. So `relation.add` is not judged by the field rule."""
+    initial = copy.deepcopy(_tier_initial())
+    initial["steps"][0]["params"]["definition"]["relations"] = []  # the type holds a relation list
+    a = _production_adapter(monkeypatch, "production", _seal(initial))
+    first = _add_with_reorder()
+    assert call(a, "apply", first, token=call(a, "plan", first)["result"]["planToken"])["result"]["status"] == "applied"
+    order = _record_fields(a)
+    assert _engine_fields(a, order) == order
+    rev = a.call("site_status", ctx(), {})["result"]["applied"]["revision"]
+    relation = {"seq": 1, "phase": 5, "kind": "relation.add", "pointer": "/entities/customer/relations/referrer",
+                "subject": {"kind": "relation", "id": "referrer", "parents": [{"kind": "entity", "id": "customer"}]},
+                "impact": "data_shape", "ddlImpact": "additive", "reversible": True,
+                "params": {"definition": {"id": "referrer", "target": "customer", "cardinality": "one", "kind": "reference",
+                                          "labels": {"ar": "r", "en": "Referrer"}}},
+                "sourceOps": ["/entities/customer/relations/referrer"]}
+    art = copy.deepcopy(_art([relation], [dict(relation, phase=15, kind="relation.quarantine", ddlImpact="none")]))
+    art["blueprint"]["base"], art["blueprint"]["target"] = copy.deepcopy(rev), {**rev, "revision": rev["revision"] + 1}
+    art["inverse"]["blueprint"] = {**art["inverse"]["blueprint"], "base": art["blueprint"]["target"], "target": rev}
+    art = _seal(art)
+    plan = call(a, "plan", art)["result"]
+    assert plan["verdict"] != "rejected", plan
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _record_fields(a) == order and _engine_fields(a, order) == order
+    back = call(a, "rollback", art)
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert _record_fields(a) == order and _engine_fields(a, order) == order
 
 
 def test_only_a_field_reorder_of_the_same_type_places_the_new_field(engine_env, monkeypatch):

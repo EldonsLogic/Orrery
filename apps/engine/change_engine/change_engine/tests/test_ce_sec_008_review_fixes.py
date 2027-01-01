@@ -39,6 +39,16 @@ def types_ns(**kw):
     return SimpleNamespace(**kw)
 
 
+def _on_a_test_machine(case):
+    """BPL-050: the direct field, property and workflow endpoints run on a dev or test machine only; these tests call
+    them inside a stand-in engine."""
+    from unittest import mock
+
+    patcher = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 SECRET = "SECRET-dsn host=db-internal-7 user=svc"
 ADMIN = ["System Manager"]
 
@@ -961,6 +971,9 @@ def _frappe_stub(site):
 
 
 class TestR3SiteIdentityIsTrustedAndCanonical(unittest.TestCase):
+    def setUp(self):
+        _on_a_test_machine(self)
+
     def test_a_site_that_is_not_canonical_is_refused_before_any_effect(self):
         bench = _Bench()
         adapter = bench.new_adapter()
@@ -1106,6 +1119,9 @@ _ADD_X = "ADD COLUMN `custom_x` varchar(140)"
 
 
 class TestR4SiteIdentityIsTheOneTheBackendBinds(unittest.TestCase):
+    def setUp(self):
+        _on_a_test_machine(self)
+
     def _rpc(self, bench, adapter, **kw):
         from unittest import mock
 
@@ -1150,6 +1166,10 @@ class TestR4SiteIdentityIsTheOneTheBackendBinds(unittest.TestCase):
 
 class TestR5OneAuthoritativeSiteIdentity(unittest.TestCase):
     """Round 5 (High): every spelling of one site must map to ONE lock and audit scope, or be refused."""
+
+    def setUp(self):
+        _on_a_test_machine(self)
+
 
     _rpc = TestR4SiteIdentityIsTheOneTheBackendBinds._rpc
 

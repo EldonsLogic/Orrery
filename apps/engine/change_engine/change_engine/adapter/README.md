@@ -184,6 +184,21 @@ Custom Role: while one exists for the report, it still decides who can read it. 
 after two checks (#1042 round 2): no later deployment of the report is still applied (asked first, `report_newer_deployment`,
 also when this adapter made the later one), and the report is still the row it wrote (`report_unverifiable`,
 `report_changed`); its stored outcome keeps that row, so the direct endpoint can tell our switched-off report from a person's.
+**On a site that is not a dev or test machine, the direct field and property endpoints refuse** (BPL-050). Inside the
+engine, unless `CHANGE_ENGINE_ENV` names a dev or test machine (unset or unknown counts as production; a check that cannot
+be read refuses), the direct field endpoint (`apply_configuration_change` with a field) and the direct property endpoint
+(`apply_property_setter_change`, also reached through `apply_configuration_change` with a property) answer
+`DIRECT_CHANGE_CLOSED` (`adapter_only`) after the role and site checks (the field endpoint also after the zone rules) and
+before anything is written. The revert endpoint does the same for the undo of a direct field or property deployment:
+after the role and site checks, before its hold, with nothing written (`DIRECT_CHANGE_CLOSED`,
+`direct_change_revert_closed`); a deployment this adapter made is refused earlier (`adapter_rollback_only`, below), and an
+unknown id is `DEPLOYMENT_NOT_FOUND`. The direct workflow endpoints do the same with their own code
+(`DIRECT_WORKFLOW_CLOSED`, below). A field or property change that the direct endpoints made on a machine that now runs as
+such a site has no undo through the revert endpoint. This adapter does not change, hide or restore a field it did not
+place, and refuses an add of a field with that name (`protected_subject`), so such a field and a direct property change
+on it stay as they are: to take them back, a person stops and asks both founders; no plan row covers it yet. A direct
+property change on a field this adapter placed is written over by the next approved change of that property through the
+adapter (read in the code, not run; ADR-0197).
 **Changes this adapter made never go back through the revert endpoint** (#979 M3, Eldon's answer of 2026-12-24, option 1).
 The endpoint refuses them before any hold, with nothing written (`adapter_rollback_only`): fields, property setters,
 workflows, reports and field orders alike. They go back only by the adapter's own rollback, which asks for approval
@@ -526,12 +541,15 @@ through the adapter there is never a moment with no workflow on its type:
   or unknown counts as production; a check that cannot be read refuses), with `DIRECT_WORKFLOW_CLOSED`: the deploy before
   any workflow write (`adapter_only`), the revert before its hold (`direct_workflow_revert_closed`; a workflow deployment
   the adapter made is refused earlier, `adapter_rollback_only`) (BPL-050, ADR-0197). On such a site a workflow changes only
-  through the adapter. A workflow that the direct endpoint put on a machine that now runs as such a site is no longer
-  reverted by that endpoint. If it has the name and type of a workflow the record holds, the next approved change of
-  that workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). If the record
-  does not hold it and it is on, every workflow step on its type is refused (`protected_subject`, below) and this code
-  has no way back: a person stops and asks both founders; no plan row covers it yet. One that is off and has another
-  name does not stop the adapter's steps and stays on the engine as it is.
+  through the adapter. A workflow that the direct endpoint put on a machine that now runs as such a site has no undo
+  through the revert endpoint. If it has the name and type of a workflow the record holds live, the next approved change
+  of that workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). Where the
+  direct deploy runs (a dev or test machine), it switches off the workflow that was on for the type, so after one under a
+  new name the approved workflow is off and only the direct one is on. If a direct workflow is on and the record does not
+  hold it live (one the record does not hold, or one the record holds put aside that the direct endpoint switched on
+  again), every workflow step of the adapter on its type is refused (`protected_subject`, below) with nothing written,
+  and this code has no way back: a person stops and asks both founders; no plan row covers it yet. A workflow the direct
+  endpoint made that is off and has another name does not stop the adapter's steps and stays on the engine as it is.
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
   and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). It
@@ -774,8 +792,9 @@ an artifact without levels and digests (schema 0.1.0 or 0.2.0, `component_not_el
 last refusal (`require_binding`) is on by default in every build, test builds included. Only the literal `False` turns it
 off, and only in a build with test hooks, which an environment set to production, empty or unknown refuses. A test that applies an old
 sample to a production site says so by name: `harness.make_old_sample_adapter`, or `make_harness` and
-`make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). The level is the sender's
-claim until artifacts are signed (ERP-054).
+`make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). On a production site each
+part lists every component a step puts to work and every component the site already runs (`component_not_eligible`).
+The level is the sender's claim until artifacts are signed (ERP-054).
 
 ## Option steps on the engine (BPL-050)
 
@@ -802,12 +821,16 @@ a fault, each read on the engine itself. Before any write:
   the removals. The phase comes from the kind (`STEP_PHASES_V1`, the schema's `phasesV1`), so it holds without the
   schema validator too. An artifact with no field reorder and no option step, in the forward or the stored inverse, is not
   judged by this rule;
-- on a production adapter, a bound artifact that adds a new field to a type the site's record already holds carries the
+- on a production adapter, an artifact that adds a new field to a type the site's record already holds carries the
   `field.reorder` of that type (the compiler derives one for every add since schema 0.2.0), else the add is blocked
   (`definition_conflict`), at plan, at apply and at rollback (the stored inverse); with it, the engine holds the record's
-  field order. A restore of a removed field and a field of a type the same artifact adds are not judged; neither are
-  pre-binding artifacts nor an adapter that is not production (for those, the field order section above says how the
-  engine places a field until the first reorder of its type; ADR-0197);
+  field order. This holds for every artifact schema the adapter takes (a pre-binding 0.1.0 artifact reaches a production
+  adapter on a sandbox site only). A restore of a removed field and a field of a type the same artifact adds are not
+  judged; neither is an adapter that is not production (for it, the field order section above says how the engine places
+  a field until the first reorder of its type). A relation is not part of the field order (the record keeps relations in
+  their own list, and there is no relation reorder): `relation.add` puts its reference field where the engine puts a new
+  field and leaves the order of the record's fields on the engine as it was, so it is not judged here
+  (ADR-0197);
 - a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
   a Blueprint field the engine no longer holds stays `subject_missing`;
 - an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.

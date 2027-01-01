@@ -81,7 +81,7 @@ class OwedProcessTests(base.PgCase):
         self.assertEqual(self.acked(w), "2")
         store = self.open()  # a failed meter write in this process stops no other process either
         hold = self.hold(store)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         event = {"event_id": "e_m", "tenant_id": "t_a", "type": "meter.ai_usage"}
         store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=10, tokens=1, event=event, owed_by="op_m")
         store.record_unsettled(UnsettledCharge("op_m", "t_a", hold.hold_id, 10, 1, charge_due=False, event_due=True,
@@ -152,7 +152,7 @@ class OwedProcessTests(base.PgCase):
     def test_a_replay_by_a_process_that_then_dies_owes_its_alert_once(self) -> None:
         store = self.open()
         hold = self.hold(store, cost=40)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         store.record_unsettled(UnsettledCharge(new_op_id(), "t_a", hold.hold_id, 50, 1, Spend(40, 1), attribution=WHO))
         (w,) = self.start([dict(job="settle", layers=A)])
         self.go(w)
@@ -168,7 +168,7 @@ class OwedProcessTests(base.PgCase):
         self.addCleanup(proxy.close)
         store = self.open(port=proxy.port)
         hold = self.hold(store, cost=40)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         proxy.fault = "after"  # committed, answer lost: the store asks again with the same operation id
         outcome = store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=50, tokens=1,
                                event={"event_id": "e_1", "tenant_id": "t_a"}, owed_by="c_1")
@@ -234,7 +234,7 @@ class OwedSqlTests(base.PgCase):
         # Low 1 of the fix-check of #988: the claim token alone does not fence release_owed; its tenant check does.
         store = self.open()
         hold = self.hold(store, B_LAYERS, cost=40, tenant="t_b")
-        store.mark_sent(hold.hold_id, tenant_id="t_b")
+        pg.mark(store, hold, "t_b")
         store.commit(hold.hold_id, tenant_id="t_b", cost_micro_usd=40, tokens=1, owed_by="c_1",
                      event={"event_id": "e_b", "tenant_id": "t_b", "type": "meter.ai_usage"})
         held = "SELECT claim, leased_until FROM gateway_budget.owed WHERE owed_id = $1 AND kind = 'event'"
@@ -247,7 +247,7 @@ class OwedSqlTests(base.PgCase):
     def test_the_readme_query_lists_what_is_owed(self) -> None:
         store = self.open()
         hold = self.hold(store, cost=40)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=50, tokens=1, owed_by="c_1")
         rows = db().admin("SELECT tenant_id, owed_id, kind, owed_at, tries, leased_until FROM gateway_budget.owed "
                           "ORDER BY owed_at")

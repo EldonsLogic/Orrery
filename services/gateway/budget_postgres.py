@@ -66,8 +66,8 @@ _DEAD_SERVER_STATES = ("08", "57P01", "57P02", "57P03")
 # member of gateway_budget_runtime only (so not of the owner role or pg_read_all_data, whether inherited or not), and
 # neither of the two, nor PUBLIC, may own or be granted anything on a table, column or sequence of the schema. A
 # database without the functions of migration 0005 is refused too (it could not write down a failed release), and so is
-# one without the function of 0006 that owes a crash charge's alert (its sweep would charge without owing it). Looking
-# a function up needs no right to run it.
+# one without the function of 0006 that owes a crash charge's alert (its sweep would charge without owing it), and one
+# without the mark of 0010 that keeps a crash charge's usage event. Looking a function up needs no right to run it.
 _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (current_user, 'gateway_budget_runtime')
                            UNION ALL SELECT 0::oid)  -- 0 is PUBLIC
     SELECT EXISTS (SELECT FROM pg_roles r WHERE r.oid IN (SELECT oid FROM mine)
@@ -81,11 +81,12 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
                        WHERE t.attrelid = c.oid AND a.grantee IN (SELECT oid FROM mine))))
         OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace
             AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve_unless_latched',
-                'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
-                'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'release_owed',
-                'owed_of', 'record_release', 'backlog_age', 'due_tenants'))
+                'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of',
+                'mark_sent_owing', 'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed',
+                'release_owed', 'owed_of', 'record_release', 'backlog_age', 'due_tenants'))
         OR to_regprocedure('gateway_budget.record_release(text, text, text, text)') IS NULL
-        OR to_regprocedure('gateway_budget.owe_estimate_charged(text[])') IS NULL"""
+        OR to_regprocedure('gateway_budget.owe_estimate_charged(text[])') IS NULL
+        OR to_regprocedure('gateway_budget.mark_sent_owing(text, text, text, jsonb)') IS NULL"""
 # Owed alert kinds this gateway sends (migrations 0004 and 0006). A row of any other kind is logged, never sent and
 # never cleared, so it waits for a gateway that knows it.
 _ALERT_KINDS = ("overrun", "platform_over_cap", "estimate_charged")
@@ -289,9 +290,12 @@ class PostgresBudgetStore(BudgetStore):
         # hold). In memory only, so a restart loses them and their holds are charged their estimate at the TTL, as
         # before slice C2 (README). Written down by the tenant's next reservation or by `sweep`; never refuses anyone.
         self._releases: dict[str, tuple[str, str]] = {}
-        # By the same operation id: when a flush last tried to write it (monotonic), so a flush tries the releases never
-        # tried first, then the one tried longest ago. Dropped with the release.
+        # By the same operation id: when a sweep last tried to write it (monotonic), and when a reservation did, so each
+        # tries the releases it never tried first, then the one it tried longest ago. Two turn orders: a reservation's
+        # try never moves a release back in the sweep's, so a tenant that reserves between sweeps keeps no release out
+        # of the sweep's count (#1253 review, Low). Dropped with the release.
         self._release_tried: dict[str, float] = {}
+        self._release_tried_on_call: dict[str, float] = {}
         # By the same operation id: (held-back sweeps that counted for this release, the count number that last changed
         # it), so a release never counts because of another, and sweeps that overlap count it once. Dropped with the
         # release; 0 again when a sweep goes on.
@@ -391,10 +395,12 @@ class PostgresBudgetStore(BudgetStore):
             _log.error("budget store charge has no known outcome: id=%s", hold_id)
             raise
 
-    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+    def mark_sent(self, hold_id: str, *, tenant_id: str, event: Mapping[str, Any] | None = None) -> None:
+        """As the port says. The database refuses a mark without the usage event its crash charge owes, or with one
+        that is not the hold's own estimate (migration 0010), so no sent hold is ever charged without its event."""
         self._check_tenant(tenant_id)  # before money is spent, as for a reservation
-        row = self._one("mark", "SELECT * FROM gateway_budget.mark_sent($1, $2, $3)", (hold_id, tenant_id),
-                        self._deadline_s)
+        row = self._one("mark", "SELECT * FROM gateway_budget.mark_sent_owing($1, $2, $3, $4::jsonb)",
+                        (hold_id, tenant_id, _event(event)), self._deadline_s)
         if not isinstance(row["marked"], bool):
             raise _odd("mark")
         if not row["marked"]:
@@ -453,28 +459,30 @@ class PostgresBudgetStore(BudgetStore):
         """Writes down the releases this process kept (one tenant's, or with None all of them), each with its own
         operation id, at most `limit` of them and no new write after `budget_s` (each write has one attempt limit), so
         a reservation stays fast however many are kept; what is left is written by a later call. Never raises and
-        never refuses: a kept release only counts a hold for longer. A write that fails for an outage moves that
-        release to the back and stops the flush, or with `every` (the sweep) the next is still tried. One refused for
-        its content is dropped and logged. Those never tried by a flush go first, then the one tried longest ago.
+        never refuses: a kept release only counts a hold for longer. A write that fails for an outage stops the flush,
+        or with `every` (the sweep) moves that release to the back and the next is still tried. One refused for
+        its content is dropped and logged. Those never tried by a flush of the same kind (the sweep, or a
+        reservation) go first, then the one that kind tried longest ago.
         Returns the SQLSTATE code of each write that failed, by its operation id (None when it had none), and how many
         it wrote down."""
         end, failures, written = time.monotonic() + budget_s, {}, 0
+        tried = self._release_tried if every else self._release_tried_on_call
         with self._pending_lock:
             kept = [(op, t, h) for op, (t, h) in self._releases.items() if tenant_id is None or t == tenant_id]
-            kept.sort(key=lambda k: (k[0] in self._release_tried, self._release_tried.get(k[0], 0.0)))
+            kept.sort(key=lambda k: (k[0] in tried, tried.get(k[0], 0.0)))
         for op_id, tenant, hold_id in kept[:limit]:
             if time.monotonic() >= end:
                 break
             with self._pending_lock:
                 if op_id in self._releases:
-                    self._release_tried[op_id] = time.monotonic()
+                    tried[op_id] = time.monotonic()
             try:
                 self._write_release(op_id, tenant, hold_id, self._attempt_s)
             except _Refused:
                 _log.error("budget hold release refused by the store, not retried: tenant=%s hold=%s", tenant, hold_id)
             except Exception as exc:
-                with self._pending_lock:  # to the back, unless another thread has written it meanwhile
-                    if self._releases.pop(op_id, None) is not None:
+                with self._pending_lock:  # the sweep's turn: to the back, unless another thread has written it
+                    if every and self._releases.pop(op_id, None) is not None:
                         self._releases[op_id] = (tenant, hold_id)
                 failures[op_id] = getattr(exc, "sqlstate", None)
                 if not every:
@@ -485,6 +493,7 @@ class PostgresBudgetStore(BudgetStore):
             with self._pending_lock:
                 self._releases.pop(op_id, None)
                 self._release_tried.pop(op_id, None)
+                self._release_tried_on_call.pop(op_id, None)
                 self._release_waits.pop(op_id, None)
         return failures, written
 
@@ -504,8 +513,9 @@ class PostgresBudgetStore(BudgetStore):
         database: retries at most 50 written-down releases; prunes finished unsettled rows; charges sent holds past
         their TTL their estimate once and ends unsent ones free, except a hold whose release is written down and
         still due (it waits for its release); each charge owes one `estimate_charged` alert in the same transaction
-        (migration 0006), sent by `deliver_owed`; prunes old hold records (README). While a release is still kept
-        here after that write, this sweep charges nothing (unless it goes on, below): it logs the ids and fails
+        (migration 0006) and the usage event kept at its mark (0010), sent by `deliver_owed`; prunes old hold
+        records (README). While a release is still kept here after that write, this sweep charges nothing (unless it
+        goes on, below): it logs the ids and fails
         (BudgetStoreUnavailable), so the housekeeper backs off and its stale alarm sees it. A release refused for its
         content is dropped, so it never holds the charge back. Each kept release has its own count of held-back
         sweeps: a sweep adds one for each release whose own write failed in it, when no failure came from a database

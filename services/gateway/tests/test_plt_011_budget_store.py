@@ -57,6 +57,27 @@ class FakeClock:
         return self.now
 
 
+from gateway.ulid import UlidGenerator  # noqa: E402
+
+
+def estimate_event(hold, input_tokens: int | None = None) -> dict:
+    """The usage event a mark keeps for a crash charge of `hold` (migration 0010): the hold's estimate, marked."""
+    inp = hold.tokens // 2 if input_tokens is None else input_tokens
+    return {"event_id": UlidGenerator().generate(), "type": "meter.ai_usage", "schema_version": 1,
+            "occurred_at": "2027-01-01T00:00:00.000Z", "recorded_at": "2027-01-01T00:00:00.000Z",
+            "tenant_id": hold.tenant_id, "actor": {"kind": "user", "id": "u_1", "role_ids": [], "on_behalf_of": None},
+            "source": {"service": "gateway"}, "correlation_id": "corr_1", "causation_id": None, "subject": None,
+            "data": {"model_id": "model_mid", "tier": "mid", "input_tokens": inp, "output_tokens": hold.tokens - inp,
+                     "cached_tokens": 0, "cost_micro_usd": hold.cost_micro_usd, "purpose": "chat", "agent_id": None,
+                     "estimate": True, "hold_id": hold.hold_id},
+            "data_class": "operational", "trace": {"model_id": "model_mid"}}
+
+
+def mark(store, hold, tenant: str | None = None) -> None:
+    """Mark `hold` sent with the event its crash charge owes, as the router does."""
+    store.mark_sent(hold.hold_id, tenant_id=tenant or hold.tenant_id, event=estimate_event(hold))
+
+
 def _ctx(tenant: str = "t_a", **kw) -> GatewayContext:
     base = dict(tenant_id=tenant, actor_kind="agent", actor_id="agent_x", correlation_id="corr_1", session_id="s1")
     base.update(kw)
@@ -355,8 +376,11 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
         self.assertEqual((err.exception.code, err.exception.reason), ("model_unavailable", "chain_exhausted"))
         self.assertFalse(err.exception.reservation_released)
         self.assertNotIn("late secret", str(err.exception))
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["data"]["cost_micro_usd"], 50)
+        # The reply's own event (the real cost, no mark), then the crash charge's event (the estimate, marked): both
+        # name the hold, so a consumer counts the real one (contract 4 0.13.0).
+        self.assertEqual([(e["data"]["cost_micro_usd"], e["data"].get("estimate")) for e in events],
+                         [(50, None), (50, True)])
+        self.assertEqual(len({e["data"]["hold_id"] for e in events}), 1)
         # Option A of Q-923: the estimate (50) was charged, so the reply corrects it, never adds to it. The late reply
         # is still alerted, with no overrun (contract 6.3 as it reads before Eldon's change: 50). The crash charge owed
         # its own alert (migration 0006), unclaimed, so this call sends it after its own: the estimate it charged.
@@ -869,7 +893,10 @@ class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
         # charge's alert outlives the pruned hold record and is sent too (migration 0006).
         self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts],
                          [("overrun", True, 0), ("estimate_charged", True, 10)])
-        self.assertEqual(len(events), 1)
+        # The reply's event (the real cost) names the original hold although its record is gone, and the crash
+        # charge's event (the estimate, marked) outlives the record too (migration 0010).
+        self.assertEqual([e["data"].get("estimate") for e in events], [None, True])
+        self.assertEqual(events[0]["data"]["hold_id"], events[1]["data"]["hold_id"])
         self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [10, 10])
         self.assertFalse(router.unsettled_charges(store, "t_a"))
         other = _regional(meter, store, _transport(1, 1))

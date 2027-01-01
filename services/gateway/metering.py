@@ -218,6 +218,10 @@ class CallUsage:
     latency_ms: int | None = None
     metadata: Mapping[str, Any] | None = None
     cache_hit: bool = False  # served from the response cache: no provider dispatch, zero usage
+    # Contract 4 0.13.0: the budget hold of the charge (absent without a hold), and `estimate` when the cost is the
+    # held amount because no usable usage came back (the input bound and output limit as tokens, cached 0).
+    hold_id: str | None = None
+    estimate: bool = False
 
     def __post_init__(self) -> None:
         _require_short_str("model_id", self.model_id)
@@ -233,6 +237,14 @@ class CallUsage:
             raise ValueError("cache_hit must be a boolean")
         if self.cache_hit and (inp or self.output_tokens):
             raise ValueError("a response-cache hit must have zero usage")
+        if self.hold_id is not None:
+            _require_short_str("hold_id", self.hold_id)
+        if not isinstance(self.estimate, bool):
+            raise ValueError("estimate must be a boolean")
+        if self.cache_hit and self.hold_id is not None:
+            raise ValueError("a response-cache hit has no hold")
+        if self.estimate and (self.hold_id is None or cached):
+            raise ValueError("an estimate needs its hold and no cached tokens")
         if self.agent_id is not None:
             _require_short_str("agent_id", self.agent_id)
         if self.prompt_version is not None:
@@ -392,6 +404,10 @@ def build_ai_usage_event(
     }
     if usage.cache_hit:  # model-call contract section 8: absent on every other event
         data["cache_hit"] = True
+    if usage.estimate:  # contract 4 0.13.0: `true` or absent, never `false`
+        data["estimate"] = True
+    if usage.hold_id is not None:
+        data["hold_id"] = usage.hold_id
 
     ts = _iso_z(occurred_at)
     return {
@@ -829,7 +845,7 @@ class GatewayMeter:
         cid = call_id or eid
         _require_short_str("call_id", cid)
         ts_dt = occurred_at or self._clock()
-        event = build_ai_usage_event(ctx, usage, cost, event_id=eid, occurred_at=ts_dt)
+        event = build_ai_usage_event(ctx, usage, cost, event_id=eid, occurred_at=ts_dt)  # checked before any hold
 
         from .budget_store import (  # deferred: it imports this module
             Attribution, BudgetStoreUnavailable, Spend, UnsettledCharge, new_op_id)
@@ -861,6 +877,8 @@ class GatewayMeter:
             except BudgetStoreUnavailable as exc:
                 raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",
                                          tenant_id=ctx.tenant_id) from exc
+        if hold is not None:  # the event of a charge that had a hold names it (contract 4 0.13.0)
+            event["data"]["hold_id"] = hold.hold_id
         try:
             record = self._record_locked(ctx, usage, cost, rate, eid, cid, event, enforce_budget, emit_event)
         except BaseException:

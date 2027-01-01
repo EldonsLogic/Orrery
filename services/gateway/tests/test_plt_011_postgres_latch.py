@@ -54,7 +54,7 @@ class LatchProcessTests(base.PgCase):
 
     def owed_commit(self, store, cost: int = 50, charge_id: str | None = None) -> tuple:
         hold = self.hold(store, cost=40)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         return hold, UnsettledCharge(charge_id or new_op_id(), "t_a", hold.hold_id, cost, 1, Spend(40, 1),
                                      attribution=WHO)
 
@@ -213,7 +213,7 @@ class LatchProcessTests(base.PgCase):
         holds = [store.reserve("t_a", kinds[i % 3:] + kinds[:i % 3], cost_micro_usd=10, tokens=1, attribution=WHO,
                                ttl_s=600) for i in range(10)]
         for i, h in enumerate(holds):
-            store.mark_sent(h.hold_id, tenant_id="t_a")
+            pg.mark(store, h, "t_a")
             store.record_unsettled(UnsettledCharge(new_op_id(), "t_a", h.hold_id, 12, 1, Spend(10, 1),
                                                    attribution=WHO))
             store.record_unsettled(UnsettledCharge(new_op_id(), "t_a", None, 3, 1, attribution=WHO,
@@ -305,7 +305,7 @@ class LatchProcessTests(base.PgCase):
         holds = [store.reserve("t_a", kinds, cost_micro_usd=10, tokens=1, attribution=WHO, ttl_s=600)
                  for _ in range(40)]
         for i, h in enumerate(holds):
-            store.mark_sent(h.hold_id, tenant_id="t_a")
+            pg.mark(store, h, "t_a")
             if i % 2:
                 store.record_unsettled(UnsettledCharge(new_op_id(), "t_a", h.hold_id, 12, 1, Spend(10, 1),
                                                        attribution=WHO))
@@ -507,7 +507,7 @@ class LatchSqlTests(base.PgCase):
 
         store = self.open()
         hold = self.hold(store, cost=40)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=40, tokens=1, op_id="op_landed")
         db().advance(7200)
 

@@ -12,6 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_plt_011_budget_store import (  # noqa: E402
+    mark,
     ROUTES,
     FakeClock,
     StoreHooks,
@@ -46,7 +47,7 @@ class SentHoldStoreTests(StoreHooks, unittest.TestCase):
     def held(self, store, cost: int = 40, ttl_s: float = 60, sent: bool = True):
         hold = store.reserve("t_a", LAYERS, cost_micro_usd=cost, tokens=4, attribution=WHO, ttl_s=ttl_s)
         if sent:
-            store.mark_sent(hold.hold_id, tenant_id="t_a")
+            mark(store, hold, "t_a")
         return hold
 
     def test_a_sent_hold_past_its_ttl_is_charged_its_estimate_once_and_an_unsent_one_ends_free(self) -> None:
@@ -67,7 +68,7 @@ class SentHoldStoreTests(StoreHooks, unittest.TestCase):
         store.sweep()  # a second sweep charges nothing more
         self.assertEqual(self.totals(store, TENANT), ([40, 4], [0, 0]))
         with self.assertRaises(HoldNotFound):
-            store.mark_sent(sent.hold_id, tenant_id="t_a")  # ended: may not be sent
+            mark(store, sent, "t_a")  # ended: may not be sent
 
     def test_a_late_reply_corrects_the_estimate_and_never_adds_to_it(self) -> None:
         # (actual cost, swept before the reply) -> overrun only above the estimate of 40; spend is the actual cost.
@@ -93,9 +94,9 @@ class SentHoldStoreTests(StoreHooks, unittest.TestCase):
         store = self.store(clock=self.clock)
         hold = self.held(store, sent=False)
         with self.assertRaises(HoldNotFound):
-            store.mark_sent(hold.hold_id, tenant_id="t_b")  # another tenant's
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
-        store.mark_sent(hold.hold_id, tenant_id="t_a")  # a repeat is harmless
+            mark(store, hold, "t_b")  # another tenant's
+        mark(store, hold, "t_a")
+        mark(store, hold, "t_a")  # a repeat is harmless
         self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))  # a sent hold can still end free (not reached)
         self.clock.now += 61
         store.sweep()
@@ -110,7 +111,7 @@ class SentHoldStoreTests(StoreHooks, unittest.TestCase):
                     self.clock.now += 61
                 else:
                     other = type(hold)("hold_unknown", "t_a", 1, 1, None)
-                store.mark_sent(other.hold_id, tenant_id="t_a")
+                mark(store, other, "t_a")
 
     def test_a_repeat_mark_past_the_ttl_answers_true(self) -> None:
         # #915 L2: the first mark landed but its reply was lost; the retry comes after the TTL and must not strand
@@ -118,7 +119,7 @@ class SentHoldStoreTests(StoreHooks, unittest.TestCase):
         store = self.store(clock=self.clock)
         hold = self.held(store)
         self.clock.now += 61
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        mark(store, hold, "t_a")
         self.assertEqual(self.totals(store, TENANT), ([0, 0], [40, 4]))
         store.sweep()
         self.assertEqual(self.totals(store, TENANT), ([40, 4], [0, 0]))
@@ -129,7 +130,7 @@ class SentHoldStoreTests(StoreHooks, unittest.TestCase):
         store = self.store(clock=self.clock)
         hold = self.held(store)
         self.clock.now += 61
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        mark(store, hold, "t_a")
         self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))
         for _ in range(2):
             store.sweep()
@@ -143,9 +144,9 @@ class SentHoldRouterTests(StoreHooks, unittest.TestCase):
         seen: list = []
         mark = store.mark_sent
 
-        def spy(hold_id, *, tenant_id):
+        def spy(hold_id, *, tenant_id, event=None):
             seen.append("mark")
-            return mark(hold_id, tenant_id=tenant_id)
+            return mark(hold_id, tenant_id=tenant_id, event=event)
         store.mark_sent = spy
 
         def provider(route, req, ctx):
@@ -183,11 +184,11 @@ class SentHoldRouterTests(StoreHooks, unittest.TestCase):
         store = self.store(clock=clock)
         mark = store.mark_sent
 
-        def lost_answer(hold_id, *, tenant_id):
-            mark(hold_id, tenant_id=tenant_id)  # the mark lands
+        def lost_answer(hold_id, *, tenant_id, event=None):
+            mark(hold_id, tenant_id=tenant_id, event=event)  # the mark lands
             clock.now += 61
             store.sweep()
-            mark(hold_id, tenant_id=tenant_id)  # the retry: the real store raises HoldNotFound
+            mark(hold_id, tenant_id=tenant_id, event=event)  # the retry: the real store raises HoldNotFound
         store.mark_sent = lost_answer
         calls: list = []
         meter = _regional_meter()
@@ -244,11 +245,11 @@ class SentHoldRouterTests(StoreHooks, unittest.TestCase):
         mark = store.mark_sent
         marks: list = []
 
-        def second_fails(hold_id, *, tenant_id):
+        def second_fails(hold_id, *, tenant_id, event=None):
             marks.append(hold_id)
             if len(marks) > 1:
                 raise BudgetStoreUnavailable("down")
-            return mark(hold_id, tenant_id=tenant_id)
+            return mark(hold_id, tenant_id=tenant_id, event=event)
         store.mark_sent = second_fails
         calls: list = []
 

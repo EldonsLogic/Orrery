@@ -12,6 +12,7 @@ The limits of the search are the entries below and these:
   iterator of a class. A method name that no class of the three apps has belongs to a library, and a library shows where it is called by
   its own name.
 - Ledger records are no reason to list the record that writes them: rule 10 refuses them by themselves, and every voucher writes them.
+  A record of LEFT_OUT, which a mapping may name itself, is no reason either.
 - Code in the browser and the buttons of a form are no part of what happens when a record is written.
 """
 
@@ -151,7 +152,7 @@ OPEN = {
     (
         "it saves the Journal Entry or the Payment Entry that an invoice is matched with; the function takes no other type"
     ): """
-        erpnext.accounts.utils.reconcile_against_document | doc.make_advance_gl_entries; doc.save | 35d20520ed
+        erpnext.accounts.utils.reconcile_against_document | doc.save | 35d20520ed
         erpnext.accounts.utils.update_reference_in_journal_entry | journal_entry.save | da04965118
         erpnext.accounts.utils.update_reference_in_payment_entry | payment_entry.save; payment_entry.set_missing_values | 714a6c91a4""",
     (
@@ -273,8 +274,4 @@ OPEN = {
         erpnext.controllers.selling_controller.give_back_stock_reservations | Stock Reservation Entry | c2eb79fcb7
         erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.cancel_stock_reservation_entries | Stock Reservation Entry | 3d2e28718f
         erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.create_stock_reservation_entries_for_so_items | Stock Reservation Entry | 13268af551""",
-    (
-        "it moves the dates of the tasks of the same project"
-    ): """
-        erpnext.projects.doctype.project.project.Project.reschedule_tasks_moved_by_holidays | project_task.reschedule_dependent_tasks | ea9d0155bd""",
 }

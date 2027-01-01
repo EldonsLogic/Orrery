@@ -85,8 +85,8 @@ def _list(names, **switches):
 NONE = C.Exceptions({}, {}, {})
 
 
-def _found(source, refused=frozenset(("User",)), exceptions=NONE):
-    saved, other, _, _ = C.deep(C.found, source, set(refused), exceptions)
+def _found(source, exceptions=NONE, left_out=(), by_hand=()):
+    saved, other, *_ = C.deep(C.found, source, set(), dict.fromkeys(left_out, "why"), dict.fromkeys(by_hand, "why"), exceptions)
     return saved, other
 
 
@@ -116,9 +116,47 @@ def test_what_does_not_fit_the_source_is_reported(source):
     assert any("not in the source" in line for line in bad(full | {"Gone"}, by_hand={"Gone": "why"}))
     assert bad(full - {"Rota"}, {"Rota": "why"}) == []
     assert "LEFT_OUT" in bad(left_out={"Plain": "why"})[0] and "LEFT_OUT" in bad(left_out={"Rota": "why"})[0]
-    assert "BY_HAND" in bad(by_hand={"Rota": "why"})[0] and "BY_HAND" in bad(by_hand={"Plain": "why"})[0]
+    assert "BY_HAND" in bad(by_hand={"Rota": "why"})[0] and any("BY_HAND" in line for line in bad(by_hand={"Plain": "why"}))
     assert "switch fields" in bad(full - {"Rota"}, {"Rota": C.SWITCH})[0]
     assert bad(Plain=["rows"]) == [] and "switchFields" in bad(Plain=["gone"])[0]
+
+
+WRITES = {"Writes Rota": "Rota", "Writes Noticed": "Noticed", "Writes Formula": "Formula", "Writes Mail Row": "Mail Row", "Writes Button": "Button"}
+
+
+@pytest.mark.parametrize("line", ["frappe.get_doc('{}', self.ref).save()", "frappe.db.set_value('{}', self.ref, 'note', 'a')",
+                                  "frappe.get_doc('{}', self.ref).db_set('note', 'a')", "frappe.db.sql('update `tab{}` set note = 1')"])
+def test_a_write_counts_whichever_rule_found_the_other_record(source, tmp_path, line):
+    """Found by a job, a shipped file, an expression, a row rule, and by hand: each one, and the record that writes the writer."""
+    codes = {name: _method("on_update", line.format(other)) for name, other in WRITES.items()}
+    codes["Second"] = _method("on_update", line.format("Writes Rota"))
+    codes["Third"] = _method("on_update", line.format("Second"))
+    more, full = _more(source, tmp_path, **codes), EXPECTED | {"Mail Row"}
+    saved = _found(more, by_hand=["Button"])[0]
+    assert codes.keys() <= saved.keys()
+    bad = _problems(more, full | {"Button"}, by_hand={"Button": "why"})  # one run names the whole chain
+    assert {b.split(" is missing")[0] for b in bad} == codes.keys()
+    assert _problems(more, full | {"Button"} | codes.keys(), by_hand={"Button": "why"}) == []
+
+
+def test_a_record_that_is_left_out_or_a_ledger_record_is_no_reason(source, tmp_path):
+    more = _more(source, tmp_path, Case=_method("on_update", "frappe.get_doc('Rota', self.ref).save()"))
+    assert "Case" in _found(more)[0] and "Case" not in _found(more, left_out=["Rota"])[0]
+    assert "Case" not in C.deep(C.found, more, {"Rota"}, {}, {}, NONE)[0]
+
+
+def _adds_nothing(src, ledger, left_out, by_hand, exceptions):
+    """Every rule once more over the full result: no name is new."""
+    saved, other, rows, *_ = C.found(src, ledger, left_out, by_hand, exceptions)
+    full = ({*saved, *rows, *by_hand} | (other.keys() - left_out.keys())) - ledger
+    again, more, _ = C.one_pass(src, C.Walk(src, tuple(exceptions.cuts)), ledger, frozenset(full) - C.EVERYDAY, exceptions)
+    return ({*again, *more, *C.rows_of(src, full | ledger)} - full - ledger) - left_out.keys()
+
+
+def test_a_further_pass_adds_no_name(source, tmp_path):
+    codes = {name: _method("on_update", f"frappe.get_doc('{other}', self.ref).save()") for name, other in WRITES.items()}
+    more = _more(source, tmp_path, **codes, Second=_method("validate", "frappe.db.set_value('Writes Rota', self.ref, 'a', 1)"))
+    assert C.deep(_adds_nothing, more, set(), {}, {"Button": "why"}, NONE) == set()
 
 
 def test_a_job_or_an_app_that_is_not_there_stops_the_search(source, tmp_path):
@@ -222,9 +260,22 @@ def test_an_exception_that_no_longer_fits_is_reported(source, tmp_path):
     assert bad({"Plain.rows": stop}, names=without, Plain=["rows"]) == "" and "can set it up now" in bad({"Plain.rows": stop}, names=without)
 
 
+def test_a_guard_that_an_installation_sets_up_needs_a_word_on_what_runs_then(source, tmp_path):
+    path, digest = "erpnext.mod.doctype.mailer.mailer.Mailer.go", source.digest("erpnext.mod.doctype.mailer.mailer.Mailer.go")
+    names = EXPECTED | {"Mail Row"}
+    (tmp_path / "erpnext/erpnext/setup.py").write_text("import frappe\ndef install():\n    frappe.get_doc('User', 'a').save()\n")
+    after = _more(source, tmp_path, "after_install = 'erpnext.setup.install'\n")
+
+    def bad(src, **installed):
+        found = _problems(src, names, exceptions=C.Exceptions({"User": f"{path}={digest}"}, {}, {}, installed))
+        return [b for b in found if "install" in b.lower()]
+    assert bad(source) == [] and bad(after, User="why") == []
+    assert "say in INSTALLED" in bad(after)[0] and "no installation sets it up" in bad(source, User="why")[0]
+
+
 def test_every_exception_has_a_reason():
     tables = C.engine_rigid_exceptions
-    assert all(len(why.split()) > 5 for why in (*tables.NOT_FOLLOWED, *tables.OPEN))
+    assert all(len(why.split()) > 5 for why in (*tables.NOT_FOLLOWED, *tables.OPEN, *tables.INSTALLED.values()))
     for path, digest in (*C.EXCEPTIONS.cuts.items(), *C.EXCEPTIONS.digests.items()):
         assert path.endswith(".") and not digest or re.fullmatch(r"[0-9a-f]{10}", digest)
 
@@ -251,4 +302,7 @@ def test_the_reasons_and_the_list_agree():
 
 @pytest.mark.skipif(not os.environ.get("ENGINE_SOURCE_DIR"), reason="ENGINE_SOURCE_DIR is not set")
 def test_the_list_fits_the_pinned_source():
-    assert C.problems(C.Source(Path(os.environ["ENGINE_SOURCE_DIR"]), C.SHIPPED), DATA) == []
+    src = C.Source(Path(os.environ["ENGINE_SOURCE_DIR"]), C.SHIPPED)
+    assert C.problems(src, DATA) == []
+    ledger = {*DATA["ledgerRecords"], *DATA["ledgerRepostRecords"]}
+    assert C.deep(_adds_nothing, src, ledger, C.LEFT_OUT, C.BY_HAND, C.EXCEPTIONS) == set()

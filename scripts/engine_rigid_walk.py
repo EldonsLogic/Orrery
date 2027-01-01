@@ -394,9 +394,9 @@ class Body:
 class Reach:
     """What runs when a record is written, or when a job runs, over all records at once."""
 
-    def __init__(self, walk: Walk, roots: dict[str, list[tuple]], config: frozenset, opens: frozenset, into: bool = False):
-        """`into`: go on into the methods of a record that is written, and not only note that it is."""
-        self.w, self.roots, self.config, self.opens, self.into = walk, roots, config, opens, into
+    def __init__(self, walk: Walk, roots: dict[str, list[tuple]], given: frozenset, opens: frozenset, into: bool = False):
+        """`given`: records that a write to puts the writer on the list. `into`: go on into the methods of a record that is written, and not only note that it is."""
+        self.w, self.roots, self.given, self.opens, self.into = walk, roots, given, opens, into
         self.saves: dict[str, list[tuple]] = {}
         self.every, self.back = set(), defaultdict(set)
         todo = [k for keys in roots.values() for k in keys]
@@ -416,16 +416,15 @@ class Reach:
             self.saves[name] = self.w.lifecycle(name)
         return facts["calls"].union(*(self.saves[n] for n in facts["writes"]))
 
-    def why(self, key: tuple, flagged: set[str]) -> set[str]:
-        """What one function does itself that puts a record on the list, or cannot be followed."""
+    def why(self, key: tuple, name: str = "") -> set[str]:
+        """What one function does itself that puts the record `name` on the list, or cannot be followed. A record is no reason for itself."""
         facts, path = self.w.run(key), key[0]
         out = {f"{act} ({path})" for act in facts["acts"] & {"sends", "configures"} if (path, act) not in self.opens}
-        out |= {f"changes {n} ({path})" for n in (facts["writes"] | facts["sets"]) & self.config if (path, n) not in self.opens}
-        out |= {f"writes {n}, which is on the list ({path})" for n in facts["writes"] & flagged - self.config if (path, n) not in self.opens}
+        out |= {f"changes {n} ({path})" for n in (facts["writes"] | facts["sets"]) & self.given - {name} if (path, n) not in self.opens}
         return out | {f"reaches a call that cannot be followed: {call} ({at})" for at, call in facts["open"] if (at, call) not in self.opens}
 
-    def risky(self, flagged: set[str]) -> set[tuple]:
-        out = {k for k in self.every if self.why(k, flagged)}
+    def risky(self) -> set[tuple]:
+        out = {k for k in self.every if self.why(k)}
         todo = list(out)
         while todo:
             new = self.back[todo.pop()] - out
@@ -433,7 +432,7 @@ class Reach:
             todo += new
         return out
 
-    def of(self, name: str, flagged: set[str], risky: set[tuple]) -> tuple[set[str], set[tuple], set[tuple]]:
+    def of(self, name: str, risky: set[tuple]) -> tuple[set[str], set[tuple], set[tuple]]:
         """(reasons, functions that run, exceptions used). A method of an unnamed object counts when an object of that class can exist."""
         why, seen, made, wait, used = set(), set(self.roots[name]), set(), [], set()
         todo = deque(self.roots[name])
@@ -441,7 +440,7 @@ class Reach:
             while todo:
                 key = todo.popleft()
                 facts = self.w.run(key)
-                why |= self.why(key, flagged)
+                why |= self.why(key, name)
                 used |= {o for o in facts["open"] if o in self.opens}
                 used |= {(key[0], x) for x in facts["acts"] | facts["writes"] | facts["sets"] if (key[0], x) in self.opens}
                 made |= facts["makes"]
@@ -464,25 +463,12 @@ class Reach:
                     todo.append(key)
         return why, seen, used
 
-    def each(self, flagged: set[str], risky: set[tuple]) -> dict[str, list[tuple]]:
-        """What each root runs."""
+    def each(self) -> dict[str, set[str]]:
+        """What each root runs (`ran`), which exceptions all of them use (`used`), and why a root counts."""
+        risky, out = self.risky(), {}
         self.used, self.ran = set(), {}
         for name in self.roots:
-            _, self.ran[name], used = self.of(name, flagged, risky)
+            out[name], self.ran[name], used = self.of(name, risky)
             self.used |= used
-        return {name: list(keys) for name, keys in self.ran.items()}
-
-    def flagged(self) -> dict[str, set[str]]:
-        """Record -> reasons, repeated until no record is added because it writes another one."""
-        out: dict[str, set[str]] = {}
-        while True:
-            risky = self.risky(set(out))
-            self.used, self.ran, new = set(), {}, {}
-            for name in self.roots:
-                why, self.ran[name], used = self.of(name, set(out) - {name}, risky)
-                self.used |= used
-                if why:
-                    new[name] = why
-            if new.keys() <= out.keys():
-                return new
-            out = new
+        self.hit = risky
+        return out

@@ -112,7 +112,19 @@ Item; Landed Cost Purchase Receipt; POS Closing Entry Detail; POS Closing Entry 
 POS Invoice Reference; POS Item Group; POS Payment Method; POS Profile User; Payment Order Reference
 """)
 
-NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *UNFOLLOWED, *ROWS]
+# Records whose save writes a listed one, the whole record or one field, and the rows that only these hold.
+WRITERS = _split("""
+Additional Salary; Asset Capitalization; Asset Capitalization Asset Item; Asset Capitalization Service Item;
+Asset Capitalization Stock Item; Asset Movement; Asset Movement Item; Asset Repair; Asset Repair Consumed
+Item; Asset Shift Allocation; Asset Value Adjustment; Campaign Item; Compensatory Leave Request; Customer
+Group Item; Customer Item; Employee Incentive; Employee Performance Feedback; Goal; Gratuity; Installation
+Note; Installation Note Item; Interview Feedback; Leave Encashment; Maintenance Schedule; Maintenance Schedule
+Detail; Maintenance Schedule Item; Maintenance Visit; Maintenance Visit Purpose; Pick List; Pick List Item;
+Pricing Rule Brand; Pricing Rule Item Code; Pricing Rule Item Group; Promotional Scheme; Promotional Scheme
+Price Discount; Promotional Scheme Product Discount; Sales Partner Item; Skill Assessment; Stock Reservation
+Entry; Supplier Group Item; Supplier Item; Territory Item; Training Feedback
+""")
+NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *UNFOLLOWED, *ROWS, *WRITERS]
 SWITCHES = {"Bank": ["plaid_access_token"], "Bank Account": ["integration_id"],
             "Contact": ["google_contacts", "sync_with_google_contacts"],
             "Customer": ["portal_users"], "Event": ["google_calendar", "send_reminder", "sync_with_google_calendar"],

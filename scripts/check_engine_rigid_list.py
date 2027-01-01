@@ -61,7 +61,7 @@ LEFT_OUT = {
     **dict.fromkeys(names("""Account; Accounting Period; Address; Asset Category; Asset Category Account; Asset Finance Book;
     BOM; Bank Transaction; Batch; Brand; Budget; Budget Account; Closed Document; Closing Stock Balance;
     Communication; Cost Center; Coupon Code; Currency; Delivery Note; Delivery Note Item; Depreciation Schedule; Dynamic
-    Link; Event Participants; Item; Item Group; Item Reorder; Job Applicant; Journal Entry Account;
+    Link; Event Participants; Item; Item Group; Item Reorder; Job Applicant; Job Card; Journal Entry Account;
     Note; POS Invoice; POS Invoice Item; Packed Item; Packing Slip; Packing Slip Item; Payment Entry; Payment Entry
     Reference; Price List; Product Bundle; Project Template; Prospect; Purchase Invoice; Purchase Invoice Advance;
     Purchase Invoice Item; Purchase Order; Purchase Order Item; Purchase Receipt; Purchase Receipt Item; Purchase Receipt
@@ -148,7 +148,7 @@ def one_pass(src: Source, walk: Walk, ledger: set[str], given: frozenset, except
         if kind["app"] == "frappe" and name not in PLAIN:
             other[name].add("a record of the framework")
     writes = Reach(walk, {n: walk.lifecycle(n) for n in src.types if n not in ledger}, given, exceptions.open)
-    for name, why in writes.flagged().items():
+    for name, why in writes.each().items():
         saved[name] |= why
     held = {n for n, t in src.types.items() for f in t.get("fields", []) if f.get("fieldtype") == "Code" and f.get("options") in CODE}
     for name, kind in src.types.items():
@@ -158,15 +158,14 @@ def one_pass(src: Source, walk: Walk, ledger: set[str], given: frozenset, except
             saved[name].add("its save checks text that the engine evaluates")
     jobs = {p for app in APPS for p in paths_of(src.hooks[app].get("scheduler_events") or {}) if "." in p}
     runs = Reach(walk, {p: [walk.key(src.function(p, "the scheduled job"), None, {})] for p in jobs}, given, exceptions.open, into=True)
-    flagged = {n for n, why in saved.items() if why}
-    risky = runs.risky(flagged)
-    for path, keys in runs.each(flagged, risky).items():
+    runs.each()
+    for path, keys in runs.ran.items():
         facts = [walk.run(k) for k in keys]
         if not any(f["acts"] or f["sets"] or f["writes"] or f["open"] for f in facts):
             continue
         own = src.funcs[src.function(path, "the scheduled job")]["mod"]
         for k, f in zip(keys, facts):
-            if k in risky or src.funcs[k[0]]["mod"] == own:
+            if k in runs.hit or src.funcs[k[0]]["mod"] == own:
                 for name in f["names"]:
                     other[name].add(f"the scheduled job {path.rsplit('.', 1)[1]} reads it")
     for name, why in src.attached.items():
@@ -178,8 +177,8 @@ def one_pass(src: Source, walk: Walk, ledger: set[str], given: frozenset, except
 def found(src: Source, ledger: set[str], left_out, by_hand, exceptions: Exceptions) -> tuple:
     """(saved, other, row types, functions cut, exceptions used, records that an installation writes), with `saved` and `other` as in `one_pass`. Passes are repeated
     until one adds no name, whichever rule found the names before it. It starts from the source and the tables of this file and
-    never reads the list, so one run reports every name that is missing. The ledger records are no reason here: rule 10 of
-    contracts/engine-mapping.md refuses them by themselves, and every voucher writes them."""
+    never reads the list, so one run reports every name that is missing. The ledger records and LEFT_OUT are no
+    reason here (see the limits in scripts/engine_rigid_exceptions.py)."""
     walk, names = Walk(src, tuple(exceptions.cuts)), frozenset()
     rows: set[str] = set()
     while True:

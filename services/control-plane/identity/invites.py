@@ -4,12 +4,13 @@ invite permission. The permission is resolved here for the verified caller from
 the injected RoleResolver (the tenant's assignment store), never taken as input, and counts only through a role for
 the whole company. An open invite can be withdrawn. It lets nobody in either once its sender has left, was removed or
 paused, has no account or no right to invite any more, has a new second factor or was signed out as stolen, or once the
-company was suspended, also after the lift (`Repository.invite_refused`), and it never brings back somebody who left after it was sent. Somebody who was in the company before waits until their old roles are gone (IDN-093). Only the secret's hash is stored, and audit records the channel kind, never the address."""
+company was suspended, also after the lift (`Repository.invite_refused`), and it never brings back somebody who left
+after it was sent. Somebody who was in the company before waits until their old roles are gone (IDN-093). Only the secret's hash is stored, and audit records the channel kind, never the address."""
 
 import secrets
 
 from .errors import IdentityError
-from .models import OPEN_TENANT, Channel, Invite, Membership, Realm
+from .models import Channel, Invite, Membership, Realm
 from .policy import has_invite_permission, is_company_owner_or_admin, resolve_permissions, resolve_roles
 from .service import IdentityService, secret_hash
 from .tokens import AccessClaims, own_tenant
@@ -77,14 +78,14 @@ class InviteService:
                 or repo.joining_refused(invite, person_id))
             if refused:
                 raise IdentityError(REFUSED.get(refused, "IDN-031"), refused)
-            if self.idn.repo.get_membership(person_id, invite.tenant_id) is not None:
+            if repo.get_membership(person_id, invite.tenant_id) is not None:
                 raise IdentityError("IDN-034")
-            left = self.idn.repo.left_at(person_id, invite.tenant_id)
+            left = repo.left_at(person_id, invite.tenant_id)
             if left is not None and left >= invite.created_at:
                 raise IdentityError("IDN-031", "person_left_since")
             # Both founders: a new invite waits until the old roles are really gone. The invite is not used up by waiting.
             # The company's log says who waits, so that somebody can help: address and secret have matched by now.
-            if self.idn.repo.get_session_high_water(person_id, invite.tenant_id):
+            if repo.get_session_high_water(person_id, invite.tenant_id):
                 ctx.update(tenant=invite.tenant_id, detail=f"invite={h[:12]}")
                 if resolve_roles(self.idn.roles, invite.tenant_id, person_id):
                     raise IdentityError("IDN-093")
@@ -101,7 +102,7 @@ class InviteService:
             # one write (SEC-026): the invite, the person and the company are asked again, the invite is used, and the
             # membership stored only if there is none, its version is above the high-water mark, and the person has not
             # left since the invite. The two questions to the role store are asked right before it, not in it.
-            refused = self.idn.repo.accept_invite(h, now, membership)
+            refused = repo.accept_invite(h, now, membership)
             if refused:
                 raise IdentityError(REFUSED.get(refused, "IDN-031"), refused)
             self.idn.audit.record(at=now, action="membership.create", decision="allow",

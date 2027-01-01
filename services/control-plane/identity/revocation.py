@@ -56,7 +56,8 @@ class Revocation:
         """Every session of the person in every tenant ends, one tenant after the other, and a step that fails spares
         nothing else: the first error is raised at the end. The time is marked on the person before anything else, one
         row for all tenants, so the invites they sent end also where the sessions do not and where the tenants cannot be
-        listed. Only for "logout" it counts as signing out everywhere too. `ended` gets each tenant whose sessions have ended.
+        listed. Only for "logout" it counts as signing out everywhere too. `ended` gets each tenant whose sessions have
+        ended.
         No caller check: only for `end_own_sessions` and for `MfaService` after a factor change (SEC-005)."""
         with self.decision("session.revoke_all", Realm.CUSTOMER, person_id, None, reason):
             invites_left = ()
@@ -80,7 +81,8 @@ class Revocation:
         """The write on the membership ends access and refresh tokens; the refresh families from before are tombstoned
         as well. If the write fails, the log of this tenant says what is left there: its owners can end it. No line where
         the person is paused or the tenant suspended: no session works there, and the line would only say that they are
-        signed in to another tenant. None for a success either, for the same reason: the platform log has it. The answer: the first error."""
+        signed in to another tenant. None for a success either, for the same reason: the platform log has it.
+        The answer: the first error."""
         families = []  # listed before the write, so that a sign-in right after it keeps its own
         unlisted = self._failure(lambda: families.extend(self.repo.families_for(m.person_id, m.tenant_id)))
         kept = self._failure(lambda: self._bump(m, end_invites=True))

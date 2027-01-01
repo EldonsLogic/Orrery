@@ -10,7 +10,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.17.0 |
 | - | Blueprint schema versions: every value `meta.schemaVersion` can have and its schema file, older ones in `blueprint-versions/` (ADR-0144 Proposed; negative examples `examples/invalid/blueprint-schema-version-cases.json`, tests `tests/test_blueprint_versions.py`) | [blueprint-versions.json](blueprint-versions.json) | 0.1.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.3.0 |
-| 3 | Tool API | [tool-api.md](tool-api.md) | 0.10.0 |
+| 3 | Tool API | [tool-api.md](tool-api.md) | 0.10.1 |
 | - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.8.0 |
 | 4 | Event stream (0.2.0 adds the proposed `payment.*` types, ADR-0077; 0.3.0 adds `message.*`, `consent.*` and `meter.message_sent`, ADR-0078; 0.4.0 adds the chat, memory audit and `component_request.*` types and `amended_from_id`, ADR-0084; 0.5.0 adds `data.report_read`, ADR-0126; 0.6.0 adds `message.withdrawn` and the channel `instagram`, ADR-0149; 0.8.0 adds `agent.spend_window_reset`, ADR-0167; 0.10.0 adds `posting_date` on `document.issued`, ADR-0172; 0.11.0 adds `agent.notice_sent`, ADR-0169; 0.12.0 adds `country_pack.pin_changed`, ADR-0166) | [events.md](events.md) | 0.12.0 |
 | - | Connector interface | [connector-interface.md](connector-interface.md) | 0.1.0 |

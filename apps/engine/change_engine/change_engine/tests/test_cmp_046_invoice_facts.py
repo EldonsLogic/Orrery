@@ -8,7 +8,7 @@ patch, the hooks and the labels. The engine is a small fake: Company and Address
 from __future__ import annotations
 
 import contextlib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import io
 import json
 import sys
@@ -48,17 +48,30 @@ class _Engine:
                                                                      "Paris office": "France",
                                                                      "Riyadh office": "Saudi Arabia",
                                                                      "No country office": None}).items()})
-        self.db = SimpleNamespace(get_value=lambda doctype, name, field: self.rows.get((doctype, name)),
+        self.db = SimpleNamespace(get_value=self._get_value,
                                   exists=lambda doctype, name: (doctype, name) in self.rows,
                                   get_single_value=lambda doctype, field: 0)  # tax rounding per row off
         self.unreadable = set()
         self.messages = []
+        self.edited = {}  # an Address's ``modified``, by name: the last time its record was saved
+        self.time_reads = []  # the Address records whose ``modified`` was read
+        self.broken_reads = False  # every read of an Address's ``modified`` raises
+
+    def _get_value(self, doctype, name, field):
+        """The country for any other field (as before); an Address's ``modified`` from ``edited``."""
+        if field == "modified":
+            self.time_reads.append(name)
+            if self.broken_reads:
+                raise RuntimeError("the database read failed")
+            return self.edited.get(name)
+        return self.rows.get((doctype, name))
 
     session = SimpleNamespace(user="Administrator")
 
     def has_permission(self, doctype, ptype="read", doc=None, throw=False):
         name = doc if isinstance(doc, str) else getattr(doc, "name", None)  # a name, or a loaded record
         if doctype != "Customer" and (doctype, name) not in self.rows:
+            self.messages.append(f"{doctype} {name} not found")  # the engine's throw shows it, also when caught
             raise LookupError("the engine loads the record and fails on a missing one")
         return ptype == "read" and name not in self.unreadable
 
@@ -184,9 +197,12 @@ class TestDefaults(unittest.TestCase):
         doc = self._fill(self._saved(first, **{IS: "Yes", AGENT: ""}))
         self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_agent_supply), ("Yes", ""))
         self.assertEqual(doc.custom_uae_answer_source, "c-cppc")
-        doc = self._fill(self._saved(doc, tax_id=None, shipping_address_name="Paris office"))
+        doc = self._fill(self._saved(doc, tax_id=None))
         self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_agent_supply), ("Yes", ""),
-                         "a cleared answer stays blank and is asked at posting")
+                         "kept while the facts the answer rests on stand; a cleared answer stays blank")
+        doc = self._fill(self._saved(doc, shipping_address_name="Paris office"))
+        self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_agent_supply), ("", ""),
+                         "the delivery address changed: asked again (ADR-0142 addendum 2)")
 
     def test_a_reverse_charge_suggestion_follows_the_buyer_answer(self):
         first = self._fill(_Invoice(tax_id=None, **{REG: "No"}))
@@ -549,6 +565,401 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(getattr(missing, SOURCE), "c-cccc")
 
 
+def _label(field):
+    return DOCUMENT_LABELS[facts.LABEL_KEYS[field]][1]
+
+
+# The words that name the answers asked again; a fallback so that the other tests still run without the key.
+ASKED_AGAIN = DOCUMENT_LABELS.get("uae_answers_asked_again", ("", "uae_answers_asked_again"))[1]
+
+
+class TestAskedAgain(unittest.TestCase):
+    """ADR-0142 addendum 2: an answer a person gave on a UAE draft is cleared and asked again when a fact it rests
+    on changes afterwards, also on the save that posts; one given again in that same save is kept."""
+
+    def setUp(self):
+        self.engine = _Engine()
+
+    def _fill(self, doc):
+        facts.fill_defaults(doc, frappe_module=self.engine)
+        return doc
+
+    def _saved(self, doc, **changes):
+        return self._fill(_Invoice(before=_Invoice(**_stored(doc)), **{**_stored(doc), **changes}))
+
+    def _asked(self):
+        return [m for m in self.engine.messages if ASKED_AGAIN in m]
+
+    def _refusal(self, doc):
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(doc, frappe_module=self.engine)
+        return str(caught.exception)
+
+    def test_a_person_s_answer_is_asked_again_when_a_fact_it_rests_on_changes(self):
+        # Each answer's facts: registration the TRN and the billing address; reverse charge both addresses and the
+        # buyer's answer; Implementing State both addresses. Another address record counts as a change.
+        paris = self._fill(_Invoice(tax_id=None, customer_address="Paris office",
+                                    shipping_address_name="Paris office"))
+        dubai = self._fill(_Invoice())
+        no_delivery = self._fill(_Invoice(shipping_address_name=None))
+        abroad_billing = self._fill(_Invoice(customer_address="Paris office"))
+        routes = (
+            ("billing moved", paris, {RC: "No", IS: "No"}, {"customer_address": "Dubai office"}, (RC, IS)),
+            ("both addresses moved", dubai, {IS: "Yes"},
+             {"customer_address": "Abu Dhabi office", "shipping_address_name": "Abu Dhabi office"}, (IS,)),
+            ("TRN changed", abroad_billing, {REG: "Yes"}, {"tax_id": "100000000000011"}, (REG,)),
+            ("delivery set", no_delivery, {IS: "No"}, {"shipping_address_name": "Paris office"}, (IS,)),
+        )
+        for name, first, answers, moved, cleared in routes:
+            with self.subTest(route=name):
+                self.engine.messages.clear()
+                given = self._saved(first, **answers)
+                self.assertEqual({f: getattr(given, f) for f in answers}, answers)
+                self.assertEqual(self._asked(), [])
+                after = self._saved(given, **moved)
+                for field in cleared:
+                    self.assertEqual((getattr(after, field), getattr(after, SOURCE)[facts.ANSWER_FIELDS.index(field)]),
+                                     ("", "p"), field)
+                self.assertEqual(self._asked(), [ASKED_AGAIN + " " + ", ".join(_label(f) for f in facts.ANSWER_FIELDS
+                                                                              if f in cleared)])
+                again = self._saved(after)  # not suggested again: a person answers
+                self.assertEqual({getattr(again, f) for f in cleared}, {""})
+                refusal = self._refusal(self._saved(again, docstatus=1, **{SUPPLY: "2026-12-20"}))
+                self.assertTrue(DOCUMENT_LABELS["uae_buyer_registration_missing"][1] in refusal if REG in cleared
+                                else _label(cleared[-1]) in refusal)
+
+    def test_a_person_s_answer_is_asked_again_even_when_code_would_now_suggest_the_same(self):
+        # "No" typed while the invoice had no delivery address; a UAE delivery address is then chosen. Code would suggest
+        # "No" on a new invoice, but the answer is the person's: it is cleared and asked again, never taken over.
+        given = self._saved(self._fill(_Invoice(shipping_address_name=None)), **{IS: "No"})
+        moved = self._saved(given, shipping_address_name="Abu Dhabi office")
+        self.assertEqual((getattr(moved, IS), getattr(moved, SOURCE)[4], self._asked()),
+                         ("", "p", [ASKED_AGAIN + " " + _label(IS)]))
+
+    def test_a_cleared_buyer_answer_asks_reverse_charge_again_too(self):
+        first = self._fill(_Invoice(tax_id=None))
+        given = self._saved(first, **{REG: "No", RC: "Yes"})
+        self.assertEqual(getattr(given, SOURCE), "ppcccc")
+        after = self._saved(given, tax_id=TRN)
+        self.assertEqual((getattr(after, REG), getattr(after, RC), getattr(after, IS), getattr(after, SOURCE)),
+                         ("", "", "No", "ppcccc"))
+
+    def test_an_answer_given_again_in_the_same_save_as_its_facts_is_kept(self):
+        given = self._saved(self._fill(_Invoice(tax_id=None)), **{REG: "No", RC: "Yes"})
+        both = self._saved(given, tax_id=TRN, **{REG: "Yes", RC: "No"})
+        self.assertEqual((getattr(both, REG), getattr(both, RC), getattr(both, SOURCE)), ("Yes", "No", "ppcccc"))
+        state = self._saved(self._fill(_Invoice()), **{IS: "Yes"})
+        moved = self._saved(state, shipping_address_name="Paris office", **{IS: "No"})
+        self.assertEqual((getattr(moved, IS), getattr(moved, SOURCE)[4]), ("No", "p"))
+        # An answer a person cleared stays blank and is not named again.
+        blank = self._saved(self._saved(self._fill(_Invoice()), **{IS: ""}), shipping_address_name="Paris office")
+        self.assertEqual((getattr(blank, IS), getattr(blank, SOURCE)[4]), ("", "p"))
+        self.assertEqual(self._asked(), [])
+
+    def test_an_answer_typed_where_nothing_is_suggested_is_named_when_a_uae_draft_clears_it(self):
+        typed = self._saved(self._fill(_Invoice()), is_return=1, **{IS: "Yes"})
+        self.assertEqual(getattr(typed, SOURCE)[4], "c")
+        home = self._saved(typed, is_return=0, shipping_address_name="Paris office")
+        self.assertEqual((getattr(home, IS), self._asked()), ("", [ASKED_AGAIN + " " + _label(IS)]))
+
+    def test_an_answer_cleared_with_no_fact_changed_is_not_named(self):
+        # Reverse charge "Yes" typed on a note for a registered buyer: back on a UAE draft code has no suggestion for
+        # it, so it is cleared as before; no fact changed, so the message does not say one did.
+        typed = self._saved(self._fill(_Invoice()), is_return=1, **{RC: "Yes"})
+        home = self._saved(typed, is_return=0)
+        self.assertEqual((getattr(home, RC), self._asked()), ("", []))
+
+    def test_a_fact_changed_by_the_save_that_posts_clears_the_answer_and_posting_is_refused(self):
+        given = self._saved(self._fill(_Invoice()), **{IS: "Yes", RC: "No", SUPPLY: "2026-12-20"})
+        facts.check_before_posting(self._saved(given, docstatus=1), frappe_module=self.engine)  # facts stand: posts
+        posting = self._saved(given, docstatus=1, shipping_address_name="Abu Dhabi office")
+        self.assertEqual((getattr(posting, IS), getattr(posting, SOURCE)[4]), ("", "p"))
+        self.assertIn(_label(IS), self._refusal(posting))
+        self.assertEqual(self._asked(), [ASKED_AGAIN + " " + _label(RC) + ", " + _label(IS)])
+
+    def test_code_s_own_value_that_still_holds_is_not_asked_again(self):
+        first = self._fill(_Invoice())
+        moved = self._saved(first, tax_id="100000000000011", customer_address="Abu Dhabi office",
+                            shipping_address_name="Abu Dhabi office")
+        self.assertEqual((_answers(moved), getattr(moved, SOURCE)),
+                         ({REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: "No"}, "c-cccc"))
+        # The answers whose suggestion rests on no fact of the invoice are kept; a new customer asks them again.
+        person = self._saved(first, **{RBB: "Yes", AGENT: "", PM: "Yes"})
+        moved = self._saved(person, tax_id="", customer_address="Paris office", shipping_address_name="Paris office")
+        self.assertEqual((getattr(moved, RBB), getattr(moved, AGENT), getattr(moved, PM)), ("Yes", "", "Yes"))
+        self.assertEqual(self._asked(), [])
+
+    def test_an_amendment_s_later_answer_is_asked_again_when_its_facts_change(self):
+        amended = self._fill(_Invoice(amended_from="SINV-1", **{**ANSWERED, IS: "Yes", SOURCE: "pppppp"}))
+        self.assertEqual(getattr(amended, IS), "No")
+        given = self._saved(amended, **{IS: "Yes"})
+        self.assertEqual(getattr(given, SOURCE)[4], "p")
+        moved = self._saved(given, shipping_address_name="Paris office")
+        self.assertEqual((getattr(moved, IS), getattr(moved, SOURCE)[4]), ("", "p"))
+
+    def test_a_fact_changed_on_a_note_or_another_company_s_draft_still_asks_again(self):
+        given = self._saved(self._fill(_Invoice()), **{IS: "Yes", REG: "Yes", SUPPLY: "2026-12-20"})
+        self.assertEqual(getattr(given, SOURCE), "c-ccpc")
+        for away, back in (({"is_return": 1}, {"is_return": 0}), ({"is_debit_note": 1}, {"is_debit_note": 0}),
+                           ({"company": "Riyadh Co"}, {"company": "Gulf LLC"})):
+            with self.subTest(away=away):
+                kept = self._saved(given, **away)
+                self.assertEqual((getattr(kept, IS), getattr(kept, SOURCE)), ("Yes", "c-ccpc"), "facts stand")
+                moved = self._saved(given, **away, shipping_address_name="Abu Dhabi office")
+                self.assertEqual((getattr(moved, IS), getattr(moved, SOURCE)), ("", "c-ccpc"))
+                home = self._saved(moved, **back)
+                self.assertEqual((getattr(home, IS), getattr(home, REG)), ("", "Yes"))
+                self.assertIn(_label(IS), self._refusal(self._saved(home, docstatus=1, **ANSWERED_BUT(IS))))
+                # A posted or cancelled invoice is never changed.
+                posted = _Invoice(**{**_stored(given), **away, "docstatus": 1})
+                cancelled = self._saved(posted, docstatus=2, shipping_address_name="Abu Dhabi office")
+                self.assertEqual(getattr(cancelled, IS), "Yes")
+        self.assertEqual(self._asked(), [], "said on a UAE draft only")
+
+
+class TestAddressRecordEdited(unittest.TestCase):
+    """ADR-0142 addendum 2: an address counts as changed also when its record was edited after the invoice was last
+    saved; a person's answer that rests on it is asked again once after any edit of it, on every path. Times as the
+    engine gives them: the stored invoice's as read from the database (a datetime), this save's own as set before the
+    hooks run (a text), the Address's as read (a datetime)."""
+
+    START = datetime(2026, 12, 31, 9, 0, 0)
+
+    def setUp(self):
+        self.engine = _Engine()
+        self.seconds = 0
+
+    def _tick(self):
+        self.seconds += 1
+        return self.START + timedelta(seconds=self.seconds)
+
+    def _edit(self, address):
+        """Any edit of the record (a phone number too): only its time moves, its country stays."""
+        self.engine.edited[address] = self._tick()
+
+    def _saved(self, doc, **changes):
+        stored = _stored(doc)
+        when = stored.get("modified")
+        before = _Invoice(**{**stored, "modified": datetime.fromisoformat(when) if isinstance(when, str) else when})
+        current = _Invoice(before=before, **{**stored, "modified": self._tick().isoformat(" "), **changes})
+        facts.fill_defaults(current, frappe_module=self.engine)
+        return current
+
+    def _first(self, **values):
+        doc = _Invoice(modified=self._tick().isoformat(" "), **values)
+        facts.fill_defaults(doc, frappe_module=self.engine)
+        return doc
+
+    def _asked(self):
+        return [m for m in self.engine.messages if ASKED_AGAIN in m]
+
+    def _refusal(self, doc):
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(doc, frappe_module=self.engine)
+        return str(caught.exception)
+
+    def _given(self, **answers):
+        """A UAE draft, billing in Dubai and delivery in Abu Dhabi, every fact answered by a person or by code."""
+        first = self._first(shipping_address_name="Abu Dhabi office")
+        return self._saved(first, **{SUPPLY: "2026-12-20", **answers})
+
+    def test_each_answer_resting_on_the_edited_address_is_asked_again_once(self):
+        cases = (("Abu Dhabi office", (RC, IS)), ("Dubai office", (REG, RC, IS)))  # delivery; billing
+        for address, cleared in cases:
+            with self.subTest(edited=address):
+                self.engine.messages.clear()
+                given = self._saved(self._given(**{REG: ""}), **{REG: "Yes", RC: "Yes", IS: "Yes"})
+                self.assertEqual(getattr(given, SOURCE), "ppccpc")
+                self._edit(address)
+                after = self._saved(given)
+                self.assertEqual({f: getattr(after, f) for f in (REG, RC, IS)},
+                                 {f: "" if f in cleared else getattr(given, f) for f in (REG, RC, IS)})
+                self.assertEqual(getattr(after, SOURCE), "ppccpc", "still the person's to give")
+                self.assertEqual(self._asked(), [ASKED_AGAIN + " " + ", ".join(_label(f) for f in cleared)])
+                again = self._saved(after, **{REG: "Yes", RC: "Yes", IS: "Yes"})  # answered again: kept
+                kept = self._saved(again)  # once per edit: the next saves keep the answers
+                self.assertEqual((getattr(kept, REG), getattr(kept, RC), getattr(kept, IS)), ("Yes", "Yes", "Yes"))
+                self.assertEqual(len(self._asked()), 1)
+                facts.check_before_posting(self._saved(kept, docstatus=1), frappe_module=self.engine)  # posts
+
+    def test_answers_that_rest_on_no_address_stay_and_code_s_own_values_follow_the_record(self):
+        given = self._given(**{RBB: "Yes", AGENT: "", PM: "Yes", IS: "Yes"})
+        self._edit("Abu Dhabi office")
+        self._edit("Dubai office")
+        after = self._saved(given)
+        self.assertEqual((getattr(after, RBB), getattr(after, AGENT), getattr(after, PM)), ("Yes", "", "Yes"))
+        self.assertEqual((getattr(after, IS), getattr(after, REG)), ("", "Yes"), "IS was a person's; REG code's")
+        code = self._saved(self._given())  # code's own answers: renewed from the record, never asked
+        self._edit("Dubai office")
+        self.assertEqual(_answers(self._saved(code)), _answers(code))
+        self.assertEqual(self._asked(), [ASKED_AGAIN + " " + _label(IS)])
+
+    def test_an_answer_given_in_the_save_that_notices_the_edit_is_a_new_answer_and_stays(self):
+        given = self._given(**{IS: "Yes"})
+        self._edit("Abu Dhabi office")
+        changed = self._saved(given, **{IS: "No"})
+        self.assertEqual((getattr(changed, IS), self._asked()), ("No", []))
+        # On a note's save too: given there, it is tied to its facts from then on and stays.
+        note = self._saved(self._given(**{IS: "Yes"}), is_return=1)
+        self._edit("Abu Dhabi office")
+        typed = self._saved(note, **{IS: "No"})
+        self.assertEqual((getattr(typed, IS), getattr(typed, SOURCE)[4]), ("No", "c"))
+        blank = self._saved(self._saved(self._given(**{IS: ""})), is_return=1)  # cleared by a person
+        self._edit("Abu Dhabi office")
+        typed = self._saved(blank, **{IS: "Yes"})
+        self.assertEqual((getattr(typed, IS), getattr(typed, SOURCE)[4]), ("Yes", "c"))
+
+    def test_the_save_that_posts_notices_the_edit_and_one_round_of_draft_saves_lets_it_post(self):
+        given = self._given(**{IS: "Yes", RC: "No"})
+        self._edit("Abu Dhabi office")
+        posting = self._saved(given, docstatus=1)
+        self.assertEqual((getattr(posting, IS), getattr(posting, RC)), ("", ""))
+        self.assertIn(_label(IS), self._refusal(posting))
+        # A refused posting is rolled back: the stored draft is still ``given``. The way out: save the draft.
+        cleared = self._saved(given)
+        self.assertEqual(getattr(cleared, IS), "")
+        answered = self._saved(cleared, **{IS: "Yes", RC: "No"})
+        facts.check_before_posting(self._saved(answered, docstatus=1), frappe_module=self.engine)
+        # Or give another answer in that draft save: it is new and stays.
+        other = self._saved(given, **{IS: "No"})
+        facts.check_before_posting(self._saved(other, docstatus=1, **{RC: "No"}), frappe_module=self.engine)
+
+    def test_a_note_s_or_another_company_s_save_notices_the_edit_too(self):
+        for away in ({"is_return": 1}, {"is_debit_note": 1}, {"company": "Riyadh Co"}):
+            with self.subTest(away=away):
+                given = self._given(**{IS: "Yes", RC: "No"})
+                kept = self._saved(given, **away)
+                self.assertEqual(getattr(kept, IS), "Yes", "no edit: kept")
+                self._edit("Abu Dhabi office")
+                moved = self._saved(kept, **away)
+                letters = getattr(moved, SOURCE)[1] + getattr(moved, SOURCE)[4]
+                self.assertEqual((getattr(moved, IS), getattr(moved, RC), letters), ("", "", "pp"))
+                home = self._saved(moved, is_return=0, is_debit_note=0, company="Gulf LLC")
+                self.assertEqual(getattr(home, IS), "")
+                self.assertIn(_label(IS), self._refusal(self._saved(home, docstatus=1)))
+        # An answer given on a UAE company's note is recorded under code's letter; an edit after it asks it again.
+        typed = self._saved(self._given(), is_return=1, **{IS: "Yes"})
+        self.assertEqual(getattr(typed, SOURCE)[4], "c")
+        self._edit("Abu Dhabi office")
+        self.assertEqual(getattr(self._saved(typed), IS), "")
+        self.assertEqual(self._asked(), [], "said on a UAE draft only")
+        # Back on the UAE draft straight after the edit: cleared there, and named.
+        home = self._saved(typed, is_return=0)
+        self.assertEqual((getattr(home, IS), getattr(home, SOURCE)[4]), ("", "p"))
+        self.assertEqual(self._asked(), [ASKED_AGAIN + " " + _label(IS)])
+
+    def test_times_that_cannot_be_compared_count_as_not_edited_so_nobody_is_stuck(self):
+        given = self._given(**{IS: "Yes"})
+        stamp = datetime.fromisoformat(given.modified)
+        for name, edited, invoice in (("same time", stamp, {}), ("before the last save", stamp.replace(second=0), {}),
+                                      ("not a time", "yesterday", {}), ("no time", None, {}),
+                                      ("text", (stamp.replace(microsecond=1)).isoformat(" "), {"modified": None})):
+            with self.subTest(name):
+                self.engine.edited["Abu Dhabi office"] = edited
+                self.assertEqual(getattr(self._saved(_Invoice(**{**_stored(given), **invoice})), IS), "Yes")
+        self.engine.edited["Abu Dhabi office"] = stamp.replace(microsecond=1, tzinfo=timezone.utc)
+        self.assertEqual(getattr(self._saved(given), IS), "Yes", "a time with a zone cannot be compared")
+        self.engine.edited["Abu Dhabi office"] = stamp.replace(microsecond=1).isoformat(" ")
+        self.assertEqual(getattr(self._saved(given), IS), "", "a time given as text is read")
+        # An address the saving user may not read: the record's time is not used, as its country is not (the engine
+        # itself refuses such a user's own save). A record that no longer exists has no time. Nothing is asked.
+        for hide in ("unreadable", "deleted"):
+            with self.subTest(hide):
+                engine = self.engine = _Engine()
+                given = self._given(**{IS: "Yes", RC: "No"})
+                self._edit("Abu Dhabi office")
+                if hide == "unreadable":
+                    engine.unreadable.add("Abu Dhabi office")
+                else:
+                    del engine.rows[("Address", "Abu Dhabi office")]
+                engine.time_reads.clear()
+                saved = self._saved(self._saved(given))
+                self.assertEqual(getattr(saved, IS), "Yes")
+                self.assertNotIn("Abu Dhabi office", engine.time_reads)
+                self.assertNotIn(_label(IS), " ".join(engine.messages))
+                self.assertNotIn("not found", " ".join(engine.messages))
+        # A time later than this save's own (a clock set back) is used only once that time has passed: asked once.
+        self.engine = _Engine()
+        given = self._given(**{IS: "Yes"})
+        self.engine.edited["Abu Dhabi office"] = datetime.fromisoformat(given.modified).replace(minute=30)
+        early = self._saved(given)
+        self.assertEqual(getattr(early, IS), "Yes")
+        self.seconds += 40 * 60
+        late = self._saved(early)
+        self.assertEqual((getattr(late, IS), getattr(self._saved(late, **{IS: "Yes"}), IS)), ("", "Yes"))
+
+    def test_one_read_per_address_and_save_and_none_without_a_person_s_answer_to_protect(self):
+        same = self._saved(self._first(), **{IS: "Yes", RC: "No"})  # billing and delivery: one record
+        self.engine.time_reads.clear()
+        self._saved(same)
+        self.assertEqual(self.engine.time_reads, ["Dubai office"])
+        code = self._given()  # code's own answers only
+        self.engine.time_reads.clear()
+        self._saved(code)
+        self._saved(code, docstatus=1)
+        self._saved(code, is_return=1)
+        self._saved(code, shipping_address_name="Paris office", **{IS: "Yes"})  # a fact changed: no time needed
+        cleared = self._saved(code, is_return=1, **{IS: ""})  # code's value cleared on a note: blank, code's letter
+        self.assertEqual((getattr(cleared, IS), getattr(cleared, SOURCE)[4]), ("", "c"))
+        self._edit("Abu Dhabi office")
+        self.assertEqual(getattr(self._saved(cleared, is_return=0), SOURCE)[4], "c")
+        self._saved(_Invoice(**{**_stored(same), "modified": None}))  # no time of the stored invoice: no comparison
+        self.assertEqual(self.engine.time_reads, [])
+        # Another market's draft: no read, and a typed answer stays as before.
+        riyadh = self._first(company="Riyadh Co", **{IS: "Yes"})
+        self._edit("Dubai office")
+        self.engine.time_reads.clear()
+        self.assertEqual(getattr(self._saved(self._saved(riyadh)), IS), "Yes")
+        self.assertEqual(self.engine.time_reads, [])
+
+    def test_a_read_that_fails_stops_a_uae_draft_save_and_asks_again_on_a_save_that_skips_the_defaults(self):
+        given = self._given(**{IS: "Yes", RC: "No"})
+        self._edit("Abu Dhabi office")
+        self.engine.broken_reads = True
+        for state in ({}, {"docstatus": 1}):  # a UAE draft save, the save that posts: fail closed
+            with self.subTest(state=state), self.assertRaises(RuntimeError):
+                self._saved(given, **state)
+        for away in ({"company": "Riyadh Co"}, {"is_return": 1}):  # the stored invoice is a UAE company's draft
+            with self.subTest(away=away):
+                self.engine.messages.clear()
+                saved = self._saved(given, **away)  # never stops this save
+                self.assertEqual(getattr(saved, IS), "", "asked again")
+                self.assertEqual(self._asked(), [], "quietly, as on every save that skips the defaults")
+                self.assertEqual(getattr(saved, SOURCE), getattr(given, SOURCE), "still the person's to give")
+                # Nobody is stuck: back on the UAE draft, answered again, saved, posted.
+                self.engine.broken_reads = False
+                back = self._saved(saved, **{"company": "Gulf LLC", "is_return": 0})
+                again = self._saved(back, **{IS: "Yes", RC: "No"})
+                facts.check_before_posting(self._saved(again, docstatus=1), frappe_module=self.engine)
+                self.engine.broken_reads = True
+        # A draft that was never a UAE company's: a failed read changes nothing.
+        self.engine.broken_reads = False
+        riyadh = self._saved(self._first(company="Riyadh Co"), **{IS: "Yes"})
+        self._edit("Dubai office")
+        self.engine.broken_reads = True
+        self.assertEqual(getattr(self._saved(riyadh), IS), "Yes")
+        # An answer a person gave while the draft was a UAE company's is asked again after a failed read on every
+        # later save, also once the draft is saved for another company, and one round then posts.
+        self.engine.broken_reads = False
+        moved = self._saved(self._given(**{IS: "Yes", RC: "No"}), company="Riyadh Co")
+        self.assertEqual(getattr(moved, IS), "Yes")
+        self._edit("Abu Dhabi office")
+        self.engine.broken_reads = True
+        self.engine.messages.clear()
+        again = self._saved(moved)
+        self.assertEqual((getattr(again, IS), getattr(again, SOURCE)), ("", getattr(moved, SOURCE)))
+        self.assertEqual(self._asked(), [])
+        self.engine.broken_reads = False
+        back = self._saved(self._saved(again, company="Gulf LLC"), **{IS: "Yes", RC: "No"})
+        facts.check_before_posting(self._saved(back, docstatus=1), frappe_module=self.engine)
+        # A note of another market with an answer typed on it: a failed read of its company counts as not the UAE's.
+        self.engine.broken_reads = False
+        note = self._saved(self._first(company="Riyadh Co", is_return=1), **{IS: "Yes"})
+        self._edit("Dubai office")
+        self.engine.db.get_value = mock.Mock(side_effect=RuntimeError("the database read failed"))
+        self.assertEqual(getattr(self._saved(note), IS), "Yes")
+
+
 class TestPosting(unittest.TestCase):
     def setUp(self):
         self.engine = _Engine()
@@ -749,6 +1160,105 @@ class TestProfitMarginScheme(unittest.TestCase):
         self.assertIn(f"run-patch --force {second.PATCH}", str(caught.exception))
 
 
+class TestMessagesInThePersonsLanguage(unittest.TestCase):
+    """CMP-046: every message of this module in the person's language, from the catalogue: Arabic when the engine's
+    language for the request starts with "ar", English otherwise (as ``i18n.hijri_fields``). In Arabic a name or
+    number inside the words is isolated and a list takes the Arabic comma; the English words stay as they were."""
+
+    def _engine(self, lang):
+        engine = _Engine()
+        engine.local = SimpleNamespace(lang=lang)
+        return engine
+
+    def test_the_language_is_the_engine_s_language_for_the_request(self):
+        for lang, arabic in (("ar", True), ("ar-AE", True), ("AR", True), (" ar ", True), ("en", False),
+                             ("en-US", False), ("fr", False), ("", False), (None, False), (1, False)):
+            with self.subTest(lang=lang):
+                self.assertIs(facts._Words(self._engine(lang)).arabic, arabic)
+        self.assertFalse(facts._Words(_Engine()).arabic, "no language: English")
+        self.assertFalse(facts._Words(None).arabic)
+
+    def test_the_answers_asked_again_are_named_in_arabic(self):
+        for lang, index, comma in (("ar", 0, "\u060c "), ("en", 1, ", ")):
+            with self.subTest(lang=lang):
+                engine = self._engine(lang)
+                first = _Invoice(**{SUPPLY: "2026-12-20", REG: "Yes", RC: "Yes", IS: "Yes"})
+                facts.fill_defaults(first, frappe_module=engine)
+                moved = _Invoice(before=_Invoice(**_stored(first)), **{**_stored(first),
+                                                                         "shipping_address_name": "Paris office"})
+                facts.fill_defaults(moved, frappe_module=engine)
+                self.assertEqual(engine.messages, [DOCUMENT_LABELS["uae_answers_asked_again"][index] + " " + comma.join(
+                    DOCUMENT_LABELS[facts.LABEL_KEYS[f]][index] for f in (RC, IS))])
+
+    def test_a_refusal_at_posting_names_each_blank_answer_in_arabic(self):
+        engine = self._engine("ar")
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(_Invoice(docstatus=1, **{**ANSWERED, RC: None, IS: None}), frappe_module=engine)
+        names = "\u060c ".join(DOCUMENT_LABELS[facts.LABEL_KEYS[f]][0] for f in (RC, IS))
+        self.assertEqual(str(caught.exception), DOCUMENT_LABELS["uae_special_cases_missing"][0] + f" ({names})")
+
+    def test_the_draft_warnings_are_in_arabic(self):
+        engine = self._engine("ar-AE")
+        facts.fill_defaults(_Invoice(**{SUPPLY: "2026-12-05"}), frappe_module=engine)
+        self.assertEqual(engine.messages, [DOCUMENT_LABELS["uae_invoice_late_after_supply"][0]])
+        engine.messages.clear()
+        facts.fill_defaults(_Invoice(advances=[SimpleNamespace(allocated_amount=50.0)]), frappe_module=engine)
+        self.assertEqual(engine.messages, [DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][0] + " "
+                                           + DOCUMENT_LABELS["uae_advance_allocated_unsupported"][0]])
+
+    def test_a_name_or_number_inside_arabic_words_is_isolated_and_the_english_is_unchanged(self):
+        from change_engine.print_formats.uae_note_compare import CHARGE_EXCEEDS
+        from change_engine.print_formats.uae_vat_account import NUMBERED, OTHER_TAX
+
+        def words(key, index):
+            return DOCUMENT_LABELS[key][index]
+
+        numbered = sorted(NUMBERED)[0]
+        rows = ['"City Fee"', "#2"]
+        accounts = ['"Output VAT"', '"Fees"']
+        cases = (
+            ([numbered], {"named_number": "2300"}, None,
+             lambda i, v, j: f"{words(numbered, i)} {words('uae_vat_account_number', i)} {v('2300')}"),
+            ([OTHER_TAX], {"typed_row_names": rows}, None,
+             lambda i, v, j: f"{words(OTHER_TAX, i)} {words('uae_tax_row_typed_rows', i)} {j(v(r) for r in rows)}"),
+            ([CHARGE_EXCEEDS], {}, accounts,
+             lambda i, v, j: f"{words(CHARGE_EXCEEDS, i)} {j(v(a) for a in accounts)}"),
+            ([facts.SUPPLIER_TRN_NEEDED], {"vat_mark": ("uae_vat_mark_tax_row", 2)}, None,
+             lambda i, v, j: (f"{words(facts.SUPPLIER_TRN_NEEDED, i)} {words('uae_vat_mark_found', i)} "
+                              f"{words('uae_vat_mark_tax_row', i)} {v(2)}.")),
+            ([facts.SUPPLIER_TRN_NEEDED], {"vat_mark": ("uae_vat_mark_yes_to", RC)}, None,
+             lambda i, v, j: (f"{words(facts.SUPPLIER_TRN_NEEDED, i)} {words('uae_vat_mark_found', i)} "
+                              f"{words('uae_vat_mark_yes_to', i)} {words(facts.LABEL_KEYS[RC], i)}.")),
+        )
+        for codes, patched, named, expected in cases:
+            for lang, index, value, join in (
+                    ("ar", 0, lambda t: f"\u2068{t}\u2069", "\u060c ".join), ("en", 1, str, ", ".join)):
+                with self.subTest(code=codes[0], lang=lang), contextlib.ExitStack() as stack:
+                    for name, result in patched.items():
+                        stack.enter_context(mock.patch.object(facts, name, return_value=result))
+                    with self.assertRaises(_Refused) as caught:
+                        facts._refuse(self._engine(lang), _Invoice(**ANSWERED), codes, ([], [], []), named)
+                    self.assertEqual(str(caught.exception), expected(index, value, join))
+
+    def test_a_message_that_cannot_be_put_together_never_stops_a_save(self):
+        engine = self._engine("ar")
+        facts._say(engine, ["no_such_code"])
+        facts._warn_asked_again(engine, ["no_such_field"])
+        self.assertEqual(engine.messages, [])
+
+    def test_every_arabic_word_of_a_uae_message_is_there_names_no_engine_and_no_english_answer(self):
+        group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
+        keys = [key for key in group if key.startswith("uae_")]
+        self.assertGreater(len(keys), 100)
+        for key in keys:
+            with self.subTest(key=key):
+                arabic = group[key]["ar"]
+                self.assertTrue(arabic.strip())
+                for word in ("Frappe", "ERPNext", "frappe", "erpnext", "Yes", "No "):
+                    self.assertNotIn(word, arabic)
+        self.assertIn("«نعم»", group["uae_vat_mark_yes_to"]["ar"])
+
+
 # The code is on the site, the second patch has not run: every field but the profit margin answer.
 WINDOW = tuple(f for f in facts.INSTALLED_FIELDS if f != PM)
 
@@ -867,7 +1377,7 @@ class TestFieldsAndInstall(unittest.TestCase):
         keys = [*facts.LABEL_KEYS.values(), *facts.HELP_KEYS.values(), "uae_supply_date_after_issue",
                 "uae_invoice_facts_not_installed", "uae_invoice_late_after_supply",
                 "uae_advance_allocated_unsupported", "uae_several_deliveries_unsupported",
-                "uae_invoice_posts_but_will_not_print", "uae_buyer_country_needed"]
+                "uae_invoice_posts_but_will_not_print", "uae_buyer_country_needed", "uae_answers_asked_again"]
         for key in keys:
             with self.subTest(key=key):
                 self.assertIs(group[key]["reviewed"], False)

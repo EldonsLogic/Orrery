@@ -3,12 +3,14 @@ from .budget_postgres import PostgresBudgetStore
 from .budget_store import (
     Attribution,
     AttributionSummary,
+    Backlog,
     BudgetStore,
     BudgetStoreUnavailable,
     CommitOutcome,
     Hold,
     HoldNotFound,
     LocalBudgetStore,
+    OldestItem,
     OverrunAlert,
     RegionalBudgetStores,
     SingleBudgetStore,
@@ -54,11 +56,16 @@ from .router import (
     ProviderResponse,
     TransportFailure,
 )
+from .housekeeper import BudgetHousekeeper, HousekeeperConfig
 from .ulid import UlidGenerator, is_valid_ulid
 
 __all__ = [
     "Attribution",
     "AttributionSummary",
+    "Backlog",
+    "BudgetHousekeeper",
+    "HousekeeperConfig",
+    "OldestItem",
     "BudgetAlert",
     "BudgetExceededError",
     "BudgetLayer",

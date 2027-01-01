@@ -2,9 +2,11 @@
 the gateway process, and raises an alarm when something it owes or has due grows old.
 
 Per store and pass, each step on its own, so one that fails never skips the next: `settle_all()` (writes down the
-charges this process kept and replays the due charges of every tenant of the store, with their own operation ids, so a
-due commit lands before the sweep could charge its hold's estimate), then `sweep()` (tries once to write down each
-release this process kept and charges nothing in a pass that leaves one kept, then retries written-down ones, prunes,
+charges this process kept and replays the due charges of every tenant of the store, with their own operation ids, so
+the due commit of a tenant whose replay went through in that pass lands before the sweep could charge its hold's
+estimate), then `sweep()` (tries once to write down each
+release this process kept and charges nothing in a pass that leaves one kept, unless each kept release failed in three
+counted sweeps of its own, then retries written-down ones, prunes,
 ends holds past their TTL and charges sent ones their estimate, each charge owing its alert), then `router.deliver_owed(store)` for every tenant of the store, then `backlog()` for the
 alarm. It is off until it is configured and started: every value has to be given, and nothing runs before `start()`.
 It never raises into the gateway, and no call waits for it or for an outage it meets (a call may wait only for the

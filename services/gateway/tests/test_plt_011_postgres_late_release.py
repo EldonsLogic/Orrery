@@ -829,7 +829,8 @@ class KeptReleaseSweepTests(Case):
                 self.assertEqual(store.sweep(), (hold.hold_id,))  # the third goes on: the usual rule at its TTL
         self.assertIn(f"budget sweep goes on with releases still kept in this process: region=r1 kept=1 tenant=t_a "
                       f"hold={hold.hold_id} sweeps=3", "\n".join(logs.output))
-        self.assertEqual((spent("t_a"), list(store._releases), store._held_sweeps), ([10, 1], ["op_k0"], 0))
+        self.assertEqual((spent("t_a"), list(store._releases), store._release_waits["op_k0"][0]),
+                         ([10, 1], ["op_k0"], 0))
         store.sweep()
         self.assertEqual(store._releases, {})  # written down: too late, with a trace
         self.assertEqual(len(traces(hold.hold_id)), 1)
@@ -842,7 +843,7 @@ class KeptReleaseSweepTests(Case):
                 with self.assertLogs("gateway.budget_postgres", logging.WARNING), \
                         self.assertRaises(BudgetStoreUnavailable):
                     store.sweep()
-        self.assertEqual((store._held_sweeps, spent("t_a")), (0, [0, 0]))
+        self.assertEqual((store._release_waits, spent("t_a")), ({}, [0, 0]))
         self.assertEqual(store.sweep(), ())  # back: written down, the hold ends free
         self.assertEqual((rows("SELECT state FROM gateway_budget.hold"), spent("t_a")), ([("released",)], [0, 0]))
 

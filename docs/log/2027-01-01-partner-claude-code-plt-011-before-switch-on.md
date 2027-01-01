@@ -56,3 +56,17 @@ Unknown.
   try, the settle order's tie-breaks, the owner of `looks_blank`, each blank range, the region check of
   `write_off_release`); each switched off once in a copy is caught. README: a release that keeps failing alone, the
   encoding 0009 needs, alarms repeat on every pass.
+
+## Review round 2 (the other side's read and our fix-check)
+- The held-back count is kept with each release again: a sweep adds one for each release whose own write failed in it
+  while the database took writes; a release kept later starts at 0, one written down or dropped takes its count with
+  it, and the sweep goes on only when it counted and every release still kept has three (then they start at 0). The
+  database is asked before the kept releases are read, and sweeps that overlap in one process count a release once.
+  README, ADR-0138 decision 4 and the docstrings say the same rule.
+- 0009 no longer states the rights of `due_tenants`, so it keeps the rights it had before the file ran (run with and
+  without the README's REVOKE, and with gateways of the 0006 and 0007 versions).
+- The blank test lists every Hebrew and Arabic mark of Unicode 15.0 and says exactly which marks it covers; the marks
+  of other scripts are not listed. Tests cover each end of every listed range and every Hebrew and Arabic mark;
+  Hebrew, accented and CJK names pass.
+- README: the trace has no end set yet; the settle step's order holds for the tenants whose replay went through in
+  that pass.

@@ -95,8 +95,8 @@ _MAX_KEPT_RELEASES = 10_000
 # (as the router's owed delivery on a call), so the worst case is this time plus one attempt limit.
 _FLUSH_ON_CALL = 20
 _FLUSH_ON_CALL_S = 0.25
-# Held-back sweeps that count (a write failed while the database took writes, and every release still kept was tried
-# or none was written down); the sweep that makes the count this number goes on (README, "A release that failed").
+# Held-back sweeps that count for one kept release (its own write failed in them while the database took writes); the
+# sweep in which every release still kept has this many goes on (README, "A release that failed").
 _SWEEP_WAITS = 3
 # SQLSTATE classes of a write that tell the database is out or takes no writes now (connection, read only, login,
 # missing right or object, resources, system error, shutting down): such a failure never counts against the waits,
@@ -292,8 +292,13 @@ class PostgresBudgetStore(BudgetStore):
         # By the same operation id: when a flush last tried to write it (monotonic), so a flush tries the releases never
         # tried first, then the one tried longest ago. Dropped with the release.
         self._release_tried: dict[str, float] = {}
-        # Held-back sweeps that counted (`sweep`); 0 once a flush leaves none kept or a sweep goes on.
-        self._held_sweeps = 0
+        # By the same operation id: (held-back sweeps that counted for this release, the count number that last changed
+        # it), so a release never counts because of another, and sweeps that overlap count it once. Dropped with the
+        # release; 0 again when a sweep goes on.
+        self._release_waits: dict[str, tuple[int, int]] = {}
+        # Raised by one whenever a sweep counts (`sweep`): a sweep counts a release only if it last changed before the
+        # sweep began.
+        self._sweep_counts = 0
         # Tenants whose last replay by the settle step failed (a lock it waited for, an outage): they go last on the
         # next pass, so one tenant never takes the step from the others. Only tenants still listed are kept.
         self._settle_failed: set[str] = set()
@@ -444,23 +449,22 @@ class PostgresBudgetStore(BudgetStore):
         return row["due"]
 
     def _flush_releases(self, tenant_id: str | None, budget_s: float, limit: int,
-                        every: bool = False) -> tuple[set[str], dict[str, str | None], int, int]:
+                        every: bool = False) -> tuple[dict[str, str | None], int]:
         """Writes down the releases this process kept (one tenant's, or with None all of them), each with its own
         operation id, at most `limit` of them and no new write after `budget_s` (each write has one attempt limit), so
         a reservation stays fast however many are kept; what is left is written by a later call. Never raises and
         never refuses: a kept release only counts a hold for longer. A write that fails for an outage moves that
         release to the back and stops the flush, or with `every` (the sweep) the next is still tried. One refused for
         its content is dropped and logged. Those never tried by a flush go first, then the one tried longest ago.
-        Returns the operation ids it tried, the SQLSTATE code of each write that failed by its operation id (None when
-        it had none), how many it wrote down and how many it ended here (written down or dropped)."""
-        end, tried, failures, written, ended = time.monotonic() + budget_s, set(), {}, 0, 0
+        Returns the SQLSTATE code of each write that failed, by its operation id (None when it had none), and how many
+        it wrote down."""
+        end, failures, written = time.monotonic() + budget_s, {}, 0
         with self._pending_lock:
             kept = [(op, t, h) for op, (t, h) in self._releases.items() if tenant_id is None or t == tenant_id]
             kept.sort(key=lambda k: (k[0] in self._release_tried, self._release_tried.get(k[0], 0.0)))
         for op_id, tenant, hold_id in kept[:limit]:
             if time.monotonic() >= end:
                 break
-            tried.add(op_id)
             with self._pending_lock:
                 if op_id in self._releases:
                     self._release_tried[op_id] = time.monotonic()
@@ -481,8 +485,8 @@ class PostgresBudgetStore(BudgetStore):
             with self._pending_lock:
                 self._releases.pop(op_id, None)
                 self._release_tried.pop(op_id, None)
-            ended += 1
-        return tried, failures, written, ended
+                self._release_waits.pop(op_id, None)
+        return failures, written
 
     def headroom(self, tenant_id: str, layers: tuple[BudgetLayer, ...]) -> Spend | None:
         columns = _columns(layers)
@@ -498,35 +502,41 @@ class PostgresBudgetStore(BudgetStore):
     def sweep(self) -> tuple[str, ...]:
         """Tries once to write down each release this process kept (none started after `deadline_s`), then, in the
         database: retries at most 50 written-down releases; prunes finished unsettled rows; charges sent holds past
-        their TTL their estimate once and ends unsent ones free, except a hold whose release is written down and still
-        due (it waits for its release); each charge owes one `estimate_charged` alert in the same transaction (migration
-        0006), sent by `deliver_owed`; prunes old hold records (README). While a release is still kept here after that
-        write, this sweep charges nothing: it logs the ids and fails (BudgetStoreUnavailable), so the housekeeper backs
-        off and its stale alarm sees it. A release refused for its content is dropped, so it never holds the charge
-        back. Such a held-back sweep counts against `_SWEEP_WAITS` only when a write failed in it, no failure came from
-        a database that is out or takes no writes (`_NO_WRITE_STATES`) unless another write of the same sweep went
-        through, the database answers that it takes writes, and either every release still kept was tried in it or
-        none was written down in it; a held-back sweep that does not count leaves the count as it is. The sweep that
-        makes the count `_SWEEP_WAITS` goes on (logged at error level with ids) and starts the count again, also when
-        its call fails; it starts again too when a flush leaves nothing kept. The releases stay kept and retried. A
-        release kept by another process does not protect its hold from this sweep. Caps do not depend on it. At most
-        1000 holds or rows per step and call, so run it on a schedule (`BudgetHousekeeper`)."""
-        tried, failures, written, ended = self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES, every=True)
+        their TTL their estimate once and ends unsent ones free, except a hold whose release is written down and
+        still due (it waits for its release); each charge owes one `estimate_charged` alert in the same transaction
+        (migration 0006), sent by `deliver_owed`; prunes old hold records (README). While a release is still kept
+        here after that write, this sweep charges nothing (unless it goes on, below): it logs the ids and fails
+        (BudgetStoreUnavailable), so the housekeeper backs off and its stale alarm sees it. A release refused for its
+        content is dropped, so it never holds the charge back. Each kept release has its own count of held-back
+        sweeps: a sweep adds one for each release whose own write failed in it, when no failure came from a database
+        that is out or takes no writes (`_NO_WRITE_STATES`) unless another write of the same sweep went through, and
+        the database then answers that it takes writes; a release kept later starts at 0, one written down or dropped
+        takes its count with it, and sweeps that overlap count a release once. The sweep that adds one and leaves
+        every release still kept at `_SWEEP_WAITS` or more goes on (logged at error level with ids) and sets their
+        counts to 0, also when its call fails. The releases stay kept and retried. A release kept by another process,
+        or by this one after the sweep read the kept releases, does not protect its hold from this sweep. Caps do not
+        depend on it. At most 1000 holds or rows per step and call, so run it on a schedule (`BudgetHousekeeper`)."""
         with self._pending_lock:
-            kept = dict(self._releases)
-            if not kept:
-                self._held_sweeps = 0
+            began = self._sweep_counts
+        failures, written = self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES, every=True)
+        coded = any(s is not None and str(s).startswith(_NO_WRITE_STATES) for s in failures.values())
+        counts = bool(failures) and (not coded or written > 0) and self._takes_writes()
+        with self._pending_lock:
+            kept, counted = dict(self._releases), False
+            if counts:
+                self._sweep_counts += 1
+                for op_id in failures:
+                    waits, changed = self._release_waits.get(op_id, (0, 0))
+                    if op_id in kept and changed <= began:  # not counted by a sweep that overlapped this one
+                        self._release_waits[op_id] = (waits + 1, self._sweep_counts)
+                        counted = True
+            least = min((self._release_waits.get(op_id, (0, 0))[0] for op_id in kept), default=0)
+            goes_on = counted and least >= _SWEEP_WAITS
+            if goes_on:
+                for op_id in kept:
+                    self._release_waits[op_id] = (0, self._sweep_counts)
+            untried = sum(op_id not in self._release_tried for op_id in kept)
         if kept:
-            coded = any(s is not None and str(s).startswith(_NO_WRITE_STATES) for s in failures.values())
-            counts = (bool(failures) and (not coded or written > 0)
-                      and (not ended or all(op in tried for op in kept)) and self._takes_writes())
-            with self._pending_lock:
-                self._held_sweeps += 1 if counts else 0
-                held = self._held_sweeps
-                goes_on = counts and held >= _SWEEP_WAITS
-                if goes_on:
-                    self._held_sweeps = 0
-                untried = sum(op not in self._release_tried for op in kept)
             named = next((op for op in failures if op in kept), next(iter(kept)))  # the first whose write failed
             (tenant, hold_id), code = kept[named], failures.get(named) or "none"
             if not goes_on:
@@ -535,8 +545,7 @@ class PostgresBudgetStore(BudgetStore):
                              untried)
                 raise BudgetStoreUnavailable("releases are still kept in this process")
             _log.error("budget sweep goes on with releases still kept in this process: region=%s kept=%d tenant=%s "
-                       "hold=%s sweeps=%d code=%s untried=%d", self.region, len(kept), tenant, hold_id, held, code,
-                       untried)
+                       "hold=%s sweeps=%d code=%s", self.region, len(kept), tenant, hold_id, least, code)
         rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2, $3)",
                              (self.region, self._retention, self._keep), self._deadline_s)
         return tuple(row[0] for row in rows)

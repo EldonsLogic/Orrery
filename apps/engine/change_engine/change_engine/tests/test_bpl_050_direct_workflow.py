@@ -124,6 +124,30 @@ class TestTheDirectWorkflowRevert(_Base):
             self.assertEqual(self.db.get_active_workflow("Sales Order")["is_active"], 1, "still on")
             self.assertEqual(self.db.get_existing_deployment_by_idempotency("site1.localhost", dep), before, "no hold")
 
+    def test_the_revert_refuses_too_when_the_record_is_read_as_the_durable_audit_table_keeps_it(self):
+        """The durable table has no `deployment_type` column: its row is the audit columns plus the stored outcome's keys
+        (`get_deployment_record`). The workflow is then known by the outcome's `workflow_name` and `baseline_snapshot`."""
+        import json
+        dep = self.deployed("dep_wf_bpl050_d")
+        kept = self.db.get_deployment_record(dep)
+        row = {k: kept.get(k) for k in endpoints._AUDIT_ROW_COLUMNS if k in kept}
+        row["outcome_json"] = json.dumps(kept["outcome"], default=str)
+        for k, v in json.loads(row["outcome_json"]).items():
+            if row.get(k) is None:
+                row[k] = v
+        self.assertNotIn("deployment_type", row)
+        self.assertNotIn("outcome", row)
+        self.assertEqual(row["workflow_name"], kept["outcome"]["workflow_name"])
+        before = self.db.get_existing_deployment_by_idempotency("site1.localhost", dep)
+        with mock.patch.object(self.db, "get_deployment_record", lambda _id: dict(row)):
+            for value in (None, "staging"):
+                with self.subTest(env=value), self.env(value), mock.patch.object(rollback_engine, "frappe", _engine()):
+                    out = self.revert(dep)
+                self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                                 ("REJECTED", "DIRECT_WORKFLOW_CLOSED", "direct_workflow_revert_closed"), out)
+        self.assertEqual(self.db.get_active_workflow("Sales Order")["is_active"], 1, "still on")
+        self.assertEqual(self.db.get_existing_deployment_by_idempotency("site1.localhost", dep), before, "no hold")
+
     def test_on_a_test_machine_and_outside_the_engine_the_revert_runs_as_before(self):
         dep = self.deployed()
         with self.env("test"), mock.patch.object(rollback_engine, "frappe", _engine()):

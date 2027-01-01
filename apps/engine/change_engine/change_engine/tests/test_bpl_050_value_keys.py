@@ -408,9 +408,9 @@ def test_on_the_engine_an_added_option_rolls_back_to_the_prior_order_and_re_appl
 
 def test_on_the_engine_a_quarantined_option_comes_back_at_its_former_index_through_the_derived_reorder(engine_env):
     """The adapter keeps the retained copy; the engine drops the value, appends it on restore, and a reorder of the list
-    after the restore puts it back at index 1 on both sides. This inverse is the shape once the compiler derives the
-    reorder both ways (Eldon's option a on #837), with the forward reorder that pairs it (BPL-050 pairing check); today
-    the compiler emits the restore alone, which the engine adapter refuses at plan (the H1 tests below)."""
+    after the restore puts it back at index 1 on both sides. This inverse is the shape the compiler derives both ways
+    since ADR-0196 (Eldon's option a on #837), with the forward reorder that pairs it (BPL-050 pairing check); an older
+    artifact with the restore alone is refused at plan (the H1 tests below)."""
     a = _engine_site()
     fwd = _t_art([_t_reorder(["gold", "bronze", "silver"], ["silver"]), _t_quarantine("silver")],
                  inverse=[_t_add("silver"), _t_reorder(["gold", "silver", "bronze"], ["silver"])])
@@ -426,7 +426,7 @@ def test_on_the_engine_a_quarantined_option_comes_back_at_its_former_index_throu
 @pytest.mark.parametrize("op", ["apply", "rollback"])
 def test_on_the_engine_an_add_with_no_later_reorder_of_its_list_is_refused_before_any_step(op, engine_env, monkeypatch):
     """The engine cannot place a restore at its former index, so an add without its list's reorder (the shape the compiler
-    gives today for the restore of a single removal) fails clean at prepare, with no effect on either side. This is the
+    gave before ADR-0196 for the restore of a single removal) fails clean at prepare, with no effect on either side. This is the
     second line: plan refuses such an add first (BPL-050 L3 for apply, Eldon H1 on #837 for rollback), so the plan's
     engine read is forced open here to reach the prepare refusal."""
     a = _engine_site()
@@ -587,10 +587,11 @@ def test_when_the_engine_backend_is_production_each_option_kind_plans_and_applie
 # ------------------------------------------------------------------ fix round on #837 (Eldon's review, 2026-12-18)
 @pytest.mark.parametrize("value", ["gold", "silver", "bronze"])
 def test_h1_on_the_engine_a_single_option_removal_whose_inverse_has_no_reorder_never_plans_or_applies(value, engine_env):
-    """Eldon H1 (option b): the compiler emits forward `[option.quarantine]` and inverse `[option.add]` with no reorder
+    """Eldon H1 (option b): the compiler emitted forward `[option.quarantine]` and inverse `[option.add]` with no reorder
     for one removed option (checked read-only against services/blueprint/compiler on 2026-12-18, `customer_type`, first,
     middle and last value). On the engine that rollback can never run, so the forward is refused at plan and at apply,
-    with no effect on either side, wherever the value sits. The compiler fix (Eldon's option a) lifts this."""
+    with no effect on either side, wherever the value sits. Since ADR-0196 the compiler derives the reorder both ways
+    (Eldon's option a); this pins the refusal of an older artifact."""
     a = _engine_site()
     art = _t_art([_t_quarantine(value)], inverse=[_t_add(value)])
     for op in ("plan", "preview"):

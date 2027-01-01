@@ -7,13 +7,15 @@ type's field order), never only the adapter's record:
 - a reorder of the fields and its rollback;
 - a removal of two options, in the shape the compiler emits for it today (a derived reorder both ways, forward
   [reorder, quarantine, quarantine], inverse [add, add, reorder]): apply, rollback and a compensation;
-- a removal of one option together with a derived reorder both ways (the shape the compiler would emit once it derives
-  the reorder for a single removal): the option leaves the engine list, the stored record keeps its value, and the
-  rollback puts the option back in its former place;
+- a removal of one option together with a derived reorder both ways: the option leaves the engine list, the stored
+  record keeps its value, and the rollback puts the option back in its former place;
+- a single removal in the shape the compiler emits for it (a derived reorder both ways, ADR-0196: forward [reorder,
+  quarantine], inverse [add, reorder], with the compiler's post-conditions both ways), of a middle and of the last
+  option: apply and rollback, each read on the engine;
 - a re-add of that option by a later change after its quarantine: it keeps its former place; then both roll back;
 - a fault after every step ran: the compensation leaves the engine list exactly as before;
-- the single removal the compiler emits today (forward quarantine, inverse add with no reorder): refused at plan, with
-  no effect (a known limit until the compiler derives the reorder both ways);
+- an older artifact of a single removal (forward quarantine, inverse add with no reorder, as the compiler emitted before
+  ADR-0196): refused at plan, with no effect;
 - an option step on a type the engine does not hold: refused at plan (`subject_missing`), never an error.
 
 The backend runs in whatever environment the bench gives it. The runner does not set `CHANGE_ENGINE_ENV`, so in CI the
@@ -128,9 +130,10 @@ class TestBpl050OptionsOnBench(_sec005_bench.RealBenchTestCase):
         return out
 
     @classmethod
-    def art(cls, steps: list, back: list | None, *, base: int | None = 1, checks: list | None = None) -> dict:
+    def art(cls, steps: list, back: list | None, *, base: int | None = 1, checks: list | None = None,
+            back_checks: list | None = None) -> dict:
         """A sealed 0.3.0 artifact (no components) from revision `base` to the next, with `back` as its inverse and
-        `checks` as its post-conditions."""
+        `checks` (and `back_checks` for the inverse) as its post-conditions."""
         target = 1 if base is None else base + 1
         skeleton = bpl027.TestBpl027Offline._two_warehouse_artifact({"adapter": ADAPTER_ID, "versionSet": "set-example"})
         inverse = None
@@ -138,6 +141,8 @@ class TestBpl050OptionsOnBench(_sec005_bench.RealBenchTestCase):
             inverse = copy.deepcopy(skeleton)
             inverse.update(artifactSchema="0.3.0", kind="inverse", components=[], inverse=None,
                            steps=[dict(s, seq=i) for i, s in enumerate(back, 1)])
+            if back_checks is not None:
+                inverse["postConditions"] = back_checks
             inverse["blueprint"] = {**inverse["blueprint"], "base": revision(target), "target": revision(base)}
         art = copy.deepcopy(skeleton)
         art.update(artifactSchema="0.3.0", components=[], inverse=inverse, postConditions=checks or [],
@@ -164,8 +169,9 @@ class TestBpl050OptionsOnBench(_sec005_bench.RealBenchTestCase):
     def opts(self) -> str:
         return f"/entities/{self.entity}/fields/size/options"
 
-    def reorder(self, order: list, previous: list, derived: list | None = None) -> dict:
-        return self.step(1, "option.reorder", self.opts, 6, {"order": order, "previousOrder": previous}, derived=derived)
+    def reorder(self, order: list, previous: list, derived: list | None = None, impact: str = "config") -> dict:
+        return self.step(1, "option.reorder", self.opts, 6, {"order": order, "previousOrder": previous}, derived=derived,
+                         impact=impact)
 
     def add(self, value: str) -> dict:
         return self.step(1, "option.add", f"{self.opts}/{value}", 5,
@@ -237,8 +243,7 @@ class TestBpl050OptionsOnBench(_sec005_bench.RealBenchTestCase):
 
     def removal(self) -> dict:
         """`medium` removed with the reorder derived both ways: forward reorder then quarantine, inverse add then reorder,
-        and the `order_equals` check the compiler adds for an option step. Today's compiler derives no reorder for a
-        single removal (test_6); this is the shape it would emit once it does."""
+        and the `order_equals` check the compiler adds for an option step (the compiler's own shape: test_9)."""
         gone = f"{self.opts}/medium"
         return self.art([self.reorder(["small", "large", "medium"], SIZES, [gone]), self.quarantine("medium")],
                         [self.add("medium"), self.reorder(SIZES, ["small", "large", "medium"], [gone])],
@@ -320,7 +325,8 @@ class TestBpl050OptionsOnBench(_sec005_bench.RealBenchTestCase):
         self.assertEqual(self.engine_options(), SIZES, "the engine's own list, not only the record")
         self.assert_ready_on(1)
 
-    def test_6_the_single_removal_the_compiler_emits_today_is_refused_at_plan(self) -> None:
+    def test_6_an_older_artifact_of_a_single_removal_is_refused_at_plan(self) -> None:
+        """Forward quarantine, inverse add with no reorder (the compiler before ADR-0196): never plans."""
         single = self.art([self.quarantine("medium")], [self.add("medium")])
         plan = self.adapter.call("plan", self.ctx("single_plan"), {"artifact": single})["result"]
         self.assertEqual(plan["verdict"], "rejected", plan)
@@ -328,6 +334,34 @@ class TestBpl050OptionsOnBench(_sec005_bench.RealBenchTestCase):
                          [("blocked", "definition_conflict")], plan)
         self.assertEqual(self.engine_options(), SIZES)
         self.assert_ready_on(1)
+
+    def compiled_removal(self, value: str) -> dict:
+        """One option removed, in the shape the compiler emits since ADR-0196 (checked against a compile of the sample
+        Blueprint): forward derived reorder (`order` = the rest then the removed one, impact destructive), then the
+        quarantine; inverse the add, then the derived reorder back; the compiler's post-conditions for the list both ways."""
+        o, gone = self.opts, f"{self.opts}/{value}"
+        rest = [v for v in SIZES if v != value]
+        return self.art([self.reorder([*rest, value], SIZES, [gone], impact="destructive"), self.quarantine(value)],
+                        [self.add(value), self.reorder(SIZES, [*rest, value], [gone])],
+                        checks=[{"id": "pc_001", "check": "exists", "pointer": o},
+                                {"id": "pc_002", "check": "order_equals", "pointer": o, "expected": rest},
+                                {"id": "pc_003", "check": "quarantined", "pointer": gone}],
+                        back_checks=[{"id": "pc_001", "check": "exists", "pointer": o},
+                                     {"id": "pc_002", "check": "order_equals", "pointer": o, "expected": SIZES},
+                                     {"id": "pc_003", "check": "exists", "pointer": gone}])
+
+    def test_9_a_single_removal_as_the_compiler_emits_it_applies_and_rolls_back(self) -> None:
+        for value in ("medium", "large"):  # a middle option, and the last (its forward reorder changes nothing)
+            with self.subTest(value=value):
+                name = self.record(value)
+                change = self.compiled_removal(value)
+                self.assertEqual(self.run_op("apply", change, f"single_{value}")["status"], "applied")
+                self.assertEqual(self.engine_options(), [v for v in SIZES if v != value])
+                self.assertEqual(self.stored(name), value, "the stored value stays while its option is quarantined")
+                self.assertEqual(self.run_op("rollback", change, f"single_{value}_back")["status"], "applied")
+                self.assertEqual(self.engine_options(), SIZES, "back in its former place")
+                self.assertEqual(self.stored(name), value)
+                self.assert_ready_on(1)
 
     def test_8_an_option_step_on_a_type_the_engine_lacks_is_refused_at_plan(self) -> None:
         """The plan's read of the option list meets a type the engine does not hold: a refusal, never an error."""

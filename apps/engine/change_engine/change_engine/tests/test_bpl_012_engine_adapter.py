@@ -57,7 +57,7 @@ def _load_example(name: str) -> dict:
 def _make_initial_build() -> dict:
     bp = _load_example("blueprint-trading-minimal.json")
     customer = copy.deepcopy(next(e for e in bp["entities"] if e["id"] == "customer"))
-    add_field = _load_example("compiled-artifact-add-field.json")
+    add_field = _load_example("compiled-artifact-v0-1-add-field.json")
     return _seal(
         {
             "artifactSchema": "0.1.0",
@@ -186,7 +186,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         self.assertTrue(app0["ok"], app0)
         self.assertEqual(app0["result"]["status"], "applied")
 
-        base_add = _load_example("compiled-artifact-add-field.json")
+        base_add = _load_example("compiled-artifact-v0-1-add-field.json")
         bad_art = copy.deepcopy(base_add)
         bad_art["steps"][0]["params"]["definition"]["labels"] = {"en": "eval:1+1"}
         bad_art = _seal(bad_art)
@@ -201,11 +201,11 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         self.assertTrue(key.startswith("ce:v1:"))
 
     def test_plan_statements_emit_one_additive_or_quarantine_statement_per_step(self):
-        add = _load_example("compiled-artifact-add-field.json")
+        add = _load_example("compiled-artifact-v0-1-add-field.json")
         stmts = plan_statements_for_step(add["steps"][0])
         self.assertEqual(len(stmts), 1)
         self.assertIn("ADD COLUMN", stmts[0])
-        rem = _load_example("compiled-artifact-remove-field.json")
+        rem = _load_example("compiled-artifact-v0-1-remove-field.json")
         q_stmts = plan_statements_for_step(rem["steps"][0])
         self.assertEqual(len(q_stmts), 1)
         self.assertNotIn("DROP", q_stmts[0].upper())
@@ -241,7 +241,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
                 },
             )
             self.assertTrue(app_init["ok"], app_init)
-            add_field = _load_example("compiled-artifact-add-field.json")
+            add_field = _load_example("compiled-artifact-v0-1-add-field.json")
             p1 = a1.call("plan", _ctx(), {"artifact": add_field})["result"]
             app_add = a1.call(
                 "apply",
@@ -266,7 +266,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
             self.assertEqual(a2.data_probe("t_alpha", pointer), 42)
 
             # Quarantine field and verify stored data and SQLite table column remain intact
-            rem_field = _load_example("compiled-artifact-remove-field.json")
+            rem_field = _load_example("compiled-artifact-v0-1-remove-field.json")
             p2 = a2.call("plan", _ctx(), {"artifact": rem_field})["result"]
             res_rem = a2.call(
                 "apply",
@@ -492,7 +492,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         an engine target report `change_engine` even when the stored text says `frappe`; stored bytes never change."""
         current = {"adapter": "change_engine", "versionSet": "set-example"}
         system = {"kind": "system", "id": "assignments"}
-        artifact, add_field = _make_initial_build(), _load_example("compiled-artifact-add-field.json")
+        artifact, add_field = _make_initial_build(), _load_example("compiled-artifact-v0-1-add-field.json")
         with tempfile.TemporaryDirectory() as tmpdir:
             db_file = str(Path(tmpdir) / "adapter_state.sqlite")
             adapter = make_old_sample_adapter(db_path=db_file)

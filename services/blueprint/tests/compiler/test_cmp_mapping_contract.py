@@ -58,7 +58,12 @@ def _issues(bp, reg, mp, environment):
                              adapter_features={"splitLinkCycles": True})
     assert made.ok == (not found), [str(i) for i in made.errors]
     assert {(i.code, i.path) for i in found} <= {(i.code, i.path) for i in made.errors}
-    return [(i.code, i.path) for i in found]
+    return _second_check(found)
+
+
+def _second_check(found):
+    """Without the first check, the list of allowed names, which test_cmp_allowed_names.py tests."""
+    return [(i.code, i.path) for i in found if i.code != "CMP-MAP-014"]
 
 
 def _entry(mp, name):
@@ -282,7 +287,7 @@ def test_a_billing_setting_without_an_invoicing_component_reaches_the_selectors_
 
     def found(*targets):
         mapping = {**mp, "moduleSettings": [*mp["moduleSettings"], _setting(path, "certified_component", *targets)]}
-        return [(i.code, i.path) for i in check_mapping(mapping, bp, resolved, environment)]
+        return _second_check(check_mapping(mapping, bp, resolved, environment))
     assert found() == found(*SELECTORS) == found(SELECTORS[0]) == []
     for name, targets in NO_WRITER.items():
         assert found(*targets) == [("CMP-MAP-011", f"/moduleSettings/{n}/setBy")], name

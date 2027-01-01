@@ -33,6 +33,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import engine_rigid_exceptions
+from engine_allowed_names import LIST as ALLOWED, problems as allowed_problems
 from engine_rigid_source import APPS, ROWS, Source, deep, paths_of
 from engine_rigid_text import TEXTS, Evaluated
 from engine_rigid_walk import Reach, Walk
@@ -278,15 +279,16 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", type=Path, help="a folder with the source of the pinned commits; downloaded without it")
     args = ap.parse_args()
-    data = json.loads(LIST.read_text(encoding="utf-8"))
+    data, allowed = (json.loads(path.read_text(encoding="utf-8")) for path in (LIST, ALLOWED))
     with tempfile.TemporaryDirectory() as tmp:
         if args.source is None:
             download(Path(tmp))
         src = Source(args.source or Path(tmp), SHIPPED)
-        bad = problems(src, data)
+        bad = problems(src, data) + allowed_problems(src, allowed, data, pinned())
     if data.get("searchedAt") != pinned():
         bad.append(f"searchedAt in {LIST.name} differs from the pinned commits; set it after the list fits the source")
-    print("\n".join(bad) or f"Engine list OK ({len(src.types)} record types, {len(data['engineConfigRecords'])} on the list)")
+    print("\n".join(bad) or f"Engine list OK ({len(src.types)} record types, {len(data['engineConfigRecords'])} on the list, "
+                            f"{len(allowed['names'])} that a mapping may name)")
     return 1 if bad else 0
 
 

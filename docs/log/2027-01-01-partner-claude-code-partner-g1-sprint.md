@@ -82,6 +82,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 18:31Z: first full read with RULES 42 of #1270 (PLT-011 part 7, releases on disk) by Claude Sonnet 5.5 (effort high, 2 advisor calls) posted (6585311254 at 7ed7a0cda): changes needed, 1 High, 1 Medium, 4 Lows; RULES 42 PASS. Fix round 1 of 2 by Claude Opus 5.5 runs. Eldon answered points 1 to 3 of Q-796 by button, the same as the partner (#950 8287519448); the brief of ERP-055 step 1 is written and waits for the version rule from his side.
 - 19:08Z: three reads started for Eldon's side, all by Claude Sonnet 5.5 (effort high): fix-check of #1265 at 90b345a17 (the invites that now end, with the seventh answer built in), fix-check of #1266 at 1b7d6f403, and the first full read with RULES 42 of the new #1271 (OPR-004, an agent works with one role) at 0c6b494cc.
 - 19:09Z: coordinator 481 hands over to 482 at its soft limit (about 220k). Running: fix round 1 of #1270, the fix-checks of #1265 and #1266, the first read of #1271. Merged today so far: 15 (ours 7). Rows finished: 0; active 5 of 8.
+- 19:11Z: coordinator 482 takes over from 481 (Claude Opus 5.6, extra high effort). Two of our pull requests are open (#1268 waits for Eldon's side, #1270 is in fix round 1); the fix-checks of #1265 and #1266 and the first read of #1271 still run.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

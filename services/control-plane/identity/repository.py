@@ -538,7 +538,8 @@ class Repository(ABC):
     def put_invite(self, invite: Invite, actor) -> None:
         """Store it; IDN-009 in the same atomic step, with nothing stored, unless `still_signed_in(actor, tenant)`. That
         rule also makes `sender_session`, the version in the claims, the one of the sender's row at that moment. IDN-009
-        too if `actor` signed in before they last signed out everywhere: that session could not be ended here."""
+        too if `actor` signed in before they last signed out everywhere: that session could not be ended here. The same
+        step writes the tenant's `suspension_seq` into it, whatever `invite` says."""
     @abstractmethod
     def get_invite(self, invite_hash: str) -> Optional[Invite]: ...
     @abstractmethod
@@ -561,10 +562,14 @@ class Repository(ABC):
         """Why this invite lets nobody in, or None. Its sender has to be in the company still, with an active account
         and membership, and the invite has to be from a session version between `invites_from_session` and the one of
         their row now, and from a sign-in after they last signed out everywhere (`Person.signed_out_at`). An invite that
-        `put_invite` stored therefore counts until one of the two moves. That it has ended (`expires_at`) is asked by the
-        reader and by `accept_invite`."""
+        `put_invite` stored therefore counts until one of the two moves. And the tenant was not suspended since: the
+        write that suspends it raises its `suspension_seq`, so it ends every open invite, and a lift brings none back.
+        That it has ended (`expires_at`) is asked by the reader and by `accept_invite`."""
         if invite.used_at is not None or invite.withdrawn_at is not None:
             return "used" if invite.used_at is not None else "withdrawn"
+        t = self.get_tenant(invite.tenant_id)
+        if t is None or type(invite.suspension_seq) is not int or invite.suspension_seq != t.suspension_seq:
+            return "company_suspended_since"
         p, m = self.get_person(invite.created_by), self.get_membership(invite.created_by, invite.tenant_id)
         if p is None or p.active is not True or m is None or m.status is not MembershipStatus.ACTIVE:
             return "sender_gone"
@@ -848,7 +853,8 @@ class InMemoryRepository(Repository):
             self._refuse_if_gone(actor, invite.tenant_id)
             if self.signed_out_since(self.get_person(actor.subject), actor.auth_time):
                 raise IdentityError("IDN-009", "signed_out_everywhere")
-            self._invites[invite.invite_hash] = invite
+            self._invites[invite.invite_hash] = replace(
+                invite, suspension_seq=self.get_tenant(invite.tenant_id).suspension_seq)
 
     def get_invite(self, invite_hash):
         return self._invites.get(invite_hash)

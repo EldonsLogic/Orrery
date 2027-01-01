@@ -3,8 +3,8 @@ that the accepting person has verified, creatable only by a caller holding the
 invite permission. The permission is resolved here for the verified caller from
 the injected RoleResolver (the tenant's assignment store), never taken as input, and counts only through a role for
 the whole company. An open invite can be withdrawn. It lets nobody in either once its sender has left, was removed or
-paused, or has no account any more (`Repository.invite_refused`), and it never brings back somebody who left after it was
-sent. Somebody who was in the company before waits until their old roles are gone (IDN-093). Only the secret's hash is stored, and audit records the channel kind, never the address."""
+paused, or has no account any more, or once the company was suspended, also after the lift (`Repository.invite_refused`),
+and it never brings back somebody who left after it was sent. Somebody who was in the company before waits until their old roles are gone (IDN-093). Only the secret's hash is stored, and audit records the channel kind, never the address."""
 
 import secrets
 

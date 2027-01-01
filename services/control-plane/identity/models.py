@@ -173,6 +173,7 @@ class Invite:
     withdrawn_at: Optional[int] = None
     sender_session: int = 0  # the session version of `created_by` when it was stored; 0 lets nobody in
     sender_signed_in: int = 0  # when `created_by` had signed in (`auth_time`)
+    suspension_seq: Optional[int] = None  # the tenant's when it was stored: any suspension since ends it for good
 
 
 @dataclass(frozen=True)

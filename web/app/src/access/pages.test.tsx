@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { messages } from '../i18n';
+import { recordHref } from '../records/href';
 import { accessGivers, homeParts, mayOpen, menuFor, METRICS, openTools, opensOverview, opensReport, pageOf, PAGES, viewsOf, waitsForLimit } from './pages';
 import { readAnswer, readPlan, type AccessPlan, type KnownPlan } from './plan';
 import { samplePlan } from './sample';
@@ -102,12 +103,21 @@ describe('every role on every page', () => {
     for (const p of [plan, null, 'first_owner'] as const) for (const r of [...ROLES, 'nobody']) expect(open([r], typed, p), r).toBe(open([r], meant, p));
   });
   it.each([
-    ['a part that cannot be decoded', ['/records/customer/%/', '/records/customer/%zz/', '/records/customer/%C3/', '/%E0%A4%A/']], ['an encoded slash', ['/records/customer%2Fnew/', '/records%2fcustomer/', '/records/customer/C-1%2F..%2Fexport/', '/crm%5Cleads/', '/records/customer/..%5Cnew/']],
+    ['a part that cannot be decoded', ['/records/customer/%/', '/records/customer/%zz/', '/records/customer/%C3/', '/%E0%A4%A/']], ['an encoded slash', ['/records/customer%2Fnew/', '/records%2fcustomer/', '/records/customer/C-1%2F..%2Fexport/', '/records/customer/C-1%2F.%2F2/', '/records/customer/new%2F/', '/records/customer/%2Fnew/', '/records/customer/C%2F%2F1/', '/records/customer/C%2F1%5C2/', '/records/customer/C%2F' + 'x'.repeat(63) + '/', '/records/customer/C-1%2F1/history/', '/crm/leads/L%2F1/', '/departments/sales%2F1/', '/crm%5Cleads/', '/records/customer/..%5Cnew/']],
     ['an address encoded twice', ['/records/customer/%256eew/', '/records/customer/%2565xport/', '/%2570ayroll/']], ['dot parts', ['/records/customer/./', '/records/customer/../item/', '/records/customer/%2e%2e/', '/crm/%2E/', '/./home/']],
     ['doubled slashes', ['//home/', '/records//customer/', '/records/customer//', '/home//']], ['a control character', ['/records/customer/C-1%00/', '/records/customer/new%0A/']],
     ['a word in other capitals', ['/Home/', '/records/customer/NEW/', '/records/customer/Export/', '/records/customer/%4Eew/', '/PAYROLL/', '/crm/Leads/', '/records/Customer/']],
   ])('is closed with %s', (_what, addresses) => {
     for (const a of addresses) for (const p of [plan, 'first_owner', null] as const) expect(open(['owner'], a, p), a).toBe(false);
+  });
+  it('a record id with a slash opens as any other record, in the address that the links write', () => {
+    for (const id of ['INV/2027/001', 'A/new', 'C-1/..b']) {
+      const a = recordHref('customer', id);
+      expect(a).not.toContain(id);
+      expect(pageOf(a)?.path, id).toBe('/records/:entity/:id/');
+      for (const r of [...ROLES, 'nobody']) expect(open([r], a), r).toBe(open([r], '/records/customer/C-1/'));
+    }
+    expect(open(['owner'], recordHref('customer', 'INV/2027/001'))).toBe(true);
   });
   it.each(['/', '', '/crm-old/', '/homes/', '/settings/', '/settings/billing/', '/console/', '/departments/', '/records/', '/RECORDS/customer/', '/constructor/', '/home/' + 'x/', '/chat/old/', '/crm/deals/', '/crm/leads/lead-1/edit/', '/payroll/exports/other/', '/approval/new/', '/settings/users/1/', '/records/customer/C-1/history/', '/departments/hr/', '/departments/sales/x/', '/departments/constructor/'])('%s is closed even for the owner', (address) => {
     expect(open(['owner'], address)).toBe(false);
@@ -253,6 +263,9 @@ describe('the rules of the server for figures, exports and the approval', () => 
     const tool = (roles: string[]) => change({ tools: plan.tools.map((t) => (t.name === 'customer.export' ? { ...t, requires: { roles } } : t)) });
     expect(open(['owner'], a, change({ tools: plan.tools.filter((t) => t.name !== 'customer.export') }))).toBe(false); // the right alone makes no tool
     expect([open(['owner'], a, tool(['accountant'])), open(['accountant'], a, tool(['accountant'])), open(['owner', 'accountant'], a, tool(['accountant']))]).toEqual([false, true, true]);
+    // The right to read in one role and the right to export in another make no export, as on the server.
+    const apart = change({ tools: tool(['general_manager']).tools.map((t) => (t.name === 'customer.get' ? { ...t, requires: { roles: ['owner'] } } : t)) });
+    expect([open(['owner', 'general_manager'], '/records/customer/', apart), open(['owner', 'general_manager'], a, apart)]).toEqual([true, false]);
     // The total of an invoice may be made from the credit limit that is hidden from a seller.
     expect([open(['owner'], '/records/sales_invoice/export/'), open(['owner', 'sales_rep'], '/records/sales_invoice/export/')]).toEqual([true, false]);
     const branch = change({ roles: plan.roles.map((r) => (r.id === 'general_manager' ? { ...r, scope: { type: 'branch', values: ['x'] } } : r)) });

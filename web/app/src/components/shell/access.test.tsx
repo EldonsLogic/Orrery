@@ -219,6 +219,11 @@ describe('the start page', () => {
       expect(none.querySelector('a[href^="/blueprint"]')).not.toBeNull();
       expect(none.querySelector('#ask-input')).toBeNull();
     });
+    it('a figure also when no event is there', async () => {
+      const main = (await at('/home/', as('owner'), undefined, 'en', <HomeView port={{ overview: async () => ({ ...liveHome, cash: undefined, activity: [] }) }} />)).querySelector('main')!;
+      expect(main.textContent).toContain('1,204,880');
+      expect(main.textContent).not.toContain(messages.en.shell.home.intro);
+    });
     it('a figure, an approval or an event of an unknown kind for nobody', async () => {
       const odd = { ...liveHome, kpis: [...liveHome.kpis, { ...liveHome.kpis[0]!, id: 'salaries' as never, value: { amount: 777001, currency: 'SAR' } }], approvals: [{ ...liveHome.approvals[0]!, id: 'x', kind: 'salary_run', amount: { amount: 777002, currency: 'SAR' } }, ...liveHome.approvals], activity: [{ ...liveHome.activity[0]!, id: 'y', kind: 'salary_paid' as never, amount: { amount: 777003, currency: 'SAR' } }, ...liveHome.activity] };
       const text = (await at('/home/', as('owner'), undefined, 'en', <HomeView port={{ overview: async () => odd }} />)).querySelector('main')!.textContent!;

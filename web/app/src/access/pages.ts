@@ -6,15 +6,17 @@
 // server's own check at every request, named in `check`; null means that no server route exists yet and the page shows
 // samples only. No check named here is reached by a deployed web app today: there is no real session yet.
 //
-// The rules follow the server's. Where a rule of the server needs more than the plan says here, the table is the stricter of the two:
+// The rules follow the server's. Where a rule of the server needs more than the plan says here, the table is the stricter of the
+// two, but for one case: a value made, through a link, of a record type that the person may not read and that hides a field from
+// somebody. The server closes the figures and the export then (toolapi/made_of.py); the plan here does not say what a value is made of.
 // - a role the plan does not have gives nothing, and there is no default role (ADR-0039 item 7);
 // - a role limited to a branch, a warehouse, a department or assigned records gives nothing until the limit is built
 //   (ADR-0039 item 4; SEC-024);
 // - roles with different scopes on one record type give nothing on it (ADR-0153);
 // - a figure covers the whole company, so only a role for the whole company opens it, one that may read every record type it
 //   counts; a role that the plan does not have, or one with a hidden field anywhere, closes all of them (ADR-0126 item 17);
-// - an export is for the roles of its tool, and only if every role of the caller covers the whole company and nothing at all is
-//   hidden from them. The server refuses less: it looks at that record type and at what is made of a hidden value;
+// - an export is for a role that has its tool and may read a record as well, and only if every role of the caller covers the whole
+//   company and no role hides a field. The server looks at the exported record type, and at what is made of a hidden value;
 // - a new record and an import are for who also sees the list and the record that they lead back to;
 // - document templates open only for who may change them; the server lets every member read them.
 //
@@ -92,8 +94,8 @@ const record = (verb: 'list' | 'get' | 'create'): Rule => (who, [entity]) => {
   // Whoever may read items reads all of them (`SHARED` in toolapi/made_of.py), so their scopes need not be the same.
   return entity === 'item' && verb !== 'create' ? mine.some(applied) : usable(mine);
 };
-/** A role of the export tool, for somebody who sees the list and from whom nothing is hidden: the rule of the figures. */
-const exported: Rule = (who, args) => record('list')(who, args) && clear(who) && who.held.some((r) => rolesOf(who.plan, args[0], 'export').includes(r.id));
+/** One role with the export tool and the right to read a record, as the server asks (`granting` in toolapi/authorize.py), for somebody who sees the list and from whom no role hides a field. */
+const exported: Rule = (who, args) => record('list')(who, args) && clear(who) && who.held.some((r) => ['export', 'get'].every((verb) => rolesOf(who.plan, args[0], verb).includes(r.id)));
 
 type List = 'manage' | 'work' | 'view';
 /** The module is on, one of the caller's roles is in one of these lists of it (or in that of a view) and may read the record type. */
@@ -184,30 +186,36 @@ const isArg = (part: string) => part.startsWith(':');
 
 /**
  * The parts of an address as the page server reads them: decoded once. Null for an address that two readers may take for two
- * different pages: a part that cannot be decoded or is empty (`//`), a dot part, and a part that still holds a slash, a percent
- * sign or a control character once it is decoded. A slash at the end changes nothing.
+ * different pages: a part that cannot be decoded or is empty (`//`), a dot part, and a part that still holds a backslash, a percent
+ * sign or a control character once it is decoded. A slash at the end changes nothing; one inside a part is for `lineOf`.
  */
 const readAddress = (address: string): string[] | null => {
   const parts = address.replace(/^\//, '').replace(/\/$/, '').split('/');
   try {
     const read = parts.map(decodeURIComponent);
     // eslint-disable-next-line no-control-regex
-    return read.some((x) => /^\.{0,2}$|[/\\%\u0000-\u001f\u007f]/.test(x)) ? null : read;
+    return read.some((x) => /^\.{0,2}$|[\\%\u0000-\u001f\u007f]/.test(x)) ? null : read;
   } catch {
     return null;
   }
 };
 
+const RECORD = '/records/:entity/:id/';
+/** A record id with slashes, in the letters that the server takes (`ID_PATTERN` in toolapi/policy.py), without an empty or a dot piece. */
+const SLASHED_ID = /^(?=.{1,64}$)[A-Za-z0-9][\w.-]*(\/(?!\.{1,2}(\/|$))[\w.-]+)+$/;
+
 /**
  * The line of an address. Of two that fit, the one with more words of its own counts: `/records/item/new/` is no record. A word
- * in other capitals has no line, also where a `:name` would take it: some servers would serve the page of that word.
+ * in other capitals has no line, also where a `:name` would take it: some servers would serve the page of that word. A coded slash
+ * is for a record id alone; an address with one anywhere else has no line.
  */
 const lineOf = (address: string): { page: Page; args: string[] } | undefined => {
   const at = readAddress(address);
   if (!at) return undefined;
   const words = (p: Page) => partsOf(p.path).filter((x) => !isArg(x)).length;
   const page = PAGES.filter((p) => partsOf(p.path).length === at.length && partsOf(p.path).every((x, i) => isArg(x) || x === at[i]!.toLowerCase())).sort((a, b) => words(b) - words(a))[0];
-  return page && partsOf(page.path).every((x, i) => isArg(x) || x === at[i]) ? { page, args: at.filter((_, i) => isArg(partsOf(page.path)[i]!)) } : undefined;
+  const clean = (x: string, i: number) => !x.includes('/') || (page!.path === RECORD && i === 2 && SLASHED_ID.test(x));
+  return page && partsOf(page.path).every((x, i) => isArg(x) || x === at[i]) && at.every(clean) ? { page, args: at.filter((_, i) => isArg(partsOf(page.path)[i]!)) } : undefined;
 };
 export const pageOf = (address: string): Page | undefined => lineOf(address)?.page;
 

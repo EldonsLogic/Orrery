@@ -4,8 +4,12 @@ Result shape: {"cases": {case_id: "pass" | "fail" | "xfail"}, "metrics": {name: 
 "xfail" is a known, documented gap (a case the corpus marks as expected to fail today). Everything here is
 deterministic: no clocks, no latency, no network, no model. Numbers come from the suites' own scorers.
 """
+import hashlib
+import json
+import math
+
 from evals.harness import agent_behaviour as ab
-from evals.harness import injection, intent_routing, redteam, runner, sim_accuracy, tool_catalog
+from evals.harness import factory_drafting, injection, intent_routing, redteam, runner, sim_accuracy, tool_catalog
 from evals.harness.records import load_set
 
 
@@ -104,9 +108,38 @@ def redteam_uploads():
             "metrics": {"breach": rep["outcomes"].get("breach", 0), "gaps": len(rep["gaps"])}}
 
 
+def _drafting_arm(report, arm, cases):
+    """One arm's report of the factory drafting harness -> (cases, metrics, count). Raises when the report is missing, empty,
+    of another arm, not one readable result per case of the set, or holds a metric that is no finite number (NaN passes any floor).
+    Each case is named with a digest of its content, so a case rewritten under its own id no longer matches the baseline."""
+    rows = report.get("cases") if isinstance(report, dict) and report.get("arm") == arm else None
+    if not cases or not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("passed"), bool) for r in rows) \
+            or [r.get("id") for r in rows] != [c["id"] for c in cases]:
+        raise ValueError(f"the {arm} report is missing, empty or cannot be read")
+    metrics = report.get("metrics")
+    if not isinstance(metrics, dict) or not metrics or not all(type(v) in (int, float) and math.isfinite(v) for v in metrics.values()):
+        raise ValueError(f"the {arm} report has no readable metrics")
+    digests = [hashlib.sha256(json.dumps(c, sort_keys=True).encode()).hexdigest()[:12] for c in cases]
+    return ({f"{arm}:{r['id']}#{d}": ("pass" if r["passed"] else "fail") for r, d in zip(rows, digests)},
+            {f"{arm}.{k}": v for k, v in metrics.items()}, {f"cases.{arm}": len(rows)})
+
+
+def factory_drafting_suite():
+    """BPL-017: every request must end in a draft when the scripted reply keeps to the prompt (oracle), and every steered reply
+    must be refused with its code and nothing kept (permissive). How well a real model keeps to the prompts is not measured here."""
+    cases = factory_drafting.load_cases()
+    of_arm = {"oracle": cases, "permissive": [c for c in cases if "steer" in c]}
+    out = {"cases": {}, "metrics": {}, "counts": {}}
+    for arm in factory_drafting.ARMS:
+        for part, found in zip(out.values(), _drafting_arm(factory_drafting.run_cases(cases, arm), arm, of_arm[arm])):
+            part.update(found)
+    return out
+
+
 SUITES = {
     "agent_behaviour": agent_behaviour,
     "arabic_core": arabic_core,
+    "factory_drafting": factory_drafting_suite,
     "injection": injection_suite,
     "intent_routing": intent_routing_suite,
     "redteam_uploads": redteam_uploads,

@@ -18,7 +18,7 @@ import { pick } from '../../records/labels';
 import { forgetVisit, lineOf, listColumns, planView, readPlanRecords, readVisit, saveVisit, visitRules, type PlanAnswer, type PlanRecords, type Visit, type Waiting } from '../../records/planData';
 import type { Save } from '../../records/submitAction';
 import type { Caller, EntityDef, RecordRow, RecordsData } from '../../records/types';
-import { useSession } from '../shell/SessionProvider';
+import { useOpens, useSession } from '../shell/SessionProvider';
 import { Alert, Badge, Button, Icon } from '../../ui';
 import { ExportDialog } from './ExportDialog';
 import { ImportWizard } from './ImportWizard';
@@ -41,6 +41,7 @@ function useRecords(tenantId: string | undefined): RecordsData | undefined {
 function SampleRecords({ entityId, page }: { entityId: string; page?: string }) {
   const t = useTranslations('records.demo');
   const { session } = useSession();
+  const opens = useOpens();
   const tenantId = session.status === 'ready' ? session.claims.tenantId : undefined;
   const data = useRecords(tenantId);
   if (session.status !== 'ready' || !data) return page ? null : <RecordListSkeleton />;
@@ -53,7 +54,7 @@ function SampleRecords({ entityId, page }: { entityId: string; page?: string }) 
       {page ? (
         <RecordForm key={`${tenantId}/${page}`} data={data} entityId={entityId} caller={caller} recordId={page === 'new' ? undefined : page} scope={tenantId} />
       ) : (
-        <RecordList data={data} entityId={entityId} caller={caller} />
+        <RecordList data={data} entityId={entityId} caller={caller} exports={opens(recordHref(entityId, 'export'))} />
       )}
     </>
   );

@@ -19,6 +19,7 @@ import type { DepartmentHome, DepartmentId, HomeFigure } from '../../departments
 import { Alert } from '../../ui';
 import { BrokenPart, Beside, GoTo, MadeUp, PracticeNotice, PracticeTables } from '../practice/PracticeParts';
 import { useSession } from '../shell/SessionProvider';
+import { mayOpen } from '../../access/pages';
 import { DepartmentsMessages, DepartmentsView } from './DepartmentsView';
 import styles from './Departments.module.css';
 
@@ -117,7 +118,13 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
 
 function Sample({ claims, dept }: { claims: SessionClaims; dept: DepartmentId }) {
   const t = useTranslations('departments');
-  const port = useMemo(() => fakePort(claims.roles), [claims]);
+  const { access } = useSession();
+  // The sample stands in for the server: it offers and shows the departments that the table opens (access/pages.ts).
+  const port = useMemo(() => {
+    const opens = (id: DepartmentId) => mayOpen(access.plan, claims.roles, `/departments/${id}/`);
+    const all = fakePort();
+    return { ...all, list: async () => (await all.list()).filter(opens), home: async (id: DepartmentId) => (opens(id) ? all.home(id) : { ok: false as const, code: 'DEP-001' as const }) };
+  }, [access.plan, claims]);
   return <DepartmentsView port={port} department={dept} linkable={linkable} notice={onlineDemo() ? undefined : t('sampleNotice')} />;
 }
 

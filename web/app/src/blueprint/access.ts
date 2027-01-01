@@ -1,3 +1,4 @@
+// How much of the plan a person reads; who opens the page is in access/pages.ts.
 // Deny by default: only roles the Blueprint defines count. Owner and general manager see everything;
 // every other role sees its own department: its roles, the records it may touch, its assistants.
 import type { Blueprint, BpRole, Caller } from './types';
@@ -19,9 +20,6 @@ export function scopeOf(bp: Blueprint, caller: Caller): Scope {
   return { all, roles, entities, locations };
 }
 
-/** Nothing opens for a caller with no role the Blueprint knows. */
-export const canViewBlueprint = (bp: Blueprint, caller: Caller): boolean => scopeOf(bp, caller).roles.length > 0;
-
-/** Only a role whose function is owner may decide on the Blueprint (the backend accepts the owner role only). The general manager reads the proposal and cannot approve it. */
-export const canDecideBlueprint = (bp: Blueprint, caller: Caller): boolean =>
-  bp.roles.some((r) => r.function === 'owner' && caller.roleIds.includes(r.id));
+/** Before a plan is applied nobody has a role yet: the first owner reads the draft as its owner (ADR-0159). */
+export const readerOf = (bp: Blueprint, roleIds: ReadonlyArray<string>, firstOwner: boolean): Caller =>
+  ({ roleIds: firstOwner ? bp.roles.filter((r) => r.function === 'owner').map((r) => r.id) : roleIds });

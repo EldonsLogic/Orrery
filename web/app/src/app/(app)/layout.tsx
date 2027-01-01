@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { AppShell } from '../../components/shell/AppShell';
+import { PageGate } from '../../components/shell/PageGate';
 import { SessionProvider } from '../../components/shell/SessionProvider';
 import { DemoArea } from '../../demo/DemoArea';
 import { onlineDemo } from '../../lib/live';
@@ -15,7 +16,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   }
   return (
     <SessionProvider>
-      <AppShell brand={<BrandLockup />}>{children}</AppShell>
+      <AppShell brand={<BrandLockup />}>
+        {/* The one guard on every address of this group (WEB-011). The demo above serves its own page list. */}
+        <PageGate>{children}</PageGate>
+      </AppShell>
     </SessionProvider>
   );
 }

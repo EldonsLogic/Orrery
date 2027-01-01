@@ -9,9 +9,8 @@ import { fixtureBlueprint, fixturePending } from '../../blueprint/fixture';
 import { fixtureProposal } from '../../blueprint/fixture/proposal';
 import { buildProposalView, type ProposalView } from '../../blueprint/proposal';
 import type { Badges, BlueprintView as View, Msg, Section } from '../../blueprint/types';
-import { callerOf } from '../../lib/session';
-import { canDecideBlueprint } from '../../blueprint/access';
-import { useSession } from '../shell/SessionProvider';
+import { readerOf } from '../../blueprint/access';
+import { useOpens, useSession } from '../shell/SessionProvider';
 import { listComma } from '../../lib/format';
 import { liveServices, onlineDemo } from '../../lib/live';
 import { LiveBlueprint } from './LiveBlueprint';
@@ -26,13 +25,22 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 
 /** Blueprint review (DSC-007, design WEB-029). The caller comes from the session; the data is a fixture until the gateway exists. */
 export function BlueprintView() {
-  const { session } = useSession();
+  const { session, access } = useSession();
+  const opens = useOpens();
   const locale = useLocale();
+  const ta = useTranslations('ownerApproval.ui');
   if (session.status !== 'ready') return null;
   const live = liveServices();
-  if (live) return <LiveBlueprint services={live} roles={session.claims.roles} locale={locale} />;
-  const view = buildBlueprintView(fixtureBlueprint, callerOf(session.claims), locale, fixturePending);
-  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={canDecideBlueprint(fixtureBlueprint, callerOf(session.claims))} locale={locale} />;
+  const roles = opens('/blueprint/') ? session.claims.roles : [];
+  const firstOwner = access.plan === 'first_owner';
+  if (live) return <LiveBlueprint services={live} roles={roles} firstOwner={firstOwner} locale={locale} />;
+  // A company without a plan of its own reads the sample draft under its own name.
+  const name = session.memberships.find((m) => m.tenantId === session.claims.tenantId)?.name ?? '';
+  const draft = firstOwner ? { ...fixtureBlueprint, company: { ...fixtureBlueprint.company, legalName: { en: name, ar: name }, tradeName: undefined } } : fixtureBlueprint;
+  const view = buildBlueprintView(draft, readerOf(draft, roles, firstOwner), locale, fixturePending);
+  // Under the name of a real new company it has to say that it is a sample, as the approval page does.
+  const notice = firstOwner ? <Alert tone="info" title={ta('sampleNotice')} /> : undefined;
+  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={opens('/approval/')} locale={locale} notice={notice} />;
 }
 
 const num = (i: number) => String(i + 1).padStart(2, '0');
@@ -42,7 +50,7 @@ const num = (i: number) => String(i + 1).padStart(2, '0');
  * business as drawn, the price) beside a sticky decision card and contents list. Only the owner view (scope "all") gets
  * the modules, gaps, price and decision; a department view is the plain read-only document.
  */
-export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, practice, after }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** The online demo: the practice company, under the bar, which then says whose it is. */ practice?: ReactNode; /** Closes the document: where to go once it is read. */ after?: ReactNode }) {
+export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, practice, after, notice }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** The online demo: the practice company, under the bar, which then says whose it is. */ practice?: ReactNode; /** Closes the document: where to go once it is read. */ after?: ReactNode; /** Said before the title. */ notice?: ReactNode }) {
   const t = useTranslations('blueprint');
   const tr = t as unknown as Translate;
   const rtl = locale === 'ar';
@@ -276,6 +284,7 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
   return (
     <div className={styles.page}>
       <header className={styles.cover}>
+        {notice}
         <p className={styles.eyebrow}>
           <Mark size={16} />
           <span>{t.rich('proposal.eyebrow', { brand: (c) => <bdi>{c}</bdi> })}</span>

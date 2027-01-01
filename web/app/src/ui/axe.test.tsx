@@ -168,7 +168,7 @@ const CSV = 'customer_name,phone,vat_number\nSample Trading Co,+966500000001,300
 
 const appScreens: Screen[] = [
   inShell('shell home', 'ul[aria-labelledby="kpi-title"]', <ShellHome />),
-  inShell('shell home without access', 'section[aria-labelledby="home-title"] > h1 + [role="status"]', <ShellHome />, { session: as() }),
+  inShell('shell home without access', 'section[aria-labelledby="home-title"] > header + [role="status"]', <ShellHome />, { session: as() }),
   inShell('shell loading', '[role="status"]', <p />, { session: { status: 'loading' } }),
   inShell('shell signed out', 'a[href="/login/"]', <p />, { session: { status: 'signedOut' } }),
   inShell('shell session error', '[role="alert"] button', <p />, { session: { status: 'error' } }),

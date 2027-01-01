@@ -19,6 +19,7 @@ import os
 import sys
 import types
 import unittest
+from unittest import mock
 from typing import Any, Dict, List, Optional
 
 # Ensure repository root is in sys.path
@@ -71,6 +72,11 @@ class TestPhase3WorkflowEngine(unittest.TestCase):
     """Test suite for Phase 3 Declarative Workflow Engine & State Machines."""
 
     def setUp(self):
+        # BPL-050: this file puts a stand-in engine module with a site into the process, so the direct workflow endpoints
+        # see a site inside the engine, where they run only on a dev or test machine: name a test machine for each test
+        env = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
+        env.start()
+        self.addCleanup(env.stop)
         FrappeDeploymentAdapter.reset_in_memory_state()
         self.adapter = FrappeDeploymentAdapter()
 

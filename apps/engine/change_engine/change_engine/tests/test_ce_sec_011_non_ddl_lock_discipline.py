@@ -130,6 +130,7 @@ class TestA1LockOrderAndFreshView(unittest.TestCase):
                 self.assertTrue(_no_row(bench))
                 self.assertEqual(bench.db.locks, set())
 
+    @mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})  # BPL-050: direct workflow: dev or test only
     def test_a_row_committed_while_waiting_for_the_locks_is_seen(self):
         for name in ENGINES:
             with self.subTest(engine=name):
@@ -483,6 +484,7 @@ class TestD1CustomSiteMapTenantResolvesToItsTenantId(unittest.TestCase):
         with mock.patch.object(endpoints, "frappe", _frappe_stub(CUSTOM_SITE)):
             return call(adapter=adapter, user_roles=ADMIN, **kw)
 
+    @mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})  # BPL-050: direct workflow: dev or test only
     def test_every_rpc_runs_a_custom_site_under_the_tenant_id(self):
         resolver = FrappeSiteResolver(site_map={TENANT: CUSTOM_SITE})
         bench = _Bench()

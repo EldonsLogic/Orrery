@@ -559,15 +559,18 @@ def test_each_kind_of_question_counts_for_the_company_it_is_about(monkeypatch, k
 
 
 def test_more_questions_than_places_wait_for_one_while_none_is_overdue(monkeypatch):
+    """Twelve questions, two places. Each answer is let go by hand, once the two places are seen to be taken again."""
     monkeypatch.setattr("channels.people.MAX_TENANT_QUESTIONS", 2)
-    gate, at_once, most = threading.Event(), [], []
+    monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 120)  # a slow machine is no overdue question
+    go, at_once, most, answered = threading.Semaphore(0), [], [], []
 
     class Slow:
         def member(self, *a):
             at_once.append(a)
             most.append(len(at_once))
-            gate.wait(20)
+            go.acquire(timeout=120)
             at_once.pop()
+            answered.append(a)
             return "here"
 
     people = BoundedPeople(Slow())
@@ -576,8 +579,13 @@ def test_more_questions_than_places_wait_for_one_while_none_is_overdue(monkeypat
     people._change.wait = lambda seconds: waiting.append(seconds) or real(seconds)
     with ThreadPoolExecutor(12) as pool:
         got = [pool.submit(people.member, "t1", f"u{i}") for i in range(12)]
-        assert wait_until(lambda: len(waiting) >= 10)
-        gate.set()
+        try:
+            assert wait_until(lambda: len(at_once) + len(waiting) == 12) and (len(at_once), len(waiting)) == (2, 10)
+            for done in range(1, 13):
+                go.release()
+                assert wait_until(lambda: len(answered) == done and len(at_once) == min(2, 12 - done))
+        finally:
+            go.release(12)
         assert [g.result() for g in got] == ["here"] * 12
     assert max(most) == 2 and not people._open
 

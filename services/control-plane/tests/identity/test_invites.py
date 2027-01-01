@@ -29,7 +29,7 @@ def test_replayed_invite_rejected(w):
 def test_missing_invite_permission(w):
     clerk = w.claims("p-clerk", mfa=False)
     assert code(lambda: w.invites.create(clerk, "t-a", NEW)) == "IDN-030"
-    w.resolver.permissions[("t-a", "p-clerk")] = frozenset({"other.permission"})
+    w.resolver.permissions[("t-a", "p-clerk")] = frozenset({("other.permission", "company")})
     assert code(lambda: w.invites.create(clerk, "t-a", NEW)) == "IDN-030"
 
 

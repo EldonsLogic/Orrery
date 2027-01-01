@@ -42,7 +42,7 @@ class DictResolver:
         self.roles = {}
         self.permissions = {}
         self.defined = tuple(replace(role, scope_type=scope) for role in (OWNER, SALES, FINANCE, ADMIN) for scope in (
-            "company", "branch", "warehouse", "own_records", "", None))
+            "company", "branch", "warehouse", "own_records"))
 
     def roles_for(self, tenant_id, person_id):
         value = self.roles.get((tenant_id, person_id), ())
@@ -127,7 +127,7 @@ class World:
         self.add_person("p-acct", "acct@example.test", mfa=True)
         self.add_person("p-new", "new@example.test", mfa=False, member_of=())
         self.resolver.roles[("t-a", "p-owner")] = (OWNER,)
-        self.resolver.permissions[("t-a", "p-owner")] = frozenset({"member.invite"})
+        self.resolver.permissions[("t-a", "p-owner")] = frozenset({("member.invite", "company")})
         self.resolver.roles[("t-a", "p-clerk")] = (SALES,)
         self.resolver.roles[("t-a", "p-acct")] = (FINANCE,)
         self.resolver.roles[("t-b", "p-acct")] = (FINANCE,)

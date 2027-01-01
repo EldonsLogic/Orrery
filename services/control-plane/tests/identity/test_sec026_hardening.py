@@ -363,7 +363,7 @@ def test_remove_membership_counts_a_bump_that_lands_after_its_read(w):
     v = repo.get_membership("p-clerk", "t-a").session_version
     repo.member_hook = lambda row: InMemoryRepository._store_membership(
         repo, replace(row, session_version=row.session_version + 5))
-    w.repo.remove_membership_recording_version("p-clerk", "t-a")
+    w.repo.remove_membership_recording_version("p-clerk", "t-a", at=w.clock())
     assert repo.get_membership("p-clerk", "t-a") is None
     assert repo.get_session_high_water("p-clerk", "t-a") == v + 5
 
@@ -480,7 +480,7 @@ def test_remove_membership_retries_when_a_bump_lands_after_the_repository_read(w
             return row
     w.repo.__class__ = Late
     v = w.repo._members[("p-clerk", "t-a")].session_version
-    w.repo.remove_membership_recording_version("p-clerk", "t-a")
+    w.repo.remove_membership_recording_version("p-clerk", "t-a", at=w.clock())
     assert w.repo.reads == 2  # lost the compare once, re-read, deleted
     assert w.repo.get_session_high_water("p-clerk", "t-a") == v + 5
     assert w.repo._members.get(("p-clerk", "t-a")) is None

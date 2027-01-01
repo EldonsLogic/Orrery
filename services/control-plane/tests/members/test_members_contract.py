@@ -15,11 +15,10 @@ DOC = json.loads((Path(__file__).resolve().parents[4] / "contracts" / "member-ro
 def test_the_example_is_what_the_route_answers(w):
     w.held[(A, "p-sales")] = (SALES, ACCOUNTANT)
     w.repo.put_membership(Membership("p-gone", A))
-    w.may[(A, "p-admin")] = frozenset({"member.invite"})
-    w.invite("new@example.test", by="p-admin")
+    w.invite("new@example.test")
     w.t += 1
     w.invites.create(w.claims("p-owner"), A, Channel("phone", "+966500000001"))
-    w.repo.remove_membership_recording_version("p-admin", A)
+    w.repo.remove_membership_recording_version("p-admin", A, at=w.t)
     assert w.routes.list(w.claims("p-owner")) == (200, DOC["example"])
 
 

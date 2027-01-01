@@ -189,7 +189,7 @@ def test_an_import_cannot_switch_off_or_replace_a_member(s):
 
 def test_an_import_cannot_bring_back_a_used_session_version(s):
     row = s.repo.get_membership("p-clerk", "t-a")
-    s.repo.remove_membership_recording_version("p-clerk", "t-a")
+    s.repo.remove_membership_recording_version("p-clerk", "t-a", at=s.clock())
     assert code(lambda: s.repo.put_membership(row)) == "IDN-071"
     s.repo.put_membership(dataclasses.replace(row, session_version=row.session_version + 1))
 

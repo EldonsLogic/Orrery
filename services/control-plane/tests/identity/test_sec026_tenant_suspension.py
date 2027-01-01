@@ -92,7 +92,7 @@ def test_the_platform_log_names_both_and_the_tenants_log_only_the_role(s):
     detail = [e for e in s.audit.events() if e.action == "tenant.suspend" and e.tenant is None][0].detail
     assert "tenant=t-a requested_by=s-admin approved_by=s-admin2" in detail and cid in detail
     seen = [e for e in s.audit.for_tenant("t-a") if e.realm == "staff"]
-    assert [(e.action, e.subject, e.detail) for e in seen] == [("tenant.suspend", "platform_admin", "")]
+    assert [(e.action, e.subject, e.detail) for e in seen] == [("tenant.suspend", "platform_admin", "open_invites=ended")]
     assert "s-admin2" not in repr(seen)
 
 

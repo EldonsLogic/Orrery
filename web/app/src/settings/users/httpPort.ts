@@ -17,7 +17,7 @@ export const SCOPES = ['company', 'branch', 'warehouse', 'department', 'own_reco
 
 /** `ref` names a person inside one answer only. `closed`: their account is switched off, so they cannot sign in. */
 export type LiveMember = { ref: string; name: string | null; roleIds: ReadonlyArray<string>; status: 'active' | 'suspended' | 'closed'; self: boolean };
-/** `invitedBy` is a `ref`, or null when that person has left. `expiresAt` is in seconds since 1970. */
+/** `invitedBy` is a `ref`, or null when that person is not in this answer. `expiresAt` is in seconds since 1970. */
 export type LiveInvite = { kind: 'email' | 'phone'; address: string | null; expiresAt: number; invitedBy: string | null };
 export type LiveRole = { id: string; labels: Loc; function: (typeof FUNCTIONS)[number]; scope: { type: (typeof SCOPES)[number]; places: ReadonlyArray<Loc> }; isAdmin: boolean };
 export type MembersAnswer =

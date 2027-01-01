@@ -33,19 +33,29 @@ class RoleResolver(Protocol):
     `check_role_removal` see only the person who starts (ADR-0194 point 9)."""
 
     def roles_for(self, tenant_id: str, person_id: str):
-        """Return the person's roles in that tenant from the tenant's assignment store, each with its `scope_type`."""
+        """Return the person's roles in that tenant from the tenant's assignment store, each with its `scope_type`. For
+        somebody who is no member any more: every role that is still stored for them, also one that is held back or waits
+        to be taken away, because a new invite waits for that (IDN-093)."""
 
     def role_definitions(self, tenant_id: str):
         """Return every role the tenant defines, as `roles_for` would: what a role to be given is compared with."""
 
     def permissions_for(self, tenant_id: str, person_id: str):
-        """Return the person's permissions in that tenant (a frozenset of str)."""
+        """Return what the person may do in that tenant: a frozenset of (permission, `scope_type` of the role that gives
+        it), so that a permission from a role for one branch is not read as one for the whole company."""
 
 
 def well_formed(role) -> bool:
     """A `RoleInfo` whose fields have their types, so no rule about owners, admins or scopes reads it wrongly."""
     return (isinstance(role, RoleInfo) and isinstance(role.is_admin, bool) and isinstance(role.functions, frozenset)
             and (role.scope_type is None or isinstance(role.scope_type, str)))
+
+
+def fit_to_change(role) -> bool:
+    """`well_formed`, with a name and with functions that are all text: asked of the roles that a change of a role is
+    about. Ending sessions, a suspension and a removal do not ask it, so a badly stored role keeps nobody in."""
+    return (well_formed(role) and isinstance(role.name, str) and role.name != ""
+            and all(isinstance(f, str) for f in role.functions))
 
 
 def resolve_roles(resolver, tenant_id: str, person_id: str) -> tuple:
@@ -105,6 +115,19 @@ def has_admin_rights(role: RoleInfo) -> bool:
     return is_owner_or_admin((role,))
 
 
+def forms_of(resolver, tenant_id: str, role: RoleInfo, target: tuple) -> tuple:
+    """This role as the company defines it now and as `target`, the roles of the member, still has it. The two differ once
+    a new version of the Blueprint changed it; what one of them says about admin rights or an owner counts. IDN-012 if a
+    role in either list is not `fit_to_change`: it could be this one; and if one of the forms states no scope."""
+    stored = (*defined_roles(resolver, tenant_id), *target)
+    if not all(map(fit_to_change, stored)):
+        raise IdentityError("IDN-012")
+    forms = tuple(r for r in stored if r.name == role.name)
+    if not all(r.scope_type for r in forms):
+        raise IdentityError("IDN-012", "role_scope_missing")
+    return forms
+
+
 def check_role_change_people(resolver, tenant_id, starter_id, approver_id, person_id, role, can_sign_in) -> None:
     """The two people of a role change, for the role store: asked in its write, for giving and for taking (ADR-0194
     points 1, 2, 8 and 9; ADR-0087 section 3 steps 1 and 2). `resolver` reads that same transaction, `role` is the
@@ -114,7 +137,8 @@ def check_role_change_people(resolver, tenant_id, starter_id, approver_id, perso
     rights. Anything that cannot be read is IDN-012. One call for each role of a request. `roles_for` gives for the
     member whose role it is what is stored, also while it is held back: the effective set (step 2) would hide that they
     are an owner. Not asked here: that both are people and not agents, their fresh
-    codes over this payload, and the hour it is valid (step 1)."""
+    codes over this payload, which also show the second factor, and the hour it is valid (step 1). The store takes the
+    lock of step 0 first; `can_sign_in` asks another database, so a pause after its answer does not stop the write."""
     people = (starter_id, approver_id)
     if not all(isinstance(p, str) and p for p in (*people, person_id)) or not well_formed(role):
         raise IdentityError("IDN-012")
@@ -123,7 +147,7 @@ def check_role_change_people(resolver, tenant_id, starter_id, approver_id, perso
     if starter_id == approver_id:
         raise IdentityError("IDN-092")
     starter, approver, target = (resolve_roles(resolver, tenant_id, p) for p in (*people, person_id))
-    same_name = tuple(r for r in (*defined_roles(resolver, tenant_id), *target) if r.name == role.name)
+    same_name = forms_of(resolver, tenant_id, role, target)
     if role not in same_name or not all(r.scope_type for r in (role, *target)):
         raise IdentityError("IDN-012")
     if not (is_company_owner_or_admin(starter) and is_company_owner_or_admin(approver)):
@@ -141,16 +165,19 @@ def check_role_change_people(resolver, tenant_id, starter_id, approver_id, perso
 
 
 def resolve_permissions(resolver, tenant_id: str, person_id: str) -> frozenset:
-    """Fail closed like resolve_roles: anything but a frozenset of non-empty str is IDN-012."""
+    """Fail closed like resolve_roles: anything but a frozenset of (non-empty str, str or None) is IDN-012."""
     try:
         result = resolver.permissions_for(tenant_id, person_id)
     except Exception:
         raise IdentityError("IDN-012") from None
-    if not isinstance(result, frozenset) or not all(isinstance(p, str) and p for p in result):
+    if not isinstance(result, frozenset) or not all(
+            isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str) and p[0]
+            and (p[1] is None or isinstance(p[1], str)) for p in result):
         raise IdentityError("IDN-012")
     return result
 
 
 def has_invite_permission(permissions) -> bool:
-    """`permissions` come from resolve_permissions for the caller, never request input."""
-    return isinstance(permissions, frozenset) and INVITE_PERMISSION in permissions
+    """Through a role for the whole company (Eldon, 2026-12-29, ADR-0118). `permissions` come from resolve_permissions
+    for the caller, never request input."""
+    return isinstance(permissions, frozenset) and (INVITE_PERMISSION, COMPANY_SCOPE) in permissions

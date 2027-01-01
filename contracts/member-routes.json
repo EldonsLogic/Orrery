@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "status": "draft (ADR-0159 Proposed, WEB-010)",
   "description": "Who is in a company, for its owners and admins: what the browser asks, what the route answers, and one worked example that both sides test against. Rules: docs/decisions/ADR-0159. Producer services/control-plane/members/routes.py behind the gateway (routes not registered), consumer web/app/src/settings/users/httpPort.ts. The browser sends its session cookie and nothing else: no company, no role, no person.",
   "routes": [
@@ -43,7 +43,7 @@
     "members[].name": "null when no name is on record",
     "members[].roleIds": "role ids as the company's role store holds them; one that is missing in roles is shown as unknown",
     "members[].status": "active, suspended, or closed (the person's account is switched off or gone, so they cannot sign in)",
-    "invites": "only invites that still let someone in: not used, not withdrawn, not ended, and sent by somebody who is still in the company and not paused",
+    "invites": "only open invites. One is left out once it is used, withdrawn or past its time; once the company was suspended after it was sent; once its sender has left, was removed or paused, or has no active account; and once its sender, after sending it, was signed out as a stolen account, signed out everywhere, changed their second factor, had a refresh token used twice or had a role taken. One whose sender lost the right to invite in another way stays in the list until somebody tries to use it: that try is refused, and ends it. ADR-0159, When an invite ends",
     "invites[].address": "each hidden sign and each space in it is shown as U+FFFD, because it makes it another address; one that is too long ends in an ellipsis; null when none is stored",
     "invites[].expiresAt": "seconds since 1970, UTC",
     "invites[].invitedBy": "a ref, or null when that person is not among the members of this answer, because the parts are read one after the other",

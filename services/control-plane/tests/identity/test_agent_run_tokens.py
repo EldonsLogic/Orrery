@@ -14,6 +14,7 @@ from identity import (IdentityError, InMemoryRepository, Membership, MembershipS
                       Person, Realm, RealmConfig, TenantState, TenantStatus,
                       TestOnlyHmacSha256Signer)
 from identity import tokens
+from identity.run_registry import AgentRun
 from identity.agent_tokens import (AgentGrant, AgentRunConfig, InMemoryAgentGrants,
                                    _sign_run_token, verify_run_token)
 
@@ -23,6 +24,18 @@ CFG = AgentRunConfig(issuer="https://id.test", audience="https://agents.test", s
 HUMAN_CFG = RealmConfig(Realm.CUSTOMER, "https://id.test", "https://app.test", SIGNER)
 
 
+class _Started:
+    """The registry's row of whatever `_mint` was last asked for, still running."""
+
+    def get_run(self, tenant, run_id):
+        run = {k: v for k, v in self.args.items() if k not in ("tenant", "now")}
+        return AgentRun(tenant_id=self.args["tenant"], runtime_id="svc-runtime", started_at=self.args["now"],
+                        **{"session_id": "sid-1"} if run["thread_id"] else {"schedule_id": "s1"}, **run)
+
+
+RUNS = _Started()
+
+
 def _world():
     repo = InMemoryRepository()
     for t in ("t1", "t2"):
@@ -30,7 +43,7 @@ def _world():
     repo.put_person(Person("p1", "Owner"))
     repo.put_membership(Membership("p1", "t1"))
     grants = InMemoryAgentGrants()
-    grants.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2"))
+    grants.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2", "p1", 4_102_444_800))
     return repo, grants
 
 
@@ -39,6 +52,7 @@ def _mint(repo, grants, **over):
                 run_id="run_1", on_behalf_of="p1", obo_session_version=1,
                 thread_id="th_1", now=T0)
     args.update(over)
+    RUNS.args = args
     return _sign_run_token(CFG, grants, repo, **args)
 
 
@@ -51,7 +65,7 @@ def _code(fn):
 def test_round_trip_carries_alp_002_claims_and_no_roles():
     repo, grants = _world()
     token, exp = _mint(repo, grants)
-    c = verify_run_token(token, CFG, grants, repo, now=T0 + 10, tenant="t1")
+    c = verify_run_token(token, CFG, grants, RUNS, repo, now=T0 + 10, tenant="t1")
     assert (c.tenant, c.agent_id, c.grant_id, c.grant_version, c.run_id,
             c.on_behalf_of, c.thread_id, c.max_data_class) == (
         "t1", "agt_1", "gr_1", 3, "run_1", "p1", "th_1", "C2")
@@ -63,7 +77,16 @@ def test_round_trip_carries_alp_002_claims_and_no_roles():
 def test_thread_id_may_be_absent_for_scheduled_runs():
     repo, grants = _world()
     token, _ = _mint(repo, grants, thread_id=None)
-    assert verify_run_token(token, CFG, grants, repo, now=T0, tenant="t1").thread_id is None
+    assert verify_run_token(token, CFG, grants, RUNS, repo, now=T0, tenant="t1").thread_id is None
+
+
+def test_grant_expiry_is_checked_here_even_if_the_store_says_active():
+    repo, grants = _world()
+    grants.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2", "p1", T0 + 60))
+    token, _ = _mint(repo, grants, now=T0 + 59)
+    verify_run_token(token, CFG, grants, RUNS, repo, now=T0 + 59, tenant="t1")
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0 + 60, tenant="t1")) == "IDN-077"
+    assert _code(lambda: _mint(repo, grants, now=T0 + 60)) == "IDN-077"
 
 
 def test_human_and_agent_tokens_not_interchangeable_alp_004():
@@ -73,26 +96,26 @@ def test_human_and_agent_tokens_not_interchangeable_alp_004():
     human, _ = tokens.encode(HUMAN_CFG, subject="p1", tenant="t1", session_version=1,
                              mfa_satisfied=False, auth_time=T0, now=T0,
                              kind=tokens.PrincipalKind.HUMAN, session_id="s1")
-    assert _code(lambda: verify_run_token(human, CFG, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(human, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-002"
 
 
 def test_other_tenant_and_other_audience_refused_alp_003():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
-    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t2")) == "IDN-007"
     other = AgentRunConfig(issuer="https://id.test", audience="https://x.test", signer=SIGNER)
-    assert _code(lambda: verify_run_token(token, other, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, other, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-006"
 
 
 def test_time_window_enforced():
     repo, grants = _world()
     token, exp = _mint(repo, grants)
-    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=exp,
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=exp,
                                           tenant="t1")) == "IDN-004"
-    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0 - 1,
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0 - 1,
                                           tenant="t1")) == "IDN-005"
 
 
@@ -124,7 +147,7 @@ def _forge(token, mutate, header=None):
 def test_signed_but_wrong_claims_refused(mutate, code):
     repo, grants = _world()
     token, _ = _mint(repo, grants)
-    assert _code(lambda: verify_run_token(_forge(token, mutate), CFG, grants, repo,
+    assert _code(lambda: verify_run_token(_forge(token, mutate), CFG, grants, RUNS, repo,
                                           now=T0, tenant="t1")) == code
 
 
@@ -132,11 +155,11 @@ def test_alg_none_and_bad_signature_refused():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
     none = _forge(token, lambda c: None, {"alg": "none", "kid": "kid-1", "typ": "agent_run"})
-    assert _code(lambda: verify_run_token(none, CFG, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(none, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-002"
     h, p, s = token.split(".")
     flipped = h + "." + p + "." + ("A" if s[0] != "A" else "B") + s[1:]
-    assert _code(lambda: verify_run_token(flipped, CFG, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(flipped, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-003"
 
 
@@ -160,7 +183,7 @@ def test_mint_refuses_grant_mismatch(over, code):
 
 def test_mint_refuses_inactive_grant_closed_tenant_and_non_member():
     repo, grants = _world()
-    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, False, "C2"))
+    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, False, "C2", "p1", 4_102_444_800))
     assert _code(lambda: _mint(repo, grants, grant_version=4)) == "IDN-077"
     repo, grants = _world()
     repo.put_tenant(TenantState("t1", TenantStatus.SUSPENDED))
@@ -180,8 +203,8 @@ def test_mint_refuses_inactive_grant_closed_tenant_and_non_member():
 def test_grant_change_after_mint_invalidates_token_at_once():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
-    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, True, "C2"))
-    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+    grants.put(AgentGrant("t1", "agt_1", "gr_1", 4, True, "C2", "p1", 4_102_444_800))
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-077"
 
 
@@ -190,13 +213,13 @@ def test_other_issuer_refused():
     token, _ = _mint(repo, grants)
     other = AgentRunConfig(issuer="https://other.test", audience="https://agents.test",
                            signer=SIGNER)
-    assert _code(lambda: verify_run_token(token, other, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, other, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-006"
 
 
 @pytest.mark.parametrize("change,code", [
-    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C3")), "IDN-077"),
-    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, False, "C2")), "IDN-077"),
+    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C3", "p1", 4_102_444_800)), "IDN-077"),
+    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, False, "C2", "p1", 4_102_444_800)), "IDN-077"),
     (lambda r, g: r.put_tenant(TenantState("t1", TenantStatus.SUSPENDED)), "IDN-011"),
     (lambda r, g: r._store_person(Person("p1", "Owner", active=False)), "IDN-010"),
     (lambda r, g: r._store_membership(Membership("p1", "t1", MembershipStatus.SUSPENDED)),
@@ -206,7 +229,7 @@ def test_change_after_mint_refused_at_verify(change, code):
     repo, grants = _world()
     token, _ = _mint(repo, grants)
     change(repo, grants)
-    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == code
 
 
@@ -214,7 +237,7 @@ def test_on_behalf_of_removed_mid_run_refused_at_verify():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
     repo._drop_membership("p1", "t1")
-    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-009"
 
 
@@ -233,7 +256,7 @@ def test_grant_store_failure_fails_closed(port, code):
     repo, grants = _world()
     assert _code(lambda: _mint(repo, port)) == code
     token, _ = _mint(repo, grants)
-    assert _code(lambda: verify_run_token(token, CFG, port, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, CFG, port, RUNS, repo, now=T0,
                                           tenant="t1")) == code
 
 
@@ -245,7 +268,7 @@ def test_repository_failure_fails_closed():
         raise RuntimeError("db down")
 
     repo.get_membership = boom
-    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-078"
 
 
@@ -259,8 +282,10 @@ def test_human_access_tokens_still_refuse_agent_kind():
 
 
 def test_grant_record_validates_itself():
-    for bad in [("", "a", "g", 1, True, "C0"), ("t", "a", "g", 0, True, "C0"),
-                ("t", "a", "g", 1, True, "C4"), ("t", "a", "g", 1, "yes", "C0")]:
+    AgentGrant("t", "a", "g", 1, True, "C0", "p", 9)
+    for bad in [("", "a", "g", 1, True, "C0", "p", 9), ("t", "a", "g", 0, True, "C0", "p", 9),
+                ("t", "a", "g", 1, True, "C4", "p", 9), ("t", "a", "g", 1, "yes", "C0", "p", 9),
+                ("t", "a", "g", 1, True, "C0", "", 9), ("t", "a", "g", 1, True, "C0", "p", None)]:
         assert _code(lambda: AgentGrant(*bad)) == "IDN-051"
 
 
@@ -302,7 +327,7 @@ def test_on_behalf_of_read_strict_and_typed(name, answer):
     token, _ = _mint(repo, grants)
     odd = _Odd(repo, name, answer)
     assert _code(lambda: _mint(odd, grants)) == "IDN-078"
-    assert _code(lambda: verify_run_token(token, CFG, grants, odd, now=T0,
+    assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, odd, now=T0,
                                           tenant="t1")) == "IDN-078"
 
 
@@ -311,10 +336,10 @@ def test_grant_read_needs_exact_active_and_version():
     repo, grants = _world()
     token, _ = _mint(repo, grants)
     for field, value in (("active", 1), ("version", 3.0)):
-        bad = AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2")
+        bad = AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2", "p1", 4_102_444_800)
         object.__setattr__(bad, field, value)
         grants.put(bad)
-        assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+        assert _code(lambda: verify_run_token(token, CFG, grants, RUNS, repo, now=T0,
                                               tenant="t1")) == "IDN-077"
 
 
@@ -323,21 +348,20 @@ def test_grant_read_needs_exact_active_and_version():
 def _world_svc():
     w = World()
     grants = InMemoryAgentGrants()
-    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1"))
+    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1", "p1", 4_102_444_800))
     return w, grants
 
 
 def _mint_svc(w, grants, sv=None):
     if sv is None:
         sv = w.repo.get_membership("p-owner", "t-a").session_version
-    return _sign_run_token(CFG, grants, w.repo, tenant="t-a", agent_id="agt_1",
-                           grant_id="gr_1", grant_version=1, run_id="run_1",
-                           on_behalf_of="p-owner", obo_session_version=sv,
-                           thread_id=None, now=T0)
+    RUNS.args = dict(tenant="t-a", agent_id="agt_1", grant_id="gr_1", grant_version=1, run_id="run_1",
+                     on_behalf_of="p-owner", obo_session_version=sv, thread_id=None, now=T0)
+    return _sign_run_token(CFG, grants, w.repo, **RUNS.args)
 
 
 def _verify_svc(w, grants, token):
-    return verify_run_token(token, CFG, grants, w.repo, now=T0, tenant="t-a")
+    return verify_run_token(token, CFG, grants, RUNS, w.repo, now=T0, tenant="t-a")
 
 
 def test_token_carries_on_behalf_of_session_version():
@@ -398,7 +422,7 @@ def test_forged_session_version_claim_refused():
     token, _ = _mint(repo, grants)
     for value, code in ((True, "IDN-008"), ("1", "IDN-008"), (2, "IDN-009")):
         forged = _forge(token, lambda c, v=value: c.update(osv=v))
-        assert _code(lambda: verify_run_token(forged, CFG, grants, repo, now=T0,
+        assert _code(lambda: verify_run_token(forged, CFG, grants, RUNS, repo, now=T0,
                                               tenant="t1")) == code
 
 
@@ -414,5 +438,5 @@ def test_signer_error_is_a_typed_refusal():
     token, _ = _mint(repo, grants)
     cfg = AgentRunConfig(issuer="https://id.test", audience="https://agents.test",
                          signer=_RaisingSigner(KEY, "kid-1"))
-    assert _code(lambda: verify_run_token(token, cfg, grants, repo, now=T0,
+    assert _code(lambda: verify_run_token(token, cfg, grants, RUNS, repo, now=T0,
                                           tenant="t1")) == "IDN-003"

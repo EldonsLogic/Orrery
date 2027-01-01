@@ -97,6 +97,11 @@ def test_plan_view_forward_references_are_only_the_known_contract_gaps():
 
 
 # ------------------------------------------------------------------ command line
+def _bound():
+    """What the command line writes: it names the bound form (artifact schema 0.3.0, ADR-0106), in a sandbox too."""
+    return H.compile_fixture(artifact_schemas=["0.3.0"]).artifact
+
+
 def _cli(*args, module="compiler"):
     env_path = str(H.REPO / "services" / "blueprint")
     return subprocess.run([sys.executable, "-m", module, *map(str, args)], capture_output=True, text=True,
@@ -109,7 +114,8 @@ def test_cli_writes_the_artifact_and_plan(tmp_path):
              "--out", out, "--plan", plan)
     assert p.returncode == 0, p.stdout + p.stderr
     a = json.loads(out.read_text(encoding="utf-8"))
-    assert out.read_bytes() == to_bytes(_art()) and p.stdout.startswith(a["artifactId"])
+    assert out.read_bytes() == to_bytes(_bound()) and p.stdout.startswith(a["artifactId"])
+    assert a["artifactSchema"] == "0.3.0" and all(c["certificationLevel"] and c["manifestDigest"] for c in a["components"])
     assert json.loads(plan.read_text(encoding="utf-8")) == plan_view(a)
 
 
@@ -119,7 +125,7 @@ def test_cli_runs_as_services_blueprint_compiler(tmp_path):
                         "--registry", str(H.REGISTRY_DIR), "--environment", "sandbox", "--out", str(out)],
                        capture_output=True, text=True, cwd=H.REPO, env={"PATH": ""})
     assert p.returncode == 0, p.stdout + p.stderr
-    assert out.read_bytes() == to_bytes(_art())
+    assert out.read_bytes() == to_bytes(_bound())
 
 
 def test_cli_refusal_exits_non_zero_prints_errors_and_writes_nothing(tmp_path):

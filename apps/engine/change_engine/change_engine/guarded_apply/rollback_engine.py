@@ -120,11 +120,11 @@ def adapter_made(deployment_id: Any) -> bool:
     return isinstance(deployment_id, str) and _ADAPTER_ID.fullmatch(deployment_id.strip()) is not None
 
 
-def direct_workflow_closed(in_engine: Optional[bool] = None) -> bool:
-    """BPL-050: True where the direct workflow endpoints (deploy and revert) are closed, so a workflow on such a site
-    changes only through the adapter. Inside the engine (a Frappe session or site; `in_engine` when the caller already
-    knows) they run only on a dev or test machine (`is_production`: unset or unknown counts as production). Outside the
-    engine (unit tests, no HTTP surface) they run. Anything that cannot be read closes them."""
+def adapter_only_here(in_engine: Optional[bool] = None) -> bool:
+    """BPL-050: True where the direct field, property and workflow endpoints (deploy and revert) are closed, so such a
+    change on this site goes only through the adapter. Inside the engine (a Frappe session or site; `in_engine` when the
+    caller already knows) they run only on a dev or test machine (`is_production`: unset or unknown counts as
+    production). Outside the engine (unit tests, no HTTP surface) they run. Anything that cannot be read closes them."""
     try:
         if in_engine is None:
             in_engine = frappe is not None and bool(getattr(getattr(frappe, "session", None), "user", None)
@@ -658,17 +658,21 @@ def execute_rollback(
 
         kind = ("report" if is_report else "workflow" if is_workflow
                 else "property_setter" if is_property_setter else "custom_field")
-        if kind == "workflow" and direct_workflow_closed():
-            # BPL-050: the direct workflow endpoints are closed on a site that is not a dev or test machine; workflow
-            # deployments the adapter made were refused above (`adapter_rollback_only`), so only a direct one reaches here
+        if kind != "report" and adapter_only_here():
+            # BPL-050: the direct field, property and workflow endpoints are closed on a site that is not a dev or test
+            # machine, and so is the revert of what they made; deployments the adapter made were refused above
+            # (`adapter_rollback_only`), so only a direct one reaches here. A report goes back by its own checks below.
+            workflow = kind == "workflow"
             return {
                 "deployment_id": deployment_id,
                 "status": "REJECTED",
                 "success": False,
                 "stage": "INSPECT",
-                "disposition": "DIRECT_WORKFLOW_CLOSED",
-                "reason_code": "direct_workflow_revert_closed",
-                "reason": "The direct workflow endpoints are closed on this site, so this revert is refused.",
+                "disposition": "DIRECT_WORKFLOW_CLOSED" if workflow else "DIRECT_CHANGE_CLOSED",
+                "reason_code": "direct_workflow_revert_closed" if workflow else "direct_change_revert_closed",
+                "reason": ("The direct workflow endpoints are closed on this site, so this revert is refused." if workflow
+                           else "The direct field and property endpoints are closed on this site, so this revert is "
+                                "refused."),
                 "doctype": doctype,
                 "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
             }

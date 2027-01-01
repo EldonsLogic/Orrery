@@ -91,6 +91,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 20:06Z: coordinator 482 hands over to 483 at its soft limit (about 220k). Running: fix round 2 of 2 of #1270 (five Lows). Merged today so far: 15 (ours 7). Rows finished: 0; active 5 of 8.
 - 20:08Z: coordinator 483 takes over from 482 (Claude Opus 5.6, extra high effort). Two of our pull requests are open (#1268 waits for Eldon's side, #1270 is in fix round 2 of 2); nothing else runs.
 - 20:51Z: #1270 (PLT-011 part 7), fix round 2 of 2 published at 2ecd086bd (Claude Opus 5.5): all five Lows; 698 tests of the row and 2,031 of the gateway green on PostgreSQL 17. Its small fix-check by Claude Sonnet 5.5 (effort high, the model of both reads) has started.
+- 21:16Z: #1270 small fix-check at 2ecd086bd (Claude Sonnet 5.5, effort high): all five Lows fixed, approve, RULES 42 PASS, two nits left; posted. #1270 now waits for the merge of #1268, then main is joined into it once and its head is named to Eldon's side.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

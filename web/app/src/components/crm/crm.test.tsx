@@ -9,6 +9,8 @@ import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
 import { crm, hiddenFor, inStage, leads, maySee, openStages, opportunities, sampleFor, totalsOf } from './fixture';
 import { LeadList, LeadRecord, OpportunityRecord, Pipeline } from './CrmViews';
+import { readPlan } from '../../access/plan';
+import { samplePlan } from '../../access/sample';
 import { SideNav } from '../shell/SideNav';
 import { fixtureSession } from '../../lib/session';
 
@@ -202,7 +204,7 @@ describe.each(['en', 'ar'] as const)('crm sidebar link and title (%s)', (locale)
     if (fixtureSession.status !== 'ready') throw new Error('fixture session');
     return renderToStaticMarkup(
       <NextIntlClientProvider locale={locale} messages={{ shell: all.shell, marks: all.marks }} timeZone="UTC">
-        <SideNav claims={{ ...fixtureSession.claims, roles }} onNavigate={() => {}} />
+        <SideNav access={{ status: 'ready', plan: readPlan(samplePlan)! }} claims={{ ...fixtureSession.claims, roles }} onNavigate={() => {}} />
       </NextIntlClientProvider>,
     );
   };

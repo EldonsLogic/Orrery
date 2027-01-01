@@ -94,6 +94,31 @@ class Spend:
 
 
 @dataclass(frozen=True)
+class OldestItem:
+    """The oldest owed item (`item_id` the owed id, `kind` its kind), the oldest due release (`item_id` its operation
+    id, `kind` "release", `hold_id` its hold) or the oldest unsettled charge still due (`item_id` its charge id, `kind`
+    its stage, "commit", "stuck" or "meter"): ids and its age in seconds only (the housekeeper's alarm, slice D)."""
+
+    item_id: str
+    kind: str
+    tenant_id: str
+    age_s: float
+    hold_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Backlog:
+    """What a store still owes or has due, for the alarm: counts and the oldest of each, never an amount."""
+
+    owed: int
+    releases_due: int
+    oldest_owed: OldestItem | None
+    oldest_release: OldestItem | None
+    charges_due: int = 0  # unsettled charges still due, the charge or its usage event (any stage, stuck included)
+    oldest_charge: OldestItem | None = None
+
+
+@dataclass(frozen=True)
 class AttributionSummary:
     tenant_id: str
     committed_by_agent: dict[str, Spend]
@@ -153,7 +178,9 @@ class BudgetStore(ABC):
     def sweep(self) -> tuple[str, ...]:
         """End holds past their TTL: an unsent one ends free, a sent one is charged its estimate once and owes one
         unclaimed `estimate_charged` alert in the same step (`OwedItem`). Returns their ids. Caps do not depend on it:
-        a sent hold counts at its estimate until it is charged or committed."""
+        a sent hold counts at its estimate until it is charged or committed. A store may fail a call
+        (BudgetStoreUnavailable) and then charge nothing in it, for example while it keeps a release it could not write
+        down yet (the PostgreSQL store)."""
 
     @abstractmethod
     def attribution(self, tenant_id: str) -> AttributionSummary: ...
@@ -168,6 +195,13 @@ class BudgetStore(ABC):
     def settle_unsettled(self, tenant_id: str) -> tuple["UnsettledCharge", ...]:
         """Replay this tenant's due operations once each, with their original ids, and return what is still due. Safe
         to repeat and to run in several processes at once. `reserve` calls it first when the tenant is latched."""
+
+    @abstractmethod
+    def settle_all(self, limit: int) -> tuple["UnsettledCharge", ...]:
+        """The housekeeper's settle step: replay, as `settle_unsettled` does, the due charges of up to `limit` (1 to
+        1000) tenants of the store, those waiting longest first, and return what is still due of the tenants it tried.
+        A charge that waits for an administrator (`stuck`) is not replayed. Safe to run in several processes at once
+        and beside the tenants' own calls: the same operation ids, so a charge lands once."""
 
     @abstractmethod
     def mark_event_written(self, tenant_id: str, charge_id: str, event_id: str) -> bool:
@@ -193,6 +227,12 @@ class BudgetStore(ABC):
     @abstractmethod
     def owed(self, tenant_id: str) -> tuple["OwedItem", ...]:
         """This tenant's owed events and alerts, held or not (README: who is owed what)."""
+
+    @abstractmethod
+    def backlog(self) -> Backlog:
+        """How many owed items (held or not), written-down releases still due and unsettled charges still due (the
+        charge or its usage event) the whole store has, and the oldest of each, aged from when it was owed or written
+        down, never from its last try. Changes nothing."""
 
 
 def _over_cap(policy: BudgetPolicy, cur_cost: int, cur_tokens: int, add_cost: int,
@@ -270,6 +310,7 @@ class LocalBudgetStore(BudgetStore):
         self._held: dict[str, dict[str, dict[str, list[int]]]] = {}
         self.alerts: list[OverrunAlert] = []
         self._unsettled: dict[str, UnsettledCharge] = {}  # due charges by charge id; a settled one is dropped
+        self._recorded_at: dict[str, float] = {}  # by the same charge id: when it was written down (`backlog`)
         self._settling = threading.Lock()  # one settler at a time, so an operation is replayed once
         # Operation id -> (request, outcome), as PostgreSQL keeps a hold's `op_id`: a repeat gets the first answer.
         self._ops: OrderedDict[str, tuple[tuple[Any, ...], CommitOutcome]] = OrderedDict()
@@ -278,6 +319,7 @@ class LocalBudgetStore(BudgetStore):
         # commits made with `owed_by`, and replays, owe: the meter's own commits (GatewayMeter.record_call) have no
         # deliverer.
         self._owed: dict[tuple[str, str], list[Any]] = {}
+        self._owed_at: dict[tuple[str, str], float] = {}  # by the same key: when it was first owed (`backlog`)
         self._owed_lease_s = owed_lease_s
 
     def reserve(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int, tokens: int,
@@ -411,6 +453,7 @@ class LocalBudgetStore(BudgetStore):
         until = None if owed_by is None else self._clock() + self._owed_lease_s
         for item in items:
             self._owed.setdefault(item.key, [item, owed_by, until])
+            self._owed_at.setdefault(item.key, self._clock())
 
     def _backlog_locked(self, tenant_id: str, outcome: CommitOutcome) -> CommitOutcome:
         now = self._clock()
@@ -438,6 +481,7 @@ class LocalBudgetStore(BudgetStore):
             done = [k for k in set(keys) if (e := self._owed.get(k)) and e[0].tenant_id == tenant_id and e[1] == claim]
             for k in done:
                 del self._owed[k]
+                self._owed_at.pop(k, None)
             return len(done)
 
     def release_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
@@ -450,6 +494,19 @@ class LocalBudgetStore(BudgetStore):
     def owed(self, tenant_id: str) -> tuple[OwedItem, ...]:
         with self._lock:
             return tuple(e[0] for e in self._owed.values() if e[0].tenant_id == tenant_id)
+
+    def backlog(self) -> Backlog:
+        # A release here never fails, so none is ever due.
+        with self._lock:
+            now = self._clock()
+            oldest = min(self._owed, key=lambda k: (self._owed_at.get(k, now), k), default=None)
+            item = None if oldest is None else OldestItem(oldest[0], oldest[1], self._owed[oldest][0].tenant_id,
+                                                          now - self._owed_at.get(oldest, now))
+            due = [c for c in self._unsettled.values() if c.charge_due or c.event_due]
+            first = min(due, key=lambda c: (self._recorded_at.get(c.charge_id, now), c.charge_id), default=None)
+            charge = None if first is None else OldestItem(first.charge_id, first.stage, first.tenant_id,
+                                                           max(0.0, now - self._recorded_at.get(first.charge_id, now)))
+            return Backlog(len(self._owed), 0, item, None, len(due), charge)
 
     def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int, now: float) -> CommitOutcome:
         h = hs.hold
@@ -519,11 +576,13 @@ class LocalBudgetStore(BudgetStore):
                 entry = self._owed.get(key)
                 if entry is None:  # failed once: any process may send it
                     self._owed[key] = [OwedItem(*key, charge.tenant_id, event=dict(charge.event), tries=1), None, None]
+                    self._owed_at.setdefault(key, self._clock())
                 elif entry[0].tenant_id == charge.tenant_id:  # held by the call that failed to send it: given up
                     entry[:] = [replace(entry[0], tries=max(entry[0].tries, 1)), None, self._clock()]
                 charge = replace(charge, event_due=False)
             # The event only while it is owed (ADR-0138 decision 4): it carries actor and correlation ids.
             self._unsettled.setdefault(charge.charge_id, charge if charge.event_due else replace(charge, event=None))
+            self._recorded_at.setdefault(charge.charge_id, self._clock())
         if new and (charge.charge_due or charge.event_due):  # an owed event stops nobody (fix round 1 of #988)
             self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
 
@@ -553,6 +612,7 @@ class LocalBudgetStore(BudgetStore):
                 with self._lock:
                     if done and not c.event_due:
                         del self._unsettled[c.charge_id]
+                        self._recorded_at.pop(c.charge_id, None)
                     else:
                         self._unsettled[c.charge_id] = replace(c, charge_due=not done, hold_missing=not done)
             with self._lock:
@@ -572,7 +632,22 @@ class LocalBudgetStore(BudgetStore):
                 self._unsettled[charge_id] = replace(c, event_due=False, event=None)
             else:
                 del self._unsettled[charge_id]
+                self._recorded_at.pop(charge_id, None)
             return True
+
+    def settle_all(self, limit: int) -> tuple[UnsettledCharge, ...]:
+        # In-process: tenants by their oldest due charge (no try time is kept here), each replayed by settle_unsettled.
+        check_settle_limit(limit)
+        with self._lock:
+            first: dict[str, tuple[float, str]] = {}
+            for c in self._unsettled.values():
+                if c.charge_due and not c.hold_missing:
+                    at = (self._recorded_at.get(c.charge_id, 0.0), c.charge_id)
+                    first[c.tenant_id] = min(first.get(c.tenant_id, at), at)
+        left: tuple[UnsettledCharge, ...] = ()
+        for tenant_id in sorted(first, key=lambda t: (first[t], t))[:limit]:
+            left += self.settle_unsettled(tenant_id)
+        return left
 
     def _sweep_locked(self, now: float, charge: bool = False) -> tuple[str, ...]:
         # Releases unsent holds whose TTL has passed; sent ones keep counting until an explicit sweep (`charge`)
@@ -604,6 +679,7 @@ class LocalBudgetStore(BudgetStore):
                                  True)
             self._owed.setdefault((hold_id, alert.kind), [OwedItem(hold_id, alert.kind, alert.tenant_id, alert=alert),
                                                          None, None])
+            self._owed_at.setdefault((hold_id, alert.kind), now)
             self._released[hold_id] = now
             expired.append(hold_id)
         while self._released:
@@ -658,6 +734,11 @@ class RegionalBudgetStores:
         self._stores = dict(stores)
         self._tenant_region = tenant_region
 
+    @property
+    def stores(self) -> Mapping[str, BudgetStore]:
+        """Each region's store, as configured (the housekeeper runs one per store)."""
+        return dict(self._stores)
+
     def store_for(self, tenant_id: str) -> BudgetStore:
         try:
             region = self._tenant_region(tenant_id)
@@ -674,6 +755,10 @@ class SingleBudgetStore:
 
     def __init__(self, store: BudgetStore) -> None:
         self._store = store
+
+    @property
+    def stores(self) -> Mapping[str, BudgetStore]:
+        return {"single": self._store}
 
     def store_for(self, tenant_id: str) -> BudgetStore:
         return self._store
@@ -764,6 +849,11 @@ class LatchLog:
     def clear(self, tenant_id: str) -> None:
         with self._lock:
             self._told.pop(tenant_id, None)
+
+
+def check_settle_limit(limit: object) -> None:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("the settle limit must be a whole number from 1 to 1000")
 
 
 def new_op_id() -> str:

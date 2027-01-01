@@ -358,6 +358,11 @@ class MeteredGatewayRouter:
         self._undelivered: dict[tuple[str, str], OverrunAlert] = {}
         self._undelivered_lock = threading.Lock()
 
+    @property
+    def budget_stores(self) -> RegionalBudgetStores | SingleBudgetStore:
+        """The store selector this router uses (the budget housekeeper runs one schedule per store)."""
+        return self._stores
+
     @staticmethod
     def unsettled_charges(store: BudgetStore, tenant_id: str) -> tuple[UnsettledCharge, ...]:
         """Settles what it can of the tenant's unsettled charges and returns what is still due (README)."""
@@ -394,7 +399,7 @@ class MeteredGatewayRouter:
                      events_only: bool = False, stop_at_failure: bool = False,
                      deadline_s: float | None = None) -> int:
         """Send what the store owes (README, "Owed events and alerts"), one item at a time: claims an item of one
-        tenant, or of any tenant of the store with None (to run on a schedule, slice D), sends it and acknowledges it,
+        tenant, or of any tenant of the store with None (the budget housekeeper, slice D), sends it and acknowledges it,
         up to `limit` items and, with `deadline_s`, no new item after that many seconds (a send that hangs is bounded
         only by the sink's own timeout). A router with no alert sink claims usage events only. A usage event that fails is freed
         at the end (`release_owed`), so the next call may try it at once; an alert that fails keeps its lease. At

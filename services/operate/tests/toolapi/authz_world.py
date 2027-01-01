@@ -112,7 +112,7 @@ class World:
             repo.put_tenant(TenantState(t))
         self.flags = FlagEvaluator(Registry([flag] if flag else []),
                                    InMemoryFlagStore(AuditSealer({"k1": b"k" * 32}, "k1"), InMemoryAnchor()), self.clock)
-        self.plans = {"t-a": AppliedPlan("t-a", copy.deepcopy(self.tools), copy.deepcopy(bp["locations"]))}
+        self.plans = {"t-a": AppliedPlan("t-a", copy.deepcopy(self.tools), *(copy.deepcopy(bp.get(k, [])) for k in ("locations", "entities", "workflows")))}
         self.access = ControlPlaneAccess(self.identity, self.flags, **agent)
         self.authorizer = ToolAuthorizer(access=self.access, plans=self.plans.__getitem__, records=self.data)
         self.store = DedupStore(str(folder / "calls.sqlite"), clock=self.clock)

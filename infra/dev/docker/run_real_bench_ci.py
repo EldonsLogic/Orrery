@@ -749,6 +749,7 @@ def run_real_bench_ci(
             "change_engine.tests.test_cmp_005_hijri_real_bench",
             "change_engine.tests.test_bpl_068_real_bench",
             "change_engine.tests.test_bpl_033_rule_swap_real_bench",
+            "change_engine.tests.test_bpl_050_options_real_bench",
             "change_engine.tests.test_erp_008_scope_real_bench",
             "change_engine.tests.test_erp_008_default_deny_real_bench",
             "change_engine.tests.test_erp_008_hidden_field_real_bench",

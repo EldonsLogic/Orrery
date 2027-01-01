@@ -347,8 +347,8 @@ cannot be read and no readable one names the report, every new report of the sit
 fail closed, the family of L4 of #1115) until the engine owner repairs that row. A site from before this rule where a plan
 already took a direct report keeps it a plan's report (an adapter row names it). Not proven: one of ours deleted and made again by hand
 in the adapter's module under the same name. `entity.quarantine` hides journaled fields only when every one is a field
-the adapter placed (`_adapter_placed`, at readiness and before the first write). Option steps (dev and test only) change
-only a select field the adapter placed, and never remove the default choice. Report, workflow, role and location ids
+the adapter placed (`_adapter_placed`, at readiness and before the first write). Option steps change only a select field
+the adapter placed, and never remove the default choice. Report, workflow, role and location ids
 must be Blueprint ids (`[a-z][a-z0-9_]{1,63}`, so no id the engine's name rules fold onto another), a location's
 definition must name its pointer id (it is written and undone by that id), a field or relation step names one field (its
 pointer, its one parent, `subject.id`, an add's definition, the parent and field ids Blueprint ids) on execute, and the
@@ -431,7 +431,7 @@ in the list, so a new setting fails the test until it is classified. The list to
 - a `workflow.upsert` (fix round 1): the workflow's and its stages' `labels`, a stage's `locksEditing` when true, and on a
   transition its `guards` and its `approval` (the engine does not check them: anyone allowed to take the step takes it),
   `notify`, `kind` and the Arabic action name;
-- an `option.add` (dev and test only): the choice's labels; and every step of a kind with no engine write
+- an `option.add`: the choice's labels; and every step of a kind with no engine write
   (`ENGINE_NO_WRITE_KINDS`: components, approvals, `entity.set_property`; dev and test only, refused elsewhere).
 `provenance` is metadata, written nowhere. `meta`, `integrations`, `branding`, `assistants` and `modules` are carried by
 no step kind (a plan cannot point there), so the list cannot name them. Not in the list because they need an engine read: `submit` and `cancel` on a
@@ -521,6 +521,17 @@ through the adapter there is never a moment with no workflow on its type:
   the empty states of that type's documents, as on every earlier deployment; after a failed switch those states stay. An
   update in place and a first workflow keep the engine's path, and so does any switch-off outside a workflow deployment whose
   intent is written (the revert engine).
+- The direct workflow endpoints (`apply_workflow_change`, also reached through `apply_configuration_change`, and the
+  revert of a workflow deployment) refuse inside the engine unless `CHANGE_ENGINE_ENV` names a dev or test machine (unset
+  or unknown counts as production; a check that cannot be read refuses), with `DIRECT_WORKFLOW_CLOSED`: the deploy before
+  any workflow write (`adapter_only`), the revert before its hold (`direct_workflow_revert_closed`; a workflow deployment
+  the adapter made is refused earlier, `adapter_rollback_only`) (BPL-050, ADR-0197). On such a site a workflow changes only
+  through the adapter. A workflow that the direct endpoint put on a machine that now runs as such a site is no longer
+  reverted by that endpoint. If it has the name and type of a workflow the record holds, the next approved change of
+  that workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). If the record
+  does not hold it and it is on, every workflow step on its type is refused (`protected_subject`, below) and this code
+  has no way back: a person stops and asks both founders; no plan row covers it yet. One that is off and has another
+  name does not stop the adapter's steps and stays on the engine as it is.
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
   and goes on in the commit that switches the disabled one off (`_flow_fallback`, the backend's `workflow_fallback`). It
@@ -765,3 +776,50 @@ off, and only in a build with test hooks, which an environment set to production
 sample to a production site says so by name: `harness.make_old_sample_adapter`, or `make_harness` and
 `make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). The level is the sender's
 claim until artifacts are signed (ERP-054).
+
+## Option steps on the engine (BPL-050)
+
+`option.add`, `option.quarantine` and `option.reorder` write a select field's options on the engine in every environment,
+proven on the pinned bench (`test_bpl_050_options_real_bench`, run by `run_real_bench_ci.py` with the backend in
+production): a reorder of the options and of the fields, a removal of two options as the compiler emits it, a removal
+with its reorder, a re-add after quarantine (back in its former place), the rollback of each, and a compensation after
+a fault, each read on the engine itself. Before any write:
+
+- the plan reads every option step on the engine as the earlier steps leave its list, and the stored inverse on the
+  lists the forward leaves (`option_refusals`), so it refuses up front what the option checks of apply and of the undo
+  would refuse: a native or hand-made field (`protected_subject`), a missing field (`subject_missing`), a list this
+  adapter did not write, a reorder that does not name exactly the values held, and an `option.add` with no later
+  reorder of its list (`definition_conflict`); a type the engine does not hold is `subject_missing`;
+- an add of a value the engine already holds, or a quarantine of one it does not hold, changes nothing there: a person
+  changed the list, so it is refused (`definition_conflict`) at plan and at the write, never reported as done;
+- reorders come in pairs (the compiler emits a reorder in both directions or in neither): on the engine every forward
+  reorder needs an inverse reorder of the same kind at its pointer, and every inverse option reorder a forward reorder
+  at its pointer, derived or not; else the step is blocked (`definition_conflict`). The in-memory adapter asks this of
+  derived forward reorders;
+- steps keep the contract's order (9.4 items 1 and 2): in an artifact with a field reorder or an option step (forward
+  or stored inverse), a step whose `seq` is not its place, whose `phase` is not its kind's, or whose phase is below an
+  earlier step's is blocked (`definition_conflict`) on both adapters, so a reorder runs after the additions and before
+  the removals. The phase comes from the kind (`STEP_PHASES_V1`, the schema's `phasesV1`), so it holds without the
+  schema validator too. An artifact with no field reorder and no option step, in the forward or the stored inverse, is not
+  judged by this rule;
+- on a production adapter, a bound artifact that adds a new field to a type the site's record already holds carries the
+  `field.reorder` of that type (the compiler derives one for every add since schema 0.2.0), else the add is blocked
+  (`definition_conflict`), at plan, at apply and at rollback (the stored inverse); with it, the engine holds the record's
+  field order. A restore of a removed field and a field of a type the same artifact adds are not judged; neither are
+  pre-binding artifacts nor an adapter that is not production (for those, the field order section above says how the
+  engine places a field until the first reorder of its type; ADR-0197);
+- a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
+  a Blueprint field the engine no longer holds stays `subject_missing`;
+- an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.
+
+Known limits:
+
+- a single option removal cannot be applied: the compiler gives a forward quarantine and an inverse add with no reorder,
+  and the engine cannot put the restored option back in its former place, so the plan refuses it (`definition_conflict`).
+  It lifts when the compiler derives the option reorder in both directions for every change of an option list;
+- a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
+  is refused until a person picks one of the offered values (seen on the bench).
+- a choice order set by hand on the engine is not noticed: a reorder checks which values the engine holds, not their order,
+  so an apply writes its own order over it and a rollback writes the earlier Blueprint order. The field order is refused in
+  that case because the adapter keeps a witness of the order it wrote last (`_field_order_last`); option lists have no such
+  witness yet, and adding one (a stored stamp, a locking re-read before the write, a plan read) is a change of its own.

@@ -38,11 +38,16 @@ def load_catalog(path=None) -> dict:
     return json.loads(Path(path or CATALOG_PATH).read_text(encoding="utf-8"))
 
 
-def refusal_text(code: str, locale: str = "en") -> str:
-    """What a person reads when the authorizer refuses (OPR-004). One sentence covers a missing and a hidden record; an
-    unknown code reads as `permission_denied`, an unknown language as English."""
+def refusal_text(code: str, locale: str = "en", details: dict | None = None) -> str:
+    """What a person reads when the authorizer or the engine port refuses (OPR-004). One sentence covers a missing and a
+    hidden record; an unknown code reads as `permission_denied`, an unknown language as English. `details`: those of the
+    error. An `engine_error` says that nothing was saved only when they are given and leave no doubt about the outcome."""
     texts = json.loads((Path(__file__).parent / "i18n" / "refusals.json").read_text(encoding="utf-8"))
     table = texts[locale if locale in LOCALES else "en"]
+    if code == "engine_error" and (details is None or details.keys() & {"outcome", "reason"}):
+        code = "engine_error.unknown"
+    elif code == "invalid_arguments" and (details or {}).get("reason") == "file":
+        code = "invalid_arguments.file"
     return table.get(f"errors.{code}", table["errors.permission_denied"])
 
 

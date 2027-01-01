@@ -2,7 +2,8 @@
 
 `ToolCallService` has asked the authorizer a moment before. Until the write lands the record can still change, so the port
 looks at the record, judges what it saw, and hands the write over with exactly that: `RecordStore.write_if` writes only
-when the record still is what was judged, compared and written in one transaction. Judged is, in this order:
+when the record still is what was judged, compared and written in one transaction. The plan copy it judges with is of the
+same revision as the tool, or nothing is judged. Judged is, in this order:
 - the record is there and inside every scope on the tool, by the one rule of the tool calls (`authorize.reads`);
 - it is at the call's `expected_version`;
 - it is in a state in which the plan allows this (`_allows`): for a workflow move the move's `from` state;
@@ -27,6 +28,7 @@ from .calls import EngineRefused
 
 _NOTED = ("submit", "cancel", "transition")  # their only free argument is the person's `reason`
 _ACTIONS = ("update", "delete", *_NOTED)
+_ENDS = {"submit": "submitted", "cancel": "cancelled"}  # an edit keeps the state, a move names its own
 
 
 @dataclass(frozen=True)
@@ -59,8 +61,8 @@ class RecordWrite:
 
 @dataclass(frozen=True)
 class Written:
-    """The write is committed. `record`: the record after it with its new `version` and `state`; for a delete `id` and
-    `deleted`."""
+    """The write is committed. `record`: the record after it with its new `version` and its `state` (none for a master
+    record without a workflow); for a delete `id` and `deleted`."""
     record: dict
 
 
@@ -98,7 +100,8 @@ def _text(value) -> bool:
 def _allows(plan: AppliedPlan, entity: str, action: str, state: str | None, move: dict | None) -> bool:
     """Does the plan allow this on a record in this state? An edit where the plan says that the state does not lock it
     (`locksEditing` is false). Where the plan does not say it, only in the state a record starts in; a delete always only
-    there, because the plan has no word about deleting."""
+    there, because the plan has no word about deleting. A master record without a workflow has no such state: it is edited
+    and not deleted."""
     kind, = [e for e in plan.entities if e["id"] == entity]
     flows = [w for w in plan.workflows if w["entity"] == entity]
     _need(len(flows) <= 1 and bool(kind.get("workflow")) == bool(flows) and kind["kind"] in ("master", "document"))
@@ -111,7 +114,7 @@ def _allows(plan: AppliedPlan, entity: str, action: str, state: str | None, move
             (first and (locks is None or locks is False)) or (action == "update" and locks is False))
     _need(move is None)
     if kind["kind"] == "master":
-        return state is None and action in ("update", "delete")
+        return state is None and action == "update"
     return state == ("submitted" if action == "cancel" else "draft")
 
 
@@ -149,7 +152,7 @@ class EnginePort:
             _need(move["id"] == args["transition_id"] and _text(move["to"]))
         revision = tool["source"]["blueprint_revision"]
         _need(type(revision) is int)
-        plan = self._plan(tenant_id)
+        plan = self._plan(tenant_id, revision)
         seen = self._judge(plan, user_id, tool, args["id"])
         if seen.version != version:
             raise EngineRefused("version", "conflict")
@@ -162,16 +165,23 @@ class EnginePort:
                            transition_id=move and move["id"], to_state=move and move["to"],
                            note=args.get("reason") if noted else None)
 
-    def _plan(self, tenant_id) -> AppliedPlan:
+    def _plan(self, tenant_id, revision) -> AppliedPlan:
+        """The plan to judge with: the revision the tool was made from. The authorizer asked for its own copy a moment
+        before, and a plan can be applied in between. Asked before the record, so the answer tells nothing of it."""
         plan = self._plans(tenant_id)
         _need(type(plan) is AppliedPlan and plan.tenant_id == tenant_id)
+        stated = {t["source"]["blueprint_revision"] for t in plan.tools}
+        _need(len(stated) == 1)
+        if stated != {revision}:
+            raise EngineRefused("plan", "conflict")
         return plan
 
     def _named(self, plan, user_id, tool, args) -> tuple:
-        """Where the records named in the fields sit now, when this caller may name each of them."""
+        """Where the records named in the fields sit now, when this caller may name each of them. Sorted: the store locks them
+        in this order."""
         links = sorted({(s["x-entity-ref"], v) for s, v, _ in _leaves(tool["input_schema"], args) if "x-entity-ref" in s})
         out = []
-        for entity in sorted({e for e, _ in links}):
+        for entity in dict.fromkeys(e for e, _ in links):
             ids = tuple(v for e, v in links if e == entity)
             scope = tool["requires"]["linked_scopes"][entity]
             found = self._records.facts(plan.tenant_id, entity, ids)
@@ -202,7 +212,7 @@ class EnginePort:
         if answer.reason != "changed":
             return EngineRefused("refused")
         try:
-            plan = self._plan(order.tenant_id)
+            plan = self._plan(order.tenant_id, order.plan_revision)
             self._judge(plan, order.member_id, tool, order.id)
             self._named(plan, order.member_id, tool, args)
         except EngineRefused as e:
@@ -223,6 +233,6 @@ class EnginePort:
                 raise _Unproven
         elif type(record.get("version")) is not int or record["version"] <= order.expect.version:
             raise _Unproven
-        elif order.to_state is not None and record.get("state") != order.to_state:
+        elif record.get("state") != (order.to_state or _ENDS.get(order.action, order.expect.state)):
             raise _Unproven
         return record

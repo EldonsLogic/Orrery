@@ -2,18 +2,24 @@
  "arabic_review": "unreviewed",
  "en": {
   "errors.permission_denied": "You do not have access to do this. Ask the company owner to give you access or to do it for you.",
-  "errors.not_found": "This record was not found, or you do not have access to it. Check the number, or ask the company owner for access.",
+  "errors.not_found": "This record, or a record named in it, was not found, or you do not have access to it. Check the number, or ask the company owner for access.",
   "errors.unauthenticated": "We could not confirm your sign-in. Sign in again, then repeat your request.",
   "errors.invalid_arguments": "One of the fields or values you sent cannot be used here. Check what you entered, then send it again.",
-  "errors.conflict": "This record has changed since you opened it, so nothing was saved. Open it again, check it, then repeat your request.",
-  "errors.guard_failed": "This cannot be done at the stage this record is at, so nothing was saved. Open the record to see its stage and what is possible now."
+  "errors.invalid_arguments.file": "A file cannot be sent with this request, so nothing was saved. Leave out the file field, and leave out a whole list when its rows can hold a file. Files that are already saved stay as they are. Then send the rest again.",
+  "errors.conflict": "This record, or something it depends on, has changed since you opened it, so nothing was saved. Open it again, check it, then send a new request.",
+  "errors.guard_failed": "This cannot be done with the record as it is now, so nothing was saved. Open it to see what is possible.",
+  "errors.engine_error": "This could not be done, so nothing was saved. Check the record, and contact support if you need help to finish it.",
+  "errors.engine_error.unknown": "We could not confirm whether this was saved. Open the record and check it before you send the request again, so that it is not done twice. If you are not sure, contact support."
  },
  "ar": {
   "errors.permission_denied": "ليس لديك صلاحية لتنفيذ هذا الإجراء. اطلب من مالك الشركة منحك الصلاحية أو تنفيذه بدلاً منك.",
-  "errors.not_found": "لم يتم العثور على هذا السجل، أو ليس لديك صلاحية الوصول إليه. تحقق من الرقم، أو اطلب الصلاحية من مالك الشركة.",
+  "errors.not_found": "لم يتم العثور على هذا السجل أو على سجل مذكور فيه، أو ليس لديك صلاحية الوصول إليه. تحقق من الرقم، أو اطلب الصلاحية من مالك الشركة.",
   "errors.unauthenticated": "تعذر التحقق من تسجيل دخولك. سجّل الدخول من جديد ثم أعد الطلب.",
   "errors.invalid_arguments": "أحد الحقول أو القيم التي أرسلتها لا يمكن استخدامه هنا. راجع ما أدخلته ثم أرسله من جديد.",
-  "errors.conflict": "تغيّر هذا السجل منذ أن فتحته، لذلك لم يُحفظ أي شيء. افتحه من جديد وراجعه ثم أعد طلبك.",
-  "errors.guard_failed": "لا يمكن تنفيذ هذا الإجراء في المرحلة الحالية لهذا السجل، لذلك لم يُحفظ أي شيء. افتح السجل لترى مرحلته وما يمكن فعله الآن."
+  "errors.invalid_arguments.file": "لا يمكن إرسال ملف مع هذا الطلب، لذلك لم يُحفظ أي شيء. لا تُدرج حقل الملف، ولا تُدرج القائمة كلها إذا كان يمكن أن تحتوي صفوفها على ملف. تبقى الملفات المحفوظة كما هي. ثم أرسل الباقي من جديد.",
+  "errors.conflict": "تغيّر هذا السجل أو شيء يعتمد عليه منذ أن فتحته، لذلك لم يُحفظ أي شيء. افتحه من جديد وراجعه ثم أرسل طلباً جديداً.",
+  "errors.guard_failed": "لا يمكن تنفيذ هذا الإجراء على السجل بوضعه الحالي، لذلك لم يُحفظ أي شيء. افتحه لترى ما يمكن فعله.",
+  "errors.engine_error": "تعذر تنفيذ هذا الإجراء، لذلك لم يُحفظ أي شيء. راجع السجل، وتواصل مع الدعم إذا احتجت إلى مساعدة لإكماله.",
+  "errors.engine_error.unknown": "لم نتمكن من التأكد مما إذا كان هذا قد حُفظ. افتح السجل وراجعه قبل أن ترسل الطلب مرة أخرى، حتى لا يُنفَّذ مرتين. إذا لم تكن متأكداً، فتواصل مع الدعم."
  }
 }

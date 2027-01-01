@@ -294,8 +294,13 @@ class _Check:
                 and not self.inside(entity, [stored["result"]["id"]], scope):
             raise Denied("record", "not_found")  # the record this key created has left the caller's scope
         leaves = list(_leaves(tool["input_schema"], args))
+        # A person attaches only what they uploaded, and nothing here can prove that yet. An id sent back unchanged is no
+        # exception: no look says which files a record holds, so "unchanged" would be the caller's word (ADR-0153, W4).
         files = [at for s, _, at in leaves if "x-attachment" in s]
-        if files:  # a person attaches only what they uploaded, and nothing here can prove that yet
+        if named:  # rows are sent whole: one sent without its file would lose it, so the table stays out of the change
+            fields = tool["input_schema"]["properties"]
+            files += [f"/{k}" for k in args if any("x-attachment" in c for c in (rows_of(fields[k]) or {}).values())]
+        if files:
             raise Denied("file_unproven", "invalid_arguments", files)
         self.check_links([(s["x-entity-ref"], v, at) for s, v, at in leaves if "x-entity-ref" in s])
         typed = [(v, at, {self.places[o]["kind"] for o in s.get("enum") or () if o in self.places}) for s, v, at in leaves]

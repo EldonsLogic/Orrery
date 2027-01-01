@@ -72,7 +72,7 @@ from change_engine.guarded_apply.property_setter_engine import execute_property_
 from change_engine.guarded_apply.rollback_engine import (
     AUTHORIZED_ROLLBACK_ROLES,
     adapter_made,
-    direct_workflow_closed,
+    adapter_only_here,
     execute_rollback,
     inspection_failed as rollback_inspection_failed,
 )
@@ -2826,6 +2826,25 @@ def _unmapped_site_refusal(db: Any, built_here: bool, site_id: Any, deployment_i
 _LOCK_WAIT_TEXT = re.compile(r"[0-9]{1,9}")
 
 
+def _direct_change_closed(deployment_id: Any, start_time: float, **extra: Any) -> Optional[Dict[str, Any]]:
+    """BPL-050: inside the engine, on a site that is not a dev or test machine, the direct field and property endpoints
+    answer this refusal before anything is written. The same test as the direct workflow endpoints (`CHANGE_ENGINE_ENV`
+    unset or unknown counts as production; a check that cannot be read refuses). None: the endpoint runs."""
+    if not adapter_only_here(_in_frappe_request()):
+        return None
+    return {
+        "deployment_id": deployment_id,
+        "status": "REJECTED",
+        "success": False,
+        "stage": "VALIDATE",
+        "disposition": "DIRECT_CHANGE_CLOSED",
+        "reason_code": "adapter_only",
+        "reason": "A configuration change is made through the adapter on this site, not by this endpoint.",
+        **extra,
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
+
+
 def _parse_lock_wait_seconds(value: Any) -> Optional[int]:
     """The RPC timeout: an integer, or the digits of one as sent over the wire; anything else is ``None``."""
     if isinstance(value, bool):
@@ -3045,6 +3064,9 @@ def apply_configuration_change(
     site_rejection = site_rejection or _unmapped_site_refusal(db, built_here, site_id, deployment_id, start_time)
     if site_rejection:
         return site_rejection
+    closed = _direct_change_closed(deployment_id, start_time, doctype=doctype, fieldname=field_def.get("fieldname"))
+    if closed:
+        return closed
 
     if not idempotency_key:
         idempotency_key = kwargs.get("idempotency_key") or f"idemp-{deployment_id}"
@@ -3301,6 +3323,9 @@ def apply_property_setter_change(
                                                               doctype=doctype)
     if site_rejection:
         return site_rejection
+    closed = _direct_change_closed(deployment_id, start_time, doctype=doctype, fieldname=fieldname)
+    if closed:
+        return closed
 
     forward_kwargs = dict(kwargs)
     forward_kwargs.pop("user_roles", None)
@@ -3423,7 +3448,7 @@ def apply_workflow_change(
     if site_rejection:
         return site_rejection
 
-    if direct_workflow_closed(_in_frappe_request()):
+    if adapter_only_here(_in_frappe_request()):
         # BPL-050: on a site that is not a dev or test machine a workflow changes only through the adapter, whatever
         # the caller passes; no workflow is written here
         return {
@@ -3596,6 +3621,10 @@ def revert_configuration_change(
       or removes Property Setter if no baseline existed. Marks ROLLED_BACK.
     - If Custom Field: soft-quarantines by setting hidden=1 and reqd=0 without dropping column.
       Marks QUARANTINED.
+    - BPL-050: a deployment the adapter made is refused (adapter_rollback_only); it goes back by its own rollback.
+      Inside the engine, on a machine that is not a dev or test machine, the revert of a direct field, property or
+      workflow deployment is refused with nothing written (DIRECT_CHANGE_CLOSED or DIRECT_WORKFLOW_CLOSED). A report
+      keeps its own checks.
     """
     user_roles = _resolve_caller_roles(kwargs)
 

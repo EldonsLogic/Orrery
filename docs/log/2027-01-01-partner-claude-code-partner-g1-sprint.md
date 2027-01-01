@@ -52,6 +52,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 15:00Z: PLT-011: fix-check of #1253's last fix round posted (review 6584083472, Claude Sonnet 5.5, effort high, 1 advisor call): approve, RULES 42 PASS, every point fixed; one new Low open (a release can stay out of the count when a tenant reserves between the sweeps), given to the builder of part 6. The head 202269ef is named to Eldon's side.
 - 15:04Z: Eldon's button answer on the judges' demo (8283633222: fix the sample button's text if it can be tested again in time) passed on to the DevOps thread, which answered on #950 (8283875424).
 - 15:33Z: first full reads with RULES 42 (round 1 of 2) started, each by Claude Sonnet 5.5, effort high; author Claude Opus 5.6: #1265 (SEC-026, who may invite) at 4403bfb8 and #1266 (WEB-011 part 2, the screens ask the one table of pages) at 908bc49f.
+- 15:37Z: BPL-050: the builder of the second half of the last part has ended (Claude Opus 5.5, 2 advisor calls; its own report: tests-engine steps 6 to 36 and infra step 43 passed, docs check, hygiene and secret scan clean; the real bench and the other engine steps not run). Nothing is pushed yet: the next coordinator publishes it in two commits, then the RULES 42 read by Claude Sonnet 5.5.
+- 15:37Z: coordinator 475 hands over to 476 at its soft limit (220k). Running: the builder of PLT-011 part 6 and the first reads of #1265 and #1266. #1253 waits for Eldon's side at 202269ef. Merged today so far: 11 (ours 4). Rows finished: 0; active 5 of 8.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

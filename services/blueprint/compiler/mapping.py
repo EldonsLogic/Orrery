@@ -11,7 +11,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ._deps import CONTRACTS, canonical
-from . import rigid
+from . import allowed_names, rigid
 from .components import touches_ledger_or_tax
 from .result import Issue, ptr
 
@@ -54,7 +54,8 @@ def check_mapping(mapping: Any, blueprint: dict, resolved: dict[str, dict], envi
     issues += _check_ledger(mapping, blueprint, resolved)
     issues += _check_human_floor(mapping)
     issues += _check_rounding(mapping, blueprint)
-    issues += rigid.check(mapping, blueprint, environment)  # rules 8 and 9, concept binding (BPL-062)
+    issues += allowed_names.check(mapping)  # rule 10: only the names of the list (BPL-047, ADR-0199)
+    issues += rigid.check(mapping, blueprint, resolved, environment)  # rules 8 to 10, concept binding (BPL-062)
     return issues
 
 

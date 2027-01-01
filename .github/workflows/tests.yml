@@ -177,7 +177,7 @@ jobs:
           echo "studio=$(check_path '^(services/studio/|services/gateway/|services/blueprint/|services/datasets/|services/discovery/|services/operate/|services/control-plane/|apps/engine/change_engine/|connectors/|components/|web/app/public/fonts/|web/app/src/styles/fonts\.css$|web/app/(demo-pages|vercel)\.json$|web/app/messages/|web/app/src/samples/|web/app/src/.*fixture.*\.json$)')" >> "$GITHUB_OUTPUT"
           echo "engine=$(check_path '^(apps/engine/|services/blueprint/|services/discovery/(prevalidate|connectors)/|components/|infra/dev/docker/|docs/brand/tokens/tokens\.json$)')" >> "$GITHUB_OUTPUT"
           echo "evals=$(check_path '^(evals/|services/(blueprint|discovery|gateway|operate)/)')" >> "$GITHUB_OUTPUT"
-          echo "scripts=$(check_path '^scripts/')" >> "$GITHUB_OUTPUT"
+          echo "scripts=$(check_path '^(scripts/|infra/dev/docker/engine-pins\.json$)')" >> "$GITHUB_OUTPUT"
           echo "infra=$(check_path '^(infra/|apps/engine/)')" >> "$GITHUB_OUTPUT"
           echo "components=$(check_path '^(components/|apps/engine/|services/blueprint/)')" >> "$GITHUB_OUTPUT"
 

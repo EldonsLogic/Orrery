@@ -1,0 +1,406 @@
+{
+  "version": "0.1.0",
+  "status": "UNVERIFIED",
+  "visibility": "internal",
+  "description": "The record types and row types of the engine that an engine mapping may name (engine-mapping.md rule 10, ADR-0199). Every other name is refused, in every place where a name can stand, in sandbox and in production (services/blueprint/compiler/allowed_names.py, CMP-MAP-014). The list holds what the shipped mappings and the module concepts need and nothing else. A name is added by one reviewed contract change that gives the reason and says what the engine does when the record is saved and submitted. The refused lists, the rigid fields and the switch fields of engine-rigid-fields.json stay as a second check; a name on this list and on a refused list stops the compile. Internal: nothing here is shown to a customer.",
+  "readAt": {
+    "frappe": "60bcacf2d515f87b31365c9c236740c1d9d938bb",
+    "erpnext": "733286eba02fb866efff3165cac9ebc001bb9a90",
+    "hrms": "186900a6e3db4e6f927f1ee20df745bbb082638a"
+  },
+  "readAtNote": "The commits of the engine at which the entries were read. They are the pinned ones. When a pin moves, every entry is read again before this changes (scripts/check_engine_rigid_list.py).",
+  "uses": {
+    "record": "an entry, a record of an activity, a via, a parent of rows, a record that an operation names, a target of a setting or of a link",
+    "row": "a child entry or the rows of an entry, in the table field that holds this row type; a target of a setting",
+    "setting": "a target of a module setting only",
+    "link": "a target of a link only; a mapping does not write it"
+  },
+  "readNote": "`full`: the record's own code that runs on a save or a submit was read line by line (a record without such code counts as full). `writing lines`: of the record's own code, and of the code that the trade and subcontracting documents share, the lines that write, post, send or delete were read, and the search of scripts/check_engine_rigid_list.py followed the rest; it was NOT read in full. Read from the source, not tried on a running engine.",
+  "tablesNote": "`tables`: each table field of the record with the row type it holds. Only a row type of this list can be written, and only as rows. `namesRecords`: the fields of the record whose value names a record type. Only a fixed value writes them, and the value is a name of this list.",
+  "names": {
+    "Activity Type": {
+      "use": "record",
+      "reason": "the kinds of work of a timesheet",
+      "neededBy": ["projects.activity_type"],
+      "onSave": "writes nothing else",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "BOM": {
+      "use": "record",
+      "reason": "what a product is made of",
+      "neededBy": ["engine-mapping-modules", "manufacturing.bom"],
+      "onSave": "works out its costs and exploded rows; can update the price of its item",
+      "onSubmit": "makes itself the default of its item and updates the BOM creator it came from",
+      "read": "writing lines",
+      "tables": {"operations": "BOM Operation", "items": "BOM Item", "scrap_items": "BOM Scrap Item", "exploded_items": "BOM Explosion Item"},
+      "namesRecords": []
+    },
+    "CRM Note": {
+      "use": "row",
+      "reason": "an activity of the kind note, on a lead or an opportunity",
+      "neededBy": ["engine-mapping-modules", "crm.activity"],
+      "onSave": "saved with the lead or the opportunity that holds it",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Campaign": {
+      "use": "record",
+      "reason": "the campaign of the CRM and the marketing module",
+      "neededBy": ["engine-mapping-modules", "crm.campaign", "marketing.campaign"],
+      "onSave": "writes nothing else",
+      "read": "full",
+      "tables": {"campaign_schedules": "Campaign Email Schedule"},
+      "namesRecords": []
+    },
+    "Communication": {
+      "use": "record",
+      "reason": "an activity of the kind email or message",
+      "neededBy": ["engine-mapping-modules", "crm.activity"],
+      "onSave": "links contacts and can make one; sets status and response times of the document it is about",
+      "read": "writing lines",
+      "tables": {"timeline_links": "Communication Link"},
+      "namesRecords": ["reference_doctype"]
+    },
+    "Contact": {
+      "use": "record",
+      "reason": "a person at a customer or a lead",
+      "neededBy": ["engine-mapping-modules", "crm.contact"],
+      "onSave": "updates the other primary contacts of the same party, call logs, issues and leads that carry its number or address",
+      "read": "writing lines",
+      "tables": {"links": "Dynamic Link", "email_ids": "Contact Email", "phone_nos": "Contact Phone"},
+      "namesRecords": []
+    },
+    "Customer": {
+      "use": "record",
+      "reason": "who a sale or a project is for",
+      "neededBy": ["engine-mapping-golden-path", "engine-mapping-modules", "crm.customer"],
+      "onSave": "makes its contact and address, sets its lead to converted and moves the lead's opportunities and quotations to itself",
+      "read": "writing lines",
+      "tables": {"companies": "Allowed To Transact With", "accounts": "Party Account", "sales_team": "Sales Team", "credit_limits": "Customer Credit Limit", "portal_users": "Portal User"},
+      "namesRecords": []
+    },
+    "Delivery Note": {
+      "use": "record",
+      "reason": "the delivery of a sale",
+      "neededBy": ["engine-mapping-golden-path"],
+      "onSave": "works out totals, taxes and packed rows; keeps its batch and serial number lists",
+      "onSubmit": "posts stock and ledger entries; updates the sales order, pick list, project and reservations; a return can make and submit its credit note",
+      "read": "writing lines",
+      "tables": {"items": "Delivery Note Item", "pricing_rules": "Pricing Rule Detail", "packed_items": "Packed Item", "taxes": "Sales Taxes and Charges", "sales_team": "Sales Team"},
+      "namesRecords": []
+    },
+    "Delivery Note Item": {
+      "use": "row",
+      "reason": "the lines of a delivery",
+      "neededBy": ["engine-mapping-golden-path"],
+      "onSave": "saved with its delivery note",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Event": {
+      "use": "record",
+      "reason": "an activity of the kind call, meeting or visit",
+      "neededBy": ["engine-mapping-modules", "crm.activity"],
+      "onSave": "keeps the communication entries of its participants",
+      "read": "writing lines",
+      "tables": {"event_participants": "Event Participants", "links": "Dynamic Link", "notifications": "Event Notifications"},
+      "namesRecords": ["reference_doctype"]
+    },
+    "Item": {
+      "use": "record",
+      "reason": "what is bought, made and sold",
+      "neededBy": ["engine-mapping-golden-path", "engine-mapping-purchasing", "engine-mapping-modules", "manufacturing.item"],
+      "onSave": "updates its variants, its item prices and the description in BOMs; a new item can get a price, and for opening stock it makes and submits a stock entry",
+      "read": "writing lines",
+      "tables": {"barcodes": "Item Barcode", "reorder_levels": "Item Reorder", "uoms": "UOM Conversion Detail", "attributes": "Item Variant Attribute", "item_defaults": "Item Default", "supplier_items": "Item Supplier", "customer_items": "Item Customer Detail", "taxes": "Item Tax"},
+      "namesRecords": []
+    },
+    "Item Price": {
+      "use": "record",
+      "reason": "the price of an item on a price list",
+      "neededBy": ["engine-mapping-golden-path", "engine-mapping-purchasing"],
+      "onSave": "fills its own values from the item and the price list",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Job Card": {
+      "use": "record",
+      "reason": "one step of a work order",
+      "neededBy": ["engine-mapping-modules", "manufacturing.job_card"],
+      "onSave": "sets the status of its workstation",
+      "onSubmit": "updates the work order",
+      "read": "writing lines",
+      "tables": {"time_logs": "Job Card Time Log", "items": "Job Card Item", "sub_operations": "Job Card Operation", "employee": "Job Card Time Log", "scrap_items": "Job Card Scrap Item", "scheduled_time_logs": "Job Card Scheduled Time"},
+      "namesRecords": []
+    },
+    "Lead": {
+      "use": "record",
+      "reason": "a possible customer",
+      "neededBy": ["engine-mapping-modules", "crm.lead"],
+      "onSave": "makes or links its contact and updates its prospect",
+      "read": "writing lines",
+      "tables": {"notes": "CRM Note"},
+      "namesRecords": []
+    },
+    "Manufacturing Settings": {
+      "use": "setting",
+      "reason": "the settings of the manufacturing module; only a module setting reaches it",
+      "neededBy": ["engine-mapping-modules"],
+      "onSave": "keeps its own values in order",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Operation": {
+      "use": "record",
+      "reason": "a step of production",
+      "neededBy": ["engine-mapping-modules", "manufacturing.operation"],
+      "onSave": "adds up its own times",
+      "read": "full",
+      "tables": {"sub_operations": "Sub Operation"},
+      "namesRecords": []
+    },
+    "Opportunity": {
+      "use": "record",
+      "reason": "a possible sale",
+      "neededBy": ["engine-mapping-modules", "crm.opportunity"],
+      "onSave": "sets the status of its lead, can make a lead, updates its prospect and carries over communication, events and to-dos",
+      "read": "writing lines",
+      "tables": {"items": "Opportunity Item", "lost_reasons": "Opportunity Lost Reason Detail", "competitors": "Competitor Detail", "notes": "CRM Note"},
+      "namesRecords": ["opportunity_from"]
+    },
+    "Price List": {
+      "use": "record",
+      "reason": "the price lists of buying and selling",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "sets itself as default in the buying or selling settings when none is set and updates its item prices",
+      "read": "full",
+      "tables": {"countries": "Price List Country"},
+      "namesRecords": []
+    },
+    "Project": {
+      "use": "record",
+      "reason": "a project",
+      "neededBy": ["engine-mapping-modules", "projects.project"],
+      "onSave": "makes tasks from its template, sets itself on its sales order and tells its listed users",
+      "read": "writing lines",
+      "tables": {"users": "Project User"},
+      "namesRecords": []
+    },
+    "Purchase Invoice": {
+      "use": "record",
+      "reason": "the invoice of a supplier",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "works out totals, taxes and due dates; keeps its batch and serial number lists",
+      "onSubmit": "posts ledger entries and, with stock update, stock; updates the order, receipt, project and linked assets; can make and submit a journal entry: for a party that is both customer and supplier when the accounts settings say so (accounts_controller.py:3248 to 3370), and for an exchange difference (accounts/utils.py:2521 to 2597)",
+      "read": "writing lines",
+      "tables": {"items": "Purchase Invoice Item", "pricing_rules": "Pricing Rule Detail", "supplied_items": "Purchase Receipt Item Supplied", "taxes": "Purchase Taxes and Charges", "advances": "Purchase Invoice Advance", "payment_schedule": "Payment Schedule", "advance_tax": "Advance Tax", "tax_withheld_vouchers": "Tax Withheld Vouchers"},
+      "namesRecords": []
+    },
+    "Purchase Invoice Item": {
+      "use": "row",
+      "reason": "the lines of a supplier invoice",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "saved with its purchase invoice",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Purchase Order": {
+      "use": "record",
+      "reason": "an order to a supplier",
+      "neededBy": ["engine-mapping-purchasing", "engine-mapping-modules"],
+      "onSave": "works out totals, taxes and due dates",
+      "onSubmit": "updates ordered quantities, the blanket order, the sales order and the last purchase price; can make a draft of a subcontracting order when the buying settings say so (purchase_order.py:759); posts nothing itself",
+      "read": "writing lines",
+      "tables": {"items": "Purchase Order Item", "pricing_rules": "Pricing Rule Detail", "supplied_items": "Purchase Order Item Supplied", "taxes": "Purchase Taxes and Charges", "payment_schedule": "Payment Schedule"},
+      "namesRecords": []
+    },
+    "Purchase Order Item": {
+      "use": "row",
+      "reason": "the lines of a purchase order",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "saved with its purchase order",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Purchase Receipt": {
+      "use": "record",
+      "reason": "the goods that came in on an order",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "works out totals and taxes; keeps its batch and serial number lists",
+      "onSubmit": "posts stock and ledger entries; updates the order and linked assets; can make and submit stock reservations for a sales order when the stock settings say so (purchase_receipt.py:959, stock_reservation_entry.py:1197); can correct the value of received stock",
+      "read": "writing lines",
+      "tables": {"items": "Purchase Receipt Item", "pricing_rules": "Pricing Rule Detail", "supplied_items": "Purchase Receipt Item Supplied", "taxes": "Purchase Taxes and Charges"},
+      "namesRecords": []
+    },
+    "Purchase Receipt Item": {
+      "use": "row",
+      "reason": "the lines of a receipt",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "saved with its purchase receipt",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Routing": {
+      "use": "record",
+      "reason": "the order of the steps of production",
+      "neededBy": ["engine-mapping-modules", "manufacturing.routing"],
+      "onSave": "works out the cost of its own rows",
+      "read": "full",
+      "tables": {"operations": "BOM Operation"},
+      "namesRecords": []
+    },
+    "Sales Invoice": {
+      "use": "record",
+      "reason": "the invoice of a sale",
+      "neededBy": ["engine-mapping-golden-path"],
+      "onSave": "works out totals, taxes and due dates",
+      "onSubmit": "posts ledger entries and, with stock update, stock; updates the order, delivery, project, loyalty points, customer tier, linked company invoice and sold assets; can make and submit a journal entry: for a party that is both customer and supplier when the accounts settings say so (accounts_controller.py:3248 to 3370), for an exchange difference (accounts/utils.py:2521 to 2597), and for the depreciation of a sold asset (depreciation.py:350 and 456)",
+      "read": "writing lines",
+      "tables": {"items": "Sales Invoice Item", "pricing_rules": "Pricing Rule Detail", "packed_items": "Packed Item", "timesheets": "Sales Invoice Timesheet", "taxes": "Sales Taxes and Charges", "advances": "Sales Invoice Advance", "payment_schedule": "Payment Schedule", "payments": "Sales Invoice Payment", "sales_team": "Sales Team"},
+      "namesRecords": []
+    },
+    "Sales Invoice Item": {
+      "use": "row",
+      "reason": "the lines of a sales invoice",
+      "neededBy": ["engine-mapping-golden-path"],
+      "onSave": "saved with its sales invoice",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Sales Order": {
+      "use": "record",
+      "reason": "the order of a sale",
+      "neededBy": ["engine-mapping-golden-path"],
+      "onSave": "works out totals, taxes, due dates and packed rows",
+      "onSubmit": "reserves quantities; updates the quotation, opportunity, blanket order, coupon and project; posts nothing",
+      "read": "writing lines",
+      "tables": {"items": "Sales Order Item", "pricing_rules": "Pricing Rule Detail", "taxes": "Sales Taxes and Charges", "packed_items": "Packed Item", "payment_schedule": "Payment Schedule", "sales_team": "Sales Team"},
+      "namesRecords": []
+    },
+    "Sales Order Item": {
+      "use": "row",
+      "reason": "the lines of a sales order",
+      "neededBy": ["engine-mapping-golden-path"],
+      "onSave": "saved with its sales order",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "Subcontracting Order": {
+      "use": "record",
+      "reason": "work ordered from a subcontractor",
+      "neededBy": ["engine-mapping-modules", "manufacturing.subcontracting_order"],
+      "onSave": "works out quantities and supplied rows",
+      "onSubmit": "updates reserved quantities and the purchase order",
+      "read": "writing lines",
+      "tables": {"items": "Subcontracting Order Item", "service_items": "Subcontracting Order Service Item", "supplied_items": "Subcontracting Order Supplied Item", "additional_costs": "Landed Cost Taxes and Charges"},
+      "namesRecords": []
+    },
+    "Subcontracting Receipt": {
+      "use": "record",
+      "reason": "the goods that came back from a subcontractor",
+      "neededBy": ["engine-mapping-modules", "manufacturing.subcontracting_receipt"],
+      "onSave": "works out quantities, rates and supplied rows; keeps its batch and serial number lists",
+      "onSubmit": "posts stock and ledger entries; updates the subcontracting order; can make a draft of a purchase receipt when the buying settings say so (subcontracting_receipt.py:1214)",
+      "read": "writing lines",
+      "tables": {"items": "Subcontracting Receipt Item", "supplied_items": "Subcontracting Receipt Supplied Item", "additional_costs": "Landed Cost Taxes and Charges"},
+      "namesRecords": []
+    },
+    "Supplier": {
+      "use": "record",
+      "reason": "who a purchase is from",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "makes its contact and address",
+      "read": "writing lines",
+      "tables": {"companies": "Allowed To Transact With", "accounts": "Party Account", "portal_users": "Portal User"},
+      "namesRecords": []
+    },
+    "Supplier Group": {
+      "use": "link",
+      "reason": "the group of a supplier",
+      "neededBy": ["engine-mapping-purchasing"],
+      "onSave": "not written by a mapping",
+      "read": "full"
+    },
+    "Task": {
+      "use": "record",
+      "reason": "a task of a project",
+      "neededBy": ["engine-mapping-modules", "projects.task"],
+      "onSave": "moves dependent tasks and updates its parent task and project",
+      "read": "writing lines",
+      "tables": {"depends_on": "Task Depends On"},
+      "namesRecords": []
+    },
+    "Timesheet": {
+      "use": "record",
+      "reason": "the hours of a person",
+      "neededBy": ["engine-mapping-modules", "projects.timesheet"],
+      "onSave": "works out hours, costs and billing of its rows",
+      "onSubmit": "updates its tasks and projects",
+      "read": "writing lines",
+      "tables": {"time_logs": "Timesheet Detail"},
+      "namesRecords": []
+    },
+    "Timesheet Detail": {
+      "use": "row",
+      "reason": "the lines of a timesheet, with the hours",
+      "neededBy": ["engine-mapping-modules"],
+      "onSave": "saved with its timesheet",
+      "read": "full",
+      "tables": {},
+      "namesRecords": []
+    },
+    "ToDo": {
+      "use": "record",
+      "reason": "an activity of the kind follow-up",
+      "neededBy": ["engine-mapping-modules", "crm.activity"],
+      "onSave": "notes the assignment on the document it is about",
+      "read": "full",
+      "tables": {},
+      "namesRecords": ["reference_type"]
+    },
+    "UOM": {
+      "use": "link",
+      "reason": "the unit of an item or a line",
+      "neededBy": ["engine-mapping-golden-path"],
+      "onSave": "not written by a mapping",
+      "read": "full"
+    },
+    "Warehouse": {
+      "use": "link",
+      "reason": "where goods come from or go to",
+      "neededBy": ["engine-mapping-golden-path", "engine-mapping-purchasing"],
+      "onSave": "not written by a mapping",
+      "read": "writing lines"
+    },
+    "Work Order": {
+      "use": "record",
+      "reason": "the order to make a product",
+      "neededBy": ["engine-mapping-modules", "manufacturing.work_order"],
+      "onSave": "works out its materials and operations",
+      "onSubmit": "makes job cards, batches and serial numbers; updates planned quantities, the production plan and the sales order; posts nothing",
+      "read": "writing lines",
+      "tables": {"required_items": "Work Order Item", "operations": "Work Order Operation"},
+      "namesRecords": []
+    },
+    "Workstation": {
+      "use": "record",
+      "reason": "where a step of production is done",
+      "neededBy": ["engine-mapping-modules", "manufacturing.workstation"],
+      "onSave": "updates the hour rate on the routings that use it",
+      "read": "writing lines",
+      "tables": {"working_hours": "Workstation Working Hour"},
+      "namesRecords": []
+    }
+  }
+}

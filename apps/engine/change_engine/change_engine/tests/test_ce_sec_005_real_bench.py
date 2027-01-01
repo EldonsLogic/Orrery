@@ -22,6 +22,7 @@ import unittest
 import urllib.request
 import uuid
 from typing import Any, Dict, Optional
+from unittest import mock
 
 try:
     import frappe  # type: ignore[import-not-found]
@@ -566,6 +567,24 @@ class TestCeSec005RealBench(RealBenchTestCase):
 
         dep_id = f"dep_ce005_{self._run_tag}"
         idemp_key = f"idemp_ce005_{self._run_tag}"
+        # BPL-050: on a machine that is not a dev or test machine (CHANGE_ENGINE_ENV unset) the direct field and property
+        # endpoints refuse before any write. The rest of this test runs on a test machine.
+        unset = {k: v for k, v in os.environ.items() if k != "CHANGE_ENGINE_ENV"}
+        with mock.patch.dict(os.environ, unset, clear=True):
+            closed = endpoints.apply_configuration_change(
+                doctype="Customer", deployment_id=f"{dep_id}_closed", field_def=field_def, proposal=proposal)
+            closed_ps = endpoints.apply_property_setter_change(
+                doctype="Customer", deployment_id=f"dep_ps_ce005_{self._run_tag}_closed", fieldname="customer_name",
+                property_name="description", value="CE005 closed", property_type="Text")
+        for out in (closed, closed_ps):
+            self.assertEqual((out["status"], out["disposition"]), ("REJECTED", "DIRECT_CHANGE_CLOSED"), out)
+        self.assertIsNone(frappe.db.get_value("Custom Field", {"dt": "Customer", "fieldname": fieldname}, "name"))
+        self.assertIsNone(frappe.db.get_value("Property Setter", {"doc_type": "Customer", "field_name": "customer_name",
+                                                                  "property": "description", "value": "CE005 closed"}))
+        self.assertIsNone(endpoints.FrappeDeploymentAdapter().get_deployment_record(f"{dep_id}_closed"))
+        on_a_test_machine = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
+        on_a_test_machine.start()
+        self.addCleanup(on_a_test_machine.stop)
         apply_res = endpoints.apply_configuration_change(
             doctype="Customer",
             deployment_id=dep_id,

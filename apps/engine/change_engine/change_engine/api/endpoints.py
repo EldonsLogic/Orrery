@@ -2826,6 +2826,25 @@ def _unmapped_site_refusal(db: Any, built_here: bool, site_id: Any, deployment_i
 _LOCK_WAIT_TEXT = re.compile(r"[0-9]{1,9}")
 
 
+def _direct_change_closed(deployment_id: Any, start_time: float, **extra: Any) -> Optional[Dict[str, Any]]:
+    """BPL-050: inside the engine, on a site that is not a dev or test machine, the direct field and property endpoints
+    answer this refusal before anything is written. The same test as the direct workflow endpoints (`CHANGE_ENGINE_ENV`
+    unset or unknown counts as production; a check that cannot be read refuses). None: the endpoint runs."""
+    if not direct_workflow_closed(_in_frappe_request()):
+        return None
+    return {
+        "deployment_id": deployment_id,
+        "status": "REJECTED",
+        "success": False,
+        "stage": "VALIDATE",
+        "disposition": "DIRECT_CHANGE_CLOSED",
+        "reason_code": "adapter_only",
+        "reason": "A configuration change is made through the adapter on this site, not by this endpoint.",
+        **extra,
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
+
+
 def _parse_lock_wait_seconds(value: Any) -> Optional[int]:
     """The RPC timeout: an integer, or the digits of one as sent over the wire; anything else is ``None``."""
     if isinstance(value, bool):
@@ -3045,6 +3064,9 @@ def apply_configuration_change(
     site_rejection = site_rejection or _unmapped_site_refusal(db, built_here, site_id, deployment_id, start_time)
     if site_rejection:
         return site_rejection
+    closed = _direct_change_closed(deployment_id, start_time, doctype=doctype, fieldname=field_def.get("fieldname"))
+    if closed:
+        return closed
 
     if not idempotency_key:
         idempotency_key = kwargs.get("idempotency_key") or f"idemp-{deployment_id}"
@@ -3301,6 +3323,9 @@ def apply_property_setter_change(
                                                               doctype=doctype)
     if site_rejection:
         return site_rejection
+    closed = _direct_change_closed(deployment_id, start_time, doctype=doctype, fieldname=fieldname)
+    if closed:
+        return closed
 
     forward_kwargs = dict(kwargs)
     forward_kwargs.pop("user_roles", None)

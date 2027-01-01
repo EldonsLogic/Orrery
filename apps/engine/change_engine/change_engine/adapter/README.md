@@ -184,6 +184,13 @@ Custom Role: while one exists for the report, it still decides who can read it. 
 after two checks (#1042 round 2): no later deployment of the report is still applied (asked first, `report_newer_deployment`,
 also when this adapter made the later one), and the report is still the row it wrote (`report_unverifiable`,
 `report_changed`); its stored outcome keeps that row, so the direct endpoint can tell our switched-off report from a person's.
+**On a site that is not a dev or test machine, the direct field and property endpoints refuse** (BPL-050). Inside the
+engine, unless `CHANGE_ENGINE_ENV` names a dev or test machine (unset or unknown counts as production; a check that cannot
+be read refuses), the direct field endpoint (`apply_configuration_change` with a field) and the direct property endpoint
+(`apply_property_setter_change`, also reached through `apply_configuration_change` with a property) answer
+`DIRECT_CHANGE_CLOSED` (`adapter_only`) after the role and site checks (the field endpoint also after the zone rules) and
+before anything is written. The direct workflow endpoints do the same with their own code (`DIRECT_WORKFLOW_CLOSED`,
+below).
 **Changes this adapter made never go back through the revert endpoint** (#979 M3, Eldon's answer of 2026-12-24, option 1).
 The endpoint refuses them before any hold, with nothing written (`adapter_rollback_only`): fields, property setters,
 workflows, reports and field orders alike. They go back only by the adapter's own rollback, which asks for approval
@@ -769,8 +776,9 @@ an artifact without levels and digests (schema 0.1.0 or 0.2.0, `component_not_el
 last refusal (`require_binding`) is on by default in every build, test builds included. Only the literal `False` turns it
 off, and only in a build with test hooks, which an environment set to production, empty or unknown refuses. A test that applies an old
 sample to a production site says so by name: `harness.make_old_sample_adapter`, or `make_harness` and
-`make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). The level is the sender's
-claim until artifacts are signed (ERP-054).
+`make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). On a production site each
+part lists every component a step puts to work and every component the site already runs (`component_not_eligible`).
+The level is the sender's claim until artifacts are signed (ERP-054).
 
 ## Option steps on the engine (BPL-050)
 
@@ -797,12 +805,15 @@ a fault, each read on the engine itself. Before any write:
   the removals. The phase comes from the kind (`STEP_PHASES_V1`, the schema's `phasesV1`), so it holds without the
   schema validator too. An artifact with no field reorder and no option step, in the forward or the stored inverse, is not
   judged by this rule;
-- on a production adapter, a bound artifact that adds a new field to a type the site's record already holds carries the
+- on a production adapter, an artifact that adds a new field to a type the site's record already holds carries the
   `field.reorder` of that type (the compiler derives one for every add since schema 0.2.0), else the add is blocked
   (`definition_conflict`), at plan, at apply and at rollback (the stored inverse); with it, the engine holds the record's
-  field order. A restore of a removed field and a field of a type the same artifact adds are not judged; neither are
-  pre-binding artifacts nor an adapter that is not production (for those, the field order section above says how the
-  engine places a field until the first reorder of its type);
+  field order. This holds for every artifact schema the adapter takes (a pre-binding 0.1.0 artifact reaches a production
+  adapter on a sandbox site only). A restore of a removed field and a field of a type the same artifact adds are not
+  judged; neither is an adapter that is not production (for it, the field order section above says how the engine places
+  a field until the first reorder of its type). A relation is not part of the field order (the record keeps relations in
+  their own list, and there is no relation reorder): `relation.add` puts its reference field where the engine puts a new
+  field and leaves the order of the record's fields on the engine as it was, so it is not judged here;
 - a field reorder whose `order` names a key the Blueprint does not hold is `definition_conflict` (contract 9.4 item 6);
   a Blueprint field the engine no longer holds stays `subject_missing`;
 - an embedded inverse must carry its forward's `artifactSchema`, else `invalid_request`.

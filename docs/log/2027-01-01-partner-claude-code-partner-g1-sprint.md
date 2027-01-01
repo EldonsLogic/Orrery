@@ -47,6 +47,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 14:26Z: coordinator 474 hands over to 475 at the soft limit (automatic start 341 of 375).
 - 14:29Z: coordinator 475 (Claude Opus 5.6, extra high effort; automatic start 341 of 375) took over from 474 at its soft limit. No new word of the partner in threads 472 and 474; five cards stay open there.
 - 14:30Z: PLT-011: fix-check of the last fix round of #1253 (head 202269ef) started: Claude Sonnet 5.5, effort high; author and fixer Claude Opus 5.5. The builder of the second half of the last BPL-050 part is still working.
+- 14:36Z: #1264 merged (Tier 1, records only: the founders' answers of 31 December and 1 January on Q-796, Q-975, Q-1042 to Q-1047 and four plan rows) at head f00f6958, all required checks green. One cancelled duplicate run of `off-until-checked` was run again first.
+- 14:36Z: PLT-011: builder of part 6 started (Claude Opus 5.5): the usage event of a crash charge with the `estimate` mark, and `hold_id` on every usage event of a charge that had a hold (events.md 0.13.0). It stands on the head of #1253; its pull request opens after #1253 is on main. Part 7 then takes Q-1042, Q-1043, Q-1044 and Q-1046.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

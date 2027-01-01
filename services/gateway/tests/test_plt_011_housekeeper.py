@@ -573,6 +573,19 @@ class RefusedChargeAlarmTests(Setup):
         self.assertEqual(sum("charge refused by the store" in r.getMessage() for r in logs.records), 2)
 
 
+    def test_a_failing_refused_charge_read_is_logged_by_its_class_and_stops_no_step(self) -> None:
+        store = LocalBudgetStore()
+        keeper = self.keeper(self.router(store))
+        with mock.patch.object(store, "refused_charges", side_effect=OSError("secret text")), \
+                mock.patch.object(store, "sweep", wraps=store.sweep) as sweep, \
+                self.assertLogs("gateway.housekeeper", logging.WARNING) as logs:
+            self.assertEqual(keeper.run_once("r1"), ())
+            self.assertEqual(keeper.run_once("r1"), ())
+        self.assertEqual(sweep.call_count, 2)
+        self.assertEqual([r.getMessage() for r in logs.records],
+                         ["budget housekeeping refused-charge read failed: region=r1 error=OSError"] * 2)
+
+
 class ProxyCloseTests(unittest.TestCase):
     def test_the_test_proxy_closes_where_shutting_a_listening_socket_down_raises(self) -> None:
         # macOS raises on shutdown() of a listening socket (review of #1224, owed point 4); simulated here on Linux.

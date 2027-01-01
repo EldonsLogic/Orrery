@@ -42,3 +42,17 @@ See the pull request text for the commands and counts of the final run.
 
 ## Tokens or cost
 Unknown.
+
+## Review round 1 (first full read of the pull request)
+- 0009 also replaces `claim_owed` (same signature, owner, rights and search_path): it takes its rows once and returns
+  at most the number asked for.
+- The sweep tries kept releases by turn: those never tried first, then the one tried longest ago. A failed write with
+  a code of a database that is out or takes no writes counts when another write of the same sweep went through. The
+  sweep that goes on starts the count again before its call, so also when that call fails. The held-back line names
+  the first release whose write failed, its code and how many were never tried.
+- The blank test also refuses the annotation and Egyptian format controls and a text made only of combining marks
+  (the combining blocks, the Arabic and Hebrew marks) and blanks; letters with marks pass.
+- Tests for the guards of the first read (each SQLSTATE class, the refused-charge alarm's order, filter and its own
+  try, the settle order's tie-breaks, the owner of `looks_blank`, each blank range, the region check of
+  `write_off_release`); each switched off once in a copy is caught. README: a release that keeps failing alone, the
+  encoding 0009 needs, alarms repeat on every pass.

@@ -33,7 +33,15 @@ BLANKS = {"empty": "", "spaces": "   ", "tab": "\t", "newline": "\n", "return": 
           "byte order mark": "\ufeff", "soft hyphen": "\u00ad", "direction mark": "\u200f",
           "Hangul filler": "\u3164", "braille blank": "\u2800", "control": "\u0001\u001f", "delete": "\u007f",
           "next line": "\u0085", "C1 control": "\u009b", "unassigned ignorable": "\ufff0",
-          "shorthand format": "\U0001bca0", "tag": "\U000e0001", "mixed": " \t\u00a0\u200b\n"}
+          "shorthand format": "\U0001bca0", "tag": "\U000e0001", "mixed": " \t\u00a0\u200b\n",
+          "variation selector": "\ufe00\ufe0f", "grapheme joiner": "\u034f", "Hangul choseong filler": "\u115f",
+          "Hangul jungseong filler": "\u1160", "musical format": "\U0001d173\U0001d17a",
+          "interlinear annotation": "\ufff9\ufffa\ufffb", "Egyptian format": "\U00013430\U0001343f",
+          "combining mark": "\u0301", "Arabic mark": "\u064e", "marks only": " \u0300\u036f\u064b\u0670\u05b0 ",
+          "enclosing mark": "\u20dd", "half mark": "\ufe20", "marks and blanks": "\u1ab0\u1dc0\u200b\u20d0"}
+# Real names and reasons the administrator steps take, with marks on letters and digits.
+FILLED = ("\u0633\u0627\u0645\u064a", "\u0633\u064e\u0627\u0645\u0650\u064a", "Jose\u0301", "\u0663",
+          "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "a\u0301", "ops \U0001f44d")
 
 
 def db() -> pg.Database:
@@ -136,7 +144,7 @@ class KeptReleaseWaitTests(Case):
         self.keep(store, ["op_new"])
         db().advance(700)
         store._held_sweeps = 2
-        with mock.patch.object(store, "_flush_releases", return_value=(set(), [], 0)):  # kept after the writes began
+        with mock.patch.object(store, "_flush_releases", return_value=(set(), {}, 0, 0)):  # kept after the writes began
             self.held_back(store)
         self.assertEqual((store._held_sweeps, spent("t_a")), (2, [0, 0]))
 
@@ -236,6 +244,168 @@ class KeptReleaseWaitTests(Case):
                 self.assertFalse(store._takes_writes())
 
 
+    def test_each_code_of_a_database_that_is_out_or_takes_no_writes_counts_nothing_alone(self) -> None:
+        for state in ("08006", "25006", "28000", "3D000", "42501", "53100", "57P01", "58030"):
+            with self.subTest(state=state):
+                db().reset()
+                store = self.open()
+                self.keep(store, ["op_c"])
+                db().advance(700)
+                with self.writes(store, {"op_c"}, state=state):
+                    for _ in range(4):
+                        self.held_back(store)
+                self.assertEqual((store._held_sweeps, spent("t_a")), (0, [0, 0]))
+
+    def test_a_coded_failure_counts_when_another_write_of_the_same_sweep_went_through(self) -> None:
+        store = self.open()
+        self.keep(store, ["op_x"])
+        with self.writes(store, {"op_x"}, state="58030"):
+            for i in range(2):
+                self.keep(store, [f"op_ok{i}"])
+                self.held_back(store)
+                self.assertEqual((sorted(store._releases), store._held_sweeps), (["op_x"], i + 1))
+            self.keep(store, ["op_ok2"])
+            with self.assertLogs("gateway.budget_postgres", logging.ERROR) as logs:
+                store.sweep()
+        self.assertIn("goes on with releases still kept in this process: region=r1 kept=1", "\n".join(logs.output))
+
+    def test_a_release_refused_for_its_content_is_no_sign_that_the_database_takes_writes(self) -> None:
+        from gateway.budget_postgres import _Refused
+
+        store = self.open()
+        real = store._db.call
+
+        def call(op, sql, args, deadline_s):
+            if op == "record_release" and args[1] == "op_x":
+                error = BudgetStoreUnavailable("budget store unavailable")
+                error.sqlstate = "58030"
+                raise error
+            if op == "record_release" and args[1].startswith("op_bad"):
+                raise _Refused("refused")
+            return real(op, sql, args, deadline_s)
+        self.keep(store, ["op_x"])
+        with mock.patch.object(store._db, "call", side_effect=call):
+            for i in range(4):
+                self.keep(store, [f"op_bad{i}"])
+                self.held_back(store)
+        self.assertEqual((list(store._releases), store._held_sweeps), (["op_x"], 0))
+
+    def test_the_held_back_line_names_the_release_whose_write_failed_and_its_code(self) -> None:
+        store = self.open(deadline_s=0.25)
+        x, z = self.sent(store), self.sent(store)  # reserved first: a reservation writes
+        (u,) = self.keep(store, ["op_u"])
+        with self.writes(store, {"op_u"}):
+            self.held_back(store)
+        store._releases.update({"op_x": ("t_a", x.hold_id), "op_z": ("t_a", z.hold_id)})
+        with self.writes(store, {"op_x", "op_z"}, delay_s=0.3, state="58030"), \
+                self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:
+            with self.assertRaises(BudgetStoreUnavailable):
+                store.sweep()  # room for one try: a new one, which fails; the others wait their turn
+        self.assertEqual(list(store._releases), ["op_u", "op_z", "op_x"])
+        self.assertIn(f"kept=3 tenant=t_a hold={x.hold_id} code=58030 untried=1", "\n".join(logs.output))
+        with self.writes(store, {"op_u", "op_x", "op_z"}), \
+                self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:
+            with self.assertRaises(BudgetStoreUnavailable):
+                store.sweep()
+        self.assertIn(f"kept=3 tenant=t_a hold={z.hold_id} code=none untried=0", "\n".join(logs.output))
+
+    def test_a_release_never_tried_is_tried_before_one_whose_write_failed(self) -> None:
+        store = self.open(deadline_s=0.25)
+        new = self.sent(store, cost=10)  # reserved first: a reservation writes
+        self.keep(store, ["op_old"])
+        with self.writes(store, {"op_old"}):
+            self.held_back(store)
+        store._releases["op_new"] = ("t_a", new.hold_id)
+        with self.writes(store, {"op_old"}, delay_s=0.3):  # room for one try in this sweep
+            self.held_back(store)
+        self.assertEqual(list(store._releases), ["op_old"])
+        self.assertEqual(rows("SELECT state FROM gateway_budget.hold WHERE hold_id = $1", new.hold_id),
+                         [("released",)])
+
+    def test_releases_whose_writes_failed_are_tried_longest_ago_first(self) -> None:
+        store = self.open(deadline_s=0.25)
+        self.keep(store, ["op_1", "op_2", "op_3"])
+        order: list = []
+        real = store._db.call
+
+        def call(op, sql, args, deadline_s):
+            if op == "record_release":
+                order.append(args[1])
+                time.sleep(0.3)
+                error = BudgetStoreUnavailable("budget store unavailable")
+                error.sqlstate = "08006"  # out: no sweep counts, each holds back
+                raise error
+            return real(op, sql, args, deadline_s)
+        with mock.patch.object(store._db, "call", side_effect=call):
+            for _ in range(6):
+                self.held_back(store)
+        self.assertEqual(order, ["op_1", "op_2", "op_3", "op_1", "op_2", "op_3"])
+
+    def test_the_count_starts_again_when_the_sweep_that_goes_on_fails(self) -> None:
+        store = self.open()
+        (hold,) = self.keep(store, ["op_l"])
+        db().advance(700)
+        real = store._db.call
+
+        def call(op, sql, args, deadline_s):  # a lock on the table: every write waits and is cut by our clock
+            if op in ("record_release", "sweep"):
+                error = BudgetStoreUnavailable("budget store unavailable")
+                error.sqlstate = None
+                raise error
+            return real(op, sql, args, deadline_s)
+        with mock.patch.object(store._db, "call", side_effect=call):
+            for _ in range(2):
+                self.held_back(store)
+            with self.assertLogs("gateway.budget_postgres", logging.ERROR), self.assertRaises(BudgetStoreUnavailable):
+                store.sweep()  # the third goes on and its call fails
+        self.assertEqual((store._held_sweeps, spent("t_a")), (0, [0, 0]))
+        with self.writes(store, {"op_l"}):  # the lock is gone; one write misses once
+            self.held_back(store)
+        self.assertEqual((store._held_sweeps, spent("t_a")), (1, [0, 0]))
+        self.assertEqual(store.sweep(), ())
+        self.assertEqual(rows("SELECT state FROM gateway_budget.hold WHERE hold_id = $1", hold.hold_id),
+                         [("released",)])
+
+
+class ClaimOwedTests(Case):
+    """claim_owed takes its rows once and returns at most the number asked for."""
+
+    def owe(self, ids: list[str]) -> None:
+        for owed_id in ids:
+            db().admin("INSERT INTO gateway_budget.owed (owed_id, kind, tenant_id, event) VALUES ($1, 'event', 't_a', "
+                       "jsonb_build_object('event_id', $2::text, 'tenant_id', 't_a'))", owed_id, f"e_{owed_id}")
+
+    def one_item_then_none(self) -> None:
+        self.addCleanup(db().admin, "ANALYZE gateway_budget.owed")
+        self.owe(["first"])
+        db().admin("ANALYZE gateway_budget.owed")
+        db().admin("DELETE FROM gateway_budget.owed")
+
+    def test_a_claim_returns_at_most_its_limit(self) -> None:
+        claim = "SELECT owed_id FROM gateway_budget.claim_owed('r1', $1, $2, interval '60 seconds', $3, false)"
+        for rows_now, limit in ((5, 1), (30, 3)):
+            with self.subTest(rows=rows_now, limit=limit):
+                db().reset()
+                self.one_item_then_none()
+                self.owe([f"o{i:02d}" for i in range(rows_now)])
+                for tenant in (None, "t_a"):
+                    got = [r[0] for r in db().admin(claim, tenant, new_op_id(), limit)]
+                    self.assertEqual(len(got), limit, got)
+                self.assertEqual(db().admin("SELECT count(*) FROM gateway_budget.owed WHERE claim IS NOT NULL")[0][0],
+                                 2 * limit)
+
+    def test_the_stores_delivery_sends_every_item_one_at_a_time(self) -> None:
+        self.one_item_then_none()
+        self.owe([f"o{i}" for i in range(6)])
+        events: list = []
+        store = self.open()
+        router = _regional(_regional_meter(events), store, _transport(1, 1))
+        with self.assertNoLogs("gateway", logging.ERROR):
+            self.assertEqual(router.deliver_owed(store), 6)
+        self.assertEqual(sorted(e["event_id"] for e in events), [f"e_o{i}" for i in range(6)])
+        self.assertEqual(db().admin("SELECT count(*) FROM gateway_budget.owed")[0][0], 0)
+
+
 class BlankWhoAndWhyTests(Case):
     def test_the_release_step_refuses_every_who_or_why_that_only_looks_filled_in(self) -> None:
         import asyncpg
@@ -250,6 +420,23 @@ class BlankWhoAndWhyTests(Case):
                     db().admin(WRITE_OFF, "r1", op, who, why)
         self.assertEqual(rows("SELECT release_due FROM gateway_budget.unsettled WHERE charge_id = $1", op), [(True,)])
         self.assertEqual(db().admin(WRITE_OFF, "r1", op, "\u0633\u0627\u0645\u064a", " \u0663 ")[0][0], "released")
+
+    def test_names_and_reasons_with_marks_on_letters_are_taken(self) -> None:
+        self.assertEqual([t for t in FILLED if db().admin("SELECT gateway_budget.looks_blank($1)", t)[0][0]], [])
+        self.assertEqual([n for n, t in BLANKS.items()
+                          if not db().admin("SELECT gateway_budget.looks_blank($1)", t)[0][0]], [])
+
+    def test_the_release_step_checks_the_region_also_for_a_hold_that_is_not_open(self) -> None:
+        import asyncpg
+
+        store = self.open()
+        hold = self.sent(store)
+        self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))
+        op = new_op_id()
+        due_row(op, "t_a", hold.hold_id)
+        with self.assertRaises(asyncpg.RaiseError):
+            db().admin(WRITE_OFF, "r2", op, "ops", "why")
+        self.assertEqual(rows("SELECT release_due FROM gateway_budget.unsettled WHERE charge_id = $1", op), [(True,)])
 
     def test_the_charge_step_refuses_them_too(self) -> None:
         import asyncpg
@@ -283,6 +470,18 @@ class SettleOrderTests(Case):
         self.assertEqual(store.settle_all(1), ())
         self.assertEqual(db().unsettled(f"charge_due AND charge_id = '{b.charge_id}'"), 0)  # replayed first
         self.assertEqual(db().unsettled("charge_due"), 2)
+
+
+    def test_tenants_never_tried_go_by_their_oldest_row_then_by_tenant_id(self) -> None:
+        insert = ("INSERT INTO gateway_budget.unsettled (charge_id, tenant_id, hold_id, cost, tokens, est_cost, "
+                  "est_tokens, late, charge_due, event_due, recorded_at) VALUES ($1, $2, NULL, 1, 1, 1, 1, false, "
+                  "true, false, timestamptz '2027-01-01 00:00Z' - make_interval(secs => $3))")
+        tied = [f"t_{c}{i}" for c in "zyx" for i in range(9, -1, -1)]
+        for tenant, age in [("t_b", 30), ("t_c", 5), ("t_c", 25), ("t_a", 10), ("t_a", 40)] + [(t, 20) for t in tied]:
+            db().admin(insert, new_op_id(), tenant, float(age))
+        # t_a's oldest row is the oldest of all, then t_b, then t_c by its oldest row; thirty tenants tie after them.
+        self.assertEqual(rows("SELECT * FROM gateway_budget.due_tenants('r1', 100)"),
+                         [("t_a",), ("t_b",), ("t_c",)] + [(t,) for t in sorted(tied)])
 
 
 class WriteOffAnswerTests(Case):
@@ -355,6 +554,20 @@ class RefusedChargeTests(Case):
         self.assertEqual(self.open().refused_charges(), (0, None))
 
 
+    def test_only_refused_charges_count_and_the_oldest_is_named(self) -> None:
+        store = self.open()
+        holds = [self.sent(store) for _ in range(3)]
+        kept = UnsettledCharge(new_op_id(), "t_a", holds[0].hold_id, 30, 2, Spend(10, 1), started=100.0)
+        with mock.patch.object(store._db, "call", side_effect=BudgetStoreUnavailable("budget store unavailable")):
+            store.record_unsettled(kept)  # kept while the store is out: not refused
+        first, second = (UnsettledCharge(new_op_id(), "t_a", h.hold_id, 30, 2, Spend(10, 1), event={"x": object()},
+                                         started=s) for h, s in ((holds[1], 200.0), (holds[2], 300.0)))
+        store.record_unsettled(second)
+        store.record_unsettled(first)
+        count, oldest = store.refused_charges()
+        self.assertEqual((count, oldest.item_id), (2, first.charge_id))
+
+
 class MigrationTests(Case):
     def test_migration_0009_runs_on_version_8_only_and_again_after_a_break(self) -> None:
         import asyncpg
@@ -389,12 +602,15 @@ class MigrationTests(Case):
                          "has_function_privilege('gateway_budget_runtime', p.oid, 'EXECUTE'), "
                          "EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = 0) FROM pg_proc p "
                          "WHERE p.pronamespace = 'gateway_budget'::regnamespace AND p.proname IN "
-                         "('looks_blank', 'write_off', 'write_off_release', 'due_tenants') ORDER BY 1")
+                         "('looks_blank', 'write_off', 'write_off_release', 'due_tenants', 'claim_owed') ORDER BY 1")
         path = ["search_path=pg_catalog, gateway_budget, pg_temp"]
         self.assertEqual(functions, [
+            ("claim_owed", True, path, True, False),
             ("due_tenants", True, path, True, False), ("looks_blank", False, ["search_path=pg_catalog, pg_temp"],
                                                        False, False),
             ("write_off", False, path, False, False), ("write_off_release", False, path, False, False)])
+        self.assertEqual(rows("SELECT DISTINCT p.proowner::regrole::text FROM pg_proc p WHERE p.pronamespace = "
+                              "'gateway_budget'::regnamespace"), [("gateway_budget_owner",)])
 
     def test_a_version_9_gateway_on_a_version_8_database_serves_calls_and_every_step(self) -> None:
         login = _database(self, 8)

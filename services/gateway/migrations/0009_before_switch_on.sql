@@ -1,10 +1,13 @@
--- PLT-011, ADR-0138 decision 4. Two things, no new right for the gateway's login and no signature changed:
+-- PLT-011, ADR-0138 decision 4. Three things, no new right for the gateway's login and no signature changed:
 -- (1) The administrator steps (`write_off_release` of 0008 and `write_off` of 0004) refuse a "who" or "why" that only
 --     looks filled in: empty, or made only of control characters, white space (tab, new line, no-break space and the
 --     other Unicode spaces) and characters that show nothing (zero-width characters, joiners, direction marks, the soft
---     hyphen, variation selectors and the other default-ignorable characters, the Hangul fillers, the braille blank). By code point, so it does not depend on the database's locale.
+--     hyphen, variation selectors and the other default-ignorable characters, the Hangul fillers, the braille blank,
+--     the annotation and format controls), or only of such characters and combining marks (the combining blocks,
+--     the Arabic and Hebrew marks). By code point, so it does not depend on the database's locale.
 -- (2) `due_tenants` lists a tenant none of whose due charges was tried yet first, then the one whose due charges have
 --     waited longest since a try, then the oldest.
+-- (3) `claim_owed` takes its rows once and returns at most the number asked for.
 -- Run after 0008 by an administrator, stopping at the first error (psql -v ON_ERROR_STOP=1). It refuses a database that
 -- is not at version 8, and runs in one transaction, so a run that breaks leaves version 8 as it was and can be run
 -- again. Stop every gateway of the region first.
@@ -20,13 +23,16 @@ END $$;
 UPDATE gateway_budget.schema_version SET version = 9;
 
 -- True when p_text is NULL or shows nothing: only control characters, Unicode white space, default-ignorable characters,
--- the Hangul fillers and the braille blank. Administrators only (never granted).
+-- the Hangul fillers, the braille blank, format controls and the combining marks of (1). Administrators only.
 CREATE FUNCTION gateway_budget.looks_blank(p_text text) RETURNS boolean LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp AS $$
   SELECT p_text IS NULL OR (p_text COLLATE "C") ~ ('^[' ||
     U&'\0001-\0020\007F-\00A0\00AD\034F\061C\115F\1160\1680\17B4\17B5\180B-\180F\2000-\200F\2028-\202F' ||
-    U&'\205F-\206F\2800\3000\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFF8\+01BCA0-\+01BCA3\+01D173-\+01D17A' ||
-    U&'\+0E0000-\+0E0FFF' || ']*$')
+    U&'\205F-\206F\2800\3000\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFFB\+01BCA0-\+01BCA3\+01D173-\+01D17A' ||
+    U&'\+013430-\+01343F\+0E0000-\+0E0FFF' ||
+    U&'\0300-\036F\0483-\0489\0591-\05BD\05BF\05C1\05C2\05C4\05C5\05C7\0610-\061A\064B-\065F\0670' ||
+    U&'\06D6-\06DC\06DF-\06E4\06E7\06E8\06EA-\06ED\08D3-\08E1\08E3-\08FF\1AB0-\1AFF\1DC0-\1DFF\20D0-\20FF\FE20-\FE2F' ||
+    ']*$')
 $$;
 
 -- As in 0004, with the blank test of (1).
@@ -114,11 +120,32 @@ BEGIN
   END LOOP;
 END $$;
 
--- The rights, stated again exactly: the gateway's login may run due_tenants, never the administrator steps or the
--- blank test; PUBLIC runs none of them.
+-- As in 0004, with (3).
+CREATE OR REPLACE FUNCTION gateway_budget.claim_owed(p_region text, p_tenant text, p_claim text, p_lease interval,
+    p_limit integer, p_events_only boolean) RETURNS SETOF gateway_budget.owed
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
+BEGIN
+  PERFORM gateway_budget.check_region(p_region);
+  IF coalesce(p_claim, '') = '' OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 OR p_events_only IS NULL THEN
+    RAISE EXCEPTION 'bad owed delivery' USING ERRCODE = '22023';
+  END IF;
+  PERFORM gateway_budget.check_owing(p_tenant, NULL, p_claim, p_lease);
+  RETURN QUERY WITH z AS MATERIALIZED (
+      SELECT y.owed_id, y.kind FROM gateway_budget.owed y
+      WHERE (p_tenant IS NULL OR y.tenant_id = p_tenant) AND (NOT p_events_only OR y.kind = 'event')
+        AND (y.leased_until IS NULL OR y.leased_until <= clock_timestamp())
+      ORDER BY y.leased_until NULLS FIRST, y.owed_at, y.owed_id, y.kind LIMIT p_limit FOR UPDATE SKIP LOCKED)
+    UPDATE gateway_budget.owed o
+    SET claim = p_claim, leased_until = clock_timestamp() + p_lease, tries = o.tries + 1
+    FROM z WHERE o.owed_id = z.owed_id AND o.kind = z.kind
+    RETURNING o.*;
+END $$;
+
+-- The rights, stated again exactly: the gateway's login may run due_tenants and claim_owed, never the administrator
+-- steps or the blank test; PUBLIC runs none of them.
 REVOKE ALL ON FUNCTION gateway_budget.looks_blank, gateway_budget.write_off, gateway_budget.write_off_release,
-  gateway_budget.due_tenants FROM PUBLIC;
+  gateway_budget.due_tenants, gateway_budget.claim_owed FROM PUBLIC;
 REVOKE ALL ON FUNCTION gateway_budget.looks_blank, gateway_budget.write_off, gateway_budget.write_off_release
   FROM gateway_budget_runtime;
-GRANT EXECUTE ON FUNCTION gateway_budget.due_tenants TO gateway_budget_runtime;
+GRANT EXECUTE ON FUNCTION gateway_budget.due_tenants, gateway_budget.claim_owed TO gateway_budget_runtime;
 COMMIT;

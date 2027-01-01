@@ -493,6 +493,8 @@ class MeteredGatewayRouter:
         answer: the event is written at once and its owed copy acknowledged.
         """
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
+        if hold is not None:  # every event of a charge that had a hold names the original hold (contract 4 0.13.0)
+            usage = dataclasses.replace(usage, hold_id=hold.hold_id)
         op_id = new_op_id()
         event_id, occurred_at = self._meter.event_ids()  # fixed first: an owed event is kept and sent unchanged
         charge = UnsettledCharge(op_id, ctx.tenant_id, hold and hold.hold_id, cost, tokens,
@@ -509,7 +511,7 @@ class MeteredGatewayRouter:
             event = None
 
         def owed(**flags: bool) -> UnsettledCharge:
-            # The event is kept only while it is owed (ADR-0138 decision 4); the store then owes it (migration 0004).
+            # A charge's event is kept only while it is owed (ADR-0138 decision 4); the store then owes it (0004).
             return dataclasses.replace(charge, event=event if flags["event_due"] else None, **flags)
         try:
             if hold is not None:
@@ -695,9 +697,13 @@ class MeteredGatewayRouter:
                 raise
             if hold is not None:
                 # The store must know the call is being sent before the provider is: a gateway that dies after this
-                # leaves a hold that is charged its estimate at its TTL, never lost (Q-923). No mark, no send.
+                # leaves a hold that is charged its estimate at its TTL, never lost (Q-923). No mark, no send. The
+                # mark keeps the usage event that charge owes (migration 0010): the hold's estimate, marked.
                 try:
-                    store.mark_sent(hold.hold_id, tenant_id=ctx.tenant_id)
+                    crash_id, crash_at = self._meter.event_ids()  # the store stamps the time of its charge
+                    crash_event = self._meter.usage_event(ctx, _estimate(template, hold, out_limit, 0),
+                                                          event_id=crash_id, occurred_at=crash_at)
+                    store.mark_sent(hold.hold_id, tenant_id=ctx.tenant_id, event=crash_event)
                 except Exception as exc:
                     ended = self._release(store, hold, ctx)
                     raise _meter_unavailable(ctx, ended and not charged) from exc
@@ -718,8 +724,7 @@ class MeteredGatewayRouter:
                 # The request may have reached the provider (a timeout or reset after send): charge the hold and
                 # meter it once (contract section 6.3), no content. Every attempt's event shares the call's
                 # `call_id` and has its own `event_id`; an attempt number lands with `fallback_from` logging.
-                self._settle(ctx, store, dataclasses.replace(template, output_tokens=out_limit,
-                                                             latency_ms=_elapsed_ms(t0)), call_id,
+                self._settle(ctx, store, _estimate(template, hold, out_limit, _elapsed_ms(t0)), call_id,
                              cost=hold.cost_micro_usd, tokens=hold.tokens, hold=hold, layers=layers)
                 charged = True
                 if isinstance(exc, _FALLBACK_ERRORS):
@@ -749,7 +754,7 @@ class MeteredGatewayRouter:
                 raise
             # Dispatch began, so the cost is committed whatever happens: charge the hold, as for a timeout after
             # send (contract section 6.3), meter it once from the checked template, and return no content.
-            self._settle(ctx, store, dataclasses.replace(planned, latency_ms=latency_ms), call_id,
+            self._settle(ctx, store, _estimate(planned, hold, planned.output_tokens, latency_ms), call_id,
                          cost=hold.cost_micro_usd, tokens=hold.tokens, hold=hold, layers=layers)
             raise ModelCallRefused("unusable provider response", code="model_unavailable", reason="chain_exhausted",
                                    reservation_released=False) from exc
@@ -780,6 +785,14 @@ class MeteredGatewayRouter:
             attempts=attempt,
             fallback_used=attempt > 1,
         )
+
+
+def _estimate(template: CallUsage, hold: Hold, out_limit: int, latency_ms: int) -> CallUsage:
+    """The usage of a charge at the hold (no usable usage came back, contract 4 0.13.0): the input bound and the output
+    limit the hold was made with, cached 0, and the hold's cost, so its tokens and cost are the hold's, marked
+    `estimate`."""
+    return dataclasses.replace(template, output_tokens=out_limit, cached_tokens=0, latency_ms=latency_ms,
+                               hold_id=hold.hold_id, estimate=True, held_cost_micro_usd=hold.cost_micro_usd)
 
 
 def _elapsed_ms(t0: float) -> int:

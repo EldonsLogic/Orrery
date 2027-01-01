@@ -17,7 +17,7 @@ GATEWAY_PARENT = Path(__file__).resolve().parents[2]
 if str(GATEWAY_PARENT) not in sys.path:
     sys.path.insert(0, str(GATEWAY_PARENT))
 
-from test_plt_011_budget_store import _regional, _regional_meter, _transport  # noqa: E402
+from test_plt_011_budget_store import _regional, _regional_meter, _transport, mark  # noqa: E402
 from gateway import Attribution, BudgetLayer, BudgetPolicy, LocalBudgetStore  # noqa: E402
 from gateway.budget_store import RegionalBudgetStores, Spend, UnsettledCharge, new_op_id  # noqa: E402
 from gateway import housekeeper  # noqa: E402
@@ -42,7 +42,7 @@ class Clock:
 
 def crash_charge(store: LocalBudgetStore, clock: Clock, tenant: str = "t_a", cost: int = 12_345) -> str:
     hold = store.reserve(tenant, layers(tenant), cost_micro_usd=cost, tokens=7, attribution=WHO, ttl_s=60)
-    store.mark_sent(hold.hold_id, tenant_id=tenant)
+    mark(store, hold, tenant)
     clock.now += 61
     return hold.hold_id
 
@@ -161,7 +161,7 @@ class PassTests(Setup):
         clock, alerts = Clock(), []
         store = LocalBudgetStore(clock=clock)
         hold = store.reserve("t_a", layers("t_a"), cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=60)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        mark(store, hold, "t_a")
         store.record_unsettled(UnsettledCharge(new_op_id(), "t_a", hold.hold_id, 50, 5, Spend(40, 4), attribution=WHO))
         store.record_unsettled(UnsettledCharge(new_op_id(), "t_b", None, 7, 1, layers=layers("t_b"), attribution=WHO))
         clock.now += 61  # past the hold's TTL: settled first, so the sweep never charges its estimate

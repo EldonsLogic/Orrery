@@ -144,6 +144,12 @@ The on-call person collects the evidence and changes nothing. Whether to remove 
 - **The lock file** (`.lock`): only a lock held by another writer reads "locked by another writer", with no page; any other error opening or locking it is one `main_file_unseen` page naming the lock file, no marker, nothing served (#1034 item 7).
 - A pipe swapped in after the start's look at it, a file or `-wal` written over in place, not by a commit through SQLite, that keeps both its size and its time, or during one of the writer's own writes, or by another connection's commit right after one of the writer's own rollbacks or failed commits, before it reads SQLite's change counter again, or while a checkpoint waited that then failed, or while the start's first write waits (then only the full read of the start sees it), or followed by a crash before the next write, and a swapped `-shm` are not found; one that keeps its size and moves its time at most 1 microsecond either way is only paged (`file_time_set_back`, (P)); one whose time went back by more stops the writer (Eldon's answer D).
 
+## Budget release files set aside
+Not the audit spool, but in the same kind of folder: the budget store's release journal (`services/gateway/README.md`, "Releases on disk") renames a release file it will never take up to `budget-release.<owner>.<operation id>.rel.aside`, with an error line (`set records aside` or `its file set aside`).
+- **Who looks:** the person on duty for the region (owner of this section: the partner), on the next working day after the line.
+- **What they check:** the file's first line is plain text with the tenant and hold ids. Look up the hold's state (`SELECT state FROM gateway_budget.hold WHERE hold_id = ...`) and whether its release is written down (`gateway_budget.unsettled`, by the operation id in the file name).
+- **When they may delete it:** only if the release is written down, or the hold is `released` or `committed` (nothing is owed), and only after that check is written in the incident record. If the hold is `open` or `expired`, the file stays and the case goes to both founders (a release may be owed: Q-1042 B). A changed or foreign file is also a security event: follow the incident steps.
+
 ## Verification
 After the decision is carried out, a start pages `spool_created` only if the decision was a new file (else that page means the log is missing: its row above), or nothing but its normal pages, `ready` is true, and no marker is left that the decision did not keep.
 

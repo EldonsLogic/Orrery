@@ -7,6 +7,7 @@ empty, disposable server only: the tests create databases and roles on it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,54 @@ if str(GATEWAY_PARENT) not in sys.path:
 
 from gateway import Attribution, BudgetLayer, BudgetPolicy, BudgetRefusedError, PostgresBudgetStore  # noqa: E402
 from gateway.budget_store import Spend, TenantLatched, UnsettledCharge, new_op_id  # noqa: E402
+
+def estimate_event(hold, input_tokens: int | None = None) -> dict:
+    """The usage event a mark keeps for a crash charge of `hold` (migration 0010): the hold's estimate, marked."""
+    from gateway.ulid import UlidGenerator
+
+    inp = hold.tokens // 2 if input_tokens is None else input_tokens
+    return {"event_id": UlidGenerator().generate(), "type": "meter.ai_usage", "schema_version": 1,
+            "occurred_at": "2027-01-01T00:00:00.000Z", "recorded_at": "2027-01-01T00:00:00.000Z",
+            "tenant_id": hold.tenant_id, "actor": {"kind": "user", "id": "u_1", "role_ids": [], "on_behalf_of": None},
+            "source": {"service": "gateway"}, "correlation_id": "corr_1", "causation_id": None, "subject": None,
+            "data": {"model_id": "model_mid", "tier": "mid", "input_tokens": inp, "output_tokens": hold.tokens - inp,
+                     "cached_tokens": 0, "cost_micro_usd": hold.cost_micro_usd, "purpose": "chat", "agent_id": None,
+                     "estimate": True, "hold_id": hold.hold_id},
+            "data_class": "operational", "trace": {"model_id": "model_mid"}}
+
+
+def mark(store, hold, tenant: str | None = None) -> None:
+    """Mark `hold` sent with the event its crash charge owes, as the router does."""
+    store.mark_sent(hold.hold_id, tenant_id=tenant or hold.tenant_id, event=estimate_event(hold))
+
+
+V10_CHECK = "\n        OR to_regprocedure('gateway_budget.mark_sent_owing(text, text, text, jsonb)') IS NULL"
+
+
+def _mark_v9(self, hold_id: str, *, tenant_id: str, event=None) -> None:
+    """`mark_sent` as a gateway of version 9 ran it (migration 0002's function, no event kept)."""
+    from gateway.budget_store import HoldNotFound
+
+    self._check_tenant(tenant_id)
+    row = self._one("mark", "SELECT * FROM gateway_budget.mark_sent($1, $2, $3)", (hold_id, tenant_id),
+                    self._deadline_s)
+    if not row["marked"]:
+        raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
+
+
+@contextlib.contextmanager
+def version_9():
+    """This gateway as version 9 was: its role check and its mark, without the event of migration 0010."""
+    from unittest import mock
+    from gateway import budget_postgres
+
+    check = budget_postgres._ROLE_CHECK
+    assert V10_CHECK in check and "'mark_sent_owing'" in check
+    with mock.patch.object(budget_postgres, "_ROLE_CHECK",
+                           check.replace(V10_CHECK, "").replace("'mark_sent_owing'", "'mark_sent'")), \
+            mock.patch.object(PostgresBudgetStore, "mark_sent", _mark_v9):
+        yield
+
 
 MIGRATIONS = sorted((GATEWAY_PARENT / "gateway" / "migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
 TABLES = ("layer", "platform_overrun", "hold", "hold_layer", "attribution", "unsettled", "owed")
@@ -270,7 +319,7 @@ def _work(spec: dict) -> None:
         for step in spec.get("steps", [spec.get("end")]):
             sys.stdin.readline()
             if step == "mark":
-                store.mark_sent(hold.hold_id, tenant_id=tenant)
+                mark(store, hold, tenant)
                 say("marked")
                 continue
             if step == "commit":
@@ -294,7 +343,7 @@ def _work(spec: dict) -> None:
         say(len(store.settle_unsettled(tenant)))
     elif spec["job"] == "commit_owing":  # commits a sent hold above its estimate with its event, killed before the ack
         hold = store.reserve(tenant, layers, cost_micro_usd=10, tokens=1, attribution=who, ttl_s=600)
-        store.mark_sent(hold.hold_id, tenant_id=tenant)
+        mark(store, hold, tenant)
         event = {"event_id": spec["event_id"], "tenant_id": tenant, "type": "meter.ai_usage"}
         store.commit(hold.hold_id, tenant_id=tenant, cost_micro_usd=15, tokens=1, event=event, owed_by="op_w")
         say(hold.hold_id)
@@ -310,7 +359,7 @@ def _work(spec: dict) -> None:
             say(store.ack_owed(tenant, claim, tuple(i.key for i in items)))
     elif spec["job"] == "outage":  # a sent call and a charge without a hold, both failing while the database is out
         hold = store.reserve(tenant, layers, cost_micro_usd=40, tokens=1, attribution=who, ttl_s=600)
-        store.mark_sent(hold.hold_id, tenant_id=tenant)
+        mark(store, hold, tenant)
         say("marked")
         sys.stdin.readline()  # the parent cuts the database off here
         for charge in (UnsettledCharge(new_op_id(), tenant, hold.hold_id, 50, 1, Spend(40, 1), attribution=who),

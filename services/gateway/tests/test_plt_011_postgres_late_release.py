@@ -69,7 +69,7 @@ def traces(hold_id: str) -> list[tuple]:
 class Case(base.PgCase):
     def sent(self, store, tenant: str = "t_a", cost: int = 10, ttl_s: float = 600):
         hold = self.hold(store, layers=LAYERS[tenant], cost=cost, tenant=tenant, ttl_s=ttl_s)
-        store.mark_sent(hold.hold_id, tenant_id=tenant)
+        pg.mark(store, hold, tenant)
         return hold
 
     def charged(self, store, tenant: str = "t_a", cost: int = 10) -> str:
@@ -503,7 +503,7 @@ class SettleAllTests(Case):
         for tenant in ("t_a", "t_b"):
             for i in range(3):
                 hold = self.hold(stores[0], layers=both[tenant], tenant=tenant)
-                stores[0].mark_sent(hold.hold_id, tenant_id=tenant)
+                pg.mark(stores[0], hold, tenant)
                 stores[0].record_unsettled(UnsettledCharge(new_op_id(), tenant, hold.hold_id, 30 + i, 2, Spend(10, 1)))
                 total += 30 + i
         (deadlocks,) = db().admin("SELECT deadlocks FROM pg_stat_database WHERE datname = $1", db().name)[0]
@@ -805,7 +805,20 @@ class KeptReleaseSweepTests(Case):
         self.kept(store, 2)
         with self.failing(store, {"op_k0", "op_k1"}):
             store._flush_releases("t_a", 5.0, 20)
-        self.assertEqual(list(store._releases), ["op_k1", "op_k0"])  # one tried, moved to the back
+            self.assertEqual(list(store._release_tried_on_call), ["op_k0"])  # one tried
+            store._flush_releases("t_a", 5.0, 20)  # the next starts at the other one
+        self.assertEqual(list(store._release_tried_on_call), ["op_k0", "op_k1"])
+        self.assertEqual(sorted(store._releases), ["op_k0", "op_k1"])
+
+    def test_a_release_written_later_leaves_neither_turn_order(self) -> None:
+        store = self.open()
+        self.kept(store, 1)
+        with self.failing(store, {"op_k0"}):
+            store._flush_releases("t_a", 5.0, 20)  # a reservation's try fails
+            store._flush_releases(None, 5.0, 20, every=True)  # and the sweep's
+        self.assertEqual((list(store._release_tried_on_call), list(store._release_tried)), (["op_k0"], ["op_k0"]))
+        store._flush_releases("t_a", 5.0, 20)  # written now
+        self.assertEqual((store._releases, store._release_tried_on_call, store._release_tried), ({}, {}, {}))
 
     def test_a_release_refused_for_its_content_never_holds_the_charge_back(self) -> None:
         store = self.open()
@@ -926,17 +939,18 @@ class VersionTests(Case):
             ("write_off_release", False, path, False, False)])
 
     def test_a_version_8_gateway_on_a_version_7_database_serves_calls_and_only_settle_and_alarm_fail(self) -> None:
-        name, login = self.database(7)
-        store = self.open(connect_args=lambda: login)
-        hold = self.hold(store, layers=LAYERS["t_a"])
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
-        store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=5, tokens=1, op_id=new_op_id())
-        now = [1000.0]
-        keeper = BudgetHousekeeper(_regional(_regional_meter([]), store, _transport(1, 1)),
-                                   HousekeeperConfig(**CONFIG), clock=lambda: now[0])
-        self.addCleanup(keeper.stop, 5)
-        with self.assertLogs("gateway.housekeeper", logging.WARNING):
-            self.assertEqual(keeper.run_once("r1"), ("settle", "backlog"))
+        with pg.version_9():  # as the gateway of that version (no event kept at the mark)
+            name, login = self.database(7)
+            store = self.open(connect_args=lambda: login)
+            hold = self.hold(store, layers=LAYERS["t_a"])
+            pg.mark(store, hold, "t_a")
+            store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=5, tokens=1, op_id=new_op_id())
+            now = [1000.0]
+            keeper = BudgetHousekeeper(_regional(_regional_meter([]), store, _transport(1, 1)),
+                                       HousekeeperConfig(**CONFIG), clock=lambda: now[0])
+            self.addCleanup(keeper.stop, 5)
+            with self.assertLogs("gateway.housekeeper", logging.WARNING):
+                self.assertEqual(keeper.run_once("r1"), ("settle", "backlog"))
 
     def test_a_version_7_gateway_refuses_a_version_8_database(self) -> None:
         with mock.patch.object(budget_postgres, "_ROLE_CHECK",

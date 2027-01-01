@@ -79,7 +79,7 @@ class ReleaseRetryTests(base.PgCase):
     def sent_hold(self, store, tenant: str = "t_a", cost: int = 10):
         layers = base.TENANT if tenant == "t_a" else B_LAYERS
         hold = self.hold(store, layers=layers, cost=cost, tenant=tenant)
-        store.mark_sent(hold.hold_id, tenant_id=tenant)
+        pg.mark(store, hold, tenant)
         return hold
 
     def failed_release(self, store, hold, tenant: str = "t_a") -> None:
@@ -345,7 +345,7 @@ class PruneTests(base.PgCase):
     def test_only_finished_rows_older_than_the_kept_time_are_pruned(self) -> None:
         store = self.open(unsettled_retention_s=20 * 86400)
         hold = self.hold(store)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         self.row("op_old")
         self.row("op_recent", days=10)
         self.row("op_charge_due", charge_due=True)
@@ -375,7 +375,7 @@ class PruneTests(base.PgCase):
     def test_finished_at_follows_what_is_due(self) -> None:
         store = self.open()
         hold = self.hold(store, cost=40)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         from gateway.budget_store import UnsettledCharge
         store.record_unsettled(UnsettledCharge("op_c", "t_a", hold.hold_id, 40, 1))
         finished = lambda: db().admin("SELECT finished_at FROM gateway_budget.unsettled")[0][0]  # noqa: E731
@@ -425,7 +425,7 @@ class FixRoundOneTests(base.PgCase):
         holds = [self.hold(store, layers=wide, cost=1) for _ in range(150)]
         crash = self.hold(store, layers=wide, cost=7)  # a crash charge with no release
         for hold in (*holds, crash):
-            store.mark_sent(hold.hold_id, tenant_id="t_a")
+            pg.mark(store, hold, "t_a")
         for hold in holds:  # after the reservations, which would retry them
             due_row(new_op_id(), "t_a", hold.hold_id)
         db().advance(700)
@@ -531,22 +531,25 @@ class FixRoundOneTests(base.PgCase):
             store.release("hold_\x00", tenant_id="t_a")
         self.assertEqual((ops, store._releases), (["release"], {}))
 
-    def test_while_the_database_is_out_a_flush_tries_once_and_moves_that_release_to_the_back(self) -> None:
+    def test_while_the_database_is_out_a_flush_tries_once_and_the_next_starts_at_the_other_release(self) -> None:
         # P6 and the rotation of M3.
         store = self.open()
         first, second = self.sent_hold(store), self.sent_hold(store)
         store._releases.update({"op_1": ("t_a", first.hold_id), "op_2": ("t_a", second.hold_id)})
-        ops, real = [], store._db.call
+        ops, tried, real = [], [], store._db.call
 
         def down(op, *a):
             ops.append(op)
             if op == "record_release":
+                tried.append(a[1][1])
                 raise BudgetStoreUnavailable("budget store unavailable")
             return real(op, *a)
         store._db.call = down
         self.hold(store)
         self.assertEqual(ops.count("record_release"), 1)
-        self.assertEqual(list(store._releases), ["op_2", "op_1"])
+        self.hold(store)  # the next reservation starts at the other one
+        self.assertEqual(tried, ["op_1", "op_2"])
+        self.assertEqual(sorted(store._releases), ["op_1", "op_2"])
 
     def test_a_reservation_writes_at_most_so_many_kept_releases_and_later_calls_write_the_rest(self) -> None:
         # M3: count limit, time limit, nothing lost.
@@ -629,7 +632,7 @@ class KeptReleaseIdTests(base.PgCase):
 
     def sent(self, store):
         hold = self.hold(store)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         return hold
 
     def test_a_release_whose_answer_was_lost_is_written_down_at_once_with_its_own_operation_id(self) -> None:

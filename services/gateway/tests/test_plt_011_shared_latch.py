@@ -14,6 +14,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_plt_011_budget_store import (  # noqa: E402
+    mark,
     FakeClock,
     StoreHooks,
     _ctx,
@@ -57,7 +58,7 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
 
     def sent(self, store, cost: int = 40):
         hold = store.reserve("t_a", LAYERS, cost_micro_usd=cost, tokens=4, attribution=WHO, ttl_s=60)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        mark(store, hold, "t_a")
         return hold
 
     def test_an_owed_event_latches_only_its_tenant_until_the_operator_lifts_it(self) -> None:
@@ -376,7 +377,7 @@ class RecordCallLatchTests(unittest.TestCase):
         # L3: the in-process store prunes old operation ids, never one whose charge is still due.
         store = LocalBudgetStore(max_released_holds=1)
         hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=60)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        mark(store, hold, "t_a")
         store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=50, tokens=5, op_id="op_a")
         store.record_unsettled(owed(hold, charge_id="op_a"))
         store.charge_unreserved("t_b", LAYERS_B, cost_micro_usd=1, tokens=1, attribution=WHO, op_id="op_b")

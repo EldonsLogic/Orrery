@@ -24,6 +24,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plt_011_pg as pg  # noqa: E402
 import test_plt_011_budget_store as port_tests  # noqa: E402
+import test_plt_011_crash_event as crash_event_tests  # noqa: E402
 import test_plt_011_owed as owed_tests  # noqa: E402
 import test_plt_011_sent_holds as sent_tests  # noqa: E402
 import test_plt_011_shared_latch as latch_tests  # noqa: E402
@@ -135,7 +136,8 @@ LOCAL_ONLY = {"test_finished_holds_are_dropped_and_swept_holds_kept_for_a_late_c
               "test_heap_entries_of_holds_ended_before_their_ttl_are_pruned"}
 SHARED: list[str] = []
 for _module, _marker in ((port_tests, "self.store("), (router_tests, "RecordingStore("), (sent_tests, "self.store("),
-                         (latch_tests, "self.store("), (owed_tests, "self.store(")):
+                         (latch_tests, "self.store("), (owed_tests, "self.store("),
+                         (crash_event_tests, "self.store(")):
     for _name, _cls in inspect.getmembers(_module, inspect.isclass):
         if not issubclass(_cls, unittest.TestCase):
             continue
@@ -150,7 +152,7 @@ del _cls
 
 class SharedSuiteTests(PgCase):
     def test_the_shared_suite_did_not_shrink(self) -> None:
-        self.assertGreaterEqual(len(SHARED), 116, SHARED)
+        self.assertGreaterEqual(len(SHARED), 128, SHARED)
 
     def test_random_histories_end_the_same_on_both_stores(self) -> None:
         rng = random.Random(11)
@@ -194,22 +196,24 @@ class SharedSuiteTests(PgCase):
                 a, b = both(lambda i, s: s.reserve(tenant, layers, cost_micro_usd=cost, tokens=tokens,
                                                    attribution=who, ttl_s=ttl_s))
                 if hasattr(a, "hold_id") and hasattr(b, "hold_id"):
-                    holds.append((tenant, (a.hold_id, b.hold_id)))
+                    holds.append((tenant, (a, b)))
                     a = b = "held"
             elif op == "commit" and holds:
                 owner, ids = rng.choice(holds)
                 asker = rng.choice((owner, owner, owner, "t_b"))
-                a, b = both(lambda i, s: plain(s.commit(ids[i], tenant_id=asker, cost_micro_usd=cost, tokens=tokens)))
+                a, b = both(lambda i, s: plain(s.commit(ids[i].hold_id, tenant_id=asker, cost_micro_usd=cost,
+                                                        tokens=tokens)))
             elif op == "charge":
                 a, b = both(lambda i, s: plain(s.charge_unreserved(tenant, layers, cost_micro_usd=cost,
                                                                    tokens=tokens, attribution=who)))
             elif op == "mark" and holds:
                 owner, ids = rng.choice(holds)
                 asker = rng.choice((owner, owner, owner, "t_b"))
-                a, b = both(lambda i, s: s.mark_sent(ids[i], tenant_id=asker))
+                a, b = both(lambda i, s: s.mark_sent(ids[i].hold_id, tenant_id=asker,
+                                                     event=pg.estimate_event(ids[i])))
             elif op == "release" and holds:
                 owner, ids = rng.choice(holds)
-                a, b = both(lambda i, s: (len(s.sweep()), s.release(ids[i], tenant_id=owner)))
+                a, b = both(lambda i, s: (len(s.sweep()), s.release(ids[i].hold_id, tenant_id=owner)))
                 a, b = a[1], b[1]  # the local store also sweeps inside other calls, so only the answer is compared
             elif op == "headroom":
                 a, b = both(lambda i, s: s.headroom(tenant, layers))
@@ -225,10 +229,16 @@ class SharedSuiteTests(PgCase):
         # The same holds owe a crash charge alert on both stores (migration 0006); only that kind is compared, as the
         # in-process store owes a commit's items only when the commit names a claim.
         owing = [sorted(n for n, (owner, ids) in enumerate(holds)
-                        if (ids[i], "estimate_charged") in {item.key for item in store.owed(owner)})
+                        if (ids[i].hold_id, "estimate_charged") in {item.key for item in store.owed(owner)})
                  for i, store in enumerate(stores)]
         self.assertEqual(owing[0], owing[1])
         self.assertGreater(len(owing[0]), 0)
+        # And the same holds owe the usage event kept at their mark (migration 0010), one each, under its own id.
+        events = [sorted(n for n, (owner, ids) in enumerate(holds) for item in store.owed(owner)
+                         if item.kind == "event" and item.event["data"]["hold_id"] == ids[i].hold_id
+                         and item.owed_id == item.event["event_id"] and item.event["data"]["estimate"] is True)
+                  for i, store in enumerate(stores)]
+        self.assertEqual(events, owing)
 
 
 # --- concurrency and dead processes ---
@@ -393,7 +403,7 @@ class SentHoldProcessTests(PgCase):
         store = self.open()
         layers = (layer("platform", "platform", cost=1000), layer("tenant", "t_a", cost=1000), layer("run", "r"))
         hold = store.reserve("t_a", layers, cost_micro_usd=10, tokens=1, attribution=WHO, ttl_s=600)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         DB.advance(601)
         with DB.lock("run"):  # the first layer in the order: a sweep waiting here holds no other layer
             sweep = threading.Thread(target=store.sweep)
@@ -411,7 +421,7 @@ class SentHoldProcessTests(PgCase):
         holds = []
         for _ in range(60):
             h = store.reserve("t_a", layers, cost_micro_usd=10, tokens=1, attribution=WHO, ttl_s=600)
-            store.mark_sent(h.hold_id, tenant_id="t_a")
+            pg.mark(store, h, "t_a")
             holds.append(h)
         DB.advance(601)
         before = self.deadlocks()
@@ -592,7 +602,7 @@ class ConnectionTests(PgCase):
 
         def mark() -> None:
             try:
-                store.mark_sent(hold.hold_id, tenant_id="t_a")
+                pg.mark(store, hold, "t_a")
             except HoldNotFound as exc:
                 errors.append(exc)
         marking = threading.Thread(target=mark)
@@ -686,14 +696,14 @@ class SliceATests(PgCase):
                 hold = self.hold(store)
                 place[0] = answer
                 with self.assertRaises(BudgetStoreUnavailable):
-                    store.mark_sent(hold.hold_id, tenant_id="t_a")
+                    pg.mark(store, hold, "t_a")
                 self.assertEqual(DB.count("sent_at IS NOT NULL"), 0)
 
     def test_a_hold_with_no_layers_is_marked_sent(self) -> None:
         # #915 L5: with no layer the lock loop runs zero times, which sets FOUND to false; `mark_sent` keeps its own.
         store = self.open()
         hold = self.hold(store, layers=())
-        store.mark_sent(hold.hold_id, tenant_id="t_a")  # a refusal raises HoldNotFound
+        pg.mark(store, hold, "t_a")  # a refusal raises HoldNotFound
         self.assertEqual(DB.count("sent_at IS NOT NULL"), 1)
 
     def test_migration_0002_runs_once_on_version_1_only(self) -> None:
@@ -829,7 +839,7 @@ class IsolationTests(PgCase):
         functions = DB.admin("SELECT p.proname, p.prosecdef, p.proconfig, has_function_privilege($1, p.oid, 'EXECUTE') "
                              "AS run FROM pg_proc p WHERE pronamespace = 'gateway_budget'::regnamespace", DB.user)
         port = {"reserve_unless_latched", "commit_owing", "charge_owing", "release_hold", "headroom", "sweep",
-                "attribution_of", "mark_sent", "record_unsettled", "settle_due", "event_written", "claim_owed",
+                "attribution_of", "mark_sent_owing", "record_unsettled", "settle_due", "event_written", "claim_owed",
                 "ack_owed", "release_owed", "owed_of", "record_release", "backlog_age", "due_tenants"}
         self.assertEqual({f["proname"] for f in functions if f["run"]}, port)
         for f in functions:

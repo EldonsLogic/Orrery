@@ -15,13 +15,16 @@ Engine port duties (`engine_port.py` holds the last two, over a record store tha
 hold):
 - Reads: the tool the port gets holds only the caller's roles; the port applies their `requires.scopes_by_role` to every
   read. Rows outside it refuse the whole answer here.
+- Lists of the platform (`approval.list_mine`): their rows name no record and no scope that could be checked here. The port
+  chooses them by the tool's `requires.roles`, not by the person alone; for an agent that is its one role.
 - Writes: every write to a stored record checks, atomically with the write, that the record is still inside the caller's
   scope, at the call's `expected_version` and in a state in which the plan allows this. A record can leave the scope between
   the last check here and the write.
 - Moves: a move also needs the record to be in the move's `from` state (the narrowed `transitions[0]["from"]`), in the
   same atomic check. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.
 A check that fails writes nothing and raises `EngineRefused`: `not_found` for a record that is gone or outside the scope,
-`conflict` for another version, `guard_failed` for a state in which this cannot be done.
+`conflict` when the record, a record named in a field or the plan is no longer what the caller saw, `guard_failed` for a
+state in which this cannot be done. The refusal is stored and final for its key: whoever looks again sends a new key.
 
 Taint on a move (Q-919, interim): judged on the riskier of the move and its tool, as contract section 4.1 names tools."""
 from __future__ import annotations
@@ -46,12 +49,14 @@ _KEY = re.compile(r"(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 _EFFECTS = ("ledger", "tax", "external_send")
 _RETRYABLE = {"invalid_arguments": True, "audit_unavailable": True, "engine_error": False, "conflict": True}
 _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
+_TOLD = {"file_unproven": "file"}  # the one reason of a denial that the caller hears: it says what to leave out
 
 
 class EngineRefused(Exception):
     """An engine port raises this only when it can prove that nothing was written; every other failure on a write is
     unknown. `code` reaches the caller; `reason` is one closed word for the audit record, never a text of the engine."""
-    REASONS = frozenset({"refused", "unreadable", "not_built", "record", "linked_record", "version", "changed", "state"})
+    REASONS = frozenset({"refused", "unreadable", "not_built", "record", "linked_record", "version", "changed", "state",
+                         "plan"})
 
     def __init__(self, reason: str = "refused", code: str = "engine_error"):
         super().__init__(reason)
@@ -80,7 +85,8 @@ def _err(code: str, **details) -> dict:
 
 
 def _denied(d: Denied) -> dict:
-    return _err(d.code, **({"fields": list(d.fields)} if d.fields else {}))
+    return _err(d.code, **({"fields": list(d.fields)} if d.fields else {}),
+                **({"reason": _TOLD[d.reason]} if d.reason in _TOLD else {}))
 
 
 def _schema_fields(tool: dict, args: dict) -> list[str]:

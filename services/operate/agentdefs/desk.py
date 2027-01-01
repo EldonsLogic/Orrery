@@ -139,7 +139,8 @@ class Session:
     def __init__(self, ports, ask: Bounded, principal: dict, grant: dict, tools: dict, today, last_drafted: dict,
                  before: dict, room: dict):
         self._ports, self._ask, self._grant, self._tools = ports, ask, grant, tools
-        self.tenant, self.owner, self.run_id = (principal[k] for k in ("tenant_id", "on_behalf_of", "run_id"))
+        self.tenant, self.owner, self.run_id, self.agent = (
+            principal[k] for k in ("tenant_id", "on_behalf_of", "run_id", "agent_id"))
         self._roles, self.local_date, self._before = tuple(principal["role_ids"]), today, before
         self.room = room | {k: max(0, room[k] - CHECKS) for k in ("tool_calls", "rows_read")}
         self.used, self._lock = dict.fromkeys(SHARES, 0), threading.Lock()
@@ -203,7 +204,7 @@ class Session:
 
     def _as_owner(self, tool: str, args: dict) -> dict:
         """Every call goes out here: first the desk itself looks up that the person still has the role of the schedule.
-        The call names that role only, whatever others they have."""
+        The call names that role only, whatever others they have, and the agent. The authorizer looks up both again."""
         try:
             held = self._ports.roles_of(self.tenant, self.owner)  # has its own time limit
         except Exception:
@@ -217,7 +218,7 @@ class Session:
     def _call(self, tool: str, args: dict) -> dict:
         return self._ports.service_of(self.tenant).call(CallRequest(
             tool, args, None, self.tenant, self.owner, role_ids=self._roles, session_id=self.run_id, agent_class=True,
-            tainted=True))
+            tainted=True, agent_id=self.agent))
 
     @staticmethod
     def _hand_on(tool: str, record) -> dict:

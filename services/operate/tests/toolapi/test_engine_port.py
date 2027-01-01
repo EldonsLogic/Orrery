@@ -185,7 +185,8 @@ def test_a_document_without_a_workflow_has_three_states(w, action, state, ok):
     assert e.value.code == "guard_failed" and w.live.orders == []
 
 
-@pytest.mark.parametrize("action,state,ok", [("update", None, True), ("update", "draft", False), ("submit", None, False)])
+@pytest.mark.parametrize("action,state,ok", [("update", None, True), ("update", "draft", False), ("submit", None, False),
+                                             ("delete", None, False), ("delete", "draft", False)])
 def test_a_master_record_has_no_state(w, action, state, ok):
     w.live.put("customer", "C-1", owner="rep", version=3, state=state)
     args = {"id": "C-1", "expected_version": 3}
@@ -499,8 +500,12 @@ def test_the_stores_own_no_is_a_plain_failure(w):
     assert code(r) == "engine_error" and "outcome" not in r["error"]["details"] and w.live.written == []
 
 
+class _AlmostNo(NotWritten):
+    """Not the store's own word: whoever adds to it may mean something else."""
+
+
 @pytest.mark.parametrize("answer", [
-    _fails, _refuses, lambda: None, lambda: {"id": "R-1", "version": 4, "state": "cancelled"}, lambda: Written(None),
+    _fails, _refuses, lambda: _AlmostNo("refused"), lambda: _AlmostNo("changed"), lambda: None, lambda: {"id": "R-1", "version": 4, "state": "cancelled"}, lambda: Written(None),
     lambda: Written({"id": "R-2", "version": 4, "state": "cancelled"}), lambda: Written({"id": "R-1", "version": 3, "state": "cancelled"}),
     lambda: Written({"id": "R-1", "version": True, "state": "cancelled"}), lambda: Written({"id": "R-1", "state": "cancelled"}),
     lambda: Written({"id": "R-1", "version": 4, "state": "approved"}), lambda: Written({"id": "R-1", "version": 4})])

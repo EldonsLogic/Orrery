@@ -7,10 +7,12 @@ from authz_world import FLAG, ON, T0, World, code
 from featureflags import FlagDef
 from runtime.kill_switch import FakeKillSwitch, Grant
 from toolapi.authorize import Denied, ToolAuthorizer
-from toolapi.controlplane import ControlPlaneAccess
+from toolapi.controlplane import AgentTask, ControlPlaneAccess
 
 ACTIVE = Grant("t-a", "agent-1", 1, True, T0 + 60)
-YES = dict(agent_may=lambda *a: True)
+OWNER = dict(agent_task=lambda tenant, agent: AgentTask(tenant, agent, "boss", "owner"))
+REP = dict(agent_task=lambda tenant, agent: AgentTask(tenant, agent, "rep", "sales_rep"))
+YES = dict(OWNER, agent_may=lambda *a: True)
 
 
 def switch(level=None, engaged=True, held=ACTIVE):
@@ -94,7 +96,7 @@ def test_an_agent_needs_a_name_a_released_switch_and_its_own_grant(bp, tmp_path,
 
 
 def test_an_agent_never_does_more_than_the_person_it_works_for(bp, tmp_path):
-    world = World(bp, tmp_path, kill_switch=switch(), agent_may=lambda *a: True)
+    world = World(bp, tmp_path, kill_switch=switch(), agent_may=lambda *a: True, **REP)
     world.member("rep", "sales_rep")
     world.data.put("customer", "HERS", owner="rep2")
     kw = dict(agent_class=True, agent_id="agent-1")
@@ -105,7 +107,7 @@ def test_an_agent_never_does_more_than_the_person_it_works_for(bp, tmp_path):
 
 def test_the_agents_own_grant_is_asked_about_the_tool_and_the_move(bp, tmp_path):
     asked = []
-    world = World(bp, tmp_path, kill_switch=switch(), agent_may=lambda *a: asked.append(a) or a[-1] != "cancel_draft")
+    world = World(bp, tmp_path, kill_switch=switch(), agent_may=lambda *a: asked.append(a) or a[-1] != "cancel_draft", **REP)
     world.member("rep", "sales_rep")
     world.data.put("sales_order", "SO", owner="rep")
     kw = dict(agent_class=True, agent_id="agent-1")

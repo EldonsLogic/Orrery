@@ -43,7 +43,8 @@ def tool_reads(tools, held, places) -> bool:
     door = authorize.ToolAuthorizer(access=SimpleNamespace(role_ids=lambda req: (held,)),
                                     plans=lambda tenant_id: authorize.AppliedPlan(tenant_id, tools, LOCATIONS),
                                     records=SimpleNamespace(facts=lambda tenant_id, entity, ids: {"rec_1": facts}))
-    call = SimpleNamespace(tenant_id="t_acme", user_id="u_1", tool="leave_request.get", arguments={"id": "rec_1"})
+    call = SimpleNamespace(tenant_id="t_acme", user_id="u_1", tool="leave_request.get", arguments={"id": "rec_1"},
+                           agent_class=False)
     try:
         door.authorize_call(call, next(t for t in tools if t["name"] == call.tool))
     except authorize.Denied as no:

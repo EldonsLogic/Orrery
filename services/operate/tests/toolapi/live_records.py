@@ -70,6 +70,7 @@ class LiveRecords:
                 del self.rows[key]
                 return Written({"id": order.id, "deleted": True})
             fields = {**fields, **copy.deepcopy(order.values)}
-            snap = dataclasses.replace(snap, version=snap.version + 1, state=order.to_state or snap.state)
+            after = {"submit": "submitted", "cancel": "cancelled"}.get(order.action, order.to_state or snap.state)
+            snap = dataclasses.replace(snap, version=snap.version + 1, state=after)
             self.rows[key] = (snap, fields)
             return Written({"id": order.id, "version": snap.version, "state": snap.state, **fields})

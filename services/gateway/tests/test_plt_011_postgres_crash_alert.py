@@ -59,7 +59,7 @@ class CrashAlertTests(base.PgCase):
 
     def sent(self, store, cost: int = 10):
         hold = self.hold(store, layers=LAYERS, cost=cost)
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        pg.mark(store, hold, "t_a")
         return hold
 
     def deliverer(self, ack: bool = True):
@@ -81,14 +81,16 @@ class CrashAlertTests(base.PgCase):
         self.assertEqual(self.open().sweep(), (hold_id,))
         self.assertEqual(crash_alerts(), [(hold_id, "t_a", 10, 1, True, True)])
         first, once = self.deliverer(ack=False)
-        self.assertEqual(once, [[hold_id, "estimate_charged", None]])
+        # And the usage event kept at the mark (migration 0010), under its own event id.
+        (event_id,) = db().admin("SELECT owed_id FROM gateway_budget.owed WHERE kind = 'event'")[0]
+        self.assertEqual(once, sorted([[event_id, "event", event_id], [hold_id, "estimate_charged", None]]))
         self.kill(first)  # sent, never acknowledged
         self.assertEqual(self.deliverer()[1], [])  # held by the dead deliverer until its claim ends
         end_claims()
         w, again = self.deliverer()
         self.assertEqual(again, once)  # at least once: the receiver drops the repeat by hold id and kind
         self.go(w)
-        self.assertEqual((w.stdout.readline().strip(), crash_alerts()), ("1", []))
+        self.assertEqual((w.stdout.readline().strip(), crash_alerts()), ("2", []))
         self.assertEqual(db().totals("tenant", "t_a", "t_a")[0], [10, 1])  # charged once
 
     def test_an_alert_that_cannot_be_written_undoes_its_charge(self) -> None:
@@ -159,9 +161,11 @@ class CrashAlertTests(base.PgCase):
         store.sweep()
         self.assertEqual(db().admin("SELECT charge_id FROM gateway_budget.unsettled")[0][0], "op_late")  # kept
         self.assertEqual(db().count("true"), 0)  # the hold record is pruned; the alert carries what it needs
-        (item,) = store.claim_owed("t_a", claim="c_1")
+        # The alert and the usage event carry what they need (migration 0010 keeps the event under its own id).
+        item, ev = sorted(store.claim_owed("t_a", claim="c_1"), key=lambda i: i.kind)
         self.assertEqual(item.alert, OverrunAlert("estimate_charged", "t_a", hold.hold_id, 10, 1, True))
-        self.assertEqual(store.ack_owed("t_a", "c_1", (item.key,)), 1)
+        self.assertEqual((ev.event["data"]["hold_id"], ev.event["data"]["estimate"]), (hold.hold_id, True))
+        self.assertEqual(store.ack_owed("t_a", "c_1", (item.key, ev.key)), 2)
         store.sweep()
         self.assertEqual(db().admin("SELECT count(*) FROM gateway_budget.unsettled")[0][0], 0)  # now it goes
 
@@ -235,31 +239,32 @@ class VersionTests(base.PgCase):
         self.assertEqual(self.runtime_functions(name), self.runtime_functions(self.database(6)[0]))
 
     def test_a_version_5_gateway_works_on_a_version_6_database_and_leaves_the_alert_to_a_version_6_one(self) -> None:
-        # On a database of version 6 exactly (0007 would give the login a function neither of the two knows).
-        name, login = self.database(6)
-        v6_check = budget_postgres._ROLE_CHECK.replace(", 'backlog_age'", "")
-        events, alerts = [], []
-        with mock.patch.object(budget_postgres, "_ROLE_CHECK", v6_check.replace(NEW_CHECK, "")), \
-                mock.patch.object(budget_postgres, "_ALERT_KINDS", ("overrun", "platform_over_cap")):
-            self.assertNotIn("owe_estimate_charged", budget_postgres._ROLE_CHECK)  # the check of version 5
-            old = self.open(connect_args=lambda: login)
-            hold = old.reserve("t_a", base.TENANT, cost_micro_usd=10, tokens=1, attribution=base.WHO, ttl_s=600)
-            old.mark_sent(hold.hold_id, tenant_id="t_a")
-            db().admin("UPDATE gateway_budget.hold SET expires_at = expires_at - interval '700 seconds'",
+        with pg.version_9():  # as the gateway of that version (no event kept at the mark)
+            # On a database of version 6 exactly (0007 would give the login a function neither of the two knows).
+            name, login = self.database(6)
+            v6_check = budget_postgres._ROLE_CHECK.replace(", 'backlog_age'", "")
+            events, alerts = [], []
+            with mock.patch.object(budget_postgres, "_ROLE_CHECK", v6_check.replace(NEW_CHECK, "")), \
+                    mock.patch.object(budget_postgres, "_ALERT_KINDS", ("overrun", "platform_over_cap")):
+                self.assertNotIn("owe_estimate_charged", budget_postgres._ROLE_CHECK)  # the check of version 5
+                old = self.open(connect_args=lambda: login)
+                hold = old.reserve("t_a", base.TENANT, cost_micro_usd=10, tokens=1, attribution=base.WHO, ttl_s=600)
+                pg.mark(old, hold, "t_a")
+                db().admin("UPDATE gateway_budget.hold SET expires_at = expires_at - interval '700 seconds'",
+                           database=name)
+                self.assertEqual(old.sweep(), (hold.hold_id,))  # the database owes the alert, whoever sweeps
+                router = _regional(_regional_meter(events), old, _transport(1, 1), alerts=alerts)
+                with self.assertLogs("gateway.budget_postgres", logging.ERROR):
+                    self.assertEqual(router.deliver_owed(old), 0)  # a kind it does not know: logged, never sent
+            owed = "SELECT count(*) FROM gateway_budget.owed WHERE kind = 'estimate_charged'"
+            self.assertEqual((alerts, db().admin(owed, database=name)[0][0]), ([], 1))  # still owed
+            db().admin("UPDATE gateway_budget.owed SET leased_until = leased_until - interval '3601 seconds'",
                        database=name)
-            self.assertEqual(old.sweep(), (hold.hold_id,))  # the database owes the alert, whoever sweeps
-            router = _regional(_regional_meter(events), old, _transport(1, 1), alerts=alerts)
-            with self.assertLogs("gateway.budget_postgres", logging.ERROR):
-                self.assertEqual(router.deliver_owed(old), 0)  # a kind it does not know: logged, never sent
-        owed = "SELECT count(*) FROM gateway_budget.owed WHERE kind = 'estimate_charged'"
-        self.assertEqual((alerts, db().admin(owed, database=name)[0][0]), ([], 1))  # still owed
-        db().admin("UPDATE gateway_budget.owed SET leased_until = leased_until - interval '3601 seconds'",
-                   database=name)
-        with mock.patch.object(budget_postgres, "_ROLE_CHECK", v6_check):
-            store = self.open(connect_args=lambda: login)
-            router = _regional(_regional_meter(events), store, _transport(1, 1), alerts=alerts)
-            self.assertEqual(router.deliver_owed(store), 1)
-        self.assertEqual(alerts, [OverrunAlert("estimate_charged", "t_a", hold.hold_id, 10, 1, True)])
+            with mock.patch.object(budget_postgres, "_ROLE_CHECK", v6_check):
+                store = self.open(connect_args=lambda: login)
+                router = _regional(_regional_meter(events), store, _transport(1, 1), alerts=alerts)
+                self.assertEqual(router.deliver_owed(store), 1)
+            self.assertEqual(alerts, [OverrunAlert("estimate_charged", "t_a", hold.hold_id, 10, 1, True)])
 
 if __name__ == "__main__":
     unittest.main()

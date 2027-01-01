@@ -132,6 +132,38 @@ class KeptReleaseWaitTests(Case):
                          [("released",)])
         self.assertEqual(spent("t_a"), [0, 0])
 
+    def test_a_tenant_reserving_between_sweeps_keeps_no_release_out_of_the_count(self) -> None:
+        # #1253 review, Low: the sweep tries two of three per run, and a reservation between the sweeps tries one.
+        # The sweep keeps its own turn order, so each release is counted in turn and the sweep goes on.
+        store = self.open(deadline_s=0.15)
+        ops = [f"op_t{i}" for i in range(3)]
+        self.keep(store, ops)
+        went_on = 0
+        with self.writes(store, set(ops), delay_s=0.1):
+            for _ in range(8):
+                self.hold(store, layers=LAYERS["t_a"])  # its flush tries the release it tried longest ago
+                with self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:
+                    try:
+                        store.sweep()
+                    except BudgetStoreUnavailable:
+                        pass
+                went_on += any("goes on with releases still kept" in line for line in logs.output)
+        self.assertGreaterEqual(went_on, 1)
+        self.assertEqual(sorted(store._releases), ops)  # still kept and retried
+
+    def test_a_reservations_failed_try_leaves_the_sweeps_turn_as_it_was(self) -> None:
+        store = self.open(deadline_s=0.15)
+        self.keep(store, ["op_a", "op_b", "op_c"])
+        with self.writes(store, {"op_a", "op_b", "op_c"}, delay_s=0.1):
+            self.hold(store, layers=LAYERS["t_a"])  # its flush tries op_a, which fails
+            self.assertEqual(list(store._release_tried_on_call), ["op_a"])
+            with self.assertLogs("gateway.budget_postgres", logging.WARNING):
+                try:
+                    store.sweep()  # time for two tries: the sweep's own turn still starts at op_a
+                except BudgetStoreUnavailable:
+                    pass
+        self.assertEqual(sorted(store._release_tried), ["op_a", "op_b"])
+
     def test_a_backlog_where_nothing_is_written_goes_on_once_each_release_failed_in_three_sweeps(self) -> None:
         store = self.open(deadline_s=0.5)
         crash = self.sent(store, cost=7)
@@ -799,15 +831,16 @@ class MigrationTests(Case):
                               "'gateway_budget'::regnamespace"), [("gateway_budget_owner",)])
 
     def test_a_version_9_gateway_on_a_version_8_database_serves_calls_and_every_step(self) -> None:
-        login = _database(self, 8)
-        store = self.open(connect_args=lambda: login)
-        hold = self.hold(store, layers=LAYERS["t_a"])
-        store.mark_sent(hold.hold_id, tenant_id="t_a")
-        store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=5, tokens=1, op_id=new_op_id())
-        keeper = BudgetHousekeeper(_regional(_regional_meter([]), store, _transport(1, 1)),
-                                   HousekeeperConfig(**CONFIG))
-        self.addCleanup(keeper.stop, 5)
-        self.assertEqual(keeper.run_once("r1"), ())
+        with pg.version_9():  # as the gateway of that version (no event kept at the mark)
+            login = _database(self, 8)
+            store = self.open(connect_args=lambda: login)
+            hold = self.hold(store, layers=LAYERS["t_a"])
+            pg.mark(store, hold, "t_a")
+            store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=5, tokens=1, op_id=new_op_id())
+            keeper = BudgetHousekeeper(_regional(_regional_meter([]), store, _transport(1, 1)),
+                                       HousekeeperConfig(**CONFIG))
+            self.addCleanup(keeper.stop, 5)
+            self.assertEqual(keeper.run_once("r1"), ())
 
 
 def _database(case: Case, migrations: int) -> dict:

@@ -17,16 +17,20 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 from collections import OrderedDict
+import copy
 import heapq
 import itertools
+import json
 import logging
 import secrets
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
-from .metering import BudgetLayer, BudgetPolicy, BudgetRefusedError, GatewayMeteringError
+from .metering import BudgetLayer, BudgetPolicy, BudgetRefusedError, GatewayMeteringError, _iso_z
 from .pricing import require_non_negative_int
+from .ulid import is_valid_ulid
 
 _log = logging.getLogger(__name__)
 
@@ -145,9 +149,11 @@ class BudgetStore(ABC):
         delivered them and calls `ack_owed`; a repeat owes nothing again."""
 
     @abstractmethod
-    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
-        """Record durably that the call of this open hold is about to be sent, before the provider is called. A
-        repeat is harmless. Raises `HoldNotFound` for a hold that may not be sent (ended, past its TTL and never
+    def mark_sent(self, hold_id: str, *, tenant_id: str, event: Mapping[str, Any] | None = None) -> None:
+        """Record durably that the call of this open hold is about to be sent, before the provider is called, with
+        `event`: the usage event a charge of the hold at its TTL owes (`check_crash_event`; migration 0010), kept with
+        the hold and owed by the `sweep` that charges it, stamped with the time of that charge. A repeat is harmless
+        and keeps the first event. Raises `HoldNotFound` for a hold that may not be sent (ended, past its TTL and never
         marked, or another tenant's), and `BudgetStoreUnavailable` when the mark is not known to have landed: in
         both cases the provider must not be called."""
 
@@ -177,7 +183,8 @@ class BudgetStore(ABC):
     @abstractmethod
     def sweep(self) -> tuple[str, ...]:
         """End holds past their TTL: an unsent one ends free, a sent one is charged its estimate once and owes one
-        unclaimed `estimate_charged` alert in the same step (`OwedItem`). Returns their ids. Caps do not depend on it:
+        unclaimed `estimate_charged` alert in the same step (`OwedItem`), and the usage event kept at its mark
+        (migration 0010), if any. Returns their ids. Caps do not depend on it:
         a sent hold counts at its estimate until it is charged or committed. A store may fail a call
         (BudgetStoreUnavailable) and then charge nothing in it, for example while it keeps a release it could not write
         down yet (the PostgreSQL store)."""
@@ -272,6 +279,7 @@ class _HoldState:
     # charged hold can still take one late commit, then it is dropped.
     state: str = "open"
     sent: bool = False
+    event: Mapping[str, Any] | None = None  # the usage event a crash charge owes (migration 0010)
 
 
 def _layer_key(tenant_id: str, layer: BudgetLayer) -> tuple[str, ...]:
@@ -296,10 +304,12 @@ class LocalBudgetStore(BudgetStore):
     """
 
     def __init__(self, *, clock: Callable[[], float] = time.monotonic, released_retention_s: float = 3600.0,
-                 max_released_holds: int = 10_000, owed_lease_s: float = 60.0) -> None:
+                 max_released_holds: int = 10_000, owed_lease_s: float = 60.0,
+                 wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         if released_retention_s <= 0 or max_released_holds < 1 or not 0 < owed_lease_s <= 3600:
             raise ValueError("released_retention_s, max_released_holds and owed_lease_s must be positive")
         self._clock = clock
+        self._wall_clock = wall_clock  # the time a crash charge's event carries (`clock` is monotonic)
         self._lock = threading.Lock()
         self._seq = itertools.count(1)  # tie-breaker in the expiry heap only; hold ids are random
         self._layers: dict[tuple[str, ...], _LayerState] = {}
@@ -421,13 +431,21 @@ class LocalBudgetStore(BudgetStore):
                     del self._ops[old]
         return outcome
 
-    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+    def mark_sent(self, hold_id: str, *, tenant_id: str, event: Mapping[str, Any] | None = None) -> None:
+        # In-process, a mark without an event is taken (its holds die with the process): a charge of that hold at its
+        # TTL then owes its alert only. The PostgreSQL store refuses one.
         with self._lock:
             self._sweep_locked(self._clock())  # an unsent hold past its TTL is released first, so it is refused
             hs = self._holds.get(hold_id)
             if hs is None or hs.state != "open" or hs.hold.tenant_id != tenant_id:
                 raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
-            hs.sent = True
+            if event is not None:
+                check_crash_event(hs.hold, event)
+                if not hs.sent and any(o is not hs and o.event is not None and o.event["event_id"] == event["event_id"]
+                                       for o in self._holds.values()):
+                    raise ValueError("another hold keeps this event")  # as migration 0010's unique index
+            if not hs.sent:
+                hs.sent, hs.event = True, None if event is None else copy.deepcopy(dict(event))
 
     def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
                op_id: str | None = None, event: Mapping[str, Any] | None = None,
@@ -586,7 +604,7 @@ class LocalBudgetStore(BudgetStore):
                 elif entry[0].tenant_id == charge.tenant_id:  # held by the call that failed to send it: given up
                     entry[:] = [replace(entry[0], tries=max(entry[0].tries, 1)), None, self._clock()]
                 charge = replace(charge, event_due=False)
-            # The event only while it is owed (ADR-0138 decision 4): it carries actor and correlation ids.
+            # A charge's event only while it is owed (ADR-0138 decision 4): it carries actor and correlation ids.
             self._unsettled.setdefault(charge.charge_id, charge if charge.event_due else replace(charge, event=None))
             self._recorded_at.setdefault(charge.charge_id, self._clock())
         if new and (charge.charge_due or charge.event_due):  # an owed event stops nobody (fix round 1 of #988)
@@ -686,6 +704,12 @@ class LocalBudgetStore(BudgetStore):
             self._owed.setdefault((hold_id, alert.kind), [OwedItem(hold_id, alert.kind, alert.tenant_id, alert=alert),
                                                          None, None])
             self._owed_at.setdefault((hold_id, alert.kind), now)
+            if hs.event is not None:  # and the usage event kept at its mark, under its own event id (migration 0010)
+                event = copy.deepcopy(dict(hs.event))
+                event["occurred_at"] = event["recorded_at"] = _iso_z(self._wall_clock())
+                key = (event["event_id"], "event")
+                self._owed.setdefault(key, [OwedItem(*key, hs.hold.tenant_id, event=event), None, None])
+                self._owed_at.setdefault(key, now)
             self._released[hold_id] = now
             expired.append(hold_id)
         while self._released:
@@ -811,9 +835,10 @@ class UnsettledCharge:
 @dataclass(frozen=True)
 class OwedItem:
     """A usage event or alert owed for a charge (migration 0004): `owed_id` is the hold id, or the charge id of a
-    charge without a hold; `kind` is `event`, `overrun`, `platform_over_cap` or `estimate_charged` (migration 0006).
-    Delivered at least once: the event keeps its `event_id`, and an alert its hold id and kind, so a receiver drops a
-    repeat."""
+    charge without a hold, or for the usage event of a crash charge its own `event_id` (migration 0010), so a late
+    reply's event of the same hold is owed beside it; `kind` is `event`, `overrun`, `platform_over_cap` or
+    `estimate_charged` (migration 0006). Delivered at least once: the event keeps its `event_id`, and an alert its
+    hold id and kind, so a receiver drops a repeat."""
 
     owed_id: str
     kind: str
@@ -825,6 +850,29 @@ class OwedItem:
     @property
     def key(self) -> tuple[str, str]:
         return (self.owed_id, self.kind)
+
+
+def check_crash_event(hold: Hold, event: Mapping[str, Any]) -> None:
+    """The usage event kept at a mark must be the hold's own estimate (contract 4 0.13.0, as migration 0010 checks): the
+    tenant's `meter.ai_usage` event naming this hold, marked `estimate`, with the hold's cost, input plus output equal
+    to the hold's tokens, and no cached tokens; its id a ULID and its JSON text at most 256 KiB. Raises ValueError
+    otherwise."""
+    data = event.get("data") if isinstance(event, Mapping) else None
+    def count(key: str) -> int:
+        value = data.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("not a count")
+        return value
+    try:
+        size = len(json.dumps(event, ensure_ascii=False).encode())
+    except (TypeError, ValueError):
+        raise ValueError("the kept event must be JSON") from None
+    if not (isinstance(data, Mapping) and size <= 262144 and event.get("tenant_id") == hold.tenant_id
+            and event.get("type") == "meter.ai_usage" and is_valid_ulid(event.get("event_id"))
+            and data.get("hold_id") == hold.hold_id and data.get("estimate") is True
+            and count("cost_micro_usd") == hold.cost_micro_usd and count("cached_tokens") == 0
+            and count("input_tokens") + count("output_tokens") == hold.tokens):
+        raise ValueError("the kept event must be this hold's own estimate")
 
 
 def _check_owing(tenant_id: str, event: Mapping[str, Any] | None, owed_by: str | None) -> None:

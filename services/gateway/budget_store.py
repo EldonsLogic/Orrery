@@ -234,6 +234,12 @@ class BudgetStore(ABC):
         charge or its usage event) the whole store has, and the oldest of each, aged from when it was owed or written
         down, never from its last try. Changes nothing."""
 
+    def refused_charges(self) -> tuple[int, OldestItem | None]:
+        """Unsettled charges this process keeps because the store refused them for their content (they need a person):
+        how many, and the oldest by when its operation was first tried (`item_id` its charge id, `kind` "refused").
+        From memory only, so it answers while the store is out. A store that never refuses one answers (0, None)."""
+        return 0, None
+
 
 def _over_cap(policy: BudgetPolicy, cur_cost: int, cur_tokens: int, add_cost: int,
               add_tokens: int) -> tuple[str, int, int, int] | None:

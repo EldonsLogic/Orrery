@@ -114,7 +114,7 @@
       "use": "record",
       "reason": "what is bought, made and sold",
       "neededBy": ["engine-mapping-golden-path", "engine-mapping-purchasing", "engine-mapping-modules", "manufacturing.item"],
-      "onSave": "updates its variants, its item prices and the description in BOMs; a new item can get a price and opening stock",
+      "onSave": "updates its variants, its item prices and the description in BOMs; a new item can get a price, and for opening stock it makes and submits a stock entry",
       "read": "writing lines",
       "tables": {"barcodes": "Item Barcode", "reorder_levels": "Item Reorder", "uoms": "UOM Conversion Detail", "attributes": "Item Variant Attribute", "item_defaults": "Item Default", "supplier_items": "Item Supplier", "customer_items": "Item Customer Detail", "taxes": "Item Tax"},
       "namesRecords": []
@@ -197,7 +197,7 @@
       "reason": "the invoice of a supplier",
       "neededBy": ["engine-mapping-purchasing"],
       "onSave": "works out totals, taxes and due dates; keeps its batch and serial number lists",
-      "onSubmit": "posts ledger entries and, with stock update, stock; updates the order, receipt, project and linked assets",
+      "onSubmit": "posts ledger entries and, with stock update, stock; updates the order, receipt, project and linked assets; can make and submit a journal entry: for a party that is both customer and supplier when the accounts settings say so (accounts_controller.py:3248 to 3370), and for an exchange difference (accounts/utils.py:2521 to 2597)",
       "read": "writing lines",
       "tables": {"items": "Purchase Invoice Item", "pricing_rules": "Pricing Rule Detail", "supplied_items": "Purchase Receipt Item Supplied", "taxes": "Purchase Taxes and Charges", "advances": "Purchase Invoice Advance", "payment_schedule": "Payment Schedule", "advance_tax": "Advance Tax", "tax_withheld_vouchers": "Tax Withheld Vouchers"},
       "namesRecords": []
@@ -216,7 +216,7 @@
       "reason": "an order to a supplier",
       "neededBy": ["engine-mapping-purchasing", "engine-mapping-modules"],
       "onSave": "works out totals, taxes and due dates",
-      "onSubmit": "updates ordered quantities, the blanket order, the sales order and the last purchase price; can make and submit a subcontracting order when the buying settings say so; posts nothing itself",
+      "onSubmit": "updates ordered quantities, the blanket order, the sales order and the last purchase price; can make a draft of a subcontracting order when the buying settings say so (purchase_order.py:759); posts nothing itself",
       "read": "writing lines",
       "tables": {"items": "Purchase Order Item", "pricing_rules": "Pricing Rule Detail", "supplied_items": "Purchase Order Item Supplied", "taxes": "Purchase Taxes and Charges", "payment_schedule": "Payment Schedule"},
       "namesRecords": []
@@ -235,7 +235,7 @@
       "reason": "the goods that came in on an order",
       "neededBy": ["engine-mapping-purchasing"],
       "onSave": "works out totals and taxes; keeps its batch and serial number lists",
-      "onSubmit": "posts stock and ledger entries; updates the order, linked assets and reservations; can correct the value of received stock",
+      "onSubmit": "posts stock and ledger entries; updates the order and linked assets; can make and submit stock reservations for a sales order when the stock settings say so (purchase_receipt.py:959, stock_reservation_entry.py:1197); can correct the value of received stock",
       "read": "writing lines",
       "tables": {"items": "Purchase Receipt Item", "pricing_rules": "Pricing Rule Detail", "supplied_items": "Purchase Receipt Item Supplied", "taxes": "Purchase Taxes and Charges"},
       "namesRecords": []
@@ -263,7 +263,7 @@
       "reason": "the invoice of a sale",
       "neededBy": ["engine-mapping-golden-path"],
       "onSave": "works out totals, taxes and due dates",
-      "onSubmit": "posts ledger entries and, with stock update, stock; updates the order, delivery, project, loyalty points, customer tier, linked company invoice and sold assets",
+      "onSubmit": "posts ledger entries and, with stock update, stock; updates the order, delivery, project, loyalty points, customer tier, linked company invoice and sold assets; can make and submit a journal entry: for a party that is both customer and supplier when the accounts settings say so (accounts_controller.py:3248 to 3370), for an exchange difference (accounts/utils.py:2521 to 2597), and for the depreciation of a sold asset (depreciation.py:350 and 456)",
       "read": "writing lines",
       "tables": {"items": "Sales Invoice Item", "pricing_rules": "Pricing Rule Detail", "packed_items": "Packed Item", "timesheets": "Sales Invoice Timesheet", "taxes": "Sales Taxes and Charges", "advances": "Sales Invoice Advance", "payment_schedule": "Payment Schedule", "payments": "Sales Invoice Payment", "sales_team": "Sales Team"},
       "namesRecords": []
@@ -311,7 +311,7 @@
       "reason": "the goods that came back from a subcontractor",
       "neededBy": ["engine-mapping-modules", "manufacturing.subcontracting_receipt"],
       "onSave": "works out quantities, rates and supplied rows; keeps its batch and serial number lists",
-      "onSubmit": "posts stock and ledger entries; updates the subcontracting order; can make and submit a purchase receipt when the buying settings say so",
+      "onSubmit": "posts stock and ledger entries; updates the subcontracting order; can make a draft of a purchase receipt when the buying settings say so (subcontracting_receipt.py:1214)",
       "read": "writing lines",
       "tables": {"items": "Subcontracting Receipt Item", "supplied_items": "Subcontracting Receipt Supplied Item", "additional_costs": "Landed Cost Taxes and Charges"},
       "namesRecords": []

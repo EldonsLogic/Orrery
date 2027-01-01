@@ -10,6 +10,7 @@ from engine_rigid_source import APPS, Source
 from engine_rigid_walk import Body, Walk
 
 EVALUATE = frozenset("safe_eval safe_exec eval exec compile render_template validate_template from_string".split())
+STORED = frozenset("get_single_value get_value get_cached_value db_get".split())  # they read a field by its name
 TEXTS = frozenset(("Code", "Data", "HTML Editor", "JSON", "Long Text", "Markdown Editor", "Small Text", "Text", "Text Editor"))
 
 
@@ -42,7 +43,7 @@ class Evaluated:
         return self.bodies[path]
 
     def back(self, path: str, n: ast.AST | None, seen: set) -> bool:
-        """Whether every source of this text is a field (noted) or a constant."""
+        """Whether every source of this text is a text field (noted) or a constant. A name that is no text field is not followed."""
         if n is None:
             return False
         if (path, id(n)) in seen:
@@ -58,6 +59,11 @@ class Evaluated:
             return self.name(path, n.id, seen)
         if isinstance(n, ast.Call):
             func = n.func
+            if isinstance(func, ast.Attribute) and func.attr in STORED:
+                given = [*n.args, *(k.value for k in n.keywords)]
+                names = [a.value if isinstance(a, ast.Constant) and isinstance(a.value, str) else None for a in given[:3]]
+                record, field = (*names, None, None)[:2] if func.attr == "get_single_value" else (*names, None, None, None)[:3:2]
+                return field is not None and self.noted(path, {record}, field)
             if isinstance(func, ast.Attribute) and func.attr == "get" and n.args and isinstance(n.args[0], ast.Constant):
                 return self.field(path, func.value, n.args[0].value)
             parts = [*n.args, *(k.value for k in n.keywords), *([func.value] if isinstance(func, ast.Attribute) and not isinstance(func.value, ast.Name) else [])]
@@ -71,10 +77,14 @@ class Evaluated:
         return False
 
     def field(self, path: str, on: ast.AST, name: str) -> bool:
-        docs = {v[1] for v in self.body(path).value(on) if v[0] == "doc"}
-        for d in docs or {None}:
-            self.fields[d, name].add(path)
-        return True
+        return self.noted(path, {v[1] for v in self.body(path).value(on) if v[0] == "doc"} or {None}, name)
+
+    def noted(self, path: str, records: set, name: str) -> bool:
+        """Notes the field, and says whether it is a text field of each record that the search can name (of any, when it names none)."""
+        for record in records:
+            self.fields[record, name].add(path)
+        return all(any(self.src.fields[n].get(name, {}).get("fieldtype") in TEXTS for n in (self.src.types if r is None else {r} & self.src.types.keys()))
+                   for r in records)
 
     def name(self, path: str, name: str, seen: set) -> bool:
         node = self.src.funcs[path]["node"]

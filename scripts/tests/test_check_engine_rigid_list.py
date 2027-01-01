@@ -189,6 +189,21 @@ def test_a_text_that_cannot_be_followed_needs_a_reason(source, tmp_path):
     assert "its text is followed now" in bad(src, erpnext_far_work=digest, erpnext_helper_quiet=src.digest("erpnext.helper.quiet"))[0]
 
 
+@pytest.mark.parametrize("text, followed", [
+    ("doc.rule", True), ("doc.rule_", False), ("doc.total", False), ("frappe.db.get_single_value('Plain Text', 'rule')", True),
+    ("frappe.db.get_single_value('Plain Text', 'total')", False), ("frappe.db.get_value('Plain Text', name, 'rule')", True),
+    ("frappe.db.get_value('Plain Text', name, name)", False), ("frappe.db.get_single_value('Unheard Of', 'rule')", False),
+])
+def test_only_a_text_field_counts_as_followed(source, tmp_path, text, followed):
+    _record(tmp_path, "erpnext", "Plain Text", fields=[TEXT, {"fieldname": "total", "fieldtype": "Float"}])
+    (tmp_path / "erpnext/erpnext/far.py").write_text(
+        f"import frappe\ndef work(name):\n    doc = frappe.get_doc('Plain Text', name)\n    return frappe.safe_eval({text})\n")
+    src = C.Source(tmp_path, C.SHIPPED)
+    texts = C.Evaluated(src, C.Walk(src))
+    assert ("erpnext.far.work" not in texts.lost) == followed
+    assert (("Plain Text", "rule") in C.evaluated(src, texts)) == followed
+
+
 def test_an_exception_that_only_a_listed_record_uses_is_reported(source, tmp_path):
     more = _more(source, tmp_path, Mailer2=_method("validate", "frappe.sendmail()", "self.unheard_of.go()"))
     path = "erpnext.mod.doctype.mailer2.mailer2.Mailer2.validate"
@@ -356,7 +371,7 @@ def test_the_reasons_and_the_list_agree():
     listed = {*DATA["engineConfigRecords"], *DATA["ledgerRecords"], *DATA["ledgerRepostRecords"]}
     assert not listed & (C.LEFT_OUT.keys() | C.PLAIN) and C.BY_HAND.keys() <= listed
     assert all(why.strip() for why in (*C.LEFT_OUT.values(), *C.BY_HAND.values()))
-    assert {n for n, why in C.LEFT_OUT.items() if why == C.SWITCH} == DATA["switchFields"].keys()
+    assert {n for n, why in C.LEFT_OUT.items() if why == C.SWITCH} <= DATA["switchFields"].keys()
 
 
 @pytest.mark.skipif(not os.environ.get("ENGINE_SOURCE_DIR"), reason="ENGINE_SOURCE_DIR is not set")

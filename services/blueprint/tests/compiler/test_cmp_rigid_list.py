@@ -131,12 +131,37 @@ Other Charges; Journal Entry; Journal Entry Account; Overdue Payment; SMS Log; S
 Shareholder; Taxable Salary Slab; Salary Withholding; Salary Withholding Cycle
 """)
 NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *UNFOLLOWED, *ROWS, *WRITERS, *HOLDERS]
-SWITCHES = {"Bank": ["plaid_access_token"], "Bank Account": ["integration_id"],
-            "Contact": ["google_contacts", "sync_with_google_contacts"],
-            "Customer": ["portal_users"], "Event": ["google_calendar", "send_reminder", "sync_with_google_calendar"],
-            "Manufacturing Settings": ["add_corrective_operation_cost_in_finished_good_valuation",
-                                       "update_bom_costs_automatically"],
-            "Project": ["collect_progress", "users"], "Supplier": ["portal_users"]}
+SWITCHES = {
+    "BOM": ["route", "show_in_website", "show_items", "show_operations"],
+    "Bank": ["plaid_access_token"],
+    "Bank Account": ["integration_id"],
+    "Contact": ["google_contacts", "sync_with_google_contacts"],
+    "Customer": ["portal_users"],
+    "Delivery Note": ["is_return", "issue_credit_note"],
+    "Delivery Note Item": ["allow_zero_valuation_rate", "target_warehouse"],
+    "Event": ["event_type", "google_calendar", "send_reminder", "sync_with_google_calendar"],
+    "Manufacturing Settings": ["add_corrective_operation_cost_in_finished_good_valuation", "update_bom_costs_automatically"],
+    "Project": ["collect_progress", "users"],
+    "Purchase Invoice": ["allocate_advances_automatically",
+        "cash_bank_account",
+        "is_paid",
+        "is_return", "paid_amount", "update_stock", "write_off_amount"],
+    "Purchase Invoice Item": ["allow_zero_valuation_rate", "enable_deferred_expense", "from_warehouse"],
+    "Purchase Order Item": ["from_warehouse"],
+    "Purchase Receipt": ["is_return"],
+    "Purchase Receipt Item": ["allow_zero_valuation_rate", "from_warehouse"],
+    "Sales Invoice": ["allocate_advances_automatically",
+        "is_pos",
+        "is_return",
+        "redeem_loyalty_points", "update_stock", "write_off_amount", "write_off_outstanding_amount_automatically"],
+    "Sales Invoice Item": ["allow_zero_valuation_rate", "enable_deferred_revenue", "target_warehouse"],
+    "Sales Order": ["reserve_stock"],
+    "Sales Order Item": ["reserve_stock", "target_warehouse"],
+    "Subcontracting Receipt": ["is_return"],
+    "Supplier": ["allow_purchase_invoice_creation_without_purchase_order",
+        "allow_purchase_invoice_creation_without_purchase_receipt",
+        "portal_users"],
+}
 PAIRS = [(record, field) for record, fields in SWITCHES.items() for field in fields]
 
 
@@ -266,6 +291,25 @@ def test_a_switch_field_is_no_target_of_a_child_entry(environment):
              "fields": [_field("value", "send_reminder")]}
     found = _found(lambda mp: mp["entities"].append(child), environment)
     assert any(c == "CMP-MAP-009" and rigid.SWITCH in m for c, _, m in found)
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+@pytest.mark.parametrize("example", ["golden-path", "purchasing", "modules"])
+def test_a_switch_field_is_no_target_of_a_shipped_entry(environment, example):
+    """Each closed field of a record or row that a shipped mapping writes, in the place of a field that it maps."""
+    mapping = json.loads((rigid.CONTRACTS / f"examples/engine-mapping-{example}.json").read_text(encoding="utf-8"))
+
+    def refused():
+        return [i for i in rigid.check_rigid_targets(mapping, {}, environment) if rigid.SWITCH in i.message]
+    assert refused() == []
+    tried = 0
+    for i, entry in enumerate(mapping["entities"]):
+        for j, field in enumerate(entry["fields"]):
+            for closed in SWITCHES.get(field.get("engineRow") or entry.get("engineDocType"), []) if field.get("engineField") else []:
+                before, field["engineField"] = field["engineField"], closed
+                assert [x.path for x in refused()] == [f"/entities/{i}/fields/{j}"], (entry["blueprintEntity"], closed)
+                field["engineField"], tried = before, tried + 1
+    assert tried
 
 
 def test_another_spelling_of_the_record_hides_no_switch_field():

@@ -9,7 +9,8 @@ A name can stand in these places, and `check` looks at each of them:
 - in a value: a field that names a record type is written by a fixed value only, and that value is a name of the list.
 
 Every name has one use (`uses` in the list), and the exact spelling counts. This is the first check. The refused lists and the
-rigid fields (rigid.py) are the second one; neither needs the other. A list that is missing, too old, empty or of another shape,
+rigid fields (rigid.py) are the second one. They overlap, and each refuses some things that the other does not look at, so a compile
+runs both. This check closes names, not the fields of an allowed record. A list that is missing, too old, empty or of another shape,
 or that has a name of a refused list, stops the compile (CMP-INTERNAL-001)."""
 from __future__ import annotations
 

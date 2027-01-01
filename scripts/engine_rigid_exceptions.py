@@ -103,8 +103,14 @@ TEXT_IS_DATA = {
     "the plain text of a received mail, which the engine shows and searches": "Communication.text_content",
 }
 
-# Functions that evaluate a text which the search cannot follow back to a field, with where the text comes from.
+# Functions that evaluate a text which the search cannot follow back to a text field, with where the text comes from.
 TEXT_NOT_TRACED = {
+    "the subject and the answer of an Email Template, which is on the list. The answer is read through a property of the record":
+        """erpnext.crm.doctype.email_campaign.email_campaign.send_mail=6c68ea4730
+        hrms.hr.doctype.leave_application.leave_application.LeaveApplication.notify_employee=842d82150f
+        hrms.hr.doctype.leave_application.leave_application.LeaveApplication.notify_leave_approver=ca8e24f2bb""",
+    "the weighing formula that its caller gives, which comes from a Supplier Scorecard, which is on the list. The score put into it is a number":
+        """erpnext.buying.doctype.supplier_scorecard_period.supplier_scorecard_period.SupplierScorecardPeriod.calculate_weighted_score=a76475f6e3""",
     "the template of an Address Template, which is on the list":
         """erpnext.accounts.custom.address.get_shipping_address=84a74069e7""",
     "a template file of the apps, or a Print Format, which is on the list. The letter head in the same function is followed":

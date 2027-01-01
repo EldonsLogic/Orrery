@@ -1,6 +1,6 @@
-"""OPR-004 port duty (d), refusals: what an agent hears of a no is never more than its person hears, nor more than somebody
-with the agent's one role alone. Both are asked the same questions in the same order, and the first no is the answer. Made-up
-data."""
+"""OPR-004 port duty (d), refusals: every no that an agent hears is the one that its person, or somebody with the
+agent's one role alone, hears for the same call. Both are asked the same questions in the same order, and the first no is the
+answer. Made-up data."""
 import copy
 import dataclasses
 import itertools

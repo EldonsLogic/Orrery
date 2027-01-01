@@ -36,6 +36,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 13:24Z: coordinator 473 took over from 472 (Claude Opus 5.6, extra high effort; automatic start 339 of 375). Same two children running; the same five cards are open with the partner.
 - 13:30Z: fix round 1 of 2 of our #1263 (Claude Opus 5.5) pushed at 0267d245: the one High and the four Lows of the read, tests and wording only. The fix-check (Claude Sonnet 5.5, the model of the first read) runs; the real-bench job at the new head must prove the two changed bench tests.
 - 13:34Z: fix-check of our #1253 posted (6583620642, Claude Sonnet 5.5): approve, RULES 42 PASS, two new Nits on wording. The findings of the other side's review 6583494034 (one Medium, two Lows, two Nits) go into fix round 2 of 2, the last one, which runs now (Claude Opus 5.5).
+- 13:43Z: fix-check of our #1263 posted (6583667724, Claude Sonnet 5.5): approve, RULES 42 PASS, all five findings fixed, the real bench is green at 0267d245. The head goes to Eldon's side as soon as the eight required checks are green.
+- 13:43Z: Eldon's side merged #1249 (WEB-011 part 1, approved by the partner at 13:01Z).
+- 13:53Z: Eldon's side approved our #1263 at 0267d245 (review 6583703199, a model's read) and asks us to wait with the merge for Eldon's own answer to ADR-0197; we wait. Their three other findings (one Medium settled on their side, three Lows) go into the next plan edit and the last BPL-050 pull request (#950 comment 8282496920).
+- 13:53Z: the joins of main into Eldon's #1244 (39277d41) and #1229 (c1feb768) checked by script: the approved changes are the same line by line. The partner's formal approvals are renewed at these heads when the eight required checks are green.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -45,6 +45,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 14:18Z: #1263 (BPL-050, first half of the last part) merged at the approved head 0267d245 as cdde21183, after both founders' yes to ADR-0197; joined with main (#1244) before the merge: services/blueprint 8979, contracts 1742, 39 engine test files, all green. #1229 merged by Eldon's side. #1243 closed unmerged on the partner's word; its clean copy is #1264 (records only; the CMP-046 row was taken out again, because its market tag guard needs an ADR). Delegated: the second half of the last BPL-050 part to Claude Opus 5.5 (security task, two advisor calls; worktree bpl-050-closing). A first start with the wrong effort setting was stopped after seconds and left nothing behind.
 - 14:26Z: our #1253 (PLT-011 part 5): the last fix round (2 of 2, Claude Opus 5.5) is published at 202269ef; 556 gateway tests by its report; the fix-check by Claude Sonnet 5.5 follows, then the head is named. #1264 (records) waits for its last check. The BPL-050 builder runs on.
 - 14:26Z: coordinator 474 hands over to 475 at the soft limit (automatic start 341 of 375).
+- 14:29Z: coordinator 475 (Claude Opus 5.6, extra high effort; automatic start 341 of 375) took over from 474 at its soft limit. No new word of the partner in threads 472 and 474; five cards stay open there.
+- 14:30Z: PLT-011: fix-check of the last fix round of #1253 (head 202269ef) started: Claude Sonnet 5.5, effort high; author and fixer Claude Opus 5.5. The builder of the second half of the last BPL-050 part is still working.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

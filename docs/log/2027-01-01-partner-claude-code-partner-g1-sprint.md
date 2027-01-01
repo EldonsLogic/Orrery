@@ -65,6 +65,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 15:59Z: PLT-011 part 6 is open as #1268 (head 6cef9b98d; the usage event of a crash charge, migration 0010; builder Claude Opus 5.5, 2 advisor calls; by the coordinator only the founders' answers to Q-1042, Q-1044 and Q-1046 in ADR-0138 decision 4 and the gateway README). Its first full read with RULES 42 starts: Claude Sonnet 5.5, effort high, on PostgreSQL 17 too, because CI skips those files in the first gateway step.
 - Eldon's side named a new head for the judges' demo (#950 8284805040); passed on to the DevOps thread, which owns it.
 - 16:08Z: first full read of #1267 (BPL-050 closing part) posted (6584475341; Claude Sonnet 5.5, effort high, 2 advisor calls): RULES 42 PASS, no Blocker or High, changes needed (small). Required checks green there and the real engine test passed with the new case (239 tests, test_9 among them). Fix round 1 of 2 started: Claude Opus 5.5; the founders' exact words in ADR-0197 and the index corrected by the coordinator.
+- 16:13Z: coordinator 478 (Claude Opus 5.6, extra high effort; automatic start 344 of 375) took over from 477 at its soft limit. No new word of the partner in threads 472, 476 and 477; eight cards stay open there. Three children run on: the first read of #1266 (WEB-011), the first read of #1268 (PLT-011 part 6), fix round 1 of #1267 (BPL-050).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

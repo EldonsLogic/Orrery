@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Card, Table } from '../../ui';
+import { useOpens } from '../shell/SessionProvider';
 import { dayText, figureText } from '../../reports/format';
 import type { FieldSet } from '../../records/access';
 import {
@@ -52,11 +53,12 @@ function Blocked({ title, message }: { title: ReactNode; message: 'denied' | 'no
 
 function Frame({ allowed, section, title, subtitle, children }: { allowed: boolean; section: Section; title: ReactNode; subtitle: string; children: ReactNode }) {
   const { t } = useText();
+  const opens = useOpens();
   if (!allowed) return <Blocked title={title} message="denied" />;
   return (
     <div className={styles.screen}>
       <nav aria-label={t('nav.label')} className={styles.tabs}>
-        {([['pipeline', '/crm/'], ['leads', '/crm/leads/']] as const).map(([id, href]) => (
+        {([['pipeline', '/crm/'], ['leads', '/crm/leads/']] as const).filter(([, href]) => opens(href)).map(([id, href]) => (
           <Link key={id} href={href} className={styles.tab} aria-current={id === section ? 'page' : undefined}>
             {t(`nav.${id}`)}
           </Link>

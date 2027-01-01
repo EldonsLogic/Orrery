@@ -4,15 +4,12 @@ import { payrollRoles, type Run } from './fixture';
 
 export type PayrollAccess = { view: boolean; salaries: boolean; approve: boolean };
 
-const any = (mine: readonly string[], allowed: readonly string[]) => allowed.some((r) => mine.includes(r));
-
-export function accessFor(roleIds: readonly string[]): PayrollAccess {
-  const view = any(roleIds, payrollRoles.view);
-  const salaries = view && any(roleIds, payrollRoles.salaries);
-  return { view, salaries, approve: salaries && any(roleIds, payrollRoles.approve) };
+/** `opens` asks the table of pages (access/pages.ts): who opens the runs, and who opens the exports and with them sees salaries. To approve is an action and stays a right of its own. */
+export function accessFor(opens: (address: string) => boolean, roleIds: readonly string[]): PayrollAccess {
+  const view = opens('/payroll/');
+  const salaries = view && opens('/payroll/exports/');
+  return { view, salaries, approve: salaries && payrollRoles.approve.some((r) => roleIds.includes(r)) };
 }
-
-export const maySee = (roleIds: readonly string[]): boolean => accessFor(roleIds).view;
 
 /** The run as this caller may see it: without salary access no amount, total or per-person issue is carried. */
 export function runFor(run: Run, access: PayrollAccess): Run {

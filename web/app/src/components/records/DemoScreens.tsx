@@ -8,6 +8,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { Locale } from '../../i18n';
 import { formatDate } from '../../lib/format';
 import { onlineDemo } from '../../lib/live';
+import { openTools } from '../../access/pages';
 import { callerOf } from '../../lib/session';
 import { toolFor, usable } from '../../records/access';
 import { demoData, demoStoreEnabled } from '../../records/demoStore';
@@ -40,21 +41,25 @@ function useRecords(tenantId: string | undefined): RecordsData | undefined {
 /** The sample company's screens: `page` is a record id, `new`, `import` or `export`; none is the list. */
 function SampleRecords({ entityId, page }: { entityId: string; page?: string }) {
   const t = useTranslations('records.demo');
-  const { session } = useSession();
+  const { session, access } = useSession();
   const opens = useOpens();
   const tenantId = session.status === 'ready' ? session.claims.tenantId : undefined;
-  const data = useRecords(tenantId);
+  const roles = session.status === 'ready' ? session.claims.roles : undefined;
+  const all = useRecords(tenantId);
+  // Only the tools of pages that open for this person: what is closed is not linked either. Inside, each tool's own rights hold.
+  const data = useMemo(() => all && { ...all, tools: openTools(access.plan, roles ?? [], all.tools) }, [all, access.plan, roles]);
   if (session.status !== 'ready' || !data) return page ? null : <RecordListSkeleton />;
   const caller = callerOf(session.claims);
   if (page === 'import') return <ImportWizard data={data} entityId={entityId} caller={caller} />;
-  if (page === 'export') return <ExportDialog data={data} entityId={entityId} caller={caller} />;
+  const exports = opens(recordHref(entityId, 'export'));
+  if (page === 'export') return <ExportDialog data={exports ? data : { ...data, tools: [] }} entityId={entityId} caller={caller} />;
   return (
     <>
       {demoStoreEnabled() ? <Alert tone="info">{t('note')}</Alert> : null}
       {page ? (
         <RecordForm key={`${tenantId}/${page}`} data={data} entityId={entityId} caller={caller} recordId={page === 'new' ? undefined : page} scope={tenantId} />
       ) : (
-        <RecordList data={data} entityId={entityId} caller={caller} exports={opens(recordHref(entityId, 'export'))} />
+        <RecordList data={data} entityId={entityId} caller={caller} exports={exports} />
       )}
     </>
   );

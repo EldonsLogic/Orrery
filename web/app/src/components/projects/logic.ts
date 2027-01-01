@@ -1,15 +1,11 @@
 // Pure view logic. Dates are Gregorian ISO strings, read as UTC.
 import type { useTranslations } from 'next-intl';
 import { monthDays, weekdayOf } from '../../ui/dateLogic';
-import type { BoardColumn, Labels, ProjectView, Task } from './fixture';
+import type { BoardColumn, Labels, Task } from './fixture';
 
 export type Translate = ReturnType<typeof useTranslations>;
 export type Locale = 'ar' | 'en';
 export const pick = (labels: Labels, locale: Locale): string => labels[locale] || labels.en || labels.ar;
-
-/** Deny by default: a view shows only when one of the caller's roles is listed on it. */
-export const visibleViews = (views: readonly ProjectView[], roleIds: readonly string[]): ProjectView[] =>
-  views.filter((v) => v.visibleToRoles.some((r) => roleIds.includes(r)));
 
 /** `other` holds tasks whose status no column lists, so nothing disappears silently. */
 export function boardColumns(columns: readonly BoardColumn[], tasks: readonly Task[]) {

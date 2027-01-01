@@ -66,5 +66,7 @@ export type HomeOverview = {
   today: TodayFacts | null;
   kpis: ReadonlyArray<Kpi>;
   approvals: ReadonlyArray<Approval>;
+  /** What waits is not for this person (`shownTo`, parts.ts): the page does not say that nothing waits. */
+  waitingClosed?: boolean;
   activity: ReadonlyArray<Activity>;
 };

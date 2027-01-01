@@ -777,6 +777,7 @@
       "body": "Your role does not include it.",
       "ask": "To get access, ask someone in your company with {count, plural, one {this role: {roles}} other {one of these roles: {roles}}}.",
       "askOwner": "To get access, ask the owner of your company.",
+      "noRole": "No role in your company opens this page at the moment, so there is nobody to ask for access.",
       "place": "Your role covers only a part of the company, such as one branch or one warehouse. Records for such roles cannot be opened yet, and nobody in your company can change that today.",
       "home": "Go to Home",
       "failed": {

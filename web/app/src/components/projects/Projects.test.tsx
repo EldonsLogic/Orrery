@@ -15,7 +15,7 @@ import { CalendarView } from './CalendarView';
 import { ProjectsScreen } from './ProjectsScreen';
 import { TimelineView } from './TimelineView';
 import { projectsFixture as data } from './fixture';
-import { boardColumns, dateOf, monthWeeks, timelineBar, visibleViews, weekStartOf, formatDate, type Translate } from './logic';
+import { boardColumns, dateOf, monthWeeks, timelineBar, weekStartOf, formatDate, type Translate } from './logic';
 
 const leaves = (o: unknown, p = ''): Array<[string, string]> =>
   Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
@@ -42,13 +42,6 @@ describe('projects fixture follows the BPL-053 contract example', () => {
 });
 
 describe('projects logic', () => {
-  it('shows only the views one of the roles may see, and none by default', () => {
-    const kinds = (roles: string[]) => visibleViews(data.views, roles).map((v) => v.kind);
-    expect(kinds(['owner'])).toEqual(['board', 'timeline', 'calendar']);
-    expect(kinds(['sales_rep'])).toEqual(['board', 'calendar']);
-    expect(kinds(['accountant'])).toEqual([]);
-    expect(kinds([])).toEqual([]);
-  });
   it('groups statuses into columns and keeps a task with no column visible', () => {
     const stray = { ...data.tasks[0]!, id: 'stray', status: 'on_ice' };
     const { columns, other } = boardColumns(board.board!.columns, [...data.tasks, stray]);
@@ -99,7 +92,7 @@ describe.each(['en', 'ar'] as const)('projects screens (%s)', (locale) => {
     expect(screen({ data: { ...data, tasks: [] } })).toContain(t('empty'));
   });
   it('offers one button per allowed view and opens the first', () => {
-    const out = screen({ views: visibleViews(data.views, ['sales_rep']) });
+    const out = screen({ views: data.views.filter((v) => v.kind !== 'timeline') });
     expect(out.match(/aria-pressed=/g)).toHaveLength(2);
     expect(out).toContain(board.labels[locale]);
     expect(out).not.toContain(data.views.find((v) => v.kind === 'timeline')!.labels[locale]);

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
+import { SessionProvider } from '../shell/SessionProvider';
 import { describe, expect, it } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
@@ -19,7 +20,7 @@ import {
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={{ marketing: (locale === 'ar' ? ar : en).marketing, emailBuilder: (locale === 'ar' ? ar : en).emailBuilder, shell: (locale === 'ar' ? ar : en).shell }} timeZone="UTC" onError={(e) => { throw e; }}>
-      {el}
+      <SessionProvider>{el}</SessionProvider>
     </NextIntlClientProvider>,
   );
 const offer = templates[0]!;

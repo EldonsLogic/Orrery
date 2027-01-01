@@ -45,7 +45,7 @@ export function useSession(): SessionApi {
 }
 
 type Opens = (address: string) => boolean;
-/** The one table (access/pages.ts), asked for the person signed in. A screen that decides whether it is open asks here (WEB-011). */
+/** The one table (access/pages.ts), asked for the person signed in. Every screen that decides whether it is open asks here (WEB-011). */
 export const useOpens = (): Opens => {
   const { session, access } = useSession();
   return (address) => session.status === 'ready' && mayOpen(access.plan, session.claims.roles, address);

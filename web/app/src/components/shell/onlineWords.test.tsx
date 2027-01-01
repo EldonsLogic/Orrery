@@ -137,7 +137,7 @@ describe('pages that read differently online', () => {
   });
   it.each(['en', 'ar'] as const)('the sample pages say which countries and channels they have, and announce nothing for later (%s)', async (locale) => {
     const m = messages[locale];
-    await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
+    await mount(<ExportIndex access={accessFor(() => true, ['owner'])} />, locale);
     const tiles = [...host.querySelectorAll('article')].map((x) => x.querySelector('a')?.getAttribute('href')?.split('/').filter(Boolean).at(-1));
     const pages = readdirSync(join(__dirname, '../../app/(app)/payroll/exports'), { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name);
     expect(pages.length).toBeGreaterThan(1);

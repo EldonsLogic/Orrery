@@ -18,7 +18,7 @@ import { DepartmentsMessages, HomeView } from '../components/departments/Departm
 import { fixtureHomes } from '../departments/fixture';
 import { AppShell } from '../components/shell/AppShell';
 import { HomeView as ShellHome } from '../components/shell/HomeView';
-import { RecordFormScreen, RecordListScreen } from '../components/shell/RecordScreens';
+import { RecordFormScreen, RecordListScreen } from '../components/records/DemoScreens';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { ConfirmWrite } from '../components/records/ConfirmWrite';
 import { ExportDialog } from '../components/records/ExportDialog';
@@ -153,7 +153,7 @@ const plain = (name: string, shows: string, node: ReactElement, extra: Partial<S
 const chat = (name: string, shows: string, steps?: () => Promise<void>, script: Script = fixtureScript): Screen => ({
   name, shows, steps, node: () => <ChatScreen port={createFakePort(script)} roles={['owner']} />,
 });
-const reports = (name: string, shows: string, extra: Partial<Screen> = {}, port = () => fakePort(['owner'])): Screen => {
+const reports = (name: string, shows: string, extra: Partial<Screen> = {}, port = () => fakePort()): Screen => {
   const made = new Map<Locale, ReturnType<typeof fakePort>>(); // one port per run: a new one each render would reload forever
   return {
     name, shows, ...extra,
@@ -206,7 +206,7 @@ const appScreens: Screen[] = [
   reports('report table', 'table tbody tr'),
   reports('report dashboard', 'section ul h3', { steps: () => click('nav li:nth-child(2) button') }),
   reports('reports none visible', '[role="status"], [role="alert"]', {}, () => fakePort([])),
-  reports('report run refused', '[role="alert"] button', {}, () => fakePort(['owner'], { monthly_sales: { ok: false, code: 'network' } })),
+  reports('report run refused', '[role="alert"] button', {}, () => fakePort(undefined, { monthly_sales: { ok: false, code: 'network' } })),
 ];
 
 // Console (staff back office): every screen inside its shell, on a fixed clock.

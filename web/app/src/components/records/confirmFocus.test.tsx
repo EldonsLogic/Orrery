@@ -92,7 +92,7 @@ describe.each(['en', 'ar'] as const)('record confirm step (%s)', (l) => {
 
 describe.each(['en', 'ar'] as const)('payroll approval step (%s)', (l) => {
   const m = messages[l].payroll.approval;
-  const screen = () => <RunRecord access={accessFor(['owner'])} id="qa-2026-12" />;
+  const screen = () => <RunRecord access={accessFor(() => true, ['owner'])} id="qa-2026-12" />;
 
   it('a held Enter opens it and approves nothing; focus is on the question', async () => {
     await mount(screen(), l);

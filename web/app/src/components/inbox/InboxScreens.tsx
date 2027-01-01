@@ -1,18 +1,18 @@
 'use client';
 
-// Host side of the inbox: the caller comes from the session claims, as on the record screens.
+// Host side of the inbox: the table of pages says who opens it (access/pages.ts).
 import { useLocale, useTranslations } from 'next-intl';
-import { callerOf } from '../../lib/session';
-import { useSession } from '../shell/SessionProvider';
+import { useOpens, useSession } from '../shell/SessionProvider';
 import { Spinner } from '../../ui';
-import { maySee, sampleFor } from './fixture';
+import { sampleFor } from './fixture';
 import { ConversationList, Thread } from './InboxViews';
 
 export function InboxScreen({ id }: { id?: string }) {
   const { session } = useSession();
+  const opens = useOpens();
   const t = useTranslations('inbox');
   const { conversations } = sampleFor(useLocale());
   if (session.status !== 'ready') return <Spinner label={t('loading')} />;
-  const allowed = maySee(callerOf(session.claims).roleIds);
+  const allowed = opens('/inbox/');
   return id ? <Thread allowed={allowed} id={id} /> : <ConversationList allowed={allowed} rows={conversations} />;
 }

@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages, type Locale } from '../../i18n';
 import { liveHome, simulatingHome } from '../../home/fixture';
-import { fixtureHomePort, scopeOverview } from '../../home/port';
+import { shownTo } from '../../home/parts';
+import type { Cash } from '../../home/practiceParts';
+import { fixtureHomePort } from '../../home/port';
 import type { HomeOverview } from '../../home/types';
 import { HomeScreen, Sparkline } from './HomeScreen';
 
@@ -154,6 +156,20 @@ describe('money and the approval list (WEB-062)', () => {
     expect(text(render(one('9604.68', 'AED')))).toContain('AED9,604.68');
     expect(text(render(one('9604.68', 'AED'), 'ar'))).toContain('9,604.68AED');
   });
+  it('says nothing about what waits when that part is closed, and calls the practice figures entered so far', () => {
+    const practice = { ...liveHome, practice: { state: 'ready' as const, period: '2026-11', vat: false, waiting: 3 }, cash: { value: { amount: '91.50', currency: 'SAR' } } as Cash };
+    const tp = messages.en.practiceHome;
+    const all = text(render(practice)), part = text(render(shownTo(['sales_month'], practice)));
+    const count = /3 items wait/; // the notice above the figures
+    expect(all).toMatch(count);
+    expect(part).not.toMatch(count);
+    for (const words of [tp.approvals.title, tp.kpis.waiting, tp.cash.title, 'Gulf Packaging']) expect(part).not.toContain(words);
+    for (const words of [tp.approvals.title, tp.cash.title]) expect(all).toContain(words);
+    // Also with nothing waiting: whether something does is not said, so the figure is not called complete.
+    const none = { ...practice, practice: { ...practice.practice, waiting: 0 } };
+    expect(text(render(none))).not.toContain(tp.entered);
+    for (const o of [practice, none]) expect(text(render(shownTo(['sales_month'], o)))).toContain(tp.entered);
+  });
   it('shows a kind it does not know as a plain waiting item', () => {
     const odd = { ...liveHome, approvals: [{ ...liveHome.approvals[0], kind: 'something_new', ref: 'X-1' }, { ...liveHome.approvals[1], kind: 'payment_in', ref: 'PAY-1' }] };
     const out = text(render(odd));
@@ -172,10 +188,7 @@ describe('money and the approval list (WEB-062)', () => {
 });
 
 describe('home port', () => {
-  it('denies money and approvals by default', async () => {
-    expect(scopeOverview(liveHome, ['sales_rep']).kpis).toEqual([]);
-    expect(scopeOverview(liveHome, []).approvals).toEqual([]);
-    expect(scopeOverview(liveHome, ['accountant']).kpis).toHaveLength(4);
+  it('knows only the overview of its own companies', async () => {
     const claims = { personId: 'p', tenantId: 'tenant-fixture-a', roles: ['owner'], mfaSatisfied: true, sessionVersion: 1 };
     expect((await fixtureHomePort.overview(claims))?.buildState).toBe('live');
     expect(await fixtureHomePort.overview({ ...claims, tenantId: 'unknown' })).toBeNull();

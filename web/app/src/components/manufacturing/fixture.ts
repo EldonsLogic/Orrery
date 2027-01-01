@@ -35,13 +35,6 @@ export const manufacturing = {
   operations: { enabled: true, jobCards: true },
 };
 
-/**
- * Deny by default: only the roles the module lists see its screens. The real check is the gateway's: listing a role
- * grants nothing, and the live screen shows each table only with `read` on that entity.
- */
-export const maySee = (roleIds: readonly string[]): boolean =>
-  [...manufacturing.roles.manage, ...(manufacturing.roles.work ?? []), ...(manufacturing.roles.view ?? [])].some((r) => roleIds.includes(r));
-
 export const items: readonly Item[] = [
   { id: 'table', code: 'FG-001', name: { en: 'Steel work table', ar: 'طاولة عمل من الفولاذ' }, unit: 'piece' },
   { id: 'frame', code: 'SA-001', name: { en: 'Welded table frame', ar: 'هيكل طاولة ملحوم' }, unit: 'piece' },

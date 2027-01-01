@@ -306,7 +306,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
       {practice && practice.state !== 'ready' ? (
         <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message, again: practice.again } : { kind: practice.state }} retry={() => window.location.reload()} />
       ) : null}
-      {mine ? <PracticeNotice count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
+      {mine && !data?.waitingClosed ? <PracticeNotice count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
 
       {data && !live && !practice ? (
         <Card as="section" aria-labelledby="journey-title" className={styles.journey}>
@@ -332,7 +332,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
           {/* The practice company's three stand under each other on a phone, so nothing scrolls and nothing takes the keyboard. */}
           <ul role="list" className={cx(styles.tiles, mine && styles.stacked)} tabIndex={mine ? undefined : 0} aria-labelledby="kpi-title">
             {data.kpis.map((k) => (
-              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} entered={!!mine && mine.waiting > 0} />
+              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} entered={!!mine && (mine.waiting > 0 || data.waitingClosed === true)} />
             ))}
           </ul>
         </section>
@@ -344,7 +344,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
 
       {data && (data.kpis.length > 0 || data.activity.length > 0) ? (
         <div className={styles.columns}>
-          {data.kpis.length > 0 ? (
+          {data.kpis.length > 0 && !data.waitingClosed ? (
             <Card as="section" aria-labelledby="approvals-title" className={styles.panel}>
               <div className={styles.panelHead}>
                 <h2 id="approvals-title" className={styles.sectionTitle}>

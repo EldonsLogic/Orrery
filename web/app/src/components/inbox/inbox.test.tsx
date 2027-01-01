@@ -16,7 +16,7 @@ import igConversation from '../../../../../contracts/examples/connector-messagin
 import igInbound from '../../../../../contracts/examples/connector-messaging-inbound-instagram-text.json';
 import igWithdrawn from '../../../../../contracts/examples/connector-messaging-inbound-instagram-withdrawn.json';
 import igReply from '../../../../../contracts/examples/connector-messaging-send-instagram-reply.json';
-import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, sampleFor, threadOf, timeOf, type Message } from './fixture';
+import { byTime, conversations, filterConversations, deliveryOf, messages, sampleFor, threadOf, timeOf, type Message } from './fixture';
 import { Bubble, ConversationList, Preview, Thread, nameMatches } from './InboxViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
@@ -78,11 +78,6 @@ describe('inbox fixture follows the DSC-022 contract', () => {
     expect(threadOf('c', [fraction, whole, offset]).map((m) => m.messageId)).toEqual(['offset', 'whole', 'fraction']);
     // A conversation with no message sorts as oldest.
     expect([undefined, whole, fraction].sort((a, b) => byTime(b, a))).toEqual([fraction, whole, undefined]);
-  });
-  it('lets only the owner in', () => {
-    expect(maySee(['owner'])).toBe(true);
-    expect(maySee(['sales_rep'])).toBe(false);
-    expect(maySee([])).toBe(false);
   });
 });
 

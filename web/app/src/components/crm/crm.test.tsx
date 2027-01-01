@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
+import { SessionProvider } from '../shell/SessionProvider';
 import { describe, expect, it } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
-import { crm, hiddenFor, inStage, leads, maySee, openStages, opportunities, sampleFor, totalsOf } from './fixture';
+import { crm, hiddenFor, inStage, leads, openStages, opportunities, sampleFor, totalsOf } from './fixture';
 import { LeadList, LeadRecord, OpportunityRecord, Pipeline } from './CrmViews';
 import { readPlan } from '../../access/plan';
 import { samplePlan } from '../../access/sample';
@@ -17,7 +18,7 @@ import { fixtureSession } from '../../lib/session';
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
     <NextIntlClientProvider locale={locale} messages={{ crm: locale === 'ar' ? ar.crm : en.crm }} timeZone="UTC" onError={(e) => { throw e; }}>
-      {el}
+      <SessionProvider>{el}</SessionProvider>
     </NextIntlClientProvider>,
   );
 const entries = (o: unknown, p = ''): Array<[string, string]> =>
@@ -59,12 +60,6 @@ describe('crm fixture follows the BPL-052 contract', () => {
       expect(hiddenFor(entity, ['sales_rep']).has('mobile')).toBe(true);
       expect(hiddenFor(entity, ['owner', 'sales_rep']).has('mobile')).toBe(true);
     }
-  });
-  it('lets only the module roles in', () => {
-    expect(maySee(['owner'])).toBe(true);
-    expect(maySee(['sales_rep'])).toBe(true);
-    expect(maySee(['accountant'])).toBe(false);
-    expect(maySee([])).toBe(false);
   });
 });
 

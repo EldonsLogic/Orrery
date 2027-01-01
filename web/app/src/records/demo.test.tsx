@@ -8,7 +8,8 @@ import { RecordFormScreen, RecordListScreen } from '../components/records/DemoSc
 import { RecordForm } from '../components/records/RecordForm';
 import ReportsPage from '../app/(app)/reports/page';
 import { DemoHome } from '../components/home/DemoHome';
-import { SessionProvider } from '../components/shell/SessionProvider';
+import { SessionProvider, type PlanPort } from '../components/shell/SessionProvider';
+import { samplePlan } from '../access/sample';
 import { messages, type Locale } from '../i18n';
 import { buildActions } from './actions';
 import { demoData, demoIds, demoStoreEnabled, draftOrders } from './demoStore';
@@ -136,10 +137,10 @@ describe('draft orders', () => {
 describe('home and reports', () => {
   let root: Root;
   let host: HTMLElement;
-  const mount = async (l: Locale, node: ReactElement) => {
+  const mount = async (l: Locale, node: ReactElement, planPort?: PlanPort) => {
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);
-    await act(async () => root.render(<NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC"><SessionProvider>{node}</SessionProvider></NextIntlClientProvider>));
+    await act(async () => root.render(<NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC"><SessionProvider planPort={planPort}>{node}</SessionProvider></NextIntlClientProvider>));
   };
   beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
   afterEach(() => {
@@ -157,6 +158,14 @@ describe('home and reports', () => {
     await mount('en', page);
     expect(host.textContent).toContain(sample);
     expect(line()).toContain('Draft orders dated November 2026, before tax: 1 order, SAR 73.50');
+  });
+
+  it('keeps the line on home from a person who may not read the orders', async () => {
+    await order('3', {}, 'tenant-fixture-a');
+    const roles = samplePlan.roles.map((x) => ({ ...x, permissions: x.permissions.filter((p) => p.entity !== 'sales_order') }));
+    await mount('en', <DemoHome />, { now: () => ({ ...samplePlan, roles }) });
+    expect(host.textContent).toContain('482,350');
+    expect(line()).toBeUndefined();
   });
 
   it('shows the line in Arabic', async () => {

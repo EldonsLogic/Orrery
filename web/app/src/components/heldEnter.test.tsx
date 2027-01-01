@@ -47,7 +47,7 @@ async function hold(name: string) {
 
 describe('a held Enter opens a question and does not answer it', () => {
   it('approve a payroll run', async () => {
-    await mount(<RunRecord access={accessFor(['owner'])} id="qa-2026-12" />);
+    await mount(<RunRecord access={accessFor(() => true, ['owner'])} id="qa-2026-12" />);
     await hold(t.payroll.approval.approve);
     expect(host.textContent).not.toContain(t.payroll.approval.approvedNow);
     expect(host.textContent).toContain(t.payroll.approval.confirmApprove);

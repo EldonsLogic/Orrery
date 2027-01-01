@@ -8,6 +8,8 @@ export type PlanRole = {
   function: string;
   scope: { type: string; values?: ReadonlyArray<string> };
   isAdmin?: boolean;
+  /** May the chat act for this role? Yes, unless the plan says no (contracts/blueprint.schema.json). */
+  canUseChatActions?: boolean;
   permissions: ReadonlyArray<{ entity: string; actions: ReadonlyArray<string>; hiddenFields?: ReadonlyArray<string> }>;
   homeView?: { layout: string };
 };
@@ -16,7 +18,7 @@ export type PlanTool = { name: string; entity: string | null; requires: { roles:
 export type PlanModule = {
   entities: Readonly<Record<string, string>>;
   roles: Readonly<Partial<Record<'manage' | 'work' | 'view', ReadonlyArray<string>>>>;
-  views?: ReadonlyArray<{ concept: string; visibleToRoles: ReadonlyArray<string> }>;
+  views?: ReadonlyArray<{ id: string; concept: string; visibleToRoles: ReadonlyArray<string> }>;
 };
 export type AccessPlan = {
   roles: ReadonlyArray<PlanRole>;
@@ -50,7 +52,7 @@ const optional = (v: unknown, ok: (x: unknown) => boolean): boolean => v === und
 const isRole = (r: Obj) =>
   isText(r.id) && isText(r.function) && isWords(r.labels) &&
   isObj(r.scope) && isText(r.scope.type) && optional(r.scope.values, isTexts) &&
-  optional(r.isAdmin, (v) => typeof v === 'boolean') &&
+  optional(r.isAdmin, (v) => typeof v === 'boolean') && optional(r.canUseChatActions, (v) => typeof v === 'boolean') &&
   list(r.permissions, (p) => isText(p.entity) && isTexts(p.actions) && optional(p.hiddenFields, isTexts)) &&
   optional(r.homeView, (v) => isObj(v) && isText(v.layout));
 const isEntity = (e: Obj) =>
@@ -60,7 +62,7 @@ const isEntity = (e: Obj) =>
 const isModule = (m: unknown) =>
   isObj(m) && isObj(m.entities) && Object.values(m.entities).every(isText) &&
   isObj(m.roles) && Object.values(m.roles).every(isTexts) &&
-  optional(m.views, (v) => list(v, (x) => isText(x.concept) && isTexts(x.visibleToRoles)));
+  optional(m.views, (v) => list(v, (x) => isText(x.id) && isText(x.concept) && isTexts(x.visibleToRoles)));
 const once = (v: unknown, key: string) => new Set((v as Obj[]).map((x) => x[key])).size === (v as Obj[]).length;
 
 /** The plan, or null when any part of it is missing, has another shape or names a role, a record type or a tool twice. */

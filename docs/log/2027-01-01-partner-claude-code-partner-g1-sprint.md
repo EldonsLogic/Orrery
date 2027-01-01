@@ -85,6 +85,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 19:11Z: coordinator 482 takes over from 481 (Claude Opus 5.6, extra high effort). Two of our pull requests are open (#1268 waits for Eldon's side, #1270 is in fix round 1); the fix-checks of #1265 and #1266 and the first read of #1271 still run.
 - 19:19Z: #1266 (WEB-011 part 2): fix-check at 1b7d6f403 clean (Claude Sonnet 5.5; approve, RULES 42 PASS, one Nit open), posted as 6585546015; formal approval for the partner at the same head on the word of 17:08Z. His side merges.
 - 19:34Z: fix round 1 of 2 of #1270 (PLT-011 part 7) published at 33d284e23 (Claude Opus 5.5; gateway tests 2018, none skipped); its fix-check by Claude Sonnet 5.5 (effort high, the model of the first read) started.
+- 19:45Z: #1265 (SEC-026, invites that end): fix-check, round 2 of 2, at 90b345a17 posted (6585663453; Claude Sonnet 5.5): approve, RULES 42 PASS, two Lows and one Nit. No formal approval yet: the partner's answer to the seventh question and Eldon's word on point 8 are missing.
+- 20:04Z: #1270 (PLT-011 part 7): fix-check at 33d284e23 posted (Claude Sonnet 5.5): approve, RULES 42 PASS, all findings of round 1 fixed, five Lows open. Fix round 2 of 2 for these five started (Claude Opus 5.5); the head is named to Eldon's side after #1268 is on main.
+- 20:06Z: first full read of #1271 (OPR-004, an agent works with one role) at 0c6b494cc posted (6585774727; Claude Sonnet 5.5, effort high): approve, RULES 42 PASS, one Medium (the list of what the real record store owes does not fit our written answer) to settle first; our proposal for it: 8289802841. The partner is asked for the merge word.
+- 20:06Z: coordinator 482 hands over to 483 at its soft limit (about 220k). Running: fix round 2 of 2 of #1270 (five Lows). Merged today so far: 15 (ours 7). Rows finished: 0; active 5 of 8.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

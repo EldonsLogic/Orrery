@@ -373,6 +373,14 @@ describe('the answers', () => {
     expect(card().querySelector('[data-figure]')).toBeNull();
   });
 
+  it.each([['en', 'fixed set of questions'], ['ar', 'مجموعة ثابتة من الأسئلة']] as const)('says when unsure that it answers a fixed set of questions (%s)', async (locale, says) => {
+    serve(200, fixture.unsure);
+    await mount(locale);
+    await ask('x');
+    expect(card().textContent).toContain(messages[locale].practiceAsk.unsureText);
+    expect(messages[locale].practiceAsk.unsureText).toContain(says);
+  });
+
   it('offers three buttons when unsure, one with the name of the customer', async () => {
     serve(200, fixture.unsure_named);
     await mount();

@@ -303,6 +303,7 @@ class TestF1RpcOnAMappedSiteIsRefused(unittest.TestCase):
                     self.assertNotIn("SECRET", json.dumps(out))
                     self.assertIsNone(bench.db.row("dep_rpc"))
 
+    @mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})  # BPL-050: direct workflow: dev or test only
     def test_a_plain_bench_site_still_runs_under_its_own_name(self):
         for name in ("property_setter", "workflow", "report"):
             with self.subTest(rpc=name):

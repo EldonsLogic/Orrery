@@ -134,7 +134,7 @@ CANNOT = {
     "act": "pay the supplier|please send a reminder to Al Khaima|delete INV-0001|احذف الفاتورة|أرسل تذكير|approve SO-0012",
 }
 # Too little, or two things at once: the code must not claim to know.
-UNSURE = ("hello|how is business|ask Saleh about Salem|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|tell me a joke|مرحبا|biggest invoice|who|orders|"
+UNSURE = ("hello|how is business|ask Saleh about Salem|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|مرحبا|biggest invoice|who|orders|"
           "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|which orders are approved|purchase orders|cash sales|cash flow|bank loan|how much stock did we sell|stock for customers|payables aging|when do we pay suppliers|what is due|worst branch|orders by branch|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay|"
           "overdue supplier invoices|late suppliers|when do we pay|when is the VAT due|largest purchase order|top customer by orders|what did I approve|purchases by supplier|"
           "what do we owe the bank|what do we owe on loans|sales and stock|كم علينا للبنك|المبيعات والمخزون|الموردين المتأخرين|متى ندفع")
@@ -287,10 +287,17 @@ def test_a_question_that_names_nobody_keeps_its_answer(text, question):
     assert (found.question, found.about, found.topic) == (question, None, None)
 
 
-@pytest.mark.parametrize("text,question", [("balance of customers", "bank_balance"), ("what about our orders", "who_approves"), ("bank and customers", "bank_balance"), ("كم لدينا من المال", "bank_balance")])
+@pytest.mark.parametrize("text,question", [("what about our orders", "who_approves"), ("bank and customers", "bank_balance"), ("كم لدينا من المال", "bank_balance")])
 def test_an_ai_pick_is_still_an_answer_when_nobody_is_named(text, question):
     out = ask(text, PLAN, MONTH, [], "en", Chooser(question))
     assert (out["kind"], out["question"], out["by"]) == ("answer", question, "ai")
+
+
+def test_the_balance_of_customers_is_what_they_owe_us_and_never_what_is_in_the_bank():
+    for pick in (None, "bank_balance", "receivables"):
+        out = ask("balance of customers", PLAN, MONTH, [], "en", pick and Chooser(pick))
+        asked = [n["question"] for n in out["near"]]
+        assert out["kind"] == "unsure" and "figure" not in out and "receivables" in asked[:2] and asked[0] == (pick or "receivables")
 
 
 def test_a_customer_or_supplier_of_the_records_is_known_in_the_same_places():

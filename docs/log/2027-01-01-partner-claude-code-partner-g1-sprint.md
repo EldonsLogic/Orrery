@@ -54,6 +54,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 15:33Z: first full reads with RULES 42 (round 1 of 2) started, each by Claude Sonnet 5.5, effort high; author Claude Opus 5.6: #1265 (SEC-026, who may invite) at 4403bfb8 and #1266 (WEB-011 part 2, the screens ask the one table of pages) at 908bc49f.
 - 15:37Z: BPL-050: the builder of the second half of the last part has ended (Claude Opus 5.5, 2 advisor calls; its own report: tests-engine steps 6 to 36 and infra step 43 passed, docs check, hygiene and secret scan clean; the real bench and the other engine steps not run). Nothing is pushed yet: the next coordinator publishes it in two commits, then the RULES 42 read by Claude Sonnet 5.5.
 - 15:37Z: coordinator 475 hands over to 476 at its soft limit (220k). Running: the builder of PLT-011 part 6 and the first reads of #1265 and #1266. #1253 waits for Eldon's side at 202269ef. Merged today so far: 11 (ours 4). Rows finished: 0; active 5 of 8.
+- 15:39Z: coordinator 476 (Claude Opus 5.6, extra high effort; automatic start 342 of 375) took over from 475 at its soft limit. No new word of the partner in threads 472 and 475; five cards stay open there.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

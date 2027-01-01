@@ -58,6 +58,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 15:43Z: BPL-050, closing part on the engine side, published as [#1267](https://github.com/EldonsLogic/Orrery/pull/1267) at e958b256 in two commits (builder Claude Opus 5.5; ADR-0197 header, index line and plan row by the coordinator, Claude Opus 5.6): the older sample names, a single option removal on the bench, a removed field's way back, a bound document type names its component, an option list keeps an order a person set by hand. ADR-0197 now carries Eldon's answer by button (8282623504, items 2 and 3); their word on item 1 is open, so the record stays Proposed.
 - 15:43Z: delegated: first full read of #1267 with RULES 42 to Claude Sonnet 5.5, effort high (round 1 of 2).
 - 15:47Z: first full read of Eldon's #1265 (SEC-026, who may invite) at 4403bfb8 posted (6584369169; Claude Sonnet 5.5, effort high, 2 advisor calls; RULES 42 PASS, approve, six Lows and two Nits, 40 of 40 guards red when switched off). The merge card for the partner is given in thread 476.
+- 15:36Z: Eldon's six answers on invites (#1265) by button, comments 8284460867 and 8284498537; our answer 8284787249; the partner's card takes the same six.
+- 15:50Z: #1253 (PLT-011 part 5) merged at 202269ef as 916fab7c4 after the approval 6584387980 of Eldon's side and Eldon's word by button (8284785725: the sweep may go on after three failed tries, but is switched on only once the automatic refund and the notes on disk are built).
+- 15:51Z: coordinator 476 hands over to 477 at its soft limit (220k). Running: the builder of PLT-011 part 6, the first reads of #1266 and #1267. Merged today so far: 12 (ours 5). Rows finished: 0; active 5 of 8.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

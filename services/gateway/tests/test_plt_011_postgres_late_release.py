@@ -810,6 +810,16 @@ class KeptReleaseSweepTests(Case):
         self.assertEqual(list(store._release_tried_on_call), ["op_k0", "op_k1"])
         self.assertEqual(sorted(store._releases), ["op_k0", "op_k1"])
 
+    def test_a_release_written_later_leaves_neither_turn_order(self) -> None:
+        store = self.open()
+        self.kept(store, 1)
+        with self.failing(store, {"op_k0"}):
+            store._flush_releases("t_a", 5.0, 20)  # a reservation's try fails
+            store._flush_releases(None, 5.0, 20, every=True)  # and the sweep's
+        self.assertEqual((list(store._release_tried_on_call), list(store._release_tried)), (["op_k0"], ["op_k0"]))
+        store._flush_releases("t_a", 5.0, 20)  # written now
+        self.assertEqual((store._releases, store._release_tried_on_call, store._release_tried), ({}, {}, {}))
+
     def test_a_release_refused_for_its_content_never_holds_the_charge_back(self) -> None:
         store = self.open()
         crash = self.sent(store, cost=7)

@@ -7,7 +7,7 @@ tracking, fail-closed tenant/session budget enforcement, and Contract 4
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import logging
 import re
@@ -222,6 +222,7 @@ class CallUsage:
     # held amount because no usable usage came back (the input bound and output limit as tokens, cached 0).
     hold_id: str | None = None
     estimate: bool = False
+    held_cost_micro_usd: int | None = None  # with `estimate` only: the hold's cost, the amount the store charges
 
     def __post_init__(self) -> None:
         _require_short_str("model_id", self.model_id)
@@ -245,6 +246,10 @@ class CallUsage:
             raise ValueError("a response-cache hit has no hold")
         if self.estimate and (self.hold_id is None or cached):
             raise ValueError("an estimate needs its hold and no cached tokens")
+        if self.estimate:
+            require_non_negative_int("held_cost_micro_usd", self.held_cost_micro_usd)
+        elif self.held_cost_micro_usd is not None:
+            raise ValueError("only an estimate has a held cost")
         if self.agent_id is not None:
             _require_short_str("agent_id", self.agent_id)
         if self.prompt_version is not None:
@@ -433,6 +438,15 @@ def build_ai_usage_event(
     }
 
 
+def _priced(rate: Any, usage: CallUsage) -> CostBreakdown:
+    """The cost of `usage` at `rate`; an estimate costs what its hold is charged, whatever the price is now."""
+    cost = compute_call_cost(rate, input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+                             cached_tokens=usage.cached_tokens)
+    if usage.estimate:
+        cost = replace(cost, cost_micro_usd=usage.held_cost_micro_usd, pico_usd=usage.held_cost_micro_usd * 1_000_000)
+    return cost
+
+
 def _accumulate(bucket: dict[str, list[int]], key: str, cost: CostBreakdown, usage: CallUsage) -> None:
     vals = bucket.setdefault(key, [0, 0, 0, 0, 0, 0, 0])
     vals[0] += 1
@@ -535,9 +549,7 @@ class GatewayMeter:
                     occurred_at: datetime) -> dict[str, Any]:
         """The `meter.ai_usage` event `record_call` writes for this usage with these ids (PLT-011 slice B: kept with
         an unsettled charge, so an owed event is sent later unchanged, and a repeat carries the same `event_id`)."""
-        rate = self._price_book.resolve(usage.model_id, usage.tier)
-        cost = compute_call_cost(rate, input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
-                                 cached_tokens=usage.cached_tokens)
+        cost = _priced(self._price_book.resolve(usage.model_id, usage.tier), usage)
         return build_ai_usage_event(ctx, usage, cost, event_id=event_id, occurred_at=occurred_at)
 
     @property
@@ -835,12 +847,7 @@ class GatewayMeter:
         outside the meter's lock, because the store already owes it (migration 0004).
         """
         rate = self._price_book.resolve(usage.model_id, usage.tier)
-        cost = compute_call_cost(
-            rate,
-            input_tokens=usage.input_tokens,
-            output_tokens=usage.output_tokens,
-            cached_tokens=usage.cached_tokens,
-        )
+        cost = _priced(rate, usage)
         eid = event_id or self._ulids.generate()
         cid = call_id or eid
         _require_short_str("call_id", cid)

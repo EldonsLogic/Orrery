@@ -20,6 +20,7 @@ from collections import OrderedDict
 import copy
 import heapq
 import itertools
+import json
 import logging
 import secrets
 import threading
@@ -29,6 +30,7 @@ from typing import Any, Callable, Mapping
 
 from .metering import BudgetLayer, BudgetPolicy, BudgetRefusedError, GatewayMeteringError, _iso_z
 from .pricing import require_non_negative_int
+from .ulid import is_valid_ulid
 
 _log = logging.getLogger(__name__)
 
@@ -439,6 +441,9 @@ class LocalBudgetStore(BudgetStore):
                 raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
             if event is not None:
                 check_crash_event(hs.hold, event)
+                if not hs.sent and any(o is not hs and o.event is not None and o.event["event_id"] == event["event_id"]
+                                       for o in self._holds.values()):
+                    raise ValueError("another hold keeps this event")  # as migration 0010's unique index
             if not hs.sent:
                 hs.sent, hs.event = True, None if event is None else copy.deepcopy(dict(event))
 
@@ -850,16 +855,21 @@ class OwedItem:
 def check_crash_event(hold: Hold, event: Mapping[str, Any]) -> None:
     """The usage event kept at a mark must be the hold's own estimate (contract 4 0.13.0, as migration 0010 checks): the
     tenant's `meter.ai_usage` event naming this hold, marked `estimate`, with the hold's cost, input plus output equal
-    to the hold's tokens, and no cached tokens. Raises ValueError otherwise."""
+    to the hold's tokens, and no cached tokens; its id a ULID and its JSON text at most 256 KiB. Raises ValueError
+    otherwise."""
     data = event.get("data") if isinstance(event, Mapping) else None
     def count(key: str) -> int:
         value = data.get(key)
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError("not a count")
         return value
-    if not (isinstance(data, Mapping) and event.get("tenant_id") == hold.tenant_id
-            and event.get("type") == "meter.ai_usage" and isinstance(event.get("event_id"), str)
-            and event["event_id"] and data.get("hold_id") == hold.hold_id and data.get("estimate") is True
+    try:
+        size = len(json.dumps(event, ensure_ascii=False).encode())
+    except (TypeError, ValueError):
+        raise ValueError("the kept event must be JSON") from None
+    if not (isinstance(data, Mapping) and size <= 262144 and event.get("tenant_id") == hold.tenant_id
+            and event.get("type") == "meter.ai_usage" and is_valid_ulid(event.get("event_id"))
+            and data.get("hold_id") == hold.hold_id and data.get("estimate") is True
             and count("cost_micro_usd") == hold.cost_micro_usd and count("cached_tokens") == 0
             and count("input_tokens") + count("output_tokens") == hold.tokens):
         raise ValueError("the kept event must be this hold's own estimate")

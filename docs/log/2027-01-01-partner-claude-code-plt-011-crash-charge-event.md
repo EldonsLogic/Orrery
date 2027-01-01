@@ -9,8 +9,8 @@ Plan IDs: PLT-011
 PLT-011 part 6 (migration 0010): a charged AI call owes exactly one usage event that fits contract 4 (events.md
 0.13.0), the charge a sweep makes at the TTL too. Every usage event of a charge that had a hold names it (`hold_id`),
 and `estimate: true` stands where no usable usage came back. The mark that a call is sent keeps the usage event such a
-charge owes, and the sweep that charges the hold owes it in the same transaction. Also the count of kept releases: a
-reservation's try no longer moves a release back in the sweep's turn (#1253 review, Low). Built on part 5 (#1253).
+charge owes, and the sweep that charges the hold owes it in the same transaction. Also the count of kept releases: the
+sweep and the reservations keep separate turn orders (#1253 review, Low). Built on part 5 (#1253).
 
 ## Files touched
 - services/gateway/migrations/0010_crash_charge_event.sql (new): refuses every version but 9, one transaction. The
@@ -44,6 +44,21 @@ reservation's try no longer moves a release back in the sweep's turn (#1253 revi
 - A hold marked sent before 0010 owes its alert only: model, tier, purpose and token split were never stored.
 - A new function name for the mark, so a gateway of version 9 refuses a version-10 database and never marks a hold
   without its event.
+
+## Fix round 1 (first read of #1268, one Medium and five Low)
+- M1: the kept event's `event_id` must be a ULID (the same rule in both stores), and a unique index on it refuses a
+  second hold keeping the same id while the first hold's row lasts; the mark checks and keeps the event before it
+  takes the layer locks, so a mark waiting on that index never holds a layer a sweep needs. The in-process store keeps
+  the same rule for as long as the other hold's record lasts.
+- L1: token counts and the cost are whole numbers written as digits in both stores; tests for the counts below zero,
+  the number and object types, PUBLIC's rights and the cleanup of a kept release's turn.
+- L2: an estimate's usage event (the mark, a timeout or error after sending, an unreadable reply) carries the hold's
+  cost (`CallUsage.held_cost_micro_usd`), in the event and in the meter's record, also after a price change.
+- L3, L4: README and ADR-0138 wording (what the kept event holds, the founders' answers with their dates and comment
+  ids, which `code` call has no hold).
+- The kept event is at most 256 KiB of JSON text (both stores); an honest event stays far below it.
+- Files: 0010, budget_store.py, metering.py, router.py, README.md, ADR-0138, tests (crash event, PostgreSQL crash
+  event, late release).
 
 ## Checks
 See the pull request text for the commands and counts of the final run.

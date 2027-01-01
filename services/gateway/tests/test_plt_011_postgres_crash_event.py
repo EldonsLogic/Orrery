@@ -105,6 +105,63 @@ class CrashEventTests(base.PgCase, _Checks):
         self.assertEqual(len(owed_events()), 1)  # what the crash charge owes outlives the row
 
 
+    def test_a_mark_waiting_on_a_kept_event_id_holds_no_layer_lock(self) -> None:
+        # A mark whose event id another hold's row still has, while a sweep has that row deleted and not committed,
+        # waits for that sweep. It waits before it takes any layer lock, so the sweep, which takes layer locks
+        # after it deletes, is never stopped by it.
+        import threading
+
+        store = self.open()
+        first, kept = self.sent(store)
+        store.commit(first.hold_id, tenant_id="t_a", cost_micro_usd=10, tokens=4)
+        second = store.reserve("t_a", LAYERS, cost_micro_usd=10, tokens=4, attribution=base.WHO, ttl_s=600)
+        sweep = pg.LayerLock(db(), "", sql=f"DELETE FROM gateway_budget.hold WHERE hold_id = '{first.hold_id}'")
+        errors: list = []
+
+        def mark() -> None:
+            try:
+                store.mark_sent(second.hold_id, tenant_id="t_a",
+                                event={**pg.estimate_event(second), "event_id": kept["event_id"]})
+            except Exception as exc:  # noqa: BLE001 - reported below
+                errors.append(exc)
+        with sweep:
+            waiter = threading.Thread(target=mark)
+            waiter.start()
+            db().wait_blocked()
+            sweep._loop.run_until_complete(sweep._conn.execute(
+                "SET LOCAL lock_timeout = '500ms'; SELECT FROM gateway_budget.layer FOR UPDATE; COMMIT"))
+        waiter.join(20)
+        self.assertEqual(errors, [])  # the first hold's row is gone, so the second keeps the event
+        (row,) = db().admin("SELECT sent_at IS NOT NULL, estimate_event->>'event_id' FROM gateway_budget.hold")
+        self.assertEqual(tuple(row), (True, kept["event_id"]))
+
+
+    def test_a_mark_whose_ttl_ends_while_it_waits_keeps_no_event(self) -> None:
+        import threading
+
+        from gateway.budget_store import HoldNotFound
+
+        store = self.open(attempt_timeout_s=6.0, deadline_s=8.0)  # one attempt waits through the whole TTL
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=10, tokens=4, attribution=base.WHO, ttl_s=600)
+        errors: list = []
+
+        def mark() -> None:
+            try:
+                store.mark_sent(hold.hold_id, tenant_id="t_a", event=pg.estimate_event(hold))
+            except Exception as exc:  # noqa: BLE001 - checked below
+                errors.append(exc)
+        with db().lock("tenant"):  # the mark checks the hold, then waits for its layers while the TTL ends
+            db().admin("UPDATE gateway_budget.hold SET expires_at = clock_timestamp() + interval '2 seconds'")
+            waiter = threading.Thread(target=mark)
+            waiter.start()
+            db().wait_blocked()
+            import time
+            time.sleep(2.2)
+        waiter.join(20)
+        self.assertEqual([type(e) for e in errors], [HoldNotFound])
+        self.assertEqual(tuple(db().admin("SELECT sent_at, estimate_event FROM gateway_budget.hold")[0]), (None, None))
+
+
 class VersionTests(base.PgCase):
     """Migration 0010 and a gateway of version 9 or 10 beside a database of the other version."""
 
@@ -162,6 +219,15 @@ class VersionTests(base.PgCase):
                           "WHERE p.oid = 'gateway_budget.mark_sent_owing(text, text, text, jsonb)'::regprocedure")
         self.assertEqual((f["prosecdef"], f["proconfig"], f["owner"]),
                          (True, ["search_path=pg_catalog, gateway_budget, pg_temp"], "gateway_budget_owner"))
+
+    def test_public_runs_none_of_the_marking_functions(self) -> None:
+        name = self.database(10)[0]
+        rows = db().admin(
+            "SELECT p.proname, EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a "
+            "WHERE a.grantee = 0) FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace "
+            "AND p.proname IN ('mark_sent', 'mark_sent_owing', 'owe_estimate_charged') ORDER BY 1", database=name)
+        self.assertEqual([tuple(r) for r in rows],
+                         [("mark_sent", False), ("mark_sent_owing", False), ("owe_estimate_charged", False)])
 
     def test_a_version_10_gateway_refuses_a_version_9_database(self) -> None:
         name, login = self.database(9)

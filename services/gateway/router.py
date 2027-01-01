@@ -789,9 +789,10 @@ class MeteredGatewayRouter:
 
 def _estimate(template: CallUsage, hold: Hold, out_limit: int, latency_ms: int) -> CallUsage:
     """The usage of a charge at the hold (no usable usage came back, contract 4 0.13.0): the input bound and the output
-    limit the hold was made with, cached 0, so its tokens and cost are the hold's, marked `estimate`."""
+    limit the hold was made with, cached 0, and the hold's cost, so its tokens and cost are the hold's, marked
+    `estimate`."""
     return dataclasses.replace(template, output_tokens=out_limit, cached_tokens=0, latency_ms=latency_ms,
-                               hold_id=hold.hold_id, estimate=True)
+                               hold_id=hold.hold_id, estimate=True, held_cost_micro_usd=hold.cost_micro_usd)
 
 
 def _elapsed_ms(t0: float) -> int:

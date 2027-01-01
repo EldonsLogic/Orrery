@@ -25,11 +25,15 @@ DO $$ BEGIN
 END $$;
 UPDATE gateway_budget.schema_version SET version = 10;
 
--- The usage event a crash charge of this hold owes, kept from its mark until the row is pruned (ids, counts and codes).
+-- The usage event a crash charge of this hold owes, kept from its mark until the row is pruned (README: what it keeps).
 ALTER TABLE gateway_budget.hold ADD COLUMN estimate_event jsonb;
+-- One hold per kept event id while the rows last, so a second hold cannot keep the same event.
+CREATE UNIQUE INDEX hold_estimate_event_id ON gateway_budget.hold ((estimate_event ->> 'event_id'))
+  WHERE estimate_event IS NOT NULL;
 
--- mark_sent of 0002 with the event kept: checked first, then the mark, then kept in the same statement. A repeat of a
--- mark that landed answers true and keeps the first event.
+-- mark_sent of 0002 with the event kept: on an open hold the event is checked and kept first, before mark_sent takes
+-- the hold's layer locks, then the mark; kept only if the mark landed. A repeat of a mark that landed answers true
+-- and keeps the first event.
 CREATE FUNCTION gateway_budget.mark_sent_owing(p_region text, p_hold_id text, p_tenant text, p_event jsonb,
     OUT marked boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
@@ -38,23 +42,32 @@ BEGIN
   IF p_event IS NULL THEN
     RAISE EXCEPTION 'a sent hold keeps the usage event of its charge' USING ERRCODE = '22004';
   END IF;
-  SELECT m.marked INTO marked FROM gateway_budget.mark_sent(p_region, p_hold_id, p_tenant) m;
-  IF NOT marked THEN
+  PERFORM gateway_budget.check_region(p_region);
+  SELECT * INTO h FROM gateway_budget.hold x WHERE x.hold_id = p_hold_id AND x.tenant_id = p_tenant FOR UPDATE;
+  IF NOT FOUND OR h.state <> 'open' OR (h.sent_at IS NULL AND h.expires_at <= clock_timestamp()) THEN
+    marked := false;  -- as mark_sent answers
     RETURN;
   END IF;
-  SELECT * INTO h FROM gateway_budget.hold x WHERE x.hold_id = p_hold_id AND x.tenant_id = p_tenant;  -- locked above
+  -- Counts and the cost are whole numbers written as digits (a JSON number, never a string, a fraction or below 0).
   IF jsonb_typeof(p_event) IS DISTINCT FROM 'object' OR jsonb_typeof(d) IS DISTINCT FROM 'object'
+     OR octet_length(p_event::text) > 262144
      OR p_event ->> 'tenant_id' IS DISTINCT FROM p_tenant OR p_event ->> 'type' IS DISTINCT FROM 'meter.ai_usage'
-     OR jsonb_typeof(p_event -> 'event_id') IS DISTINCT FROM 'string' OR p_event ->> 'event_id' = ''
+     OR jsonb_typeof(p_event -> 'event_id') IS DISTINCT FROM 'string'
+     OR p_event ->> 'event_id' !~ '^[0-7][0123456789ABCDEFGHJKMNPQRSTVWXYZ]{25}$'
      OR d ->> 'hold_id' IS DISTINCT FROM p_hold_id OR d -> 'estimate' IS DISTINCT FROM 'true'::jsonb
-     OR jsonb_typeof(d -> 'input_tokens') IS DISTINCT FROM 'number'
-     OR jsonb_typeof(d -> 'output_tokens') IS DISTINCT FROM 'number'
-     OR d -> 'cost_micro_usd' IS DISTINCT FROM to_jsonb(h.cost) OR d -> 'cached_tokens' IS DISTINCT FROM '0'::jsonb
-     OR (d ->> 'input_tokens')::numeric + (d ->> 'output_tokens')::numeric IS DISTINCT FROM h.tokens
-     OR (d ->> 'input_tokens')::numeric < 0 OR (d ->> 'output_tokens')::numeric < 0 THEN
+     OR jsonb_typeof(d -> 'input_tokens') IS DISTINCT FROM 'number' OR d ->> 'input_tokens' !~ '^[0-9]+$'
+     OR jsonb_typeof(d -> 'output_tokens') IS DISTINCT FROM 'number' OR d ->> 'output_tokens' !~ '^[0-9]+$'
+     OR jsonb_typeof(d -> 'cached_tokens') IS DISTINCT FROM 'number' OR d ->> 'cached_tokens' <> '0'
+     OR jsonb_typeof(d -> 'cost_micro_usd') IS DISTINCT FROM 'number' OR d ->> 'cost_micro_usd' <> h.cost::text
+     OR (d ->> 'input_tokens')::numeric + (d ->> 'output_tokens')::numeric IS DISTINCT FROM h.tokens THEN
     RAISE EXCEPTION 'the kept event must be this hold''s own estimate' USING ERRCODE = '22023';
   END IF;
+  -- Another hold keeping the same event id is refused here (hold_estimate_event_id), before any layer lock is taken.
   UPDATE gateway_budget.hold x SET estimate_event = p_event WHERE x.hold_id = p_hold_id AND x.estimate_event IS NULL;
+  SELECT m.marked INTO marked FROM gateway_budget.mark_sent(p_region, p_hold_id, p_tenant) m;
+  IF NOT marked THEN  -- its TTL ended in between: nothing is kept
+    UPDATE gateway_budget.hold x SET estimate_event = NULL WHERE x.hold_id = p_hold_id;
+  END IF;
 END $$;
 
 -- As in 0006, plus (marked 0010): each charged hold that kept an event owes it, stamped with the time of the charge and

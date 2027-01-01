@@ -31,7 +31,9 @@ from gateway import (  # noqa: E402
     BudgetRefusedError,
     BudgetStoreUnavailable,
     CallUsage,
+    LocalBudgetStore,
     ModelCallRefused,
+    ModelRate,
     ProviderResponse,
 )
 
@@ -80,6 +82,20 @@ class _Checks(unittest.TestCase):
                                                              "cost_micro_usd", "estimate", "hold_id")},
                          {"input_tokens": inp, "output_tokens": out, "cached_tokens": 0, "cost_micro_usd": inp + out,
                           "estimate": True, "hold_id": hold_id})
+
+
+    def refused(self, store, code: str, call) -> None:
+        """`call` is refused for its content: ValueError in-process; on PostgreSQL the SQLSTATE `code`, logged."""
+        if isinstance(store, LocalBudgetStore):
+            with self.assertRaises(ValueError):
+                call()
+            return
+        with self.assertRaises(BudgetStoreUnavailable), self.assertLogs("gateway.budget_postgres") as logs:
+            call()
+        self.assertIn(f"/{code}", "\n".join(logs.output))
+
+
+DEARER = ModelRate(tier="mid", input_micro_usd_per_mtok=3_000_000, output_micro_usd_per_mtok=3_000_000)
 
 
 class HoldIdAndMarkTests(StoreHooks, _Checks):
@@ -196,7 +212,8 @@ class HoldIdAndMarkTests(StoreHooks, _Checks):
             CallUsage(model_id="m", tier="mid", purpose="chat", input_tokens=0, output_tokens=0, cache_hit=True,
                       hold_id="hold_1")
         with self.assertRaises(ValueError):
-            CallUsage(model_id="m", tier="mid", purpose="chat", input_tokens=5, output_tokens=5, estimate=True)
+            CallUsage(model_id="m", tier="mid", purpose="chat", input_tokens=5, output_tokens=5, estimate=True,
+                      held_cost_micro_usd=10)
 
     def test_the_meters_own_reservation_names_its_hold(self) -> None:
         events: list = []
@@ -309,6 +326,182 @@ class CrashChargeEventTests(StoreHooks, _Checks):
             _regional(meter, store, _transport(7, 3, calls)).execute(_ctx(), _req(30, 20))
         self.assertEqual((err.exception.reason, err.exception.reservation_released), ("meter_unavailable", True))
         self.assertEqual((calls, events, self.open_holds(store)), ([], [], 0))
+
+
+class KeptEventIdTests(StoreHooks, _Checks):
+    """The kept event's id: a ULID, and kept by one hold only while that hold's record lasts."""
+
+    def test_a_second_hold_cannot_keep_the_event_id_another_hold_keeps_and_no_call_is_sent(self) -> None:
+        store, events, calls = self.store(), [], []
+        first = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        kept = estimate_event(first)
+        store.mark_sent(first.hold_id, tenant_id="t_a", event=kept)
+        second = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        self.refused(store, "23505", lambda: store.mark_sent(
+            second.hold_id, tenant_id="t_a", event={**estimate_event(second), "event_id": kept["event_id"]}))
+        self.assertTrue(store.release(second.hold_id, tenant_id="t_a"))  # never marked: it ends free
+        store.mark_sent(first.hold_id, tenant_id="t_a", event=kept)  # a repeat mark of the first hold still works
+        meter = _regional_meter(events)
+        ids = meter.event_ids
+        meter.event_ids = lambda: (kept["event_id"], ids()[1])  # the router's next event id is the kept one
+        with self.assertRaises(BudgetRefusedError) as err:
+            _regional(meter, store, _transport(7, 3, calls)).execute(_ctx(), _req(30, 20))
+        self.assertEqual((err.exception.reason, err.exception.reservation_released), ("meter_unavailable", True))
+        self.assertEqual((calls, events, self.open_holds(store)), ([], [], 1))  # only the first hold is open
+
+    def test_an_event_id_that_is_the_holds_own_id_is_refused(self) -> None:
+        store = self.store()
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        self.refused(store, "22023", lambda: store.mark_sent(
+            hold.hold_id, tenant_id="t_a", event={**estimate_event(hold), "event_id": hold.hold_id}))
+        self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))
+
+    def test_an_event_id_that_is_another_tenants_hold_id_is_refused(self) -> None:
+        store = self.store()
+        theirs = store.reserve("t_b", (_layer("platform", "platform", cost=10**6), _layer("tenant", "t_b", cost=10**6)),
+                               cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        self.refused(store, "22023", lambda: store.mark_sent(
+            hold.hold_id, tenant_id="t_a", event={**estimate_event(hold), "event_id": theirs.hold_id}))
+        self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))
+
+    def test_an_event_id_not_in_the_ulid_form_is_refused(self) -> None:
+        store = self.store()
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        good = estimate_event(hold)["event_id"]
+        for name, event_id in (("lower case", good.lower()), ("25 letters", good[:25]), ("27 letters", good + "0"),
+                               ("first above 7", "8" + good[1:]), ("a new line after", good + "\n"),
+                               ("I, L, O or U", good[:25] + "U"), ("a number", 1), ("null", None)):
+            with self.subTest(name):
+                self.refused(store, "22023", lambda: store.mark_sent(
+                    hold.hold_id, tenant_id="t_a", event={**estimate_event(hold), "event_id": event_id}))
+        with self.subTest("no id"):
+            self.refused(store, "22023", lambda: store.mark_sent(
+                hold.hold_id, tenant_id="t_a",
+                event={k: v for k, v in estimate_event(hold).items() if k != "event_id"}))
+        self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))
+
+
+class KeptEventCountTests(StoreHooks, _Checks):
+    """Token counts and the cost of the kept event are whole numbers, and the event is JSON of at most 256 KiB."""
+
+    def test_counts_and_cost_that_are_not_whole_numbers_or_are_below_zero_are_refused(self) -> None:
+        store = self.store()
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        good = estimate_event(hold)
+        for name, data in (("fractions", {"input_tokens": 1.5, "output_tokens": 2.5}),
+                           ("a whole number written as a fraction", {"input_tokens": 2.0, "output_tokens": 2}),
+                           ("input below zero", {"input_tokens": -1, "output_tokens": 5}),
+                           ("output below zero", {"input_tokens": 5, "output_tokens": -1}),
+                           ("input as text", {"input_tokens": "2", "output_tokens": 2}),
+                           ("output as text", {"input_tokens": 2, "output_tokens": "2"}),
+                           ("cached as a fraction", {"cached_tokens": 0.0}),
+                           ("cached as text", {"cached_tokens": "0"}),
+                           ("cost as a fraction", {"cost_micro_usd": 40.0}),
+                           ("cost as text", {"cost_micro_usd": "40"})):
+            with self.subTest(name):
+                self.refused(store, "22023", lambda: store.mark_sent(
+                    hold.hold_id, tenant_id="t_a", event={**good, "data": {**good["data"], **data}}))
+        self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))  # never marked: it ends free
+
+    def test_an_event_or_its_data_that_is_not_an_object_is_refused(self) -> None:
+        store = self.store()
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        good = estimate_event(hold)
+        for name, event in (("event a list", [good]), ("data a list", {**good, "data": [good["data"]]}),
+                            ("data text", {**good, "data": "data"})):
+            with self.subTest(name):
+                self.refused(store, "22023", lambda: store.mark_sent(hold.hold_id, tenant_id="t_a", event=event))
+        self.assertTrue(store.release(hold.hold_id, tenant_id="t_a"))
+
+    def test_an_event_over_256_kib_is_refused(self) -> None:
+        store = self.store()
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=600)
+        good = estimate_event(hold)
+        self.refused(store, "22023", lambda: store.mark_sent(
+            hold.hold_id, tenant_id="t_a", event={**good, "data": {**good["data"], "padding": "x" * 262144}}))
+        store.mark_sent(hold.hold_id, tenant_id="t_a", event={**good, "data": {**good["data"], "padding": "x" * 1000}})
+
+
+class HeldCostTests(StoreHooks, _Checks):
+    """An estimate event carries the hold's cost, the amount the store charges, also when the price changed after the
+    reservation."""
+
+    def test_the_crash_charges_event_has_the_holds_cost_after_a_price_change_before_the_mark(self) -> None:
+        clock = FakeClock()
+        store, events = self.store(clock=clock), []
+        meter = _regional_meter(events)
+        reserve = store.reserve
+
+        def reserve_then_dearer(*a, **kw):
+            hold = reserve(*a, **kw)
+            meter.price_book.register_model_rate("synthetic-mid", DEARER)
+            return hold
+        store.reserve = reserve_then_dearer
+
+        def dies(route, req, ctx):
+            raise KeyboardInterrupt
+        router = _regional(meter, store, dies)
+        with self.assertRaises(KeyboardInterrupt):
+            router.execute(_ctx(), _req(30, 20))
+        clock.now += 61
+        (hold_id,) = store.sweep()
+        self.assertEqual(router.deliver_owed(store, "t_a", events_only=True), 1)
+        (event,) = events
+        self.estimate_of(event, hold_id, 30, 20)
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [50, 50])
+
+    def after_a_price_change(self, store, transport_result):
+        events: list = []
+        meter = _regional_meter(events)
+
+        def dearer_then(route, req, ctx):
+            meter.price_book.register_model_rate("synthetic-mid", DEARER)
+            return transport_result()
+        with self.assertRaises((ModelCallRefused, BudgetRefusedError)):
+            _regional(meter, store, dearer_then).execute(_ctx(), _req(30, 20))
+        return store, meter, events
+
+    def test_a_timeout_after_a_price_change_has_the_holds_cost(self) -> None:
+        def times_out():
+            raise TimeoutError("read timed out")
+        store, meter, events = self.after_a_price_change(self.store(), times_out)
+        (event,) = events
+        self.estimate_of(event, event["data"]["hold_id"], 30, 20)
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [50, 50])
+        self.assertEqual(meter.tenant_summary("t_a").totals.cost_micro_usd, 50)
+
+    def test_an_unreadable_reply_after_a_price_change_has_the_holds_cost(self) -> None:
+        store, meter, events = self.after_a_price_change(
+            self.store(), lambda: ProviderResponse(output="x", input_tokens=-1, output_tokens=3))
+        (event,) = events
+        self.estimate_of(event, event["data"]["hold_id"], 30, 20)
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [50, 50])
+        self.assertEqual(meter.tenant_summary("t_a").totals.cost_micro_usd, 50)
+
+    def test_only_an_estimate_has_a_held_cost_and_always_has_one(self) -> None:
+        with self.assertRaises(ValueError):
+            CallUsage(model_id="m", tier="mid", purpose="chat", input_tokens=5, output_tokens=5, hold_id="hold_1",
+                      estimate=True)
+        with self.assertRaises(ValueError):
+            CallUsage(model_id="m", tier="mid", purpose="chat", input_tokens=5, output_tokens=5, hold_id="hold_1",
+                      held_cost_micro_usd=10)
+        CallUsage(model_id="m", tier="mid", purpose="chat", input_tokens=5, output_tokens=5, hold_id="hold_1",
+                  estimate=True, held_cost_micro_usd=10)
+
+    def test_a_failed_commit_of_a_timeout_after_a_price_change_writes_the_holds_cost(self) -> None:
+        store = self.store()
+
+        def fails(*a, **kw):
+            raise BudgetStoreUnavailable("down")
+        store.commit = fails
+
+        def times_out():
+            raise TimeoutError("read timed out")
+        store, meter, events = self.after_a_price_change(store, times_out)
+        (event,) = events  # written by the meter at once, as the commit's outcome is unknown
+        self.estimate_of(event, event["data"]["hold_id"], 30, 20)
+        self.assertEqual(meter.tenant_summary("t_a").totals.cost_micro_usd, 50)
 
 
 class InProcessCrashEventTests(_Checks):

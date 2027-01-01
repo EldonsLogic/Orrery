@@ -554,3 +554,122 @@ def test_the_adapter_s_phase_table_is_the_contract_s_for_every_artifact_schema_i
         table.update({k: phase for k in ([kind["const"]] if "const" in kind else kind["enum"])})
     assert STEP_PHASES_V1 == table
     assert set(ARTIFACT_SCHEMA_VERSIONS) <= {"0.1.0", "0.2.0", "0.3.0"}  # the schemas phasesV1 applies to
+
+
+# ------------------------------------------------------------------ the hand-set choice order: a witness of our last write
+def _hand_options(a, values):
+    """A person sets the select field's options by hand on the engine (their own property setter, not ours)."""
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        f.make_property_setter({"doctype": "Customer", "doctype_or_field": "DocField", "fieldname": "custom_tier",
+                                "property": "options", "value": "\n".join(values), "property_type": "Text"},
+                               is_system_generated=0)
+        f.db.commit()
+
+
+def _reorder_change(order, previous):
+    return _t_art([dict(_t_reorder(order), params={"order": list(order), "previousOrder": list(previous)})],
+                  inverse=[dict(_t_reorder(previous), params={"order": list(previous), "previousOrder": list(order)})])
+
+
+def _next(a, art):
+    """`art` moved to start at the site's applied revision."""
+    art = copy.deepcopy(art)
+    base = copy.deepcopy(a.call("site_status", ctx(), {})["result"]["applied"]["revision"])
+    art["blueprint"]["base"], art["blueprint"]["target"] = base, {**base, "revision": base["revision"] + 1}
+    art["inverse"]["blueprint"] = {**art["inverse"]["blueprint"], "base": art["blueprint"]["target"], "target": base}
+    return _seal(art)
+
+
+def _stamps(a):
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        return a.frappe_backend._option_last(f, "t_alpha", "Customer", "custom_tier")
+
+
+BSG = ["bronze", "silver", "gold"]
+
+
+def test_each_options_write_of_ours_is_stamped_with_its_place(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert _stamps(a) == (None, 1)
+    art = _reorder_change(BSG, GSB)
+    assert apply(a, art)["result"]["status"] == "applied"
+    assert _stamps(a) == ("\n".join(BSG), 2)
+    assert call(a, "rollback", art)["result"]["status"] == "applied"
+    assert _stamps(a) == ("\n".join(GSB), 3) and _engine_values(a) == GSB
+    assert apply(a, art)["result"]["status"] == "applied" and _stamps(a) == ("\n".join(BSG), 4)
+
+
+def test_an_order_a_person_set_after_our_write_is_never_written_over(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    _hand_options(a, ["silver", "bronze", "gold"])
+    before = snapshot(a)
+    plan = call(a, "plan", _next(a, _reorder_change(GSB, BSG)))["result"]
+    assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("blocked", "definition_conflict"), plan
+    assert snapshot(a) == before and _engine_values(a) == ["silver", "bronze", "gold"]
+
+
+def test_an_order_a_person_set_between_plan_and_apply_stops_the_apply_with_nothing_written(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    art = _next(a, _reorder_change(GSB, BSG))
+    plan = call(a, "plan", art)["result"]
+    assert plan["verdict"] != "rejected", plan
+    _hand_options(a, ["silver", "bronze", "gold"])
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] in ("rejected", "failed_clean"), out
+    assert _engine_values(a) == ["silver", "bronze", "gold"] and _tier_values(a) == BSG
+
+
+def test_an_order_a_person_set_between_apply_and_rollback_refuses_the_rollback(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    art = _reorder_change(BSG, GSB)
+    assert apply(a, art)["result"]["status"] == "applied"
+    _hand_options(a, ["silver", "bronze", "gold"])
+    before = snapshot(a)
+    back = call(a, "rollback", art)["result"]
+    assert back["status"] == "rejected", back
+    assert snapshot(a) == before and _engine_values(a) == ["silver", "bronze", "gold"]
+
+
+def test_an_older_site_with_no_stamp_is_not_blocked(engine_env, monkeypatch):
+    """A list set by hand before any stamped write of ours is not judged (no witness): the first write is ours."""
+    a = _production_site(monkeypatch)
+    _hand_options(a, ["silver", "gold", "bronze"])
+    art = _reorder_change(BSG, ["silver", "gold", "bronze"])
+    assert apply(a, art)["result"]["status"] == "applied"
+    assert _engine_values(a) == BSG and _stamps(a) == ("\n".join(BSG), 2)
+
+
+def test_two_option_steps_in_one_change_each_stamp_and_chain(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    art = _t_art([_t_add("platinum"), _t_reorder(["platinum", *GSB], ["platinum"])],
+                 inverse=[_t_reorder([*GSB, "platinum"], ["platinum"]), _t_quarantine("platinum")])
+    assert apply(a, art)["result"]["status"] == "applied"
+    assert _engine_values(a) == ["platinum", *GSB] and _stamps(a) == ("\n".join(["platinum", *GSB]), 3)
+    assert call(a, "rollback", art)["result"]["status"] == "applied"
+    assert _engine_values(a) == GSB
+
+
+@pytest.mark.parametrize("at", [1, 2, 3], ids=["before_the_write", "under_the_locks", "locking_read_before_the_write"])
+def test_a_person_s_save_at_each_later_read_of_the_write_stops_it_with_nothing_of_ours_written(at, engine_env, monkeypatch):
+    """The options write reads the engine again before the write, under the writer's locks and as a locking read just
+    before it writes; a person's save that lands at any of them stops the write, and their list stays."""
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    art = _next(a, _reorder_change(GSB, BSG))
+    plan = call(a, "plan", art)["result"]
+    real, reads = engine_backend.read_options, []
+
+    def read(f, doctype, fieldname, for_update=False):
+        reads.append(for_update)
+        if len(reads) == at:
+            _hand_options(a, ["silver", "bronze", "gold"])
+        return real(f, doctype, fieldname, for_update)
+
+    monkeypatch.setattr(engine_backend, "read_options", read)
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] in ("rejected", "failed_clean", "compensated"), out
+    monkeypatch.setattr(engine_backend, "read_options", real)
+    assert _engine_values(a) == ["silver", "bronze", "gold"] and _tier_values(a) == BSG
+    assert reads[:at] == [False, False, True][:at]  # the save landed at that read, and the write stopped there

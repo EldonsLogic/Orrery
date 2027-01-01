@@ -861,7 +861,12 @@ Known limits:
   change of an option list, and that shape applies and rolls back on the bench (`test_9`);
 - a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
   is refused until a person picks one of the offered values (seen on the bench).
-- a choice order set by hand on the engine is not noticed: a reorder checks which values the engine holds, not their order,
-  so an apply writes its own order over it and a rollback writes the earlier Blueprint order. The field order is refused in
-  that case because the adapter keeps a witness of the order it wrote last (`_field_order_last`); option lists have no such
-  witness yet, and adding one (a stored stamp, a locking re-read before the write, a plan read) is a change of its own.
+- a choice order set by hand on the engine is kept: every write of a select field's options by this adapter (option
+  steps, `field.set_property` of `/options`, their rollback and compensation) goes through the guarded writer with a
+  witness of the options it wrote last on that field for this site (`_option_last`: its `APPLIED` property setter
+  deployments of `options`, each storing its place among ours, `optionSeq`, taken under the writer's locks). The options
+  the engine shows must be that witness: read at plan for each list an option step names, before each write, again under the writer's locks
+  and once more as a locking read just before the write; else `definition_conflict` with nothing of ours written (a save
+  that lands at the last read ends the write `FAILED_CLEAN`). A field with no stamped write of ours yet (an older site)
+  has no witness and is not judged; the first write stamps it. Two stamps at the top place with different values refuse.
+  On a type this adapter made, a field with no options setter yet is read from its own row without a lock.

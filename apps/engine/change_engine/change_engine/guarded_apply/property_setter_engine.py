@@ -439,6 +439,10 @@ def _run_property_setter_deployment(
             if not callable(check):  # #985 item 9: refused at the entry too; never written without it
                 raise ZoneSafetyViolation("Field order: no drift check is set, so nothing is written.")
             check(baseline_value)
+        option_check = getattr(db, "options_check", None) if property_name == "options" and fieldname else None
+        if callable(option_check):
+            # BPL-050: the caller's witness check of a select field's options, under the locks and before any intent
+            option_check(baseline_value)
 
         base_revision_hash = kwargs.get("base_revision_hash")
         if not base_revision_hash:
@@ -580,7 +584,8 @@ def _run_property_setter_deployment(
             # The raw error stays in the log.
             logger.exception("Property Setter apply for %s raised", deployment_id)
             apply_error = "partial_apply" if main_committed else "apply_failed"
-            refused_unwritten = field_order and isinstance(exc, RefusedBeforeWrite) and not main_committed
+            refused_unwritten = ((field_order or callable(option_check)) and isinstance(exc, RefusedBeforeWrite)
+                                 and not main_committed)
 
         # A failed apply leaves uncommitted writes: they are rolled back before any outcome is recorded, and a
         # session that cannot be relied on is never finalized (the intent stays as the hold).

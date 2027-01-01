@@ -9,7 +9,8 @@ Plan IDs: BPL-050
 Closing pull request of BPL-050 on the partner's side, after #1244 (the compiler derives the option reorder both ways for
 a single option removal) and #1263. The engine tests and the phase-0 proofs script read the versioned 0.1.0 sample
 names; the bench has the single option removal in the compiler's shape; a removed field with its reorder both ways goes
-back to its old place; a bound document type names its component; the run book, the adapter README and ADR-0197 follow the code.
+back to its old place; a bound document type names its component; an option list keeps an order a person set by hand
+(a witness of the options the adapter wrote last); the run book, the adapter README and ADR-0197 follow the code.
 
 ## Files touched
 - `apps/engine/change_engine/change_engine/tests/test_bpl_008_blueprint_rollback.py`, `test_bpl_012_engine_adapter.py`,
@@ -29,6 +30,15 @@ back to its old place; a bound document type names its component; the run book, 
   step's pointer); an id is judged by the engine type it resolves to (the mapping contract's posting types, pinned by a
   test, and the engine's other posting types); a step whose entity cannot be read is refused the same way; a finished
   run sent again keeps its stored outcome.
+- `apps/engine/change_engine/change_engine/adapter/frappe_backend.py` (second commit): every `options` write of a select
+  field goes through `_apply_options` with a witness of the options this adapter wrote last (`_option_last`, the place
+  `optionSeq` stored with each `APPLIED` write, taken under the writer's locks); the plan's option read compares it too;
+  `read_options`; the locking re-read just before the write.
+- `apps/engine/change_engine/change_engine/guarded_apply/property_setter_engine.py` (second commit): the writer runs the
+  caller's options check under its locks, and a refusal at the last locking read ends the write `FAILED_CLEAN`.
+- `apps/engine/change_engine/change_engine/tests/test_bpl_050_options_production.py` (second commit): the stamps and
+  their places; a person's order after our write, between plan and apply, between apply and rollback, at each later read
+  of the write; an older site with no stamp; two option steps in one change.
 - `apps/engine/change_engine/change_engine/tests/test_bpl_050_close_the_row.py`: a removed field with its reorder both
   ways (both adapters; a middle and the last field); the same removal without a reorder still applies; a form layout a
   person saved refuses the removal that carries a reorder and its rollback, with nothing written; a fault at the reorder
@@ -52,7 +62,8 @@ back to its old place; a bound document type names its component; the run book, 
   it, and the adapter plans, applies and rolls it back. A form layout a person saved refuses such a removal (the
   adapter never writes over it); this stays strict.
 - The list of document types that post is the engine mapping contract's `ledgerEffect`, pinned by a test.
-- The hand-set choice order follows in the second commit of this pull request.
+- The hand-set choice order uses the field order's mechanism (a stamp with its place, the same refusal code); a field
+  with no stamped write yet is not judged, so an older site is not blocked.
 
 ## Tests
 See the pull request.
@@ -61,5 +72,5 @@ See the pull request.
 Unknown.
 
 ## Next step
-BPL-050: the hand-set choice order (second commit). In Eldon's lane: the three old 0.1.0 sample copies and their name test removed;
+BPL-050 closes on our side with this pull request (the real bench runs on it). In Eldon's lane: the three old 0.1.0 sample copies and their name test removed;
 contract 0.6.0 as planned, with a sentence for the binding rule and the field removal's reorder.

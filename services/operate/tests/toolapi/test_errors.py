@@ -24,9 +24,9 @@ def test_catalog_valid_and_schema(cat):
     # 0.4.0 adds the nine chat_* ids (PLT-036, ADR-0084); 0.4.1 changes two report entries' text and owner action
     # (OPR-008, ADR-0112); 0.5.0 adds report_option_not_supported (OPR-008, ADR-0154), 0.6.0
     # report_period_not_valid and report_needs_whole_company, 0.7.0 the four report_branch_* ids, 0.8.0
-    # report_not_available (OPR-008, ADR-0168); 0.8.1 puts record_already_submitted and _cancelled under guard_failed
+    # report_not_available (OPR-008, ADR-0168); 0.9.0 puts record_already_submitted and _cancelled under guard_failed
     # (OPR-004, ADR-0153)
-    assert len(cat["entries"]) == 46 and cat["version"] == "0.8.1"
+    assert len(cat["entries"]) == 46 and cat["version"] == "0.9.0"
 
 
 def _bad(cat, fn):

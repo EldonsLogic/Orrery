@@ -15,8 +15,8 @@ CLASS_OF = {i: m[2] for m in re.finditer(r"^\| ((?:`\w+`(?:, )?)+) \| `(\w+)` \|
 
 
 def test_version_and_readme():
-    assert re.search(r"^Version: 0\.10\.2$", DOC, re.M)
-    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.10.2 |" in README
+    assert re.search(r"^Version: 0\.11\.0$", DOC, re.M)
+    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.11.0 |" in README
 
 
 def test_the_table_of_domain_codes_says_what_the_catalog_says():
@@ -40,3 +40,8 @@ def test_the_two_classes_name_their_own_fact_and_advice():
 def test_a_refusal_is_final_for_its_key():
     s6 = DOC[DOC.index("## 6. Idempotency"):DOC.index("## 7. Error model")]
     assert "A stored refusal is final for its key" in s6
+
+
+def test_the_one_value_of_the_reason_for_a_file_is_said():
+    meaning, retry = ROWS["invalid_arguments"]
+    assert "`details.reason` is then `file` (said since 0.11.0)" in meaning and retry == "yes, after fixing"

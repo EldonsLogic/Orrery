@@ -174,8 +174,14 @@ class ToolAuthorizer:
     def _agent(person: _Check, role: str, tool, stored) -> Allowed:
         """An agent gets what its one role gives to somebody who holds nothing else, less whatever its person does not get.
         So the whole question is asked two times, by the same rules: for that role alone, whose answer makes the tool for the
-        engine, and for the person with all their roles, which can only take away."""
-        own = _Check(person.req, person.plan, (role,), person.records).run(tool, stored)
+        engine, and for the person with all their roles, which can only take away. A refusal of a file says what to leave
+        out, so it is heard only when the person hears it too; else the person's own refusal is the answer."""
+        try:
+            own = _Check(person.req, person.plan, (role,), person.records).run(tool, stored)
+        except Denied as d:
+            if d.reason == "file_unproven":
+                person.run(tool, stored)
+            raise
         whole = person.run(tool, stored)
         return Allowed(own.tool, person.held, lambda result: own.disclose(whole.disclose(result)))
 

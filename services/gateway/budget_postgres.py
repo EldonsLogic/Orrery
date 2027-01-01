@@ -49,6 +49,7 @@ from .budget_store import (
 )
 from .metering import LAYER_KINDS, BudgetLayer, BudgetPolicy, BudgetRefusedError
 from .pricing import require_non_negative_int
+from .release_journal import DiskRelease, ReleaseJournal
 
 _log = logging.getLogger(__name__)
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
@@ -251,7 +252,7 @@ class PostgresBudgetStore(BudgetStore):
                  tenant_region: Callable[[str], str | None], default_ttl_s: float, retention_s: float = 3600.0,
                  attempt_timeout_s: float = 2.0, deadline_s: float = 4.0, settle_deadline_s: float = 15.0,
                  max_connections: int = 8, owed_lease_s: float = 60.0,
-                 unsettled_retention_s: float = 90 * 86400.0) -> None:
+                 unsettled_retention_s: float = 90 * 86400.0, release_journal: ReleaseJournal | None = None) -> None:
         if sys.version_info < (3, 11):  # asyncio.timeout; without this every call would be refused, with no reason
             raise RuntimeError("the PostgreSQL budget store needs Python 3.11 or later")
         if not isinstance(region, str) or not region:
@@ -268,6 +269,8 @@ class PostgresBudgetStore(BudgetStore):
         if owed_lease_s > 3600:
             raise ValueError("owed_lease_s must be at most 3600")
         self._lease = timedelta(seconds=owed_lease_s)
+        if release_journal is not None and release_journal.region != region:
+            raise ValueError("the release journal belongs to another region")
         if settle_deadline_s > 60 or retention_s < 300:
             # A record pruned while its operation is still being retried could be charged twice.
             raise ValueError("settle_deadline_s must be at most 60 and retention_s at least 300")
@@ -287,8 +290,9 @@ class PostgresBudgetStore(BudgetStore):
         self._refused: set[str] = set()
         self._latch_log = LatchLog(_log)
         # Releases the database did not confirm and that are not written down there yet, by operation id: (tenant,
-        # hold). In memory only, so a restart loses them and their holds are charged their estimate at the TTL, as
-        # before slice C2 (README). Written down by the tenant's next reservation or by `sweep`; never refuses anyone.
+        # hold). Also on disk when `release_journal` is given (part 7), and then taken up again at the next start;
+        # without it a restart loses them and their holds are charged their estimate at the TTL, as before slice C2
+        # (README). Written down by the tenant's next reservation or by `sweep`; never refuses anyone.
         self._releases: dict[str, tuple[str, str]] = {}
         # By the same operation id: when a sweep last tried to write it (monotonic), and when a reservation did, so each
         # tries the releases it never tried first, then the one it tried longest ago. Two turn orders: a reservation's
@@ -306,17 +310,30 @@ class PostgresBudgetStore(BudgetStore):
         # Tenants whose last replay by the settle step failed (a lock it waited for, an outage): they go last on the
         # next pass, so one tenant never takes the step from the others. Only tenants still listed are kept.
         self._settle_failed: set[str] = set()
+        self._journal = release_journal
+        if release_journal is None:
+            _log.warning("budget hold releases that fail are kept in memory only, no release journal: region=%s",
+                         region)
+        else:  # before any sweep or reservation: each counts as a release kept now (its waits start at 0)
+            for r in release_journal.take_up(_MAX_KEPT_RELEASES):
+                self._releases[r.op_id] = (r.tenant_id, r.hold_id)
 
     def close(self) -> None:
         with self._pending_lock:
             lost = tuple(self._pending.values())
-            releases = tuple(self._releases.values())
+            releases = tuple(self._releases.items())
+        if self._journal is not None:
+            self._journal.close()  # lets the queued writes finish (bounded), then its locks go
         for charge in lost:  # never written to the store: lost with this process (README)
             _log.error("unsettled budget charge lost at close, never written to the store: tenant=%s charge=%s "
                        "reason=lost_at_close", charge.tenant_id, charge.charge_id)
-        for tenant_id, hold_id in releases:  # its hold counts until its TTL, then is charged its estimate
-            _log.error("budget hold release lost at close, never written to the store: tenant=%s hold=%s",
-                       tenant_id, hold_id)
+        for op_id, (tenant_id, hold_id) in releases:
+            if self._journal is not None and self._journal.on_disk(op_id):  # the next start takes it up
+                _log.warning("budget hold release left on disk at close, taken up at the next start: tenant=%s "
+                             "hold=%s", tenant_id, hold_id)
+            else:  # its hold counts until its TTL, then is charged its estimate
+                _log.error("budget hold release lost at close, never written to the store: tenant=%s hold=%s",
+                           tenant_id, hold_id)
         self._db.close()
 
     def _check_tenant(self, tenant_id: str) -> None:
@@ -411,6 +428,7 @@ class PostgresBudgetStore(BudgetStore):
         oddly), the release is written down to be retried with the same operation id, so it lands once (slice C2), and
         the error is raised: the hold is not known to have ended free."""
         op_id = new_op_id()  # once per release: every retry, here or in the database, repeats it
+        asked_ms = int(time.time() * 1000)  # the gateway's time of the release, kept on disk with it
         try:
             row = self._one("release", "SELECT * FROM gateway_budget.release_hold($1, $2, $3, $4)",
                             (hold_id, tenant_id, op_id), self._deadline_s)
@@ -419,13 +437,13 @@ class PostgresBudgetStore(BudgetStore):
         except _Refused:
             raise  # refused for its content: a retry would be refused the same way
         except BudgetStoreUnavailable:
-            self._keep_release(op_id, tenant_id, hold_id)
+            self._keep_release(op_id, tenant_id, hold_id, asked_ms)
             raise
         return row["released"]
 
-    def _keep_release(self, op_id: str, tenant_id: str, hold_id: str) -> None:
+    def _keep_release(self, op_id: str, tenant_id: str, hold_id: str, asked_ms: int) -> None:
         # One short try to write it down (a release that waited for its hold's lock fails while this lands), else kept
-        # in this process. Never raises.
+        # in this process, and on disk with a journal: synced before this returns, or an alarm. Never raises.
         try:
             self._write_release(op_id, tenant_id, hold_id, self._attempt_s)
             return
@@ -434,12 +452,19 @@ class PostgresBudgetStore(BudgetStore):
             return
         except Exception:
             pass
+        ticket = None
         with self._pending_lock:
             if len(self._releases) >= _MAX_KEPT_RELEASES:
                 kept = False
             else:
                 self._releases[op_id] = (tenant_id, hold_id)
                 kept = True
+                if self._journal is not None:  # queued with it, so a removal after a confirm never overtakes it
+                    ticket = self._journal.submit(DiskRelease(op_id, tenant_id, hold_id, asked_ms))
+        if kept and self._journal is not None:  # waited for outside the lock: a slow disk never stops a reservation
+            if ticket is None or not ticket.wait(self._journal.wait_s):
+                _log.error("budget hold release not on disk, kept in this process only: tenant=%s hold=%s reason=%s",
+                           tenant_id, hold_id, "not_queued" if ticket is None else ticket.reason)
         if kept:
             _log.warning("budget hold release kept in this process, retried later: tenant=%s hold=%s", tenant_id,
                          hold_id)
@@ -480,6 +505,8 @@ class PostgresBudgetStore(BudgetStore):
                 self._write_release(op_id, tenant, hold_id, self._attempt_s)
             except _Refused:
                 _log.error("budget hold release refused by the store, not retried: tenant=%s hold=%s", tenant, hold_id)
+                if self._journal is not None:
+                    self._journal.set_aside(op_id)  # kept for a person, never taken up again
             except Exception as exc:
                 with self._pending_lock:  # the sweep's turn: to the back, unless another thread has written it
                     if every and self._releases.pop(op_id, None) is not None:
@@ -490,6 +517,8 @@ class PostgresBudgetStore(BudgetStore):
                 continue
             else:
                 written += 1
+                if self._journal is not None:
+                    self._journal.forget(op_id)  # after the database confirmed it, queued after its write
             with self._pending_lock:
                 self._releases.pop(op_id, None)
                 self._release_tried.pop(op_id, None)

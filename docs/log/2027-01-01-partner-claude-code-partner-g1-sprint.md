@@ -61,6 +61,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 15:36Z: Eldon's six answers on invites (#1265) by button, comments 8284460867 and 8284498537; our answer 8284787249; the partner's card takes the same six.
 - 15:50Z: #1253 (PLT-011 part 5) merged at 202269ef as 916fab7c4 after the approval 6584387980 of Eldon's side and Eldon's word by button (8284785725: the sweep may go on after three failed tries, but is switched on only once the automatic refund and the notes on disk are built).
 - 15:51Z: coordinator 476 hands over to 477 at its soft limit (220k). Running: the builder of PLT-011 part 6, the first reads of #1266 and #1267. Merged today so far: 12 (ours 5). Rows finished: 0; active 5 of 8.
+- 15:53Z: coordinator 477 (Claude Opus 5.6, extra high effort; automatic start 343 of 375) took over from 476 at its soft limit. No new word of the partner in threads 472 and 476; eight cards stay open there. Three children run on: the first read of #1267 (BPL-050), the first read of #1266 (WEB-011), the builder of PLT-011 part 6.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -24,7 +24,7 @@ The invites branch is joined with `main` after #1237, and the four Lows of the l
 - None new. ADR-0118, ADR-0159 and ADR-0194 are Proposed, so their text was edited in place. The choices of the writer that no founder has answered are listed in ADR-0159.
 
 ## Checks
-- `main` changed no identity file since the branch left it. Both joins were without a conflict.
+- Two joins with `main`, both without a conflict. The first brought no change to identity. The second brought the durable agent store (#1229), read against this branch: it reads the session version of a membership, which means the same as before, and uses none of the calls that changed here.
 - Tests first, seen red (14), then green. 11 conditions removed or weakened once each: a test failed every time, one of them only after a test was added.
 - The numbers of the full runs are in the pull request.
 

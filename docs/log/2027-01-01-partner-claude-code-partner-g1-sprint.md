@@ -78,6 +78,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 18:05Z: #1268 (PLT-011 part 6) named to Eldon's side at 52f344daa (8287205364), with the contract sentence the refund needs (Q-1042). PLT-011 part 7 (a failed release is on disk before the gateway relies on it, Q-1044 A; Claude Opus 5.5, 2 advisor calls) published as #1270 at 7ed7a0cda, on top of #1268; its first full read with RULES 42 by Claude Sonnet 5.5 (effort high) runs. Two questions for ERP-055 to Eldon's side (#950 8286923714).
 - 18:05Z: coordinator 480 hands over to 481 at its soft limit (225k). Running: the read of #1270. Merged today so far: 13 (ours 6). Rows finished: 0; active 5 of 8.
 - 18:07Z: coordinator 481 (Claude Opus 5.6, extra high effort) takes over from 480. Running: the first full read of #1270 (PLT-011 part 7). No card is open.
+- 18:11Z: #1267 (BPL-050, closing part on the engine side) merged at 0388bebe as ac64208b0, on Eldon's side's approval 6585172599 and Eldon's own word (8287519770, which also answers item 1 of ADR-0197: yes, the place is required). Joined test with the newest main before it: 951 engine tests and 176 registry and drafting tests passed. Told his side on #950 (8287593763). #1262 merged by his side at the head we approved. On #1265 Eldon answered a seventh invite question differently from the partner's earlier yes (8287470387): a card to the partner.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

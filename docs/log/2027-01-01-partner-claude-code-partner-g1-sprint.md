@@ -26,6 +26,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 13:00Z: the partner answered all 24 open cards (typed in thread 471, verbatim): "A for all opened cardes approved"; posted on #950 (8281570045). No card is open.
 - 13:01Z: formal approvals for the partner on #1242, #1237, #1244, #1229, #1234, #1249 and #1252 at their named heads (unmoved, eight required checks green, no objection). Eldon's side merges.
 - 13:02Z: coordinator 471 hands over to 472 (context limit; automatic start 338 of 375, on again by the partner's answer). Running: the first full read of #1262 and the fix-check of #1253 (both Claude Sonnet 5.5). Next: the RULES 42 read of #1263.
+- 13:06Z: coordinator 472 took over (automatic start 338 of 375). Started: the first full read with RULES 42 of our #1263 (BPL-050, Claude Sonnet 5.5). Still running: the first full read of Eldon's #1262 and the fix-check of #1253 (both Claude Sonnet 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

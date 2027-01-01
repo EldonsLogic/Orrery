@@ -85,8 +85,8 @@ ENGINE_FLAGS = {("Lead", "unsubscribed"), ("Contact", "unsubscribed")}
 CONSENT_FIELDS = frozenset(field for _, field in ENGINE_FLAGS)
 CONSENT = "a consent flag, which only the platform's consent records change"
 # the list's `switchFields`
-SWITCH = ("a field that opens a payment, a write-off, a return or a stock posting, or switches on sending, an outside sync, a page, "
-          "access or a job or valuation rule of the engine")
+SWITCH = ("a closed field: one that opens a payment, a write-off, a return or a stock posting, decides a check, a limit, a block, an "
+          "account or a value the engine keeps, or switches on sending, an outside sync, a page, access or a job or valuation rule")
 
 
 @lru_cache(maxsize=1)

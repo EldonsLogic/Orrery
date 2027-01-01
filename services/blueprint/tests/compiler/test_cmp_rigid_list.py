@@ -241,7 +241,8 @@ def test_every_new_name_is_refused_on_every_route(environment):
 # --- the switch fields ----------------------------------------------------------------------------------------------
 
 def test_the_switch_fields_are_in_the_list():
-    assert LIST["switchFields"] == SWITCHES
+    """These are the fields of the first reading; the others stand in test_cmp_closed_fields.py, which compares the whole list."""
+    assert [(r, f) for r, f in PAIRS if f not in LIST["switchFields"].get(r, [])] == []
 
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)

@@ -16,8 +16,8 @@ attaches a notification, a workflow or another automation to; (6) row types that
 
 The rules are applied again and again until a whole pass adds no name, and the list itself is never read for that, so one run
 reports every name that is missing. What the search cannot follow puts the record on the list. Its limits and its exceptions stand in
-scripts/engine_rigid_exceptions.py; an exception fails here when it no longer matches the source. The two ledger lists and
-`switchFields` are kept by hand; it only checks that their names are in the source.
+scripts/engine_rigid_exceptions.py; an exception fails here when it no longer matches the source. The two ledger lists are
+kept by hand; it only checks that their names are in the source. `switchFields` has its own search, scripts/check_engine_field_list.py.
 """
 from __future__ import annotations
 

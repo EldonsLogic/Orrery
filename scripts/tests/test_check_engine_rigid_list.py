@@ -64,7 +64,8 @@ def source(tmp_path):
     _record(tmp_path, "erpnext", "Setter", _method("on_update", "frappe.make_property_setter({})"))
     _record(tmp_path, "erpnext", "Caller", _method("validate", "import requests", "requests.get('https://example.com')"))
     _record(tmp_path, "erpnext", "Formula", fields=[{"fieldname": "f", "fieldtype": "Code", "options": "PythonExpression"}])
-    _record(tmp_path, "erpnext", "Template", _method("validate", "validate_template(self.text)"))
+    _record(tmp_path, "erpnext", "Template", _method("validate", "validate_template(self.text)"),
+            fields=[{"fieldname": "text", "fieldtype": "Small Text"}])
     for name in ("Hooked", "Other Hooked", "Rota", "Made", "Mail Row", "Shared Row"):
         _record(tmp_path, "erpnext", name)
     _record(tmp_path, "hrms", "Noticed")
@@ -174,6 +175,10 @@ def test_a_text_field_that_any_function_evaluates_counts(source, tmp_path, lines
     assert "Plain Text" in _hit(src)
     (tmp_path / "erpnext/erpnext/far.py").write_text("import frappe\ndef work(name):\n    return frappe.render_template('a/file.html', {})\n")
     assert "Plain Text" not in _hit(C.Source(tmp_path, C.SHIPPED))
+
+
+def test_a_save_that_checks_evaluated_text_is_a_reason_of_its_own(source):
+    assert "its save checks text that the engine evaluates" in _found(source)[0]["Template"]
 
 
 def test_a_text_that_cannot_be_followed_needs_a_reason(source, tmp_path):

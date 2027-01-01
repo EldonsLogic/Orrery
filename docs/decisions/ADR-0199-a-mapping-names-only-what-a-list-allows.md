@@ -37,7 +37,7 @@ An engine mapping says which engine record a Blueprint entity becomes. Until now
 ## Open
 - What the entries say comes from the source of the engine, not from a running one (UNVERIFIED).
 - The fields of point 7 were found by reading the field names and the posting code of the 42 entries. A field of these kinds with a name that says nothing could be missed.
-- Whether the approval of a submit also covers a second posting that the engine makes in the same submit is Q-1047.
+- Whether the approval of a submit also covers a second posting that the engine makes in the same submit is Q-1048.
 - 24 of the 42 entries were read by the lines that write, not in full; the entry says so.
 - The compiler knows a field's type only from what the mapping says. A field that is a link in the engine and is declared as text is not seen as a link.
 - `namesRecords` holds the fields that the engine itself declares as the type of a link (a link to its record types, or the type field of a dynamic link). A field that holds such a name as plain text only would not be found.

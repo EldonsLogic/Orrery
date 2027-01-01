@@ -28,8 +28,8 @@ DEFAULT_COMPOSE_FILE = DOCKER_DIR / "docker-compose.dev.yml"
 ARTIFACTS_BUNDLE_FILES = {
     "mapping": REPO_ROOT / "contracts" / "examples" / "engine-mapping-golden-path.json",
     "blueprint": REPO_ROOT / "contracts" / "examples" / "blueprint-trading-minimal.json",
-    "add_field_artifact": REPO_ROOT / "contracts" / "examples" / "compiled-artifact-add-field.json",
-    "remove_field_artifact": REPO_ROOT / "contracts" / "examples" / "compiled-artifact-remove-field.json",
+    "add_field_artifact": REPO_ROOT / "contracts" / "examples" / "compiled-artifact-v0-1-add-field.json",
+    "remove_field_artifact": REPO_ROOT / "contracts" / "examples" / "compiled-artifact-v0-1-remove-field.json",
     "zatca_manifest": REPO_ROOT / "components" / "compliance" / "zatca_sa" / "manifest.json",
 }
 SAFE_PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")

@@ -84,7 +84,7 @@ def _initial_trading_artifact(bp_id: str) -> dict:
     customer = copy.deepcopy(next(e for e in bp["entities"] if e["id"] == "customer"))
     sales_order = copy.deepcopy(next(e for e in bp["entities"] if e["id"] == "sales_order"))
     role_sales = copy.deepcopy(next(r for r in bp["roles"] if r["id"] == "sales_rep"))
-    add_field = _load_example("compiled-artifact-add-field.json")
+    add_field = _load_example("compiled-artifact-v0-1-add-field.json")
     return _seal(
         {
             "artifactSchema": "0.1.0",
@@ -166,7 +166,7 @@ def _initial_trading_artifact(bp_id: str) -> dict:
 
 
 def _add_credit_days_artifact(bp_id: str, field_id: str = "credit_days") -> dict:
-    art = _load_example("compiled-artifact-add-field.json")
+    art = _load_example("compiled-artifact-v0-1-add-field.json")
     original_pointer = art["steps"][0]["pointer"]
     field_pointer = f"/entities/customer/fields/{field_id}"
     for artifact in (art, art["inverse"]):

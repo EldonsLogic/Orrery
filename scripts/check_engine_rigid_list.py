@@ -7,16 +7,16 @@ when the list or a table below changes:
     python3 scripts/check_engine_rigid_list.py --source DIR  DIR/frappe, DIR/erpnext and DIR/hrms hold the source
 
 The source is only parsed, never run. What belongs on the list: (1) every frappe record but PLAIN; (2) records whose save,
-submit, cancel or deletion reaches a call that sends, changes configuration or access, writes a record found here, or cannot be
-followed; (3) records that a scheduled job names in its own file while it sends or writes, or in any file on the way to such a
+submit, cancel or deletion reaches a call that sends, changes configuration or access, writes a record found here (by any of these
+rules, the whole record or one field of it), or cannot be followed; (3) records that a scheduled job names in its own file while it sends or writes, or in any file on the way to such a
 call; (4) records that hold an expression or a template the engine evaluates; (5) records that a file shipped with the apps
 attaches a notification, a workflow or another automation to; (6) row types that only listed records hold. A record found by (3),
 (5) or (6) is in the list or in LEFT_OUT with the reason. A name in the list is found, or in BY_HAND with the reason.
 
-The search fails closed: what it cannot follow puts the record on the list. Its limits are the entries of
-scripts/engine_rigid_exceptions.py and the tables that file names; an entry fails here when it no longer matches the source. It searches what the engine does with a
-record that is written; a button and the code in the browser are no part of that. The two ledger lists and `switchFields` are kept
-by hand; it only checks that their names are in the source.
+The rules are applied again and again until a whole pass adds no name, and the list itself is never read for that, so one run
+reports every name that is missing. What the search cannot follow puts the record on the list. Its limits and its exceptions stand in
+scripts/engine_rigid_exceptions.py; an exception fails here when it no longer matches the source. The two ledger lists and
+`switchFields` are kept by hand; it only checks that their names are in the source.
 """
 from __future__ import annotations
 
@@ -58,10 +58,10 @@ def names(text: str) -> list[str]:
 # cancel or deletion does is never covered here. A record under SWITCH needs an entry in `switchFields`.
 LEFT_OUT = {
     **dict.fromkeys(names("""Bank; Bank Account; Contact; Customer; Event; Manufacturing Settings; Project; Supplier"""), SWITCH),
-    **dict.fromkeys(names("""Account; Accounting Period; Address; Asset Capitalization; Asset Category; Asset Category Account; Asset Finance Book;
-    Asset Repair; BOM; Bank Transaction; Batch; Brand; Budget; Budget Account; Closed Document; Closing Stock Balance;
+    **dict.fromkeys(names("""Account; Accounting Period; Address; Asset Category; Asset Category Account; Asset Finance Book;
+    BOM; Bank Transaction; Batch; Brand; Budget; Budget Account; Closed Document; Closing Stock Balance;
     Communication; Cost Center; Coupon Code; Currency; Delivery Note; Delivery Note Item; Depreciation Schedule; Dynamic
-    Link; Event Participants; Interview Feedback; Item; Item Group; Item Reorder; Job Applicant; Journal Entry Account;
+    Link; Event Participants; Item; Item Group; Item Reorder; Job Applicant; Journal Entry Account;
     Note; POS Invoice; POS Invoice Item; Packed Item; Packing Slip; Packing Slip Item; Payment Entry; Payment Entry
     Reference; Price List; Product Bundle; Project Template; Prospect; Purchase Invoice; Purchase Invoice Advance;
     Purchase Invoice Item; Purchase Order; Purchase Order Item; Purchase Receipt; Purchase Receipt Item; Purchase Receipt
@@ -72,7 +72,7 @@ LEFT_OUT = {
     Order; Subcontracting Receipt; Subcontracting Receipt Item; Subcontracting Receipt Supplied Item; Supplier Quotation;
     Supplier Quotation Item; Tag; Task Depends On; Task Type; ToDo; UOM; UOM Conversion Detail; Warehouse; Work Order"""), INPUT),
     **dict.fromkeys(names("""Contract; Issue; Job Opening; Lead; Opportunity; Payment Schedule; Task"""), OWN),
-    **dict.fromkeys(names("""Attendance; Exchange Rate Revaluation; Job Requisition; Journal Entry; Leave Encashment; Quality Review"""), WRITTEN),
+    **dict.fromkeys(names("""Attendance; Exchange Rate Revaluation; Job Requisition; Journal Entry; Quality Review"""), WRITTEN),
     "Campaign": "it holds the schedule of an Email Campaign, which is listed and does the sending",
 }
 SETTING = "a setting that sending reads"
@@ -100,25 +100,31 @@ EVERYDAY = frozenset(("Comment", "File", "Document Follow", "Version", "DefaultV
 SHIPPED = {"Notification": "document_type", "Workflow": "document_type", "Assignment Rule": "document_type",
            "Milestone Tracker": "document_type", "Webhook": "webhook_doctype", "Auto Repeat": "reference_doctype",
            "Server Script": "reference_doctype", "Energy Point Rule": "reference_doctype", "Client Script": "dt"}
+# Hooks that run when the apps are installed or migrated.
+INSTALL = ("before_install", "after_install", "after_app_install", "after_migrate", "setup_wizard_stages", "setup_wizard_complete")
 
 
 class Exceptions:
     """The tables of scripts/engine_rigid_exceptions.py, taken apart."""
 
-    def __init__(self, guarded: dict[str, str], not_followed: dict[str, str], opened: dict[str, str]):
+    def __init__(self, guarded: dict[str, str], not_followed: dict[str, str], opened: dict[str, str], installed: dict[str, str] | None = None):
+        self.installed = installed or {}
         self.guards = [g for names in guarded for g in names.split("; ")]
         self.cuts = dict(p.partition("=")[::2] for block in (*guarded.values(), *not_followed.values()) for p in block.split())
         lines = [line.split(" | ") for block in opened.values() for line in block.strip().splitlines()]
         self.digests = {path.strip(): digest for path, _, digest in lines}
         self.open = frozenset((path.strip(), call) for path, calls, _ in lines for call in calls.split("; "))
 
-    def problems(self, src: Source, refused: set[str], switches: dict, met: set[str], used: set[tuple]) -> list[str]:
+    def problems(self, src: Source, refused: set[str], switches: dict, met: set[str], used: set[tuple], setup: set[str]) -> list[str]:
         """The entries that no longer match the source, the list or the search."""
         out = []
         for guard in self.guards:
             name, _, field = guard.partition(".")
             if field not in switches.get(name, []) if field else name not in refused:
                 out.append(f"exception {guard}: a mapping can set it up now, so the functions it guards count")
+        out += [f"exception {n}: installing the apps sets it up; say in INSTALLED what its functions do then"
+                for n in sorted(setup & {*self.guards} - self.installed.keys())]
+        out += [f"exception {n}: it is in INSTALLED and no installation sets it up" for n in sorted(self.installed.keys() - setup)]
         for path, digest in (*self.cuts.items(), *self.digests.items()):
             if path.endswith("."):
                 continue
@@ -130,28 +136,28 @@ class Exceptions:
         return out + [f"exception {path} | {call}: no record needs it" for path, call in sorted(self.open - used)]
 
 
-EXCEPTIONS = Exceptions(engine_rigid_exceptions.GUARDED, engine_rigid_exceptions.NOT_FOLLOWED, engine_rigid_exceptions.OPEN)
+EXCEPTIONS = Exceptions(engine_rigid_exceptions.GUARDED, engine_rigid_exceptions.NOT_FOLLOWED, engine_rigid_exceptions.OPEN,
+                        engine_rigid_exceptions.INSTALLED)
 
 
-def found(src: Source, refused: set[str], exceptions: Exceptions) -> tuple[dict[str, set[str]], dict[str, set[str]], set[str], set[tuple]]:
-    """(record -> why its own save puts it on the list, record -> why something else does, functions cut, exceptions used)."""
+def one_pass(src: Source, walk: Walk, ledger: set[str], given: frozenset, exceptions: Exceptions) -> tuple[dict[str, set[str]], dict[str, set[str]], set[tuple]]:
+    """(record -> why its own save puts it on the list, record -> why something else does, exceptions used). A write to a record
+    of `given` counts, of the whole record or of one field."""
     saved, other = defaultdict(set), defaultdict(set)
     for name, kind in src.types.items():
         if kind["app"] == "frappe" and name not in PLAIN:
             other[name].add("a record of the framework")
-    config = frozenset(n for n in refused - EVERYDAY if n in src.types and (src.types[n]["app"] == "frappe" or src.types[n].get("issingle")))
-    walk = Walk(src, tuple(exceptions.cuts))
-    writes = Reach(walk, {n: walk.lifecycle(n) for n in src.types}, config, exceptions.open)
+    writes = Reach(walk, {n: walk.lifecycle(n) for n in src.types if n not in ledger}, given, exceptions.open)
     for name, why in writes.flagged().items():
         saved[name] |= why
     held = {n for n, t in src.types.items() for f in t.get("fields", []) if f.get("fieldtype") == "Code" and f.get("options") in CODE}
     for name, kind in src.types.items():
         if name in held or any(f.get("options") in held for f in kind.get("fields", []) if f.get("fieldtype") == "Table"):
             saved[name].add("it holds an expression that the engine evaluates")
-        if any("evaluates" in walk.run(k)["acts"] and src.funcs[k[0]]["mod"] == kind["path"] for k in writes.ran[name]):
+        if any("evaluates" in walk.run(k)["acts"] and src.funcs[k[0]]["mod"] == kind["path"] for k in writes.ran.get(name, ())):
             saved[name].add("its save checks text that the engine evaluates")
     jobs = {p for app in APPS for p in paths_of(src.hooks[app].get("scheduler_events") or {}) if "." in p}
-    runs = Reach(walk, {p: [walk.key(src.function(p, "the scheduled job"), None, {})] for p in jobs}, config, exceptions.open, into=True)
+    runs = Reach(walk, {p: [walk.key(src.function(p, "the scheduled job"), None, {})] for p in jobs}, given, exceptions.open, into=True)
     flagged = {n for n, why in saved.items() if why}
     risky = runs.risky(flagged)
     for path, keys in runs.each(flagged, risky).items():
@@ -166,7 +172,31 @@ def found(src: Source, refused: set[str], exceptions: Exceptions) -> tuple[dict[
     for name, why in src.attached.items():
         if name in src.types:
             other[name] |= why
-    return ({n: why for n, why in saved.items() if why}, {n: why for n, why in other.items() if why}, walk.cut_met, writes.used | runs.used)
+    return {n: why for n, why in saved.items() if why}, {n: why for n, why in other.items() if why}, writes.used | runs.used
+
+
+def found(src: Source, ledger: set[str], left_out, by_hand, exceptions: Exceptions) -> tuple:
+    """(saved, other, row types, functions cut, exceptions used, records that an installation writes), with `saved` and `other` as in `one_pass`. Passes are repeated
+    until one adds no name, whichever rule found the names before it. It starts from the source and the tables of this file and
+    never reads the list, so one run reports every name that is missing. The ledger records are no reason here: rule 10 of
+    contracts/engine-mapping.md refuses them by themselves, and every voucher writes them."""
+    walk, names = Walk(src, tuple(exceptions.cuts)), frozenset()
+    rows: set[str] = set()
+    while True:
+        saved, other, used = one_pass(src, walk, ledger, names - EVERYDAY, exceptions)
+        new = frozenset({*saved, *(n for n in other if n not in left_out), *by_hand} & src.types.keys() | names) - ledger
+        rows |= rows_of(src, {*new, *ledger})
+        if (new := new | (rows - left_out.keys())) == names:
+            met = set(walk.cut_met)
+            return saved, other, rows, met, used, installs(src, walk)
+        names = new
+
+
+def installs(src: Source, walk: Walk) -> set[str]:
+    """Records that installing or migrating the apps writes."""
+    steps = {p for app in APPS for hook in INSTALL for p in paths_of(src.hooks[app].get(hook) or ())}
+    runs = Reach(walk, {p: [walk.key(src.function(p, "the install step"), None, {})] for p in steps}, frozenset(), frozenset())
+    return set().union(*(walk.run(k)["writes"] | walk.run(k)["sets"] for k in runs.every))
 
 
 def rows_of(src: Source, refused: set[str]) -> set[str]:
@@ -188,9 +218,8 @@ def problems(src: Source, data: dict, left_out=None, by_hand=None, exceptions=No
     exceptions = EXCEPTIONS if exceptions is None else exceptions
     ledger, listed = {*data["ledgerRecords"], *data["ledgerRepostRecords"]}, set(data["engineConfigRecords"])
     refused, switches, out = ledger | listed, data["switchFields"], []
-    saved, other, met, used = deep(found, src, refused, exceptions)
+    saved, other, rows, met, used, setup = deep(found, src, ledger, left_out, by_hand, exceptions)
     hits = {n: saved.get(n, set()) | other.get(n, set()) for n in saved.keys() | other.keys()}
-    rows = rows_of(src, refused - {n for n in listed if n not in hits and n not in by_hand})
     for name in sorted(hits.keys() - refused):
         if name in saved or name not in left_out:  # a reason in LEFT_OUT never covers what the record's own save does
             out.append(f"{name} is missing from the list: {'; '.join(sorted(saved.get(name) or hits[name])[:3])}")
@@ -204,7 +233,7 @@ def problems(src: Source, data: dict, left_out=None, by_hand=None, exceptions=No
     for name, fields in switches.items():
         has = src.fields.get(name, {})
         out += [f"{name}.{f} is in switchFields and not in the source" for f in fields if f not in has]
-    return out + src.unknown_names() + exceptions.problems(src, refused, switches, met, used)
+    return out + src.unknown_names() + exceptions.problems(src, refused, switches, met, used, setup)
 
 
 def pinned() -> dict[str, str]:

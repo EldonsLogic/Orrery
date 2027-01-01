@@ -1,5 +1,6 @@
 """BPL-017: admission takes an id, a version and a capability only in the exact form the contract gives. Anything else is
-refused, never trimmed, at every place a manifest carries one."""
+refused, never trimmed. Covered: the manifest's id and version, each capability it provides, each component and capability it
+requires, and the component named as its replacement (`PLACES`)."""
 import copy
 
 import pytest

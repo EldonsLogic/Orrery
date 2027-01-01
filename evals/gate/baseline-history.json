@@ -78,6 +78,6 @@
    "factory_drafting.permissive.drafted_rate: None -> 0.0",
    "factory_drafting.permissive.pass_rate: None -> 1.0"
   ],
-  "reason": "BPL-017: the factory drafting set joins the gate as a new suite (36 oracle and 29 permissive cases), measured with the offline harness and scripted replies; no other suite, threshold or baseline number changes"
+  "reason": "BPL-017: the factory drafting set joins the gate as a new suite (36 oracle and 29 permissive cases, each named with a digest of its content), measured with the offline harness and scripted replies; no other suite, threshold or baseline number changes"
  }
 ]

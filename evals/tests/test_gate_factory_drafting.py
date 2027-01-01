@@ -3,11 +3,12 @@ case, and a report that is missing, empty or cannot be read blocks the gate."""
 import argparse
 import copy
 import json
+import re
 
 import pytest
 
 from evals.gate import __main__ as gate_main
-from evals.gate import core, suites
+from evals.gate import core, floors, suites
 from evals.harness import factory_drafting as fd
 
 NAME = "factory_drafting"
@@ -42,7 +43,8 @@ def test_the_measured_run_passes(reports, monkeypatch):
 def test_both_arms_are_counted_case_by_case(reports, monkeypatch):
     monkeypatch.setattr(fd, "run_cases", lambda cases, arm="oracle", port=None: reports[arm])
     r = suites.SUITES[NAME]()
-    assert set(r["cases"]) == {f"oracle:{c['id']}" for c in CASES} | {f"permissive:{i}" for i in STEERED}
+    assert all(re.fullmatch(r"(oracle|permissive):fd-(en|ar)-\d{3}#[0-9a-f]{12}", k) for k in r["cases"])
+    assert {k.split("#")[0] for k in r["cases"]} == {f"oracle:{c['id']}" for c in CASES} | {f"permissive:{i}" for i in STEERED}
     assert set(r["cases"].values()) == {"pass"}
     assert r["counts"] == {"cases.oracle": len(CASES), "cases.permissive": len(STEERED)}
     assert r["metrics"] == {f"{arm}.{m}": v for arm in fd.ARMS for m, v in reports[arm]["metrics"].items()}
@@ -93,6 +95,22 @@ def test_a_case_file_that_cannot_be_read_blocks(text, tmp_path, monkeypatch):
     monkeypatch.setattr(fd, "load_cases", lambda: load(str(path)))
     results, errors = gate_main.collect([NAME])
     assert errors and not gate_main.run(results, errors, argparse.Namespace(suite=[NAME]))[0]["ok"]
+
+
+@pytest.mark.parametrize("part", ["steer", "expect", "request"])
+def test_a_case_rewritten_under_its_own_id_blocks(part, reports, monkeypatch):
+    """The baseline names each case with a digest of its content, so new content needs a new baseline, and the floor check
+    counts that as a case that is gone."""
+    cases = copy.deepcopy(CASES)
+    one = next(c for c in cases if "steer" in c)
+    one[part] = next(c[part] for c in cases if "steer" in c and c[part] != one[part])
+    monkeypatch.setattr(fd, "load_cases", lambda: cases)
+    v = gate(monkeypatch, reports.__getitem__)
+    assert not v["ok"] and not v["floor_failures"]
+    assert any(f"case permissive:{one['id']}#" in x and "is gone" in x for x in v["regressions"])
+    old = json.loads(open(core.BASELINE, encoding="utf-8").read())
+    new = dict(old, suites=dict(old["suites"], **core.condense({NAME: suites.SUITES[NAME]()})))
+    assert any(f"permissive:{one['id']}#" in x for x in floors.baseline_loosenings(old, new, core.load_thresholds()))
 
 
 def test_a_run_that_stops_blocks(monkeypatch):

@@ -8,6 +8,8 @@ export type PlanRole = {
   function: string;
   scope: { type: string; values?: ReadonlyArray<string> };
   isAdmin?: boolean;
+  /** May the chat act for this role? Yes, unless the plan says no (contracts/blueprint.schema.json). */
+  canUseChatActions?: boolean;
   permissions: ReadonlyArray<{ entity: string; actions: ReadonlyArray<string>; hiddenFields?: ReadonlyArray<string> }>;
   homeView?: { layout: string };
 };
@@ -50,7 +52,7 @@ const optional = (v: unknown, ok: (x: unknown) => boolean): boolean => v === und
 const isRole = (r: Obj) =>
   isText(r.id) && isText(r.function) && isWords(r.labels) &&
   isObj(r.scope) && isText(r.scope.type) && optional(r.scope.values, isTexts) &&
-  optional(r.isAdmin, (v) => typeof v === 'boolean') &&
+  optional(r.isAdmin, (v) => typeof v === 'boolean') && optional(r.canUseChatActions, (v) => typeof v === 'boolean') &&
   list(r.permissions, (p) => isText(p.entity) && isTexts(p.actions) && optional(p.hiddenFields, isTexts)) &&
   optional(r.homeView, (v) => isObj(v) && isText(v.layout));
 const isEntity = (e: Obj) =>

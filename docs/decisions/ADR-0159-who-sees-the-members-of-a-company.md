@@ -64,7 +64,9 @@ Roles come from the applied plan, so a new company has none until its plan is ap
 
 **Asked, 2026-12-31:** "A new company has signed up, but its plan is not approved yet, so no roles exist. Who may open the interview, the plan and its approval?" Recommended: only the first owner, the person recorded at sign-up. Other options: everyone signed in; nobody until our team opens it.
 
-**Eldon's side:** "Only the first owner (Recommended)", by button ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8263955427)). It is a click, not a read of the code. **Partner's side:** open.
+**Eldon's side:** "Only the first owner (Recommended)", by button ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8263955427)). It is a click, not a read of the code.
+
+**Partner's side:** the same, typed 2027-01-01 to the list of open cards: "A for all opened cardes approved", where A is the recommended option ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8281570045), point 2). By their own words it is a choice on recommendation, not a read of the code. So both founders have answered this question.
 
 What the web app does (`web/app/src/access/`): the first owner opens Home, Getting started, the chat, the plan and its approval. Everybody else in that company opens Home only, with a sentence that says why. The answer about the plan is the plan itself, or exactly `{ applied: false, firstOwner: true }` or `{ applied: false, firstOwner: false }`. Any other answer counts as failed and opens Home only. A role called `owner` in the session does not make somebody the first owner.
 

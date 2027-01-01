@@ -147,6 +147,6 @@ describe('no screen has a role list of its own', () => {
     expect(sources.filter((f) => reads(readFileSync(join(SRC, f), 'utf8'))).sort()).toEqual(Object.keys(READERS).sort());
   });
   it('and every page of the signed-in area has its line in the table', () => {
-    for (const p of pages) expect(pageOf(`/${p.name}/`), p.name).toBeDefined();
+    for (const p of pages) expect(pageOf(`/${p.name.replace(/[[\]]/g, '')}/`), p.name).toBeDefined();
   });
 });

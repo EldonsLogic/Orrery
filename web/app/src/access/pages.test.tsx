@@ -61,7 +61,7 @@ const EXPECTED: Record<string, Array<[address: string, roles: ReadonlyArray<stri
   'records/[entity]/import': [['/records/customer/import/', SELL], ['/records/sales_order/import/', SELL]],
   'records/[entity]/export': [['/records/customer/export/', OWNER], ['/records/sales_order/export/', FIN], ['/records/sales_invoice/export/', FIN], ['/records/sales_order_item/export/', NONE]],
 };
-/** Open for the first owner while the company has no applied plan (Eldon's answer of 2026-12-31, ADR-0159). */
+/** Open for the first owner while the company has no applied plan (both founders' answer, ADR-0159). */
 const BEFORE_PLAN = ['/home/', '/chat/', '/blueprint/', '/approval/', '/approval/blocked/', '/approval/try/', '/onboarding/'];
 /** Pages of the online judge demo alone: elsewhere they answer "not found" themselves. */
 const DEMO_ONLY = ['accountant', 'approvals', 'ask', 'connections', 'documents', 'files', 'memory', 'notifications', 'practice', 'records', 'reminders', 'search', 'tools'];
@@ -97,7 +97,7 @@ describe('every role on every page', () => {
   });
   it.each([
     ['/records/customer/%6eew/', '/records/customer/new/'], ['/records/customer/%6Eew/', '/records/customer/new/'], ['/records/sales_order/%65xport/', '/records/sales_order/export/'],
-    ['/%70ayroll/', '/payroll/'], ['/records/%63ustomer/', '/records/customer/'], ['/records/customer/im%70ort', '/records/customer/import/'], ['/records/customer/%D8%B9-1/', '/records/customer/C-1/'],
+    ['/%70ayroll/', '/payroll/'], ['/records/%63ustomer/', '/records/customer/'], ['/records/customer/im%70ort', '/records/customer/import/'], ['/records/customer/%43-1/', '/records/customer/C-1/'],
   ])('reads %s as the page server does, as %s', (typed, meant) => {
     expect(pageOf(typed)).toBe(pageOf(meant));
     for (const p of [plan, null, 'first_owner'] as const) for (const r of [...ROLES, 'nobody']) expect(open([r], typed, p), r).toBe(open([r], meant, p));
@@ -118,6 +118,25 @@ describe('every role on every page', () => {
       for (const r of [...ROLES, 'nobody']) expect(open([r], a), r).toBe(open([r], '/records/customer/C-1/'));
     }
     expect(open(['owner'], recordHref('customer', 'INV/2027/001'))).toBe(true);
+  });
+  it('a record id in letters that the server does not take has no page, in its first piece and in every later one', () => {
+    const MOST = 'x'.repeat(64);
+    for (const id of ['C:1/2', 'C 1/2', '-C/1', '_C/1', '.C/1', '\u0639/1', 'C-1/2:3', 'C-1/2 3', 'C-1/\u0639', 'C-1/2/3;4', 'C-1/2/3\u200c', 'C:1', 'C 1', 'C-1;2', '-C', '\u0639-1', 'C-1\u200c', `${MOST}x`, 'C-1/...']) {
+      expect(pageOf(recordHref('customer', id)), id).toBeUndefined();
+      expect(open(['owner'], recordHref('customer', id)), id).toBe(false);
+    }
+    for (const id of ['C.1_a-b/2.3_c-d/4', '0/-1', 'C/_1', MOST, `C/${'x'.repeat(62)}`, 'newer', 'new-1', 'exports/1', 'C-1/export', 'C-1/index']) expect(open(['owner'], recordHref('customer', id)), id).toBe(true);
+  });
+  // Servers of files differ in which page they send for an address that is not written out plainly.
+  it.each(everyAddress.map(([a]) => a))('no other way to write %s opens for somebody for whom the plain address is closed', (address) => {
+    const at = address.slice(0, -1), cut = at.lastIndexOf('/');
+    const ways = ['index.html', 'index.html/', 'index', 'INDEX.HTML', 'index.htm', 'index.txt'].map((x) => `${address}${x}`).concat(
+      ['%2F', '%2Findex.html', '%2Findex.html/', '%2findex', '%2F%2e', '.', './', '...', '.html', '.html/', '.txt', '%20', ';x', ';x/', '%3Bx/', '%E2%80%8C', '%00', '%2F;x'].map((x) => `${at}${x}`),
+      [`${at.slice(0, cut)}%2F${at.slice(cut + 1)}/`, `${at.slice(0, cut + 1)}${at.slice(cut + 1).toUpperCase()}%2Findex.html`, `${at.slice(0, cut + 1)}${at.slice(cut + 1).toUpperCase()}.html`]);
+    const noList = change({ tools: plan.tools.filter((t) => !t.name.endsWith('.list')) });
+    for (const p of [plan, noList, 'first_owner', null] as const) for (const roles of [[], ['nobody'], ...ROLES.map((r) => [r]), ['owner', 'sales_rep'], ['accountant', 'sales_rep']]) {
+      if (!open(roles, address, p)) expect(ways.filter((w) => open(roles, w, p)), roles.join('+')).toEqual([]);
+    }
   });
   it.each(['/', '', '/crm-old/', '/homes/', '/settings/', '/settings/billing/', '/console/', '/departments/', '/records/', '/RECORDS/customer/', '/constructor/', '/home/' + 'x/', '/chat/old/', '/crm/deals/', '/crm/leads/lead-1/edit/', '/payroll/exports/other/', '/approval/new/', '/settings/users/1/', '/records/customer/C-1/history/', '/departments/hr/', '/departments/sales/x/', '/departments/constructor/'])('%s is closed even for the owner', (address) => {
     expect(open(['owner'], address)).toBe(false);
@@ -244,6 +263,22 @@ describe('the rules of the server for figures, exports and the approval', () => 
     expect(figures(['owner'], without('payment')).slice(0, 3)).toEqual([false, true, false]); // both sample reports hold what is owed
     expect(figures(['owner'], without('credit_note')).slice(0, 3)).toEqual([false, true, false]); // the number of orders is left
     expect(figures(['owner'], without('sales_invoice')).slice(0, 3)).toEqual([false, false, false]);
+  });
+  it('a record type that no role with the chat reads closes its figures once the plan hides a field from anybody', () => {
+    // `canUseChatActions: false` leaves a role without tools, and the server then cannot tell what of the record type is hidden.
+    const quiet = (ids: string[], hidden: boolean) => plan.roles.map((r) => ({
+      ...r, ...(ids.includes(r.id) ? { canUseChatActions: false } : {}), permissions: hidden ? r.permissions : r.permissions.map(({ entity, actions }) => ({ entity, actions })) }));
+    const open_ = plan.entities.map((e) => ({ ...e, fields: e.fields.map(({ id }) => ({ id })) }));
+    for (const r of ['owner', 'accountant']) {
+      expect(figures([r], change({ roles: quiet(['owner', 'accountant'], true) })).slice(0, 3), r).toEqual([false, false, false]);
+      expect(figures([r], change({ roles: quiet(['owner', 'accountant'], false), entities: open_ })), r).toEqual(ALL_FIGURES); // nothing is hidden from anybody
+      expect(figures([r], change({ roles: quiet([r], true) })), r).toEqual(ALL_FIGURES); // the other role with the chat reads the same types
+    }
+    const payments = quiet(['owner'], true).map((r) => (r.id === 'accountant' ? { ...r, permissions: r.permissions.filter((p) => p.entity !== 'payment') } : r));
+    expect(figures(['owner'], change({ roles: payments }))).toEqual([false, true, false, true]); // what is owed counts payments
+    expect(homeParts(change({ roles: quiet(['owner', 'accountant'], true) }), ['owner'])).toEqual(['stock_low', 'order_created']); // the seller reads items and orders
+    expect(homeParts(change({ roles: payments }), ['owner'])).not.toContain('cash');
+    expect(homeParts(change({ roles: payments }), ['owner'])).toContain('sales_month');
   });
   it('a role that the server names for no figure gets none, also with every right of the owner', () => {
     const own = plan.roles.find((r) => r.id === 'owner')!;
@@ -386,6 +421,7 @@ describe('the plan', () => {
     ['a role twice', { ...samplePlan, roles: [...samplePlan.roles, role] }],
     ['a role without a scope', { ...samplePlan, roles: [{ ...role, scope: undefined }] }],
     ['an isAdmin that is no yes or no', { ...samplePlan, roles: [{ ...role, isAdmin: 'false' }] }],
+    ['a word on the chat that is no yes or no', { ...samplePlan, roles: [{ ...role, canUseChatActions: 'false' }] }],
     ['rights that are a text', { ...samplePlan, roles: [{ ...role, permissions: [{ entity: 'customer', actions: 'read' }] }] }],
     ['a tool twice', { ...samplePlan, tools: [...samplePlan.tools, samplePlan.tools[0]] }],
     ['a tool without roles', { ...samplePlan, tools: [{ name: 'a.b', entity: 'a', requires: {} }] }],

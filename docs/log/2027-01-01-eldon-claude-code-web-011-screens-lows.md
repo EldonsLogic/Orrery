@@ -27,3 +27,6 @@ Unknown.
 
 ## Next step
 A short read by a different model, then the pull request for part 2 after #1249 is merged.
+
+## Correction, after the read of this round
+The finding above says that one case is left where the table is looser than the server. There was a second one, for the figures: a record type that no role with the chat reads (`canUseChatActions: false`), in a plan that hides any field. The table follows the server there now, see `2027-01-01-eldon-claude-code-web-011-screens-join.md`. The first case stays, and it also covers a record type that the person reads only in a role the chat may not act for.

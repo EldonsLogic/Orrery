@@ -55,6 +55,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 15:37Z: BPL-050: the builder of the second half of the last part has ended (Claude Opus 5.5, 2 advisor calls; its own report: tests-engine steps 6 to 36 and infra step 43 passed, docs check, hygiene and secret scan clean; the real bench and the other engine steps not run). Nothing is pushed yet: the next coordinator publishes it in two commits, then the RULES 42 read by Claude Sonnet 5.5.
 - 15:37Z: coordinator 475 hands over to 476 at its soft limit (220k). Running: the builder of PLT-011 part 6 and the first reads of #1265 and #1266. #1253 waits for Eldon's side at 202269ef. Merged today so far: 11 (ours 4). Rows finished: 0; active 5 of 8.
 - 15:39Z: coordinator 476 (Claude Opus 5.6, extra high effort; automatic start 342 of 375) took over from 475 at its soft limit. No new word of the partner in threads 472 and 475; five cards stay open there.
+- 15:43Z: BPL-050, closing part on the engine side, published as [#1267](https://github.com/EldonsLogic/Orrery/pull/1267) at e958b256 in two commits (builder Claude Opus 5.5; ADR-0197 header, index line and plan row by the coordinator, Claude Opus 5.6): the older sample names, a single option removal on the bench, a removed field's way back, a bound document type names its component, an option list keeps an order a person set by hand. ADR-0197 now carries Eldon's answer by button (8282623504, items 2 and 3); their word on item 1 is open, so the record stays Proposed.
+- 15:43Z: delegated: first full read of #1267 with RULES 42 to Claude Sonnet 5.5, effort high (round 1 of 2).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

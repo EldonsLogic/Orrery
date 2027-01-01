@@ -59,6 +59,14 @@ EXPECTED_MARIADB_SERIES = "11.4."
 REQUIRE_REAL_BENCH = os.environ.get("CE_SEC_005_REAL_BENCH") == "1"
 
 
+def _set_machine_name(value: Optional[str]) -> None:
+    """BPL-050: name this process's machine (CHANGE_ENGINE_ENV), or with None leave it unnamed (counts as production)."""
+    if value is None:
+        os.environ.pop("CHANGE_ENGINE_ENV", None)
+    else:
+        os.environ["CHANGE_ENGINE_ENV"] = value
+
+
 def _has_active_frappe_db() -> bool:
     if frappe is None:
         return False
@@ -566,6 +574,23 @@ class TestCeSec005RealBench(RealBenchTestCase):
 
         dep_id = f"dep_ce005_{self._run_tag}"
         idemp_key = f"idemp_ce005_{self._run_tag}"
+        # BPL-050: on a machine that is not a dev or test machine (CHANGE_ENGINE_ENV unset) the direct field and property
+        # endpoints refuse before any write. The rest of this test runs on a test machine. The cleanup puts the old
+        # name back however the test ends.
+        self.addCleanup(_set_machine_name, os.environ.get("CHANGE_ENGINE_ENV"))
+        _set_machine_name(None)
+        closed = endpoints.apply_configuration_change(
+            doctype="Customer", deployment_id=f"{dep_id}_closed", field_def=field_def, proposal=proposal)
+        closed_ps = endpoints.apply_property_setter_change(
+            doctype="Customer", deployment_id=f"dep_ps_ce005_{self._run_tag}_closed", fieldname="customer_name",
+            property_name="description", value="CE005 closed", property_type="Text")
+        for out in (closed, closed_ps):
+            self.assertEqual((out["status"], out["disposition"]), ("REJECTED", "DIRECT_CHANGE_CLOSED"), out)
+        self.assertIsNone(frappe.db.get_value("Custom Field", {"dt": "Customer", "fieldname": fieldname}, "name"))
+        self.assertIsNone(frappe.db.get_value("Property Setter", {"doc_type": "Customer", "field_name": "customer_name",
+                                                                  "property": "description", "value": "CE005 closed"}))
+        self.assertIsNone(endpoints.FrappeDeploymentAdapter().get_deployment_record(f"{dep_id}_closed"))
+        _set_machine_name("test")
         apply_res = endpoints.apply_configuration_change(
             doctype="Customer",
             deployment_id=dep_id,
@@ -619,6 +644,14 @@ class TestCeSec005RealBench(RealBenchTestCase):
         )
         self.assertFalse(conflict_res["success"])
         self.assertEqual(conflict_res["disposition"], "IDEMPOTENCY_CONFLICT")
+
+        # BPL-050: with no machine name set, the revert of this direct field deployment refuses before its hold
+        _set_machine_name(None)
+        closed_rb = endpoints.revert_configuration_change(deployment_id=dep_id)
+        _set_machine_name("test")
+        self.assertEqual((closed_rb["status"], closed_rb["disposition"], closed_rb["reason_code"]),
+                         ("REJECTED", "DIRECT_CHANGE_CLOSED", "direct_change_revert_closed"), closed_rb)
+        self.assertEqual(endpoints.FrappeDeploymentAdapter().get_deployment_record(dep_id)["status"], "APPLIED")
 
         # Soft-quarantine rollback preserves column and customer data while hiding field
         rb_res = endpoints.revert_configuration_change(deployment_id=dep_id)

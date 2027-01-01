@@ -287,6 +287,24 @@ jobs:
         if: steps.filter.outputs.control_plane == 'true' && !cancelled()
         run: python3 -m pytest services/control-plane/tests -q
 
+      # A missing server or driver is an error here (REQUIRE_PG_TESTS); the step above skips these tests.
+      - name: Durable agent store on PostgreSQL (PLT-056)
+        if: steps.filter.outputs.control_plane == 'true' && !cancelled()
+        env:
+          REQUIRE_PG_TESTS: "1"
+          PG_IMAGE: postgres@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205 # 17.12
+        run: |
+          set -euo pipefail
+          pip install -r services/control-plane/requirements.txt
+          AGENTS_PG_PASSWORD="$(openssl rand -hex 16)"
+          export AGENTS_PG_PASSWORD
+          trap 'docker rm -fv plt056-pg >/dev/null 2>&1 || true' EXIT
+          docker run -d --name plt056-pg --memory 512m -e POSTGRES_PASSWORD="$AGENTS_PG_PASSWORD" -p 127.0.0.1::5432 "$PG_IMAGE"
+          AGENTS_PG_PORT="$(docker port plt056-pg 5432/tcp | head -n 1 | sed 's/.*://')"
+          export AGENTS_PG_PORT
+          timeout 90 bash -c 'until docker exec plt056-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.5; done'
+          python3 -m pytest services/control-plane/tests/identity/test_agent_store_contract.py services/control-plane/tests/identity/test_agent_store_postgres.py -q
+
       # --- services/datasets ---
       - name: Lint (services/datasets)
         if: steps.filter.outputs.datasets == 'true' && !cancelled()
@@ -473,7 +491,7 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine
-        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_ce_sec_008_deploy_path_durability.py apps/engine/change_engine/change_engine/tests/test_ce_sec_008_review_fixes.py apps/engine/change_engine/change_engine/tests/test_ce_sec_011_non_ddl_lock_discipline.py apps/engine/change_engine/change_engine/tests/test_ce_sec_011_review_fixes.py apps/engine/change_engine/change_engine/tests/test_ce_sec_016_revert_hardening.py apps/engine/change_engine/change_engine/tests/test_sec_021_virtual_field_options.py apps/engine/change_engine/change_engine/tests/test_sec_021_rq_worker_scope.py apps/engine/change_engine/change_engine/tests/test_bpl_050_value_keys.py apps/engine/change_engine/change_engine/tests/test_bpl_050_options_production.py -q
+        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_ce_sec_008_deploy_path_durability.py apps/engine/change_engine/change_engine/tests/test_ce_sec_008_review_fixes.py apps/engine/change_engine/change_engine/tests/test_ce_sec_011_non_ddl_lock_discipline.py apps/engine/change_engine/change_engine/tests/test_ce_sec_011_review_fixes.py apps/engine/change_engine/change_engine/tests/test_ce_sec_016_revert_hardening.py apps/engine/change_engine/change_engine/tests/test_sec_021_virtual_field_options.py apps/engine/change_engine/change_engine/tests/test_sec_021_rq_worker_scope.py apps/engine/change_engine/change_engine/tests/test_bpl_050_value_keys.py apps/engine/change_engine/change_engine/tests/test_bpl_050_options_production.py apps/engine/change_engine/change_engine/tests/test_bpl_050_close_the_row.py apps/engine/change_engine/change_engine/tests/test_bpl_050_direct_workflow.py apps/engine/change_engine/change_engine/tests/test_bpl_050_direct_changes.py -q
 
       # Live-only CE-SEC-005 suites run in real-bench.yml:
       # apps/engine/change_engine/change_engine/tests/test_ce_sec_005_real_bench.py

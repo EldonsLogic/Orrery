@@ -67,8 +67,9 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:8e379fae6d4cc2687077ff507cee71d351b5a01750a09321391ccfa5986d2499",
-                        "sha256:c6d0a8e188e045ab81de9ade5dd0e67d73d5d7207340c9085d262b95253a1b0e"),
+    # Renewed for the CMP-046 rewording of uae_answers_asked_again (the way out: save the draft, answer, save, post).
+    "DOCUMENT_LABELS": ("sha256:46a1417fc14f996d486367b38e3551fa708d99dff42d3276ab7655e34fe7bac8",
+                        "sha256:92f88536e8d0f7600aa24b54f687ceb3f66d5ea0c9e8c771004bf07d50d69a1e"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email

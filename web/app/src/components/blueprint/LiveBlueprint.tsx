@@ -7,6 +7,7 @@ import { Alert, Button } from '../../ui';
 import { patientFetch } from '../../demo/patient';
 import { WayOn } from '../../demo/WayOn';
 import { buildBlueprintView } from '../../blueprint/summary';
+import { readerOf } from '../../blueprint/access';
 import type { Blueprint } from '../../blueprint/types';
 import { access, type LiveServices } from '../../lib/live';
 import { parseOrigins, type Origins } from '../../blueprint/origins';
@@ -46,7 +47,7 @@ export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Prom
 }
 
 /** The draft the interview produced (WEB-062). Read-only: no price, gaps or decision until those services are connected. */
-export function LiveBlueprint({ services, roles, locale }: { services: LiveServices; roles: ReadonlyArray<string>; locale: string }) {
+export function LiveBlueprint({ services, roles, firstOwner = false, locale }: { services: LiveServices; roles: ReadonlyArray<string>; firstOwner?: boolean; locale: string }) {
   const t = useTranslations('blueprint');
   const td = useTranslations('demo');
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -78,7 +79,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
     try {
       return (
         <BlueprintDocument
-          view={buildBlueprintView(state.blueprint, { roleIds: roles }, locale)}
+          view={buildBlueprintView(state.blueprint, readerOf(state.blueprint, roles, firstOwner), locale)}
           origins={<><NotCovered data={state.notCovered} /><PlanOrigins origins={state.origins} fold /></>}
           locale={locale}
           fromAnswers

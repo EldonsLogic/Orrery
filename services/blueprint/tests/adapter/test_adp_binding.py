@@ -3,7 +3,7 @@
 The 0.3.0 samples (contracts/examples/compiled-artifact-v0-3-*.json) are the 0.1.0 samples with artifactSchema 0.3.0
 and each component bound to the fixture registry manifest of the same id and version (services/blueprint/fixtures/
 registry: certification.level and the manifest digest), resealed. test_bound_samples_are_derived_from_the_0_1_0_samples
-pins that derivation; the 0.1.0 samples stay unchanged for adapters that speak only 0.1 (ADR-0106 point 7).
+pins that derivation; the 0.1.0 samples keep their bytes and are named compiled-artifact-v0-1-*.json (ADR-0106 point 7).
 """
 import copy
 import json

@@ -243,6 +243,9 @@ def _rpc_calls():
     }
 
 
+# BPL-050: the direct field, property and workflow endpoints run on a dev or test machine only, so the site checks
+# below are seen on a test machine
+@mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
 class TestF1RpcOnAMappedSiteIsRefused(unittest.TestCase):
     def _run(self, bench, site, name, dep="dep_rpc"):
         doctype, call = _rpc_calls()[name]
@@ -303,6 +306,7 @@ class TestF1RpcOnAMappedSiteIsRefused(unittest.TestCase):
                     self.assertNotIn("SECRET", json.dumps(out))
                     self.assertIsNone(bench.db.row("dep_rpc"))
 
+    @mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})  # BPL-050: direct workflow: dev or test only
     def test_a_plain_bench_site_still_runs_under_its_own_name(self):
         for name in ("property_setter", "workflow", "report"):
             with self.subTest(rpc=name):

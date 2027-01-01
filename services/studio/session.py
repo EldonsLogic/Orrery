@@ -21,6 +21,8 @@ from tokens import layer_from_css, merge, resolve_tokens  # type: ignore  # noqa
 from adapter import testkit as tk  # type: ignore  # noqa: E402
 
 ENVIRONMENT = "sandbox"   # the fixture's manifests are 'tested'; production refuses them (CMP-COMP-003). See question 3.
+ARTIFACT_SCHEMAS = ["0.3.0"]  # the form Studio asks the compiler for: each component with its certification level (ADR-0106)
+CONTRACT_VERSION = "0.3.0"  # stated with every engine call; its minor has to match the artifact's (engine-adapter.md 4.3)
 TENANT = "t_studio"
 TENANT_SLUG = "studio-preview"
 HEX = re.compile(r"#[0-9A-Fa-f]{6}")
@@ -243,7 +245,8 @@ class Session:
         mp = mapping or self.mapping
         return compile_blueprint(copy.deepcopy(bp), registry or self.registry, copy.deepcopy(mp),
                                  environment=ENVIRONMENT, base=copy.deepcopy(base) if base is not None else None,
-                                 base_mapping=copy.deepcopy(mp) if base is not None else None)
+                                 base_mapping=copy.deepcopy(mp) if base is not None else None,
+                                 artifact_schemas=ARTIFACT_SCHEMAS)
 
     def compile(self) -> dict:
         with self._lock:
@@ -269,7 +272,7 @@ class Session:
 
     # ------------------------------------------------------------------ engine
     def _call(self, operation: str, payload: dict, where: str) -> dict:
-        resp = self.harness.call(operation, tk.ctx(TENANT), payload)
+        resp = self.harness.call(operation, tk.ctx(TENANT, version=CONTRACT_VERSION), payload)
         if not isinstance(resp, dict) or not resp.get("ok"):
             err = (resp or {}).get("error") or {} if isinstance(resp, dict) else {}
             raise StudioError(502, str(err.get("code") or "STUDIO-ENGINE-ERROR"), where, stage=operation,

@@ -12,7 +12,7 @@ import { CellView } from './Cells';
 import styles from './Records.module.css';
 
 export type RecordListProps = {
-  data: RecordsData; entityId: string; caller: Caller; initialQuery?: Partial<ListQuery>;
+  data: RecordsData; entityId: string; caller: Caller; /** The page of the export is open for this person (access/pages.ts). */ exports?: boolean; initialQuery?: Partial<ListQuery>;
   /** Which columns to show and in what order; search still reads them all. */
   arrange?: (columns: ListModel['columns']) => ListModel['columns'];
   /** What an empty list says, when it is not the general sentence. */
@@ -85,7 +85,7 @@ export function RecordListSkeleton() {
   );
 }
 
-export function RecordList({ data, entityId, caller, initialQuery, arrange = (c) => c, noneBody }: RecordListProps) {
+export function RecordList({ data, entityId, caller, exports = true, initialQuery, arrange = (c) => c, noneBody }: RecordListProps) {
   const t = useTranslations('records.list');
   const locale = useLocale();
   const [query, setQuery] = useState<ListQuery>({ ...defaultQuery, pageSize: LIST_PAGE_SIZE, ...initialQuery });
@@ -151,7 +151,7 @@ export function RecordList({ data, entityId, caller, initialQuery, arrange = (c)
           {model.createAction ? (
             <a className={linkButton('secondary')} href={recordHref(entityId, 'import')}><Icon name="upload" />{t('import')}</a>
           ) : null}
-          <a className={linkButton('secondary')} href={recordHref(entityId, 'export')}><Icon name="download" />{t('export')}</a>
+          {exports ? <a className={linkButton('secondary')} href={recordHref(entityId, 'export')}><Icon name="download" />{t('export')}</a> : null}
           {model.createAction ? (
             <a className={linkButton('primary')} href={recordHref(entityId, 'new')}><Icon name="plus" />{t('create')}</a>
           ) : null}

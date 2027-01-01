@@ -11,6 +11,8 @@ import { employees, runs } from './fixture';
 import { EgyptForms, ExportIndex, QatarWps, SaudiMudad, UaeWps } from './ExportViews';
 import { Payslip } from './Payslip';
 import { RunList, RunRecord } from './PayrollViews';
+import { readPlan } from '../../access/plan';
+import { samplePlan } from '../../access/sample';
 import { SideNav } from '../shell/SideNav';
 import { fixtureSession } from '../../lib/session';
 
@@ -272,14 +274,14 @@ describe.each(['en', 'ar'] as const)('payroll sidebar link and title (%s)', (loc
     if (fixtureSession.status !== 'ready') throw new Error('fixture session');
     return renderToStaticMarkup(
       <NextIntlClientProvider locale={locale} messages={{ shell: all.shell, marks: all.marks }} timeZone="UTC">
-        <SideNav claims={{ ...fixtureSession.claims, roles }} onNavigate={() => {}} />
+        <SideNav access={{ status: 'ready', plan: readPlan(samplePlan)! }} claims={{ ...fixtureSession.claims, roles }} onNavigate={() => {}} />
       </NextIntlClientProvider>,
     );
   };
-  it('links to payroll only for the payroll roles', () => {
-    for (const role of ['owner', 'payroll_officer', 'accountant']) expect(nav([role])).toMatch(/href="\/payroll\/?"/);
+  it('links to payroll only for the payroll roles that the plan has', () => {
+    for (const role of ['owner', 'accountant']) expect(nav([role])).toMatch(/href="\/payroll\/?"/);
     expect(nav(['owner'])).toContain(all.shell.nav.payroll);
-    expect(nav(['sales_rep'])).not.toMatch(/href="\/payroll/);
+    for (const role of ['sales_rep', 'payroll_officer']) expect(nav([role])).not.toMatch(/href="\/payroll/);
   });
   it('has a page title', () => {
     expect(all.pwa.pageTitle.payroll).toBeTruthy();

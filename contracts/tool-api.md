@@ -1,6 +1,6 @@
 # Tool API
 
-Version: 0.10.0
+Version: 0.10.1
 Status: draft
 Owner: eldon
 
@@ -152,7 +152,7 @@ Two optional request fields, set by the chat runtime and never by model-supplied
 | `unauthenticated` | No valid session (HTTP 401, since 0.4.0). Separate from `permission_denied`: the caller is not known, so nothing about roles or scope is said | no, sign in again |
 | `permission_denied` | Role/scope/field check failed (a hidden field answers `invalid_arguments`, section 4 step 5) | no |
 | `approval_required` | Call parked; see `approval` | no (wait) |
-| `guard_failed` | Workflow guard not satisfied | no |
+| `guard_failed` | Workflow guard not satisfied, or (said since 0.10.1) the record is in a state in which the applied plan does not allow this action: a move from another state, an edit or delete of a locked record. Nothing was written. Only for a record the caller may see; otherwise `not_found` | no |
 | `not_found` | Record missing or outside scope (indistinguishable on purpose) | no |
 | `conflict` | Record changed since read (version mismatch) | yes, re-read |
 | `idempotency_conflict` | Key reused with other arguments | no |
@@ -191,7 +191,7 @@ A business failure may add a `domain` block. The top-level `code`, `message_key`
 `stale_approval_state` ties to the action-policy record revision: the record changed after approval was requested, so the approval must be re-reviewed. Decision: [ADR-0036](../docs/decisions/ADR-0036-tool-api-domain-errors.md).
 
 ## 8. Audit fields (every call, success or failure)
-`audit_id`, `ts`, `tenant_id`, `user_id`, `role_ids` (the roles loaded in section 4 step 2, empty when none were), `roles_loaded` (whether step 2 was reached and answered: it tells a caller without roles from a call that ended before), `claimed_role_ids` (what the request said; it decides nothing), `denied_by` (one closed word for why the check of section 4 refused the call or its answer, else null; it never reaches the caller), `session_id`, `chat_turn_id`, `agent_id` (if any), `tool`, `tool_version`, `blueprint_revision`, `idempotency_key`, `arguments_hash` and redacted arguments, `status`, `error_code`, `approval_id`, `model_id` and `prompt_version` that proposed the call, `latency_ms`, `engine_refs` (ids of records touched). Written to the event stream as `tool.called` ([events.md](events.md)); immutable.
+`audit_id`, `ts`, `tenant_id`, `user_id`, `role_ids` (the roles loaded in section 4 step 2, empty when none were), `roles_loaded` (whether step 2 was reached and answered: it tells a caller without roles from a call that ended before), `claimed_role_ids` (what the request said; it decides nothing), `denied_by` (one closed word for why the check of section 4 refused the call or its answer, or, since 0.10.1, why the engine port wrote nothing; else null; it never reaches the caller), `session_id`, `chat_turn_id`, `agent_id` (if any), `tool`, `tool_version`, `blueprint_revision`, `idempotency_key`, `arguments_hash` and redacted arguments, `status`, `error_code`, `approval_id`, `model_id` and `prompt_version` that proposed the call, `latency_ms`, `engine_refs` (ids of records touched). Written to the event stream as `tool.called` ([events.md](events.md)); immutable.
 
 ## 9. Rate and budget limits
 - Per user, per tool, per tenant (token buckets). Defaults in `limits`, overridable by plan entitlements.

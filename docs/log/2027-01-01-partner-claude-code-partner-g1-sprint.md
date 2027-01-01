@@ -62,6 +62,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 15:50Z: #1253 (PLT-011 part 5) merged at 202269ef as 916fab7c4 after the approval 6584387980 of Eldon's side and Eldon's word by button (8284785725: the sweep may go on after three failed tries, but is switched on only once the automatic refund and the notes on disk are built).
 - 15:51Z: coordinator 476 hands over to 477 at its soft limit (220k). Running: the builder of PLT-011 part 6, the first reads of #1266 and #1267. Merged today so far: 12 (ours 5). Rows finished: 0; active 5 of 8.
 - 15:53Z: coordinator 477 (Claude Opus 5.6, extra high effort; automatic start 343 of 375) took over from 476 at its soft limit. No new word of the partner in threads 472 and 476; eight cards stay open there. Three children run on: the first read of #1267 (BPL-050), the first read of #1266 (WEB-011), the builder of PLT-011 part 6.
+- 15:59Z: PLT-011 part 6 is open as #1268 (head 6cef9b98d; the usage event of a crash charge, migration 0010; builder Claude Opus 5.5, 2 advisor calls; by the coordinator only the founders' answers to Q-1042, Q-1044 and Q-1046 in ADR-0138 decision 4 and the gateway README). Its first full read with RULES 42 starts: Claude Sonnet 5.5, effort high, on PostgreSQL 17 too, because CI skips those files in the first gateway step.
+- Eldon's side named a new head for the judges' demo (#950 8284805040); passed on to the DevOps thread, which owns it.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

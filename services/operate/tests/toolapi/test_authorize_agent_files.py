@@ -1,12 +1,12 @@
 """OPR-004, a file in a call and the one role of an agent together: the refusal of a file reads the same for a person and for
-the agent of that person. What the agent's one role refuses before the file stays that role's refusal. Made-up data."""
+the agent of that person. What either of the two is refused before the file is the answer instead. Made-up data."""
 import dataclasses
 import itertools
 
 import pytest
 from authz_world import args_for
 from test_authorize_agent_role import AGENT, TASK
-from test_authorize_agent_view import PLACES, bare, world
+from test_authorize_agent_view import PLACES, bare, first_no, world
 from test_authorize_files import rows, update  # noqa: F401 (a fixture)
 
 FILE = ("invalid_arguments", {"fields": ["/invoice_scan"], "reason": "file"}, "file_unproven")
@@ -59,7 +59,7 @@ def test_for_every_pair_of_roles_the_refusal_of_a_file_reads_as_for_the_person(p
             alone = heard(w, verb, args)
             w.member("rep", mine, other)
             person, agent = heard(w, verb, args), heard(w, verb, args, **AGENT)
-            assert agent == (person if alone[2] == "file_unproven" else alone), (mine, other, verb, args)
+            assert agent == (alone, person)[first_no(alone[2], person[2])], (mine, other, verb, args)
             seen |= {(alone[2], person[2])}
     assert w.data.calls == []
     assert {("file_unproven", x) for x in ("file_unproven", "field_hidden", "rows_incomplete", "scope_conflict")} <= seen

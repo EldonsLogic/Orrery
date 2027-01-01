@@ -174,25 +174,30 @@ class ToolAuthorizer:
     def _agent(person: _Check, role: str, tool, stored) -> Allowed:
         """An agent gets what its one role gives to somebody who holds nothing else, less whatever its person does not get.
         So the whole question is asked two times, by the same rules: for that role alone, whose answer makes the tool for the
-        engine, and for the person with all their roles, which can only take away. A refusal of a file says what to leave
-        out, so it is heard only when the person hears it too; else the person's own refusal is the answer."""
-        try:
-            own = _Check(person.req, person.plan, (role,), person.records).run(tool, stored)
-        except Denied as d:
-            if d.reason == "file_unproven":
-                person.run(tool, stored)
-            raise
-        whole = person.run(tool, stored)
+        engine, and for the person with all their roles, which can only take away. Of two refusals the one that came earlier
+        in the order of `run` is the answer, the role's when both came at the same question: so the agent hears nothing that
+        its person, or somebody with that role alone, would not have come to hear."""
+        given, refused = [], []
+        for check in (_Check(person.req, person.plan, (role,), person.records), person):
+            try:
+                given.append(check.run(tool, stored))
+            except Exception as e:  # what could not be read is a refusal too, and `_decide` makes one of it
+                refused.append((check.passed, e))
+        if refused:
+            raise min(refused, key=lambda r: r[0])[1]
+        own, whole = given
         return Allowed(own.tool, person.held, lambda result: own.disclose(whole.disclose(result)))
 
 
 class _Check:
-    """One decision. Nothing here outlives the call."""
+    """One decision. Nothing here outlives the call. `passed` counts the questions that were answered yes so far. They come in
+    one order that the tool and the arguments alone decide, so the counts of two callers can be compared (`_agent`)."""
 
     def __init__(self, req, plan, held, records):
         self.req, self.plan, self.held, self.records = req, plan, held, records
         self.places = {loc["id"]: loc for loc in plan.locations}
         self.linked: dict = {}  # entity -> the scope in which this caller may name its records
+        self.passed = 0
 
     def run(self, tool: dict, stored) -> Allowed:
         args, live = self.req.arguments, self.tool(self.req.tool)
@@ -200,7 +205,9 @@ class _Check:
         if canonical(mine) != canonical(tool):
             raise Denied("tool_changed")  # renamed, edited or of another revision or tenant
         roles = self.granting(mine)
+        self.passed += 1
         scope, entity = self.scope(mine, roles), mine["entity"]
+        self.passed += 1
         if entity is None:
             # reports, metrics and lists of the platform: their rows name no record that could be checked here
             if scope != COMPANY or any(self.hidden.of(self.held).values()):
@@ -277,14 +284,17 @@ class _Check:
             asked |= {at for n, at, v in given if n in ("filter.field", "order_by.field") and v in hidden}
         if asked:  # the caller may not know the field: the same answer as for one the input schema does not have
             raise Denied("field_hidden", "invalid_arguments", sorted(asked))
+        self.passed += 1
         if fixed & names:
             raise Denied("field_read_only", fields=[at for n, at, _ in given if n in fixed])
+        self.passed += 1
         if "id" in args:
             # rows carry no id, so a change sends them all: what this caller may not send would be lost
             for name in hidden | fixed:
                 table, _, field = name.partition(".")
                 if field and table in args and field in tool["input_schema"]["properties"][table]["items"]["properties"]:
                     raise Denied("rows_incomplete", fields=[f"/{table}"])
+        self.passed += 1
         return shown_less
 
     def check_records(self, tool: dict, scope: _Scope, hidden: frozenset, args: dict, stored) -> None:
@@ -292,13 +302,16 @@ class _Check:
         named = "id" in tool["input_schema"]["properties"]
         if action == "export" and (scope != COMPANY or hidden):
             raise Denied("export_not_provable")
+        self.passed += 1
         if named and not self.inside(entity, [args["id"]], scope):
             raise Denied("record", "not_found")
+        self.passed += 1
         if tool["kind"] == "read" or action == "export":
             return
         if not named and stored is not None and stored.get("status") == "ok" \
                 and not self.inside(entity, [stored["result"]["id"]], scope):
             raise Denied("record", "not_found")  # the record this key created has left the caller's scope
+        self.passed += 1
         leaves = list(_leaves(tool["input_schema"], args))
         # A person attaches only what they uploaded, and nothing here can prove that yet. An id sent back unchanged is no
         # exception: no look says which files a record holds, so "unchanged" would be the caller's word (ADR-0153, W4).
@@ -308,6 +321,7 @@ class _Check:
             files += [f"/{k}" for k in args if any("x-attachment" in c for c in (rows_of(fields[k]) or {}).values())]
         if files:
             raise Denied("file_unproven", "invalid_arguments", files)
+        self.passed += 1
         self.check_links([(s["x-entity-ref"], v, at) for s, v, at in leaves if "x-entity-ref" in s])
         typed = [(v, at, {self.places[o]["kind"] for o in s.get("enum") or () if o in self.places}) for s, v, at in leaves]
         self.check_place(scope, [t for t in typed if t[2]], new=not named)
@@ -348,6 +362,7 @@ class _Check:
                 ok = False
             if not ok:
                 raise Denied("linked_record", "not_found", [at for _, at in refs])
+            self.passed += 1
 
     def inside(self, entity: str, ids: list, scope: _Scope) -> bool:
         """True only when every id is a record of this tenant inside the scope."""

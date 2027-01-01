@@ -7,7 +7,8 @@ ending all sessions of a member raises the version, else a token works until it 
 exists yet, so no live tenant can pass this. Register the flag as `FlagDef(FLAG, category="agent_authority")`: off by default, and
 switching it on takes two people. An agent also needs its kill switch released, an active grant behind that switch
 (`runtime.kill_switch.RunGate`, the scheduler's own check: revoked, expired, another agent's or unreadable denies) and an
-exact yes of its grant for the tool and the move. No grant source is built (ADR-0062), so every agent call is denied.
+exact yes of its grant for the tool and the move. The store of grants is there (`identity/agent_store.py`, ADR-0120 item 7),
+the source that reads it for a tool call is not (ADR-0153), so every agent call is denied.
 
 An agent works with one role, whatever else its person holds (port duty (d)): `agent_role` reads on every call for whom the
 agent works and with which role, and the person must still have that role. A scheduled run has no session of its person, so
@@ -37,7 +38,8 @@ class ControlPlaneAccess:
     def __init__(self, identity, flags, *, kill_switch=None, agent_may=None, agent_task=None):
         """`kill_switch`: `runtime.kill_switch.KillSwitch`. `agent_may(tenant_id, agent_id, user_id, tool, move)` reads
         what the grant allows; `move` is the transition the call names, else None. `agent_task(tenant_id, agent_id)` reads
-        the `AgentTask` of the grant in force, live; never from the schedule or the call, which the runtime writes."""
+        the `AgentTask` of the grant in force, live; never from the schedule or the call, which the runtime writes. The role
+        stands in the grant's `terms`, which OPR-007 fills."""
         self._identity, self._flags, self._kill, self._agent_may = identity, flags, kill_switch, agent_may
         self._agent_task = agent_task
 

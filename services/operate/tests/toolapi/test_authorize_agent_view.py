@@ -14,6 +14,14 @@ from toolapi.authorize import Denied
 from toolapi.transition_call import narrow_transition
 
 PLACES = ("branch_jeddah",)
+# the questions in the order in which they are put, by the word that the audit keeps of a no
+ORDER = ("role", "scope_conflict", "scope_not_provable", "field_hidden", "field_read_only", "rows_incomplete",
+         "export_not_provable", "record", "file_unproven", "linked_record", "place")
+
+
+def first_no(*reasons):
+    """Of the refusals of the role alone and of the person, in this order: which one the agent has to hear."""
+    return min((ORDER.index(r), i) for i, r in enumerate(reasons) if r is not None)[1]
 
 
 def bare(bp):
@@ -105,8 +113,10 @@ def test_for_every_tool_and_every_pair_of_roles(bp, tmp_path, plan, replay):
                 where = (mine, other, tool["name"], args.get("transition_id"))
                 if isinstance(alone, Denied) or isinstance(person, Denied):
                     assert isinstance(agent, Denied), where
-                    if isinstance(alone, Denied) and alone.before:  # the refusal says what it says to somebody with that role alone
-                        assert agent.before and (agent.reason, agent.code, agent.fields) == (alone.reason, alone.code, alone.fields), where
+                    early = [d.reason if isinstance(d, Denied) and d.before else None for d in (alone, person)]
+                    if any(early):  # the refusal says what it says to whoever of the two is refused first
+                        said = (alone, person)[first_no(*early)]
+                        assert agent.before and (agent.reason, agent.code, agent.fields) == (said.reason, said.code, said.fields), where
                     continue
                 assert agent[0] == alone[0] & person[0], where
                 assert agent[1] == alone[1], where  # roles, scopes and named records for the engine

@@ -84,3 +84,25 @@ Tests: every test step of the `tests-engine` job from the security tests to the 
 form, one process per step: all green with the property setter test change (the BPL-050 step: 508 passed; the policy
 unit step: 13, 11 and 18 tests OK). No older test is answered by the new refusal; the property setter tests name a test
 machine. Docs, hygiene and secret checks pass. Not run here: the real bench (test_03 changed).
+
+## Fix round 1 (our first full read of #1263)
+- `apps/engine/change_engine/change_engine/tests/test_ce_sec_005_real_bench.py`: no mock import (the dev bench test
+  `test_integration_suite_has_zero_mocks` forbids one in the real-bench files). test_03 sets and removes the machine name
+  with `os.environ` through a small helper; one `addCleanup`, registered before the first change, puts the old value
+  back however the test ends. The refusal checks (field, property, revert) still run with no machine name set.
+- `apps/engine/change_engine/change_engine/tests/test_ce_sec_005_live_http.py`: the HTTP call of the direct property
+  endpoint in the SEC-021 test now asserts its answer: HTTP 200, `REJECTED` with `DIRECT_CHANGE_CLOSED`. The bench's
+  engine server has no machine name: neither the Compose files, the image nor its entrypoint set `CHANGE_ENGINE_ENV`
+  (the dev bench README says it stays unset), and the runner passes variables to the test process only.
+- `apps/engine/change_engine/change_engine/api/endpoints.py`: the docstring of `revert_configuration_change` names the
+  refusals (`adapter_rollback_only`; a direct field, property or workflow deployment on a machine that is not dev or
+  test). No code change.
+- `docs/runbooks/adapter-recovery-required.md`: the workflow, property and field revert bullet says where that revert
+  runs (a dev or test machine) and what it answers elsewhere.
+- ADR-0197 Context: "the only way the change endpoints allow".
+
+Tests: the dev bench test folder in its CI form (`python3 -m unittest discover -s tests -v` in `infra/dev/docker`):
+271 tests OK, 11 skipped. The five offline BPL-050 files: 188 passed. The three real-bench files offline: skipped
+cleanly. The CE-SEC-008 part 1 step: 496 passed; its SEC-021 worker scope file did not load here (a package missing
+locally, not in CI). Docs, hygiene and secret checks pass. Not run here: the real bench (test_03 and the HTTP assertion
+changed); the real-bench job proves them.

@@ -3621,6 +3621,10 @@ def revert_configuration_change(
       or removes Property Setter if no baseline existed. Marks ROLLED_BACK.
     - If Custom Field: soft-quarantines by setting hidden=1 and reqd=0 without dropping column.
       Marks QUARANTINED.
+    - BPL-050: a deployment the adapter made is refused (adapter_rollback_only); it goes back by its own rollback.
+      Inside the engine, on a machine that is not a dev or test machine, the revert of a direct field, property or
+      workflow deployment is refused with nothing written (DIRECT_CHANGE_CLOSED or DIRECT_WORKFLOW_CLOSED). A report
+      keeps its own checks.
     """
     user_roles = _resolve_caller_roles(kwargs)
 

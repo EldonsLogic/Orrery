@@ -11,8 +11,8 @@ derives a `field.reorder` for every field added to a type present in both revisi
 later). Without one, the engine places the new field by its own rule, which can differ from the approved order.
 The engine adapter checks every workflow write (ADR-0051, ADR-0193): one live workflow per type, no workflow it does not
 hold touched. It checks every field and property write the same way: only fields it placed, its record kept right, an
-undo that asks for approval. This record makes the adapter the only way a field, a property or a workflow changes on a
-customer's site.
+undo that asks for approval. This record makes the adapter the only way the change endpoints allow a field, a property or a
+workflow to change on a customer's site.
 
 ## Decision
 1. **A new field on a type the site holds needs its reorder.** It holds on the engine adapter in production

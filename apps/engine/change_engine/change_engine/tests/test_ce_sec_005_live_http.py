@@ -550,10 +550,15 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                         job.save()
                         queue.failed_job_registry.add(job, ttl=900, exc_string="sec021")
                         planted.append(own)
-                    self._rpc(
+                    # BPL-050: the bench's engine server runs with no machine name (CHANGE_ENGINE_ENV unset, counted as
+                    # production), so the direct property endpoint refuses over HTTP before any write
+                    status, body = self._rpc(
                         METHOD + "apply_property_setter_change", self._admin(), doctype="Sales Order",
                         fieldname="last_scanned_warehouse", property_name="options", value=options(twin),
                     )
+                    self.assertEqual(status, 200, body)
+                    self.assertEqual((body["message"]["status"], body["message"]["disposition"]),
+                                     ("REJECTED", "DIRECT_CHANGE_CLOSED"), body)
                     refused = execute_property_setter_deployment(
                         db=endpoints.FrappeDeploymentAdapter(), deployment_id=f"dep_ps_sec021_{self._run_tag}_{label[:3]}",
                         site_id=self._site, doctype="Sales Order", fieldname="last_scanned_warehouse",

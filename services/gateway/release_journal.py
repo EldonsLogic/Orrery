@@ -1,5 +1,5 @@
 """Budget hold releases on disk (PLT-011 part 7, Q-1044 A): a release the budget database did not confirm is written to
-a local folder before the gateway relies on it, and taken up again when a gateway process starts.
+a local folder before the gateway relies on it, and taken up again when a gateway process starts and by its sweeps.
 
 One small file per release, in the folder rules of the audit spool (ADR-0069, `spool/README.md`): an existing folder
 owned by the gateway's user with no rights for group or others (never created here: it may be an unmounted mount
@@ -15,7 +15,9 @@ when the database refused it for its content (`set_aside`).
 
 Writes and removals go through one writer thread in order, so a removal never overtakes its write. A caller waits for
 its write at most `wait_s`; removals are never waited for (a file left behind is taken up again and the database
-answers the repeat with its first result, by the operation id).
+answers the repeat with its first result, by the operation id). A write that failed or found the line full, and a
+removal that failed or found the line full, are owed and queued again by `retry` (the store's sweep); a removal asked
+for beats a write of the same release, so a release the database confirmed never gets its file back.
 """
 from __future__ import annotations
 
@@ -45,10 +47,13 @@ PREFIX = "budget-release."
 LOCK_SUFFIX = ".lock"
 RECORD_SUFFIX = ".rel"
 ASIDE_SUFFIX = ".aside"
-RECORD_MAX_BYTES = 4096
+RECORD_MAX_BYTES = 4096  # read at most this much (plus one byte) of a record: a record is far smaller
 ID_MAX_BYTES = 200
 _OWNER = re.compile(r"[0-9a-f]{16}")
 _OP = re.compile(r"op_[A-Za-z0-9_-]{1,64}")
+_BATCH = 64  # owners locked at once by a take-up, so many owners never exhaust the file descriptors
+_BAD_READS = 1000  # records per take-up not taken up (set aside, left, gone); the rest waits for a later take-up
+_LEFT_FOR_GOOD = ("region", "environment", "version")  # for another store: such an owner is looked at once per process
 _NAME = re.compile(r"budget-release\.([0-9a-f]{16})(?:\.(op_[A-Za-z0-9_-]{1,64})\.rel|\.lock)")
 
 
@@ -110,6 +115,11 @@ class ReleaseJournal:
         self._paths: dict[str, str] = {}  # op id -> its file, once synced (own or taken up)
         # Owner taken up -> (its lock fd, its op ids still on disk, whether files of it were left in place).
         self._taken: dict[str, tuple[int, set[str], bool]] = {}
+        # Owed to the disk, by op id: a write that failed or found the line full, or a removal that did (what, item).
+        self._owed: dict[str, tuple[str, object]] = {}
+        self._removing: set[str] = set()  # op ids whose removal was asked for and not yet done: their write is not owed
+        self._done_owners: set[str] = set()  # gone owners whose files are only for another store: not looked at again
+        self._said: set[str] = set()  # owners already named in a take-up's error line: named once per process
         self._queue: queue.Queue = queue.Queue(queue_max)
         self._pid = os.getpid()
         self._closed = False
@@ -135,10 +145,12 @@ class ReleaseJournal:
                 or not _short(release.tenant_id) or not _short(release.hold_id)):
             return None
         ticket = Ticket()
-        try:
-            self._queue.put_nowait(("write", release, ticket))
-        except queue.Full:
-            return None
+        with self._lock:
+            try:
+                self._queue.put_nowait(("write", release, ticket))
+            except queue.Full:  # owed: the next `retry` queues it again
+                self._owed[release.op_id] = ("write", release)
+                return None
         return ticket
 
     def forget(self, op_id: str) -> None:
@@ -153,13 +165,39 @@ class ReleaseJournal:
         with self._lock:
             return op_id in self._paths
 
+    def on_disk_count(self) -> int:
+        with self._lock:
+            return len(self._paths)
+
+    def retry(self, limit: int) -> int:
+        """Queues again at most `limit` owed writes and removals, oldest first; never blocks. Returns how many."""
+        if self._closed or os.getpid() != self._pid:
+            return 0
+        done = 0
+        with self._lock:  # under the lock, so a removal asked for meanwhile is queued after this write
+            for op_id, (what, item) in list(self._owed.items())[:limit]:
+                try:
+                    self._queue.put_nowait((what, item, Ticket() if what == "write" else None))
+                except queue.Full:
+                    break
+                del self._owed[op_id]
+                done += 1
+        return done
+
     def _later(self, what: str, op_id: str) -> None:
         if self._closed or os.getpid() != self._pid:
             return
-        try:
-            self._queue.put_nowait((what, op_id, None))
-        except queue.Full:  # its file stays: the next start takes it up and the database answers the repeat
-            _log.warning("budget release journal queue full, file left for the next start: op=%s", op_id)
+        with self._lock:
+            self._owed.pop(op_id, None)  # a removal beats a write of the same release
+            self._removing.add(op_id)
+            try:
+                self._queue.put_nowait((what, op_id, None))
+                full = False
+            except queue.Full:  # its file stays for now: owed, queued again by the next `retry`
+                self._owed[op_id] = (what, op_id)
+                full = True
+        if full:
+            _log.warning("budget release journal queue full, its removal waits for the next sweep: op=%s", op_id)
 
     def _run(self) -> None:
         while True:
@@ -168,7 +206,12 @@ class ReleaseJournal:
                 return
             try:
                 if what == "write":
-                    ticket._end(self._write(item))
+                    reason = self._write(item)
+                    if reason:
+                        with self._lock:  # owed, unless its removal was asked for meanwhile
+                            if item.op_id not in self._removing:
+                                self._owed[item.op_id] = ("write", item)
+                    ticket._end(reason)
                 else:
                     self._remove(item, aside=what == "aside")
             except Exception as exc:  # the thread never ends on one failure
@@ -184,8 +227,18 @@ class ReleaseJournal:
                                "key_id": self._key_id})
         data = body + b"\n" + _mac(self._k_mac, body).hex().encode() + b"\n"
         path = os.path.join(self.directory, f"{PREFIX}{self.owner}.{r.op_id}{RECORD_SUFFIX}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            fd = os.open(path, flags, 0o600)
+        except FileExistsError:  # our own name: on disk already, or what a failed write of it left
+            with self._lock:
+                if r.op_id in self._paths:
+                    return None
+            try:
+                os.unlink(path)
+                fd = os.open(path, flags, 0o600)
+            except OSError as exc:
+                return errno.errorcode.get(exc.errno, "OSError")
         except OSError as exc:
             return errno.errorcode.get(exc.errno, "OSError")
         try:
@@ -209,16 +262,28 @@ class ReleaseJournal:
 
     def _remove(self, op_id: str, *, aside: bool) -> None:
         with self._lock:
-            path = self._paths.pop(op_id, None)
+            path = self._paths.get(op_id)
+            self._owed.pop(op_id, None)
+            self._removing.discard(op_id)
         if path is None:
             return
         self._step("remove.before")
-        if aside:
-            os.rename(path, path + ASIDE_SUFFIX)
-            self._sync_folder()
-            _log.error("budget hold release refused by the store, its file set aside: op=%s", op_id)
-        else:
-            os.unlink(path)
+        try:
+            if aside:
+                with _quiet_gone():
+                    os.rename(path, path + ASIDE_SUFFIX)
+                self._sync_folder()
+                _log.error("budget hold release refused by the store, its file set aside: op=%s", op_id)
+            else:
+                with _quiet_gone():
+                    os.unlink(path)
+        except OSError:  # still on disk: owed, done by a later `retry`
+            with self._lock:
+                self._owed[op_id] = ("aside" if aside else "forget", op_id)
+                self._removing.add(op_id)
+            raise
+        with self._lock:
+            self._paths.pop(op_id, None)
         owner = _NAME.fullmatch(os.path.basename(path)).group(1)
         with self._lock:
             entry = self._taken.get(owner)
@@ -235,84 +300,137 @@ class ReleaseJournal:
 
     # ---------------------------------------------------------------- start
     def take_up(self, room: int) -> list[DiskRelease]:
-        """Takes up the releases of every owner whose lock is free (its process is gone), at most `room` of them: an
-        owner is taken whole or not at all. Its files stay where they are, under its lock, which this process then
-        holds until each is confirmed. A file torn, changed, renamed or not plainly ours is renamed aside; one of
-        another region, environment or version, or under a key that does not load, is left in place. One alarm each."""
-        owners: set[str] = set()
-        for name in os.listdir(self.directory):
-            m = _NAME.fullmatch(name)
-            if m and m.group(1) != self.owner:
-                owners.add(m.group(1))
+        """Takes up the releases of every owner whose lock is free (its process is gone, killed or closed), at most
+        `room` of them; called at start and by every sweep. What is taken stays on disk under the owner's lock, which
+        this process then holds until each is confirmed; what did not fit is taken by a later call, in parts. A file
+        torn, changed, renamed or not plainly ours is renamed aside; one of another region, environment or version,
+        under a key that does not load, or that cannot be read now is left in place. An owner whose files are all for
+        another store is looked at once per process, and each owner is named in an error line once per process.
+        Bounded per call: one listing of the folder and one more per group of `_BATCH` owners looked at with a free
+        lock, a lock try per owner not held or done, the records it takes (at most `room`) and at most `_BAD_READS`
+        others. Never holds the journal's lock while it reads the disk or loads a key. Raises OSError only when the
+        first listing fails."""
+        if room <= 0 or self._closed or os.getpid() != self._pid:
+            return []
+        with self._lock:
+            held = set(self._taken)
+        names = {m.group(1) for m in map(_NAME.fullmatch, os.listdir(self.directory)) if m}
+        owners = sorted(names - {self.owner} - held - self._done_owners, key=lambda o: (o in self._said, o))
         taken: list[DiskRelease] = []
-        aside: list[str] = []
-        left: dict[str, int] = {}
-        skipped = 0
-        for owner in sorted(owners):
+        notes = {"aside": [], "left": {}, "said": set(), "bad": 0, "room": 0, "keys": set()}
+        try:
+            for i in range(0, len(owners), _BATCH):
+                if len(taken) >= room or notes["bad"] >= _BAD_READS:
+                    break
+                self._take_batch(owners[i:i + _BATCH], room, taken, notes)
+        except OSError as exc:  # what was registered is returned all the same
+            _log.error("budget release journal could not finish a take-up: error=%s",
+                       errno.errorcode.get(exc.errno, "OSError"))
+        if notes["aside"]:
             try:
-                fd = self._take_lock(owner, create=True)
-            except OSError as exc:
-                _log.error("budget release journal could not look at an owner: owner=%s error=%s", owner,
-                           errno.errorcode.get(exc.errno))
-                continue
-            if fd is None:  # its process still runs (or another process takes it up now)
-                continue
-            self._step("take.locked")
-            found: list[tuple[DiskRelease, str]] = []
-            owner_left = 0
-            for name in sorted(os.listdir(self.directory)):  # listed only once the lock is held
-                m = _NAME.fullmatch(name)
-                if not m or m.group(1) != owner or not name.endswith(RECORD_SUFFIX):
-                    continue
-                path = os.path.join(self.directory, name)
-                release, why = self._read(path, owner, m.group(2))
-                if release is not None:
-                    found.append((release, path))
-                elif why in ("region", "environment", "version", "key", "unreadable"):
-                    left[why] = left.get(why, 0) + 1
-                    owner_left += 1
-                else:
-                    try:
-                        os.rename(path, path + ASIDE_SUFFIX)
-                        aside.append(f"{name}:{why}")
-                    except OSError:  # still there under its name: never taken up by this start, said, kept
-                        left["aside_failed"] = left.get("aside_failed", 0) + 1
-                        owner_left += 1
-            self._step("take.read")
-            mine = [(r, p) for r, p in found if r.op_id not in self._paths]
-            if len(taken) + len(mine) > room:
-                skipped += len(mine)
-                os.close(fd)
-                continue
-            with self._lock:
-                for r, p in mine:
-                    self._paths[r.op_id] = p
-                if mine:
-                    self._taken[owner] = (fd, {r.op_id for r, _ in mine}, bool(owner_left))
-            taken.extend(r for r, _ in mine)
-            if not mine:
-                if not owner_left:  # nothing of that owner is left to keep its lock for
-                    with _quiet():
-                        os.unlink(self._lock_path(owner))
-                os.close(fd)
-        if aside:
-            self._sync_folder()
-            _log.error("budget release journal set records aside at start, never taken up: count=%d files=%s",
-                       len(aside), ",".join(aside[:20]))
-        if left:
-            _log.error("budget release journal left records in place at start, not taken up: %s",
-                       " ".join(f"{k}={v}" for k, v in sorted(left.items())))
-        if skipped:
-            _log.error("budget release journal left releases on disk, more than this process keeps: count=%d",
-                       skipped)
+                self._sync_folder()
+            except OSError:  # a rename lost in a crash is set aside again by a later take-up
+                pass
+            _log.error("budget release journal set records aside, never taken up: count=%d files=%s",
+                       len(notes["aside"]), ",".join(notes["aside"][:20]))
+        new = notes["said"] - self._said
+        self._said |= new
+        left = {k: v for (owner, k), v in notes["left"].items() if owner in new}
+        counts: dict[str, int] = {}
+        for k, v in left.items():
+            counts[k] = counts.get(k, 0) + v
+        if counts:
+            _log.error("budget release journal left records in place, not taken up: %s",
+                       " ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+        if notes["room"] and new:
+            _log.error("budget release journal left releases on disk for a later take-up, more than this process "
+                       "keeps: count=%d", notes["room"])
         if taken:
-            _log.warning("budget release journal took up releases at start: count=%d", len(taken))
+            _log.warning("budget release journal took up releases: count=%d", len(taken))
         return taken
 
-    def _read(self, path: str, owner: str, op_id: str) -> tuple[DiskRelease | None, str]:
+    def _take_batch(self, owners: list[str], room: int, taken: list[DiskRelease], notes: dict) -> None:
+        locks: dict[str, int] = {}
+        try:
+            for owner in owners:
+                try:
+                    fd = self._take_lock(owner, create=True)
+                except OSError as exc:  # looked at again by the next take-up, named once per process
+                    if owner not in self._said:
+                        self._said.add(owner)
+                        _log.error("budget release journal could not look at an owner: owner=%s error=%s", owner,
+                                   errno.errorcode.get(exc.errno))
+                    continue
+                if fd is not None:  # None: its process still runs (or another process takes it up now)
+                    locks[owner] = fd
+            if not locks:
+                return
+            self._step("take.locked")
+            files: dict[str, list[tuple[str, str]]] = {}
+            for name in sorted(os.listdir(self.directory)):  # listed only once the locks are held
+                m = _NAME.fullmatch(name)
+                if m and m.group(1) in locks and name.endswith(RECORD_SUFFIX):
+                    files.setdefault(m.group(1), []).append((name, m.group(2)))
+            for owner in list(locks):
+                self._take_owner(owner, locks, files.get(owner, []), room, taken, notes)
+            self._step("take.read")
+        finally:
+            for fd in locks.values():  # every lock not registered goes
+                os.close(fd)
+
+    def _take_owner(self, owner: str, locks: dict[str, int], names: list[tuple[str, str]], room: int,
+                    taken: list[DiskRelease], notes: dict) -> None:
+        found: list[tuple[DiskRelease, str]] = []
+        for_good = later = 0  # files left for another store; files left, or not read, for a later take-up
+        for name, op_id in names:
+            if len(taken) + len(found) >= room or notes["bad"] >= _BAD_READS:
+                later += 1
+                notes["room"] += len(taken) + len(found) >= room
+                continue
+            path = os.path.join(self.directory, name)
+            release, why = self._read(path, owner, op_id, notes["keys"])
+            if release is not None:
+                found.append((release, path))
+                continue
+            notes["bad"] += 1
+            if why == "gone":
+                continue
+            if why in _LEFT_FOR_GOOD or why in ("key", "unreadable"):
+                for_good += why in _LEFT_FOR_GOOD
+                later += why not in _LEFT_FOR_GOOD
+                notes["left"][(owner, why)] = notes["left"].get((owner, why), 0) + 1
+                notes["said"].add(owner)
+                continue
+            try:
+                os.rename(path, path + ASIDE_SUFFIX)
+                notes["aside"].append(f"{name}:{why}")
+            except OSError:  # still there under its name: never taken up by this call, said, kept
+                later += 1
+                notes["left"][(owner, "aside_failed")] = notes["left"].get((owner, "aside_failed"), 0) + 1
+                notes["said"].add(owner)
+        if later and notes["room"]:
+            notes["said"].add(owner)
+        with self._lock:
+            if self._closed:  # close() has let go of the locks it knew: this one goes too
+                return
+            mine = [(r, p) for r, p in found if r.op_id not in self._paths]
+            for r, p in mine:
+                self._paths[r.op_id] = p
+            if mine:
+                self._taken[owner] = (locks.pop(owner), {r.op_id for r, _ in mine}, bool(for_good or later))
+        taken.extend(r for r, _ in mine)
+        if not mine and not (for_good or later):  # nothing of that owner is left to keep its lock for
+            with _quiet():
+                os.unlink(self._lock_path(owner))
+        if not mine and not later and for_good:
+            self._done_owners.add(owner)
+
+    def _read(self, path: str, owner: str, op_id: str, bad_keys: set) -> tuple[DiskRelease | None, str]:
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        except OSError as exc:  # a link is not ours; any other error is a failing look: left for a later start
+        except OSError as exc:  # a link is not ours; gone is gone; any other error is a failing look: left for later
+            if exc.errno == errno.ENOENT:
+                return None, "gone"
             return None, "not_ours" if exc.errno == errno.ELOOP else "unreadable"
         try:
             if not plainly_ours(os.fstat(fd)):
@@ -323,7 +441,7 @@ class ReleaseJournal:
         finally:
             os.close(fd)
         parts = data.split(b"\n")
-        if len(data) > RECORD_MAX_BYTES or len(parts) != 3 or parts[2] != b"":
+        if len(parts) != 3 or parts[2] != b"":
             return None, "torn"
         body = parse_body(parts[0])
         if body is None:
@@ -335,7 +453,10 @@ class ReleaseJournal:
         if body.get("env") != self.environment:
             return None, "environment"
         key_id = body.get("key_id")
-        if not key_id_ok(key_id) or not (key_id == self._key_id or self._ring.loads(key_id)):
+        if not key_id_ok(key_id) or key_id in bad_keys:
+            return None, "key"
+        if not (key_id == self._key_id or self._ring.loads(key_id)):  # a key that fails is tried once per take-up
+            bad_keys.add(key_id)
             return None, "key"
         k_mac = self._k_mac if key_id == self._key_id else self._ring.derived(key_id)[1]
         if not hmac.compare_digest(_mac(k_mac, parts[0]).hex().encode(), parts[1]):
@@ -388,7 +509,8 @@ class ReleaseJournal:
 
     def close(self, timeout_s: float = 2.0) -> bool:
         """Lets the writer finish what is queued (at most `timeout_s`), then lets go of every lock: files still on disk
-        are taken up by the next process that starts with this folder. True if the writer finished."""
+        are taken up by the next sweep of a process still running with this folder, or the next start. True if the
+        writer finished."""
         if self._closed or os.getpid() != self._pid:
             return False
         self._closed = True
@@ -432,3 +554,8 @@ class _quiet:
 
     def __exit__(self, kind, exc, tb) -> bool:
         return kind is not None and issubclass(kind, OSError)
+
+
+class _quiet_gone(_quiet):
+    def __exit__(self, kind, exc, tb) -> bool:
+        return kind is not None and issubclass(kind, FileNotFoundError)

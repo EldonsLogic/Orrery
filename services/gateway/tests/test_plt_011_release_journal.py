@@ -108,6 +108,20 @@ class Case(unittest.TestCase):
             os.close(fd)
         os.close(j._lock_fd)
 
+    def gone_plain(self, j: ReleaseJournal) -> None:
+        self.open_journals.append(j)
+        self.gone(j)
+
+    def settle(self, j: ReleaseJournal, owner: str | None = None, op_id: str | None = None) -> None:
+        """Waits until the writer has let go of `owner` (all its part confirmed) or written `op_id` down."""
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            with j._lock:
+                if (owner is None or owner not in j._taken) and (op_id is None or op_id in j._paths):
+                    return
+            time.sleep(0.01)
+        self.fail("the writer did not get there")
+
     def child(self, job: str, step: str) -> int:
         proc = subprocess.run([sys.executable, "-c", CHILD, str(GATEWAY_PARENT), self.dir, job, step],
                               capture_output=True, text=True, timeout=60)
@@ -235,6 +249,137 @@ class WriteTests(Case):
         self.assertEqual(self.files(), [])
         self.assertEqual(len(self.files(rj.ASIDE_SUFFIX)), 1)
         self.assertIn("op=op_0001", logs.output[0])
+
+
+class OwedTests(Case):
+    """Writes and removals that failed or found the line full are owed and queued again by `retry` (the sweep)."""
+
+    def test_a_write_that_failed_is_written_by_retry_once_the_disk_heals(self) -> None:
+        j = self.journal()
+        full = [True]
+        j._hook = lambda name: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")) \
+            if name == "write.written" and full[0] else None
+        self.assertFalse(j.submit(rel(1)).wait(5))
+        self.assertEqual(self.files(), [])
+        full[0] = False
+        self.assertEqual(j.retry(10), 1)
+        self.settle(j, op_id="op_0001")
+        self.assertEqual(len(self.files()), 1)
+        self.assertEqual(j.retry(10), 0)  # nothing owed any more
+
+    def test_a_write_left_behind_under_its_own_name_is_written_again(self) -> None:
+        j = self.journal()
+        real_unlink = rj.os.unlink
+        j._hook = lambda name: (_ for _ in ()).throw(OSError(errno.EIO, "io")) if name == "write.written" else None
+        with mock.patch.object(rj.os, "unlink", side_effect=OSError(errno.EIO, "io")):
+            self.assertFalse(j.submit(rel(1)).wait(5))  # its half file could not be removed
+        self.assertEqual(len(self.files()), 1)
+        j._hook = None
+        rj.os.unlink = real_unlink
+        self.assertEqual(j.retry(10), 1)
+        self.settle(j, op_id="op_0001")
+        j.close()
+        self.assertEqual(self.journal().take_up(10), [rel(1)])  # whole, signed, taken up
+
+    def test_a_removal_beats_a_write_of_the_same_release(self) -> None:
+        j = self.journal()
+        gate = threading.Event()
+
+        def slow_then_fail(name: str) -> None:
+            if name == "write.written":
+                gate.wait(5)
+                raise OSError(errno.ENOSPC, "full")
+        j._hook = slow_then_fail
+        ticket = j.submit(rel(1))
+        j.forget("op_0001")  # the database confirmed it while the write was under way
+        gate.set()
+        self.assertFalse(ticket.wait(5))
+        j._hook = None
+        self.assertEqual(j.retry(10), 0)  # never written again
+        j.close()
+        self.assertEqual(self.files(), [])
+
+    def test_a_full_line_owes_the_write_and_the_removal_with_one_line_each(self) -> None:
+        j = self.journal(queue_max=1)
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        j._hook = lambda name: gate.wait(5) if name == "write.written" else None
+        first = j.submit(rel(1))  # the writer holds it, waiting for the disk
+        time.sleep(0.1)
+        j.submit(rel(2))  # fills the line
+        self.assertIsNone(j.submit(rel(3)))  # not queued: owed
+        with self.assertLogs(LOG, logging.WARNING) as logs:
+            j.forget("op_0001")  # its removal does not fit: owed
+        self.assertIn("queue full, its removal waits for the next sweep: op=op_0001", logs.output[0])
+        gate.set()
+        self.assertTrue(first.wait(5))
+        self.settle(j, op_id="op_0002")
+        self.assertEqual(j.retry(10), 1)  # the write of op_0003 (the line holds one)
+        self.settle(j, op_id="op_0003")
+        self.assertEqual(j.retry(10), 1)  # then the removal of op_0001
+        j.close()
+        self.assertEqual(sorted(f.split(".")[2] for f in self.files()), ["op_0002", "op_0003"])
+
+    def test_a_removal_that_did_not_fit_is_never_replaced_by_a_failed_write(self) -> None:
+        j = self.journal(queue_max=1)
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        first = [True]
+
+        def slow_then_fail(name: str) -> None:
+            if name == "write.written" and first[0]:
+                first[0] = False
+                gate.wait(5)
+                raise OSError(errno.ENOSPC, "full")
+        j._hook = slow_then_fail
+        j.submit(rel(1))  # under way, then fails
+        time.sleep(0.1)
+        j.submit(rel(2))  # fills the line
+        with self.assertLogs(LOG, logging.WARNING):
+            j.forget("op_0001")  # confirmed; its removal does not fit: owed
+        gate.set()
+        self.settle(j, op_id="op_0002")
+        while j.retry(10):
+            time.sleep(0.05)
+        j.close()
+        self.assertEqual(sorted(f.split(".")[2] for f in self.files()), ["op_0002"])
+
+    def test_a_removal_asked_for_drops_an_owed_write_at_once(self) -> None:
+        j = self.journal()
+        full = [True]
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def disk(name: str) -> None:
+            if name == "write.written" and full[0]:
+                raise OSError(errno.ENOSPC, "full")
+            if name == "write.written" and not gate.is_set():
+                gate.wait(5)
+        j._hook = disk
+        self.assertFalse(j.submit(rel(1)).wait(5))  # owed
+        full[0] = False
+        j.submit(rel(2))  # the writer waits on the disk with this one
+        time.sleep(0.1)
+        j.forget("op_0001")  # confirmed: queued behind op_0002
+        self.assertEqual(j.retry(10), 0)  # its write is no longer owed
+        gate.set()
+        j.close()
+        self.assertEqual(sorted(f.split(".")[2] for f in self.files()), ["op_0002"])
+
+    def test_a_removal_that_failed_is_done_by_retry(self) -> None:
+        j = self.journal()
+        self.write(j, rel(1))
+        with mock.patch.object(rj.os, "unlink", side_effect=OSError(errno.EIO, "io")), \
+                self.assertLogs(LOG, logging.ERROR):
+            j.forget("op_0001")
+            end = time.monotonic() + 5
+            while "op_0001" not in j._owed and time.monotonic() < end:
+                time.sleep(0.01)
+        self.assertEqual(len(self.files()), 1)
+        self.assertEqual(j.retry(10), 1)
+        j.close()
+        self.assertEqual(self.files(), [])
 
 
 class StartTests(Case):
@@ -384,14 +529,21 @@ class StartTests(Case):
                 for name in os.listdir(self.dir):
                     os.unlink(os.path.join(self.dir, name))
 
-    def test_more_than_room_leaves_the_owner_on_disk_with_one_line(self) -> None:
+    def test_more_than_room_is_taken_up_in_parts_with_one_line(self) -> None:
         a = self.journal()
         self.write(a, rel(1), rel(2))
         self.gone(a)
+        b = self.journal()
         with self.assertLogs(LOG, logging.ERROR) as logs:
-            self.assertEqual(self.journal().take_up(1), [])
-        self.assertIn("more than this process keeps: count=2", logs.output[0])
-        self.assertEqual(self.journal().take_up(2), [rel(1), rel(2)])
+            self.assertEqual(b.take_up(1), [rel(1)])  # the first part; the rest stays on disk under b's hold
+        self.assertIn("more than this process keeps: count=1", "\n".join(logs.output))
+        self.assertEqual(len(self.files()), 2)
+        self.assertEqual(self.journal().take_up(2), [])  # b holds that owner's lock
+        self.assertEqual(b.take_up(2), [])  # b waits until its part is confirmed
+        b.forget("op_0001")
+        self.settle(b, a.owner)
+        with self.assertNoLogs(LOG, logging.ERROR):  # named once per process
+            self.assertEqual(b.take_up(2), [rel(2)])  # the rest, by the next sweep
 
     def bad(self, change) -> tuple[list[DiskRelease], list[str]]:
         a = self.journal()
@@ -421,10 +573,185 @@ class StartTests(Case):
                 taken, logs = self.bad(change)
                 self.assertEqual(taken, [rel(1)])
                 self.assertEqual(len(self.files(rj.ASIDE_SUFFIX)), 1)
-                self.assertEqual(sum("set records aside at start" in line for line in logs), 1)
+                self.assertEqual(sum("set records aside, never taken up" in line for line in logs), 1)
                 for name in os.listdir(self.dir):
                     os.unlink(os.path.join(self.dir, name))
                 self.open_journals.clear()
+
+    def test_a_link_a_bad_key_id_a_bad_time_or_an_extra_field_is_set_aside_or_left(self) -> None:
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(os.rmdir, elsewhere)
+        long_key = "k" * 300  # a key the provider would load, but no record may name
+
+        def link(path: str, j: ReleaseJournal) -> None:  # a link at the name, to a whole signed record
+            moved = os.path.join(elsewhere, "r")
+            os.rename(path, moved)
+            self.addCleanup(os.unlink, moved)
+            os.symlink(moved, path)
+
+        def signed(old: bytes, new: bytes, key: str = "k1"):
+            def change(path: str, j: ReleaseJournal) -> None:
+                body = Path(path).read_bytes().split(b"\n")[0].replace(old, new)
+                Path(path).write_bytes(body + b"\n" + rj._mac(j._ring.derived(key)[1], body).hex().encode() + b"\n")
+            return change
+        cases = {"link": (link, "aside"),
+                 "key_id": (signed(b'"key_id":"k1"', f'"key_id":"{long_key}"'.encode(), long_key), "key=1"),
+                 "at_ms_negative": (signed(b'"at_ms":1700000000002', b'"at_ms":-1'), "aside"),
+                 "at_ms_text": (signed(b'"at_ms":1700000000002', b'"at_ms":"1700000000002"'), "aside"),
+                 "at_ms_bool": (signed(b'"at_ms":1700000000002', b'"at_ms":true'), "aside"),
+                 "extra": (signed(b'"v":1}', b'"v":1,"zz":5}'), "aside")}
+        for what, (change, outcome) in cases.items():
+            with self.subTest(what):
+                a = self.journal(keys=Keys(known=("k1", long_key)))
+                self.write(a, rel(1), rel(2))
+                self.gone(a)
+                change(os.path.join(self.dir, f"budget-release.{a.owner}.op_0002.rel"), a)
+                with self.assertLogs(LOG, logging.WARNING) as logs:
+                    taken = self.journal(keys=Keys(known=("k1", long_key))).take_up(100)
+                self.assertEqual(taken, [rel(1)])
+                if outcome == "aside":
+                    self.assertEqual(len(self.files(rj.ASIDE_SUFFIX)), 1)
+                else:
+                    self.assertIn(f"not taken up: {outcome}", "\n".join(logs.output))
+                for j in self.open_journals:
+                    j.close(0.5)
+                self.open_journals.clear()
+                for name in os.listdir(self.dir):
+                    os.unlink(os.path.join(self.dir, name))
+
+    def test_a_big_file_is_read_only_up_to_the_bound_and_never_taken_up(self) -> None:
+        taken, logs = self.bad(lambda p, j: Path(p).write_bytes(Path(p).read_bytes() + b"x" * 10_000))
+        self.assertEqual(taken, [rel(1)])
+        self.assertIn(":torn", "\n".join(logs))
+
+    def test_a_later_take_up_takes_a_gone_owner_and_looks_at_foreign_files_once(self) -> None:
+        b = self.journal()
+        a = self.journal()
+        self.write(a, rel(1), rel(2))
+        self.assertEqual(b.take_up(100), [])  # a still runs
+        path = os.path.join(self.dir, f"budget-release.{a.owner}.op_0002.rel")
+        body = Path(path).read_bytes().split(b"\n")[0].replace(b'"region":"r1"', b'"region":"r2"')
+        Path(path).write_bytes(body + b"\n" + rj._mac(a._ring.derived("k1")[1], body).hex().encode() + b"\n")
+        self.gone(a)
+        with self.assertLogs(LOG, logging.ERROR) as logs:
+            self.assertEqual(b.take_up(100), [rel(1)])  # the sweep of b, after a went
+        self.assertIn("not taken up: region=1", "\n".join(logs.output))
+        b.forget("op_0001")
+        self.settle(b, a.owner)
+        reads = []
+        real_read = b._read
+        with mock.patch.object(b, "_read", lambda *args: reads.append(args) or real_read(*args)), \
+                self.assertNoLogs(LOG, logging.WARNING):
+            self.assertEqual(b.take_up(100), [])
+            self.assertEqual(b.take_up(100), [])
+        self.assertEqual(reads, [(path, a.owner, "op_0002", set())])  # once more, then never again, never said
+
+    def test_a_take_up_reads_at_most_the_bound_of_records_it_cannot_take(self) -> None:
+        a = self.journal()
+        self.write(a, *(rel(n) for n in range(1, 5)))
+        self.gone(a)
+        for n in (1, 2, 3):
+            Path(self.dir, f"budget-release.{a.owner}.op_{n:04d}.rel").write_bytes(b"")
+        b = self.journal()
+        with mock.patch.object(rj, "_BAD_READS", 2), self.assertLogs(LOG, logging.ERROR):
+            self.assertEqual(b.take_up(100), [])  # two set aside, the rest waits
+            self.assertEqual(len(self.files(rj.ASIDE_SUFFIX)), 2)
+            self.assertEqual(b.take_up(100), [rel(4)])  # the third set aside, the good one taken
+        self.assertEqual(len(self.files(rj.ASIDE_SUFFIX)), 3)
+
+    def test_what_a_take_up_registered_is_returned_when_a_later_step_fails(self) -> None:
+        a = self.journal()
+        self.write(a, rel(1), rel(2))
+        self.gone(a)
+        Path(self.dir, f"budget-release.{a.owner}.op_0002.rel").write_bytes(b"")  # set aside, then the sync fails
+        b = self.journal()
+        with mock.patch.object(b, "_sync_folder", side_effect=OSError(errno.EIO, "io")), \
+                self.assertLogs(LOG, logging.ERROR):
+            self.assertEqual(b.take_up(100), [rel(1)])
+        self.assertTrue(b.on_disk("op_0001"))
+
+    def test_a_file_gone_between_the_listing_and_the_read_is_not_said(self) -> None:
+        a = self.journal()
+        self.write(a, rel(1), rel(2))
+        self.gone(a)
+        target = f"budget-release.{a.owner}.op_0002.rel"
+        real = rj.os.open
+
+        def opening(path, *args):
+            if isinstance(path, str) and path.endswith(target):
+                raise FileNotFoundError(errno.ENOENT, "gone")
+            return real(path, *args)
+        with mock.patch.object(rj.os, "open", opening), self.assertNoLogs(LOG, logging.ERROR):
+            self.assertEqual(self.journal().take_up(100), [rel(1)])
+
+    def test_a_close_during_a_take_up_keeps_no_lock(self) -> None:
+        a = self.journal()
+        self.write(a, rel(1))
+        self.gone(a)
+        b = self.journal()
+        b._hook = lambda name: b.close() if name == "take.locked" else None
+        b.take_up(100)
+        self.assertEqual(self.journal().take_up(100), [rel(1)])
+
+    def test_owners_never_looked_at_come_before_the_bound_is_spent_on_old_ones(self) -> None:
+        ids = iter(["0" * 16, "f" * 16, "1" * 16, "2" * 16])
+        with mock.patch.object(rj.secrets, "token_hex", lambda n: next(ids)):
+            a = self.journal()  # owner 000..., sorts first
+            b = self.journal()
+        self.write(a, rel(1))
+        self.gone(a)
+        target = f"budget-release.{a.owner}.op_0001.rel"
+        real = rj.os.open
+
+        def opening(path, *args):
+            if isinstance(path, str) and path.endswith(target):
+                raise OSError(errno.EIO, "io")  # cannot be read now: looked at again by every take-up
+            return real(path, *args)
+        with mock.patch.object(rj.os, "open", opening), mock.patch.object(rj, "_BAD_READS", 1):
+            with self.assertLogs(LOG, logging.ERROR):
+                self.assertEqual(b.take_up(100), [])
+            with mock.patch.object(rj.secrets, "token_hex", lambda n: next(ids)):
+                c = ReleaseJournal(self.dir, region="r1", keys=Keys(), environment="test")  # owner 111...
+            self.write(c, rel(2))
+            self.gone_plain(c)
+            self.assertEqual(b.take_up(100), [rel(2)])
+
+    def test_a_key_that_does_not_load_is_tried_once_per_take_up(self) -> None:
+        a = self.journal(keys=Keys(current="k7", known=("k1", "k7")))
+        self.write(a, rel(1), rel(2))
+        self.gone(a)
+        keys = Keys()  # k7 does not load here
+        loads: list[str] = []
+        real = keys.load
+        keys.load = lambda key_id: loads.append(key_id) or real(key_id)
+        with self.assertLogs(LOG, logging.ERROR):
+            self.assertEqual(self.journal(keys=keys).take_up(100), [])
+        self.assertEqual(loads.count("k7"), 1)
+
+    def test_a_second_copy_of_a_release_under_another_owner_is_taken_once_the_first_is_confirmed(self) -> None:
+        a = self.journal()
+        self.write(a, rel(1))
+        self.gone(a)
+        c = self.journal()
+        self.write(c, rel(1))  # the same release, written again by another process
+        self.gone(c)
+        b = self.journal()
+        self.assertEqual(b.take_up(100), [rel(1)])
+        b.forget("op_0001")
+        self.settle(b, min(a.owner, c.owner))
+        self.assertEqual(b.take_up(100), [rel(1)])  # the copy: the database answers the repeat
+        b.forget("op_0001")
+        b.close()
+        self.assertEqual(self.files(), [])
+
+    def test_a_take_up_after_close_takes_nothing_and_keeps_no_lock(self) -> None:
+        a = self.journal()
+        self.write(a, rel(1))
+        self.gone(a)
+        b = self.journal()
+        b.close()
+        self.assertEqual(b.take_up(100), [])
+        self.assertEqual(self.journal().take_up(100), [rel(1)])
 
     def test_another_region_environment_version_or_a_missing_key_is_left_in_place(self) -> None:
         def other(field: bytes, value: bytes):

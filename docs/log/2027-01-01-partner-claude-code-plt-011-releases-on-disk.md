@@ -45,3 +45,25 @@ built without a release journal behaves as before and says so once at its start.
 ## Tests
 - PostgreSQL 17, `REQUIRE_PG_TESTS=1`: every `test_plt_011*.py` green, none skipped; the rest of the gateway tests
   green. Each new check switched off once in a copy: 35 of 35 caught by a named test.
+
+## Fix round 1 (first full read of #1270)
+- Every sweep now takes up the releases on disk of processes gone since the start, before it writes down or charges
+  anything, with the room left; so a replacement that starts before the old process stops keeps the old process's
+  releases. A take-up that fails is logged once and never stops the sweep. An owner whose files are only for another
+  store is looked at once per process, and each owner is named once per process; one take-up reads a bounded number
+  of records (the ones it takes, and 1,000 others). What would pass the 10,000 is taken up in parts.
+- A write that failed or did not fit in the line, and a removal that failed or did not fit, are owed and queued again
+  by each sweep (at most 256); a removal asked for beats a write of the same release. A file is forgotten only once
+  its removal worked; a write that finds its own half file replaces it.
+- The write is queued before the store's second try, and removed if that try lands. The error line says "not yet on
+  disk" while the write may still land. `close` names the releases not on disk in one line; a release that fails while
+  the store closes is reported in the same words.
+- The size check on reading a record is gone (the read itself is bounded; the check protected nothing more). The lock
+  file clean-up stays: it is correct and tested, and the sweep's take-up relies on it.
+- README: the two supported setups (one shared folder per host, or a volume of its own per process with the old
+  process stopped first), what each keeps and can lose. Run book (gateway-audit-spool-markers.md): a section for
+  budget release files set aside. ADR-0138 decision 4: the sentences the fix made untrue.
+- Tests: 31 new tests; 26 fail on the code before the fix, the other 5 guard behaviour that was already right (a
+  process still running, room that came back, a link or bad fields in a record, a big file, a second copy) and fail
+  when their check is switched off. Each new guard switched off once in a copy: 35 of 37 caught; the 2 others are a
+  second closed check with the same effect as the first, and the read bound, which only bounds memory.

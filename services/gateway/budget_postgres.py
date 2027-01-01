@@ -18,6 +18,7 @@ import asyncio
 import json
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime, timedelta
+import errno
 import logging
 import math
 import os
@@ -100,6 +101,8 @@ _FLUSH_ON_CALL_S = 0.25
 # Held-back sweeps that count for one kept release (its own write failed in them while the database took writes); the
 # sweep in which every release still kept has this many goes on (README, "A release that failed").
 _SWEEP_WAITS = 3
+# Owed writes and removals of the release journal that one sweep queues again (part 7).
+_JOURNAL_RETRY = 256
 # SQLSTATE classes of a write that tell the database is out or takes no writes now (connection, read only, login,
 # missing right or object, resources, system error, shutting down): such a failure never counts against the waits,
 # unless another write of the same sweep went through.
@@ -290,9 +293,9 @@ class PostgresBudgetStore(BudgetStore):
         self._refused: set[str] = set()
         self._latch_log = LatchLog(_log)
         # Releases the database did not confirm and that are not written down there yet, by operation id: (tenant,
-        # hold). Also on disk when `release_journal` is given (part 7), and then taken up again at the next start;
-        # without it a restart loses them and their holds are charged their estimate at the TTL, as before slice C2
-        # (README). Written down by the tenant's next reservation or by `sweep`; never refuses anyone.
+        # hold). Also on disk when `release_journal` is given (part 7), and then taken up by another process's sweep or
+        # start; without it a restart loses them and their holds are charged their estimate at the TTL, as before slice
+        # C2 (README). Written down by the tenant's next reservation or by `sweep`; never refuses anyone.
         self._releases: dict[str, tuple[str, str]] = {}
         # By the same operation id: when a sweep last tried to write it (monotonic), and when a reservation did, so each
         # tries the releases it never tried first, then the one it tried longest ago. Two turn orders: a reservation's
@@ -311,6 +314,9 @@ class PostgresBudgetStore(BudgetStore):
         # next pass, so one tenant never takes the step from the others. Only tenants still listed are kept.
         self._settle_failed: set[str] = set()
         self._journal = release_journal
+        self._closing = False  # set by `close` under `_pending_lock`: a release kept after it reports itself
+        self._taking = threading.Lock()  # one take-up at a time; an overlapping sweep waits (a reservation never)
+        self._take_failed = False  # a take-up that fails is logged once until one works again
         if release_journal is None:
             _log.warning("budget hold releases that fail are kept in memory only, no release journal: region=%s",
                          region)
@@ -320,21 +326,30 @@ class PostgresBudgetStore(BudgetStore):
 
     def close(self) -> None:
         with self._pending_lock:
-            lost = tuple(self._pending.values())
-            releases = tuple(self._releases.items())
+            self._closing = True
         if self._journal is not None:
             self._journal.close()  # lets the queued writes finish (bounded), then its locks go
+        with self._pending_lock:
+            lost = tuple(self._pending.values())
+            releases = tuple(self._releases.items())
+        off_disk = [op for op, _ in releases if self._journal is not None and not self._journal.on_disk(op)]
+        if off_disk:
+            _log.error("budget hold releases not on disk at close: count=%d ops=%s", len(off_disk),
+                       ",".join(off_disk[:20]))
         for charge in lost:  # never written to the store: lost with this process (README)
             _log.error("unsettled budget charge lost at close, never written to the store: tenant=%s charge=%s "
                        "reason=lost_at_close", charge.tenant_id, charge.charge_id)
         for op_id, (tenant_id, hold_id) in releases:
-            if self._journal is not None and self._journal.on_disk(op_id):  # the next start takes it up
-                _log.warning("budget hold release left on disk at close, taken up at the next start: tenant=%s "
-                             "hold=%s", tenant_id, hold_id)
-            else:  # its hold counts until its TTL, then is charged its estimate
-                _log.error("budget hold release lost at close, never written to the store: tenant=%s hold=%s",
-                           tenant_id, hold_id)
+            self._say_at_close(op_id, tenant_id, hold_id)
         self._db.close()
+
+    def _say_at_close(self, op_id: str, tenant_id: str, hold_id: str) -> None:
+        if self._journal is not None and self._journal.on_disk(op_id):  # the next start takes it up
+            _log.warning("budget hold release left on disk at close, taken up at the next start: tenant=%s "
+                         "hold=%s", tenant_id, hold_id)
+        else:  # its hold counts until its TTL, then is charged its estimate
+            _log.error("budget hold release lost at close, never written to the store: tenant=%s hold=%s",
+                       tenant_id, hold_id)
 
     def _check_tenant(self, tenant_id: str) -> None:
         try:
@@ -442,30 +457,46 @@ class PostgresBudgetStore(BudgetStore):
         return row["released"]
 
     def _keep_release(self, op_id: str, tenant_id: str, hold_id: str, asked_ms: int) -> None:
-        # One short try to write it down (a release that waited for its hold's lock fails while this lands), else kept
-        # in this process, and on disk with a journal: synced before this returns, or an alarm. Never raises.
+        # With a journal and room, queued for the disk first, so its write runs while the store gets one short try to
+        # write it down (a release that waited for its hold's lock fails while this lands); a try that lands removes
+        # the file again. Else kept in this process, and on disk: synced before this returns, or an alarm. Never raises.
+        submitted, ticket = False, None
+        if self._journal is not None:
+            with self._pending_lock:
+                submitted = not self._closing and len(self._releases) < _MAX_KEPT_RELEASES
+            if submitted:  # None when not queued: a full line makes it owed, written by the next sweep
+                ticket = self._journal.submit(DiskRelease(op_id, tenant_id, hold_id, asked_ms))
         try:
             self._write_release(op_id, tenant_id, hold_id, self._attempt_s)
+            if self._journal is not None:
+                self._journal.forget(op_id)  # queued after its write, so the file never outlives the confirm
             return
         except _Refused:
             _log.error("budget hold release refused by the store, not retried: tenant=%s hold=%s", tenant_id, hold_id)
+            if self._journal is not None:
+                self._journal.set_aside(op_id)
             return
         except Exception:
             pass
-        ticket = None
         with self._pending_lock:
-            if len(self._releases) >= _MAX_KEPT_RELEASES:
-                kept = False
-            else:
+            closing = self._closing
+            kept = not closing and (submitted or len(self._releases) < _MAX_KEPT_RELEASES)
+            if kept and self._journal is not None and not submitted:  # room came back during the try: queued
+                submitted = True  # here, before it is listed, so a later removal never overtakes its write
+                ticket = self._journal.submit(DiskRelease(op_id, tenant_id, hold_id, asked_ms))
+            if kept:
                 self._releases[op_id] = (tenant_id, hold_id)
-                kept = True
-                if self._journal is not None:  # queued with it, so a removal after a confirm never overtakes it
-                    ticket = self._journal.submit(DiskRelease(op_id, tenant_id, hold_id, asked_ms))
-        if kept and self._journal is not None:  # waited for outside the lock: a slow disk never stops a reservation
+        if submitted and not closing:  # waited for outside the lock: a slow disk never stops a reservation
             if ticket is None or not ticket.wait(self._journal.wait_s):
-                _log.error("budget hold release not on disk, kept in this process only: tenant=%s hold=%s reason=%s",
-                           tenant_id, hold_id, "not_queued" if ticket is None else ticket.reason)
-        if kept:
+                why = "not_queued" if ticket is None else ticket.reason
+                state = "not yet on disk, its write may still land" if why == "timeout" else "not on disk"
+                _log.error("budget hold release %s, kept in this process: tenant=%s hold=%s reason=%s", state,
+                           tenant_id, hold_id, why)
+        if closing:  # after the close took its list: said here, in the same words
+            if ticket is not None:
+                ticket.wait(self._journal.wait_s)
+            self._say_at_close(op_id, tenant_id, hold_id)
+        elif kept:
             _log.warning("budget hold release kept in this process, retried later: tenant=%s hold=%s", tenant_id,
                          hold_id)
         else:  # fail closed: the hold counts until its TTL, then is charged its estimate
@@ -538,7 +569,9 @@ class PostgresBudgetStore(BudgetStore):
                        for key, has_cap in zip(("cost", "tokens"), capped)))
 
     def sweep(self) -> tuple[str, ...]:
-        """Tries once to write down each release this process kept (none started after `deadline_s`), then, in the
+        """With a release journal, first takes up the releases on disk of processes gone since (part 7, never raises);
+        tries once to write down each release this process kept (none started after `deadline_s`), queues again the
+        journal's writes and removals that failed (at most `_JOURNAL_RETRY`), then, in the
         database: retries at most 50 written-down releases; prunes finished unsettled rows; charges sent holds past
         their TTL their estimate once and ends unsent ones free, except a hold whose release is written down and
         still due (it waits for its release); each charge owes one `estimate_charged` alert in the same transaction
@@ -557,7 +590,11 @@ class PostgresBudgetStore(BudgetStore):
         depend on it. At most 1000 holds or rows per step and call, so run it on a schedule (`BudgetHousekeeper`)."""
         with self._pending_lock:
             began = self._sweep_counts
+        if self._journal is not None:
+            self._take_up_more()
         failures, written = self._flush_releases(None, self._deadline_s, _MAX_KEPT_RELEASES, every=True)
+        if self._journal is not None:
+            self._journal.retry(_JOURNAL_RETRY)  # after the flush: only what is still kept goes to the disk again
         coded = any(s is not None and str(s).startswith(_NO_WRITE_STATES) for s in failures.values())
         counts = bool(failures) and (not coded or written > 0) and self._takes_writes()
         with self._pending_lock:
@@ -588,6 +625,28 @@ class PostgresBudgetStore(BudgetStore):
         rows = self._db.call("sweep", "SELECT * FROM gateway_budget.sweep($1, $2, $3)",
                              (self.region, self._retention, self._keep), self._deadline_s)
         return tuple(row[0] for row in rows)
+
+    def _take_up_more(self) -> None:
+        """Takes up releases on disk of processes gone since this one started (or left for room), before the sweep
+        writes down or charges anything, into the same list; never raises and never stops the sweep. The room is
+        read under the lock and the releases added under it after the disk was read, without a second look: a
+        release kept meanwhile by a failed `release` may pass the 10,000 by that many."""
+        with self._taking:  # an overlapping sweep waits here, so it never charges a hold whose release is being read
+            on_disk = self._journal.on_disk_count()
+            with self._pending_lock:
+                room = _MAX_KEPT_RELEASES - max(len(self._releases), on_disk)
+            try:
+                found = self._journal.take_up(room)
+            except Exception as exc:
+                if not self._take_failed:
+                    _log.error("budget release journal take-up failed in the sweep: region=%s error=%s", self.region,
+                               errno.errorcode.get(getattr(exc, "errno", None) or 0, type(exc).__name__))
+                self._take_failed = True
+                return
+            self._take_failed = False
+            with self._pending_lock:
+                for r in found:
+                    self._releases.setdefault(r.op_id, (r.tenant_id, r.hold_id))
 
     def _takes_writes(self) -> bool:
         """Whether the database answers (one attempt) and takes writes: not read only and not a standby."""

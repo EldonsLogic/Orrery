@@ -13,12 +13,14 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plt_011_pg as pg  # noqa: E402
 import test_plt_011_postgres as base  # noqa: E402
 from test_plt_011_release_journal import Keys  # noqa: E402
 from gateway import BudgetStoreUnavailable  # noqa: E402
+from gateway import budget_postgres  # noqa: E402
 from gateway import release_journal as rj  # noqa: E402
 from gateway.release_journal import DiskRelease, ReleaseJournal  # noqa: E402
 
@@ -89,6 +91,25 @@ class JournalCase(base.PgCase):
         with self.assertRaises(BudgetStoreUnavailable):
             store.release(hold.hold_id, tenant_id=tenant)
         return down
+
+    def kill(self, store) -> None:
+        """Its process is killed: its writer stops where it is and the kernel lets go of its locks, nothing else."""
+        j = store._journal
+        j._closed = True
+        j._queue.put(("stop", None, None))
+        j._thread.join(5)
+        for fd, _, _ in j._taken.values():
+            os.close(fd)
+        os.close(j._lock_fd)
+
+    def wait_on_disk(self, store, op_id: str) -> None:
+        end = time.monotonic() + 5
+        while not store._journal.on_disk(op_id):
+            self.assertLess(time.monotonic(), end, "the file never came")
+            time.sleep(0.01)
+
+    def hold_state(self, hold) -> list[tuple]:
+        return rows("SELECT state FROM gateway_budget.hold WHERE hold_id = $1", hold.hold_id)
 
     def stop(self, store) -> None:
         """Its process stops: nothing it kept in memory survives, its locks go."""
@@ -204,7 +225,8 @@ class ReleaseOnDiskTests(JournalCase):
             start = time.monotonic()
             down = self.fail_release(store, hold)
         self.assertLess(time.monotonic() - start, store._journal.wait_s + 0.5)
-        self.assertIn(f"not on disk, kept in this process only: tenant=t_a hold={hold.hold_id} reason=timeout",
+        self.assertIn("not yet on disk, its write may still land, kept in this process: "
+                      f"tenant=t_a hold={hold.hold_id} reason=timeout",
                       "\n".join(logs.output))
         down.clear()
         start = time.monotonic()
@@ -225,6 +247,252 @@ class ReleaseOnDiskTests(JournalCase):
         self.assertIn("reason=ENOSPC", "\n".join(logs.output))
         self.assertEqual(len(store._releases), 1)  # as today: kept in memory, retried
         self.assertEqual(self.files(), [])
+
+    def test_a_replacement_started_first_takes_the_old_processs_release_up_in_its_sweep(self) -> None:
+        old = self.store()
+        new = self.store()  # the replacement starts while the old process still runs: nothing to take up yet
+        self.assertEqual(new._releases, {})
+        hold = self.sent_hold(old)
+        self.fail_release(old, hold)
+        (op_id,) = old._releases
+        self.stop(old)  # then the old process stops
+        db().advance(700)  # past the TTL: the replacement's sweep takes the release up and writes it down first
+        self.assertEqual(new.sweep(), ())
+        self.assertEqual(releases(), [(op_id, "t_a", hold.hold_id, False, "released")])
+        self.assertEqual(self.hold_state(hold), [("released",)])
+        self.assertEqual(db().totals("tenant", "t_a", "t_a"), ([0, 0], [0, 0]))
+        new._journal.close()
+        self.assertEqual(self.files(), [])
+
+    def test_a_sweep_takes_nothing_of_a_process_that_still_runs(self) -> None:
+        live = self.store()
+        hold = self.sent_hold(live)
+        self.fail_release(live, hold)
+        (op_id,) = live._releases
+        other = self.store()
+        db().advance(700)
+        other.sweep()
+        self.assertEqual(other._releases, {})
+        self.assertTrue(live._journal.on_disk(op_id))
+        self.assertEqual(len(self.files()), 1)
+
+    def test_a_failed_write_is_written_by_the_next_sweep_and_a_kill_then_loses_nothing(self) -> None:
+        store = self.store()
+        full = [True]
+
+        def disk(name: str) -> None:
+            if name == "write.written" and full[0]:
+                raise OSError(28, "full")
+        store._journal._hook = disk
+        hold = self.sent_hold(store)
+        with self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:
+            down = self.fail_release(store, hold)
+        self.assertIn(f"not on disk, kept in this process: tenant=t_a hold={hold.hold_id} reason=ENOSPC",
+                      "\n".join(logs.output))
+        (op_id,) = store._releases
+        self.assertEqual(self.files(), [])
+        full[0] = False  # the disk heals; the database is still out
+        with self.assertRaises(BudgetStoreUnavailable), self.assertLogs("gateway.budget_postgres", logging.WARNING):
+            store.sweep()
+        self.wait_on_disk(store, op_id)
+        self.assertEqual(len(self.files()), 1)
+        self.kill(store)
+        down.clear()
+        other = self.store()
+        self.assertEqual(other._releases, {op_id: ("t_a", hold.hold_id)})
+        db().advance(700)
+        self.assertEqual(other.sweep(), ())
+        self.assertEqual(self.hold_state(hold), [("released",)])
+
+    def test_the_file_is_queued_before_the_second_try_and_goes_when_that_try_lands(self) -> None:
+        store = self.store()
+        hold = self.sent_hold(store)
+        real, seen = store._db.call, []
+
+        def calls(op, sql, args, deadline_s):
+            if op == "release":
+                raise BudgetStoreUnavailable("budget store unavailable")
+            if op == "record_release":  # the second try: the write to disk is already under way
+                end = time.monotonic() + 2
+                while not self.files() and time.monotonic() < end:
+                    time.sleep(0.01)
+                seen.append(len(self.files()))
+            return real(op, sql, args, deadline_s)
+        store._db.call = calls
+        with self.assertRaises(BudgetStoreUnavailable):
+            store.release(hold.hold_id, tenant_id="t_a")
+        self.assertEqual((seen, store._releases), ([1], {}))
+        self.assertTrue(store._journal.close())
+        self.assertEqual(self.files(), [])  # the try landed: its file went
+        self.assertEqual([r[3:] for r in releases()], [(False, "released")])
+
+    def test_a_kill_after_the_second_try_landed_and_before_the_file_went_is_a_harmless_repeat(self) -> None:
+        store = self.store()
+        store._journal._hook = lambda name: (_ for _ in ()).throw(OSError(5, "io")) if name == "remove.before" \
+            else None  # confirmed, then killed before the file went
+        hold = self.sent_hold(store)
+        self.out(store, "release")
+        with self.assertRaises(BudgetStoreUnavailable):
+            store.release(hold.hold_id, tenant_id="t_a")
+        ((op_id, *_),) = releases()
+        store._journal._thread.join(0.5)
+        self.kill(store)
+        self.assertEqual(len(self.files()), 1)
+        other = self.store()
+        self.assertEqual(list(other._releases), [op_id])
+        other.sweep()
+        self.assertEqual(releases(), [(op_id, "t_a", hold.hold_id, False, "released")])  # one row, one end
+        other._journal.close()
+        self.assertEqual(self.files(), [])
+
+    def test_a_release_the_second_try_refuses_has_its_file_set_aside(self) -> None:
+        store = self.store()
+        hold = self.sent_hold(store)
+        real = store._db.call
+
+        def calls(op, sql, args, deadline_s):
+            if op == "release":
+                raise BudgetStoreUnavailable("budget store unavailable")
+            if op == "record_release":
+                end = time.monotonic() + 2
+                while not self.files() and time.monotonic() < end:
+                    time.sleep(0.01)
+                raise budget_postgres._Refused("refused")
+            return real(op, sql, args, deadline_s)
+        store._db.call = calls
+        with self.assertRaises(BudgetStoreUnavailable), self.assertLogs("gateway.budget_postgres", logging.ERROR):
+            store.release(hold.hold_id, tenant_id="t_a")
+        with self.assertLogs("gateway.release_journal", logging.ERROR):
+            store._journal.close()
+        self.assertEqual((self.files(), len(self.files(rj.ASIDE_SUFFIX))), ([], 1))
+
+    def test_a_release_queued_for_the_disk_is_kept_even_if_the_list_filled_meanwhile(self) -> None:
+        store = self.store()
+        hold = self.sent_hold(store)
+        real = store._db.call
+
+        def calls(op, sql, args, deadline_s):
+            if op == "release":
+                raise BudgetStoreUnavailable("budget store unavailable")
+            if op == "record_release":  # another release fills the list while this one tries
+                store._releases["op_other"] = ("t_a", "hold_other")
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(op, sql, args, deadline_s)
+        store._db.call = calls
+        with mock.patch.object(budget_postgres, "_MAX_KEPT_RELEASES", 1), self.assertRaises(BudgetStoreUnavailable), \
+                self.assertLogs("gateway.budget_postgres", logging.WARNING):
+            store.release(hold.hold_id, tenant_id="t_a")
+        (name,) = self.files()
+        self.assertIn(name.split(".")[2], store._releases)  # its file is never one that nobody keeps
+        del store._releases["op_other"]
+
+    def test_a_release_kept_because_room_came_back_during_its_try_goes_to_the_disk_too(self) -> None:
+        store = self.store()
+        hold = self.sent_hold(store)
+        store._releases["op_other"] = ("t_a", "hold_other")  # the list is full when the release fails
+        real = store._db.call
+
+        def calls(op, sql, args, deadline_s):
+            if op == "release":
+                raise BudgetStoreUnavailable("budget store unavailable")
+            if op == "record_release":  # a flush frees a place while this one tries
+                store._releases.pop("op_other", None)
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(op, sql, args, deadline_s)
+        store._db.call = calls
+        with mock.patch.object(budget_postgres, "_MAX_KEPT_RELEASES", 1), self.assertRaises(BudgetStoreUnavailable), \
+                self.assertLogs("gateway.budget_postgres", logging.WARNING):
+            store.release(hold.hold_id, tenant_id="t_a")
+        (op_id,) = store._releases
+        self.wait_on_disk(store, op_id)
+        self.assertEqual(len(self.files()), 1)
+
+    def test_an_overlapping_sweep_waits_for_a_take_up_and_never_charges_its_holds(self) -> None:
+        other = self.store()
+        store = self.store()
+        hold = self.sent_hold(store)
+        self.fail_release(store, hold)
+        self.stop(store)  # gone after `other` started
+        db().advance(700)
+        reached, gate = threading.Event(), threading.Event()
+        self.addCleanup(gate.set)
+
+        def pause(name: str) -> None:
+            if name == "take.read" and not gate.is_set():
+                reached.set()
+                gate.wait(10)
+        other._journal._hook = pause
+        first = threading.Thread(target=other.sweep)
+        first.start()
+        self.assertTrue(reached.wait(5))
+        second = threading.Thread(target=other.sweep)
+        second.start()
+        second.join(0.5)
+        self.assertTrue(second.is_alive())  # waits for the take-up
+        self.assertEqual(self.hold_state(hold), [("open",)])
+        gate.set()
+        first.join(10)
+        second.join(10)
+        self.assertEqual(self.hold_state(hold), [("released",)])
+
+    def test_close_names_in_one_line_the_releases_not_on_disk(self) -> None:
+        store = self.store()
+        store._journal._hook = lambda name: (_ for _ in ()).throw(OSError(28, "full")) if name == "write.written" \
+            else None
+        hold = self.sent_hold(store)
+        with self.assertLogs("gateway.budget_postgres", logging.WARNING):
+            self.fail_release(store, hold)
+        (op_id,) = store._releases
+        with self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:
+            store.close()
+        self.assertEqual(sum(f"releases not on disk at close: count=1 ops={op_id}" in line for line in logs.output), 1)
+
+    def test_a_release_that_ends_while_the_store_closes_stands_in_the_close_report(self) -> None:
+        store = self.store()
+        hold = self.sent_hold(store)
+        real = store._db.call
+
+        def calls(op, sql, args, deadline_s):
+            if op == "release":
+                raise BudgetStoreUnavailable("budget store unavailable")
+            if op == "record_release":  # the process closes while the release still tries the database
+                threading.Thread(target=store.close).start()
+                end = time.monotonic() + 2
+                while not store._journal._closed and time.monotonic() < end:
+                    time.sleep(0.01)
+                time.sleep(0.2)
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(op, sql, args, deadline_s)
+        store._db.call = calls
+        with self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:
+            with self.assertRaises(BudgetStoreUnavailable):
+                store.release(hold.hold_id, tenant_id="t_a")
+        self.assertIn(f"left on disk at close, taken up at the next start: tenant=t_a hold={hold.hold_id}",
+                      "\n".join(logs.output))
+        self.assertEqual(store._releases, {})
+
+    def test_a_take_up_that_fails_never_stops_the_sweep_and_is_said_once(self) -> None:
+        store = self.store()
+        store._journal.take_up = lambda room: (_ for _ in ()).throw(OSError(5, "io"))
+        with self.assertLogs("gateway.budget_postgres", logging.ERROR) as logs:
+            self.assertEqual(store.sweep(), ())
+            self.assertEqual(store.sweep(), ())
+            logging.getLogger("gateway.budget_postgres").error("end")
+        self.assertEqual(sum("take-up failed in the sweep: region=r1 error=EIO" in line for line in logs.output), 1)
+
+    def test_a_sweep_counts_the_files_it_holds_against_the_room(self) -> None:
+        other = self.store()
+        store = self.store()
+        hold = self.sent_hold(store)
+        self.fail_release(store, hold)
+        self.stop(store)  # a process gone after `other` started left one release on disk
+        other._journal._paths["op_dropped"] = "x"  # a file whose removal was dropped, still held
+        with mock.patch.object(budget_postgres, "_MAX_KEPT_RELEASES", 1):
+            other.sweep()
+        self.assertEqual(self.hold_state(hold), [("open",)])  # no room: left on disk
+        del other._journal._paths["op_dropped"]
+        other.sweep()  # room again: taken up and written down
+        self.assertEqual(self.hold_state(hold), [("released",)])
 
     def test_without_a_journal_it_behaves_as_before_and_says_so_once(self) -> None:
         with self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:

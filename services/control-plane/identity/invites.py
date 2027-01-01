@@ -3,8 +3,8 @@ that the accepting person has verified, creatable only by a caller holding the
 invite permission. The permission is resolved here for the verified caller from
 the injected RoleResolver (the tenant's assignment store), never taken as input, and counts only through a role for
 the whole company. An open invite can be withdrawn. It lets nobody in either once its sender has left, was removed or
-paused, or has no account any more, or once the company was suspended, also after the lift (`Repository.invite_refused`),
-and it never brings back somebody who left after it was sent. Somebody who was in the company before waits until their old roles are gone (IDN-093). Only the secret's hash is stored, and audit records the channel kind, never the address."""
+paused, has no account or no right to invite any more, has a new second factor or was signed out as stolen, or once the
+company was suspended, also after the lift (`Repository.invite_refused`), and it never brings back somebody who left after it was sent. Somebody who was in the company before waits until their old roles are gone (IDN-093). Only the secret's hash is stored, and audit records the channel kind, never the address."""
 
 import secrets
 
@@ -17,6 +17,8 @@ from .tokens import AccessClaims, own_tenant
 DEFAULT_INVITE_TTL = 72 * 3600
 MAX_INVITE_TTL = 7 * 24 * 3600
 CHANNEL_KINDS = frozenset({"email", "phone"})
+REFUSED = {"ended": "IDN-032", "person_gone": "IDN-010", "channel_not_verified": "IDN-033", "company_closed": "IDN-011",
+           "not_inserted": "IDN-034"}  # what the store answers; everything else is IDN-031
 
 
 class InviteService:
@@ -68,22 +70,13 @@ class InviteService:
         with self.idn.decision("invite.accept", Realm.CUSTOMER, person_id, None) as ctx:
             if not isinstance(secret, str) or not 0 < len(secret) <= 256:
                 raise IdentityError("IDN-031")
-            h = secret_hash(secret)
-            invite = self.idn.repo.get_invite(h)
-            refused = "unknown" if invite is None else self.idn.repo.invite_refused(invite)
+            h, repo = secret_hash(secret), self.idn.repo
+            invite = repo.get_invite(h)
+            refused = "unknown" if invite is None else (
+                repo.invite_refused(invite) or ("ended" if invite.expires_at <= self.idn.now() else None)
+                or repo.joining_refused(invite, person_id))
             if refused:
-                raise IdentityError("IDN-031", refused)
-            now = self.idn.now()
-            if invite.expires_at <= now:
-                raise IdentityError("IDN-032")
-            person = self.idn.repo.get_person(person_id)
-            if person is None or not person.active:
-                raise IdentityError("IDN-010")
-            if invite.channel not in person.verified_channels:
-                raise IdentityError("IDN-033")
-            tenant = self.idn.repo.get_tenant(invite.tenant_id)
-            if tenant is None or tenant.status not in OPEN_TENANT:
-                raise IdentityError("IDN-011")
+                raise IdentityError(REFUSED.get(refused, "IDN-031"), refused)
             if self.idn.repo.get_membership(person_id, invite.tenant_id) is not None:
                 raise IdentityError("IDN-034")
             left = self.idn.repo.left_at(person_id, invite.tenant_id)
@@ -96,15 +89,21 @@ class InviteService:
                 if resolve_roles(self.idn.roles, invite.tenant_id, person_id):
                     raise IdentityError("IDN-093")
                 ctx.clear()
+            # Nobody tells identity when a right is lost in the role store, so it is asked here. A no ends the invite for
+            # good. If that cannot be read it is IDN-012, and the invite stays as it is.
+            if not has_invite_permission(resolve_permissions(self.idn.roles, invite.tenant_id, invite.created_by)):
+                repo.note_right_lost(h, self.idn.now())
+                raise IdentityError("IDN-031", "sender_may_not_invite")
             version = self.idn.next_session_version(person_id, invite.tenant_id)
             now = self.idn.now()
             membership = Membership(person_id, invite.tenant_id, invited_by=invite.created_by,
                                     created_at=now, session_version=version, invites_from_session=version)
-            # one write (SEC-026): the invite is asked again and used, and the membership stored only if there is
-            # none, its version is above the high-water mark, and the person has not left since the invite
+            # one write (SEC-026): the invite, the person and the company are asked again, the invite is used, and the
+            # membership stored only if there is none, its version is above the high-water mark, and the person has not
+            # left since the invite. The two questions to the role store are asked right before it, not in it.
             refused = self.idn.repo.accept_invite(h, now, membership)
             if refused:
-                raise IdentityError({"ended": "IDN-032", "not_inserted": "IDN-034"}.get(refused, "IDN-031"), refused)
+                raise IdentityError(REFUSED.get(refused, "IDN-031"), refused)
             self.idn.audit.record(at=now, action="membership.create", decision="allow",
                                   code="OK", realm=Realm.CUSTOMER.value, subject=person_id,
                                   tenant=invite.tenant_id)

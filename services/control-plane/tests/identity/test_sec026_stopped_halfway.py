@@ -109,8 +109,8 @@ ACTS = {
     "signs out everywhere": ("p-acct", everywhere, True),
     "given a role with a second factor": ("p-acct", moves(ROLE_GRANT, "p-acct", ADMIN), False),
     "given another role": ("p-acct", moves(ROLE_GRANT, "p-acct", SALES), False),
-    "a role taken": ("p-admin", moves(ROLE_REMOVE, "p-admin", ADMIN), False),
-    "an owner role taken": ("p-owner2", moves(ROLE_REMOVE, "p-owner2", OWNER), False),
+    "a role taken": ("p-admin", moves(ROLE_REMOVE, "p-admin", ADMIN), True),
+    "an owner role taken": ("p-owner2", moves(ROLE_REMOVE, "p-owner2", OWNER), True),
 }
 
 
@@ -395,16 +395,16 @@ def test_a_log_that_fails_does_not_stop_it(two_places, log):
 
 
 @pytest.mark.parametrize("name, when", [("families_for", lambda person, tenant: tenant == "t-a"), ("mark_signed_out", lambda *a: True),
-                                        ("revoke_family", lambda family: True)])
+                                        ("end_invites", lambda *a: True), ("revoke_family", lambda family: True)])
 @pytest.mark.parametrize("act", ["everywhere", "a new second factor"])
 def test_another_step_that_fails_spares_no_company(two_places, name, when, act):
-    w = two_places
+    w, marks = two_places, ("mark_signed_out", "end_invites")  # each act has one; every row ends the invites as well
     others = w.login("p-acct", "t-b")
     fails(w, name, when)
     if act == "everywhere":
         got = answer(lambda: w.idn.end_own_sessions(w.mine))
-        assert got == (None if name == "mark_signed_out" else "IDN-094")  # every row was written: nothing is left
-    elif name != "mark_signed_out":
+        assert got == (None if name in marks else "IDN-094")  # every row was written: nothing is left
+    elif name not in marks:
         with pytest.raises(ConnectionError):
             w.idn._end_person_sessions("p-acct")
     else:
@@ -414,11 +414,9 @@ def test_another_step_that_fails_spares_no_company(two_places, name, when, act):
         assert code(lambda: w.idn.verify_customer_token(pair.access_token, tenant)) == "IDN-009"
         assert answer(lambda: w.idn.refresh(pair.refresh_token, tenant)) in ("IDN-009", "IDN-020")
     assert not [x for x in lines(w, "t-a") if "left=" in x[4]]
-    if act == "everywhere":
-        assert code(lambda: w.invites.accept(w.sent["t-a"], "p-new")) == "IDN-031"
-    else:
-        w.invites.accept(w.sent["t-a"], "p-new")  # a new second factor ends no invite
-        assert w.repo.get_person("p-acct").signed_out_at is None
+    for t in ("t-a", "t-b"):
+        assert code(lambda: w.invites.accept(w.sent[t], "p-new")) == "IDN-031"
+    assert act == "everywhere" or w.repo.get_person("p-acct").signed_out_at is None
 
 
 def test_one_refresh_token_that_cannot_be_ended_spares_no_other(two_places):
@@ -452,7 +450,7 @@ def test_an_invite_that_does_not_say_when_its_sender_signed_in_counts_only_witho
     w.repo._invites[h] = dataclasses.replace(w.repo._invites[h], sender_signed_in=signed_in)
     assert w.repo.invite_refused(w.repo.get_invite(h)) is None
     w.repo.mark_signed_out("p-acct", 0)
-    assert w.repo.invite_refused(w.repo.get_invite(h)) == "sender_signed_out"
+    assert w.repo.invite_refused(w.repo.get_invite(h)) == "sender_invites_ended"
 
 
 def test_a_sign_in_right_after_signing_out_everywhere_is_whole(s):  # noqa: F811

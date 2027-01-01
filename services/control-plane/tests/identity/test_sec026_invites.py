@@ -338,7 +338,7 @@ def test_an_invite_stored_right_before_the_sessions_end_is_ended_too(w, act):
         if new is not None and new.person_id == "p-admin" and not secrets:
             w.clock.advance(5)
             if act is everywhere:
-                assert code(lambda: w.invites.create(thief, "t-a", NEW)) == "IDN-009" and "everywhere" in why(w)[3]
+                assert code(lambda: w.invites.create(thief, "t-a", NEW)) == "IDN-009" and "invites_ended_since" in why(w)[3]
                 secrets.append(None)
             else:
                 secrets.append(w.invites.create(thief, "t-a", NEW))
@@ -367,12 +367,6 @@ def test_a_second_sign_out_ends_what_was_sent_since_the_first(w, act):
 def test_an_ordinary_sign_out_leaves_the_invites(w, reason):
     secret = invite(w, "p-admin")
     w.idn.revoke_sessions(w.claims("p-admin"), "p-admin", "t-a", reason)
-    accept(w, secret)
-
-
-def test_a_changed_second_factor_leaves_the_invites(w):
-    secret = invite(w, "p-admin")
-    w.idn._end_person_sessions("p-admin")  # what `MfaService` calls
     accept(w, secret)
 
 

@@ -68,10 +68,11 @@ class Repository(ABC):
     def put_person(self, person: Person) -> None:
         """A new person, or other fields of an existing one. `active` and `mfa_enrolled` of an existing
         row never change here: an import could switch off the last owner of a tenant (ADR-0118). Its `signed_out_at`
-        stays, whatever the import says: only `mark_signed_out` writes that."""
+        and `invites_ended_at` stay, whatever the import says: only `mark_signed_out`, `end_invites` and
+        `revoke_reused_family` write those."""
         cur = self.get_person(person.person_id)
         if cur is not None:
-            person = replace(person, signed_out_at=cur.signed_out_at)
+            person = replace(person, signed_out_at=cur.signed_out_at, invites_ended_at=cur.invites_ended_at)
         if cur is not None and (cur.active, cur.mfa_enrolled) != (person.active, person.mfa_enrolled):
             raise IdentityError("IDN-071", "repository_restricted_field")
         if not self._cas_person(cur, person):
@@ -214,9 +215,12 @@ class Repository(ABC):
         """Write `new` only if the stored person still equals `expected` (None: no row yet), atomically."""
     @abstractmethod
     def mark_signed_out(self, person_id: str, at) -> bool:
-        """Set only `signed_out_at` of this person, to the later of what it is and `at`, in one atomic step; a function
-        is called inside that step. False if there is no row. One row for all companies, so the invites of a stolen
-        account end everywhere also where its sessions could not be ended."""
+        """Set only `signed_out_at` and `invites_ended_at` of this person, each to the later of what it is and `at`, in one
+        atomic step; a function is called inside that step. False if there is no row. One row for all companies, so the
+        invites of a stolen account end everywhere also where its sessions could not be ended."""
+    @abstractmethod
+    def end_invites(self, person_id: str, at) -> bool:
+        """`mark_signed_out` for `invites_ended_at` only: the second factor has changed."""
 
     def has_active_member(self, tenant_id: str, owners) -> bool:
         """One of these owners can sign in here and stays one: active, with an active membership, a second
@@ -538,35 +542,58 @@ class Repository(ABC):
     def put_invite(self, invite: Invite, actor) -> None:
         """Store it; IDN-009 in the same atomic step, with nothing stored, unless `still_signed_in(actor, tenant)`. That
         rule also makes `sender_session`, the version in the claims, the one of the sender's row at that moment. IDN-009
-        too if `actor` signed in before they last signed out everywhere: that session could not be ended here. The same
+        too if `actor` signed in before their invites last ended (`Person.invites_ended_at`): a new sign-in can. The same
         step writes the tenant's `suspension_seq` into it, whatever `invite` says."""
     @abstractmethod
     def get_invite(self, invite_hash: str) -> Optional[Invite]: ...
     @abstractmethod
     def accept_invite(self, invite_hash: str, at: int, membership) -> Optional[str]:
         """Use the invite and store the membership it gives, in one atomic step. None if both are done. Else why not,
-        with no membership: "unknown" (also for another tenant), what `invite_refused` says, "ended" (`expires_at`), all
-        three with nothing written, or "not_inserted" (`insert_membership`, asked with the time the invite was made):
+        with no membership: "unknown" (also for another tenant), what `invite_refused` says, "ended" (`expires_at`), what
+        `joining_refused` says, all four with nothing written, or "not_inserted" (`insert_membership`, asked with the time the invite was made):
         then the invite is used up all the same (#673 review)."""
     @abstractmethod
     def withdraw_invite(self, invite_hash: str, tenant_id: str, at: int, actor) -> bool:
         """Set withdrawn_at on an invite of this tenant that is neither used nor withdrawn; else False. IDN-009 in the
         same atomic step, with nothing written, unless `still_signed_in(actor, tenant_id)`."""
 
+    @abstractmethod
+    def note_right_lost(self, invite_hash: str, at: int) -> bool:
+        """Set `right_lost_at` on an invite that is not used: it ends for good, also if its sender may invite again
+        later. False if there is none."""
+
     @staticmethod
     def signed_out_since(person, signed_in) -> bool:
         """Did they sign out everywhere at or after this sign-in? In the same second: yes, not known which came first."""
         return person.signed_out_at is not None and (type(signed_in) is not int or signed_in <= person.signed_out_at)
 
+    @staticmethod
+    def invites_ended_since(person, signed_in) -> bool:
+        """The same question about the end of their invites (`invites_ended_at`)."""
+        return person.invites_ended_at is not None and (type(signed_in) is not int or signed_in <= person.invites_ended_at)
+
+    def joining_refused(self, invite: Invite, person_id: str) -> Optional[str]:
+        """Why this person cannot use this invite, or None: an active account, the address it went to among their
+        verified ones, and an open company."""
+        p, t = self.get_person(person_id), self.get_tenant(invite.tenant_id)
+        if p is None or p.active is not True:
+            return "person_gone"
+        if invite.channel not in p.verified_channels:
+            return "channel_not_verified"
+        return None if t is not None and t.status in OPEN_TENANT else "company_closed"
+
     def invite_refused(self, invite: Invite) -> Optional[str]:
         """Why this invite lets nobody in, or None. Its sender has to be in the company still, with an active account
         and membership, and the invite has to be from a session version between `invites_from_session` and the one of
-        their row now, and from a sign-in after they last signed out everywhere (`Person.signed_out_at`). An invite that
-        `put_invite` stored therefore counts until one of the two moves. And the tenant was not suspended since: the
+        their row now, and from a sign-in after their invites last ended everywhere (`Person.invites_ended_at`). An invite
+        that `put_invite` stored therefore counts until one of the two moves. Nor did a try find that its sender may not
+        invite any more; whether they still may is for the role store, so `InviteService.accept` asks it. And the tenant was not suspended since: the
         write that suspends it raises its `suspension_seq`, so it ends every open invite, and a lift brings none back.
         That it has ended (`expires_at`) is asked by the reader and by `accept_invite`."""
         if invite.used_at is not None or invite.withdrawn_at is not None:
             return "used" if invite.used_at is not None else "withdrawn"
+        if invite.right_lost_at is not None:
+            return "sender_may_not_invite"
         t = self.get_tenant(invite.tenant_id)
         if t is None or type(invite.suspension_seq) is not int or invite.suspension_seq != t.suspension_seq:
             return "company_suspended_since"
@@ -574,10 +601,9 @@ class Repository(ABC):
         if p is None or p.active is not True or m is None or m.status is not MembershipStatus.ACTIVE:
             return "sender_gone"
         sent = invite.sender_session
-        if type(sent) is not int or not max(1, m.invites_from_session) <= sent <= m.session_version \
-                or self.signed_out_since(p, invite.sender_signed_in):
+        if type(sent) is not int or not max(1, m.invites_from_session) <= sent <= m.session_version:
             return "sender_signed_out"
-        return None
+        return "sender_invites_ended" if self.invites_ended_since(p, invite.sender_signed_in) else None
 
     @abstractmethod
     def put_refresh(self, record: RefreshRecord) -> bool:
@@ -590,6 +616,10 @@ class Repository(ABC):
     @abstractmethod
     def revoke_family(self, family_id: str) -> None:
         """Tombstone the family (permanent) and flag its existing records."""
+    @abstractmethod
+    def revoke_reused_family(self, family_id: str, person_id: str, at) -> None:
+        """A refresh token was used twice: `revoke_family` and `end_invites` in one atomic step. If it fails, nothing is
+        written, and the next second use asks for both again."""
     @abstractmethod
     def is_family_revoked(self, family_id: str) -> bool: ...
     @abstractmethod
@@ -831,12 +861,19 @@ class InMemoryRepository(Repository):
 
     def mark_signed_out(self, person_id, at):
         with self._staff_lock:
-            cur = self._persons.get(person_id)
-            if cur is None:
-                return False
-            when = at() if callable(at) else at
-            self._persons[person_id] = replace(cur, signed_out_at=max(when, cur.signed_out_at or when))
-            return True
+            return self._mark(person_id, at, "signed_out_at", "invites_ended_at")
+
+    def end_invites(self, person_id, at):
+        with self._staff_lock:
+            return self._mark(person_id, at, "invites_ended_at")
+
+    def _mark(self, person_id, at, *fields):
+        cur = self._persons.get(person_id)
+        if cur is None:
+            return False
+        when = at() if callable(at) else at
+        self._persons[person_id] = replace(cur, **{f: max(when, getattr(cur, f) or when) for f in fields})
+        return True
 
     def _drop_membership(self, person_id, tenant_id):
         """Tests only: an unchecked delete."""
@@ -851,8 +888,8 @@ class InMemoryRepository(Repository):
     def put_invite(self, invite, actor):
         with self._staff_lock:
             self._refuse_if_gone(actor, invite.tenant_id)
-            if self.signed_out_since(self.get_person(actor.subject), actor.auth_time):
-                raise IdentityError("IDN-009", "signed_out_everywhere")
+            if self.invites_ended_since(self.get_person(actor.subject), actor.auth_time):
+                raise IdentityError("IDN-009", "invites_ended_since")
             self._invites[invite.invite_hash] = replace(
                 invite, suspension_seq=self.get_tenant(invite.tenant_id).suspension_seq)
 
@@ -864,7 +901,8 @@ class InMemoryRepository(Repository):
             inv = self._invites.get(invite_hash)
             if inv is None or inv.tenant_id != membership.tenant_id:
                 return "unknown"
-            refused = self.invite_refused(inv) or ("ended" if inv.expires_at <= at else None)
+            refused = (self.invite_refused(inv) or ("ended" if inv.expires_at <= at else None)
+                       or self.joining_refused(inv, membership.person_id))
             if refused:
                 return refused
             self._invites[invite_hash] = replace(inv, used_at=at)
@@ -877,6 +915,14 @@ class InMemoryRepository(Repository):
             if inv is None or inv.tenant_id != tenant_id or inv.used_at is not None or inv.withdrawn_at is not None:
                 return False
             self._invites[invite_hash] = replace(inv, withdrawn_at=at)
+            return True
+
+    def note_right_lost(self, invite_hash, at):
+        with self._staff_lock:
+            inv = self._invites.get(invite_hash)
+            if inv is None or inv.used_at is not None:
+                return False
+            self._invites[invite_hash] = replace(inv, right_lost_at=at)
             return True
 
     def put_refresh(self, record):
@@ -900,6 +946,12 @@ class InMemoryRepository(Repository):
         for key, rec in list(self._refresh.items()):
             if rec.family_id == family_id:
                 self._refresh[key] = replace(rec, revoked=True)
+
+    def revoke_reused_family(self, family_id, person_id, at):
+        with self._staff_lock:
+            when = at() if callable(at) else at
+            self.revoke_family(family_id)
+            self._mark(person_id, when, "invites_ended_at")
 
     def is_family_revoked(self, family_id):
         return family_id in self._revoked_families

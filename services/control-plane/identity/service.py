@@ -244,7 +244,8 @@ class IdentityService(Revocation):
                           detail=f"screen={screen} minute={minute} count={count}")
 
     def refresh(self, refresh_token, tenant_id) -> TokenPair:
-        """Rotate: each refresh token works once. A second use revokes the family."""
+        """Rotate: each refresh token works once. A second use revokes the family and ends the open invites of the person
+        in every company. Their other sessions go on, and only a new sign-in sends invites again (IDN-009)."""
         with self.decision("token.refresh", Realm.CUSTOMER, None, tenant_id):
             if not isinstance(refresh_token, str) or not 0 < len(refresh_token) <= 256:
                 raise IdentityError("IDN-020")
@@ -254,7 +255,7 @@ class IdentityService(Revocation):
                     or self.repo.is_family_revoked(rec.family_id)):
                 raise IdentityError("IDN-020")
             if rec.used or not self.repo.mark_refresh_used(h):
-                self.repo.revoke_family(rec.family_id)
+                self.repo.revoke_reused_family(rec.family_id, rec.person_id, self.now)
                 raise IdentityError("IDN-021")
             now = self.now()
             if rec.expires_at <= now:

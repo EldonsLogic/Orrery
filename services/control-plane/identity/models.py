@@ -61,7 +61,8 @@ class Person:
     verified_channels: frozenset = frozenset()  # of Channel, already normalised
     mfa_enrolled: bool = False
     active: bool = True
-    signed_out_at: Optional[int] = None  # the last sign-out everywhere: no invite sent in a sign-in from until then counts
+    signed_out_at: Optional[int] = None  # the last sign-out everywhere
+    invites_ended_at: Optional[int] = None  # no invite sent in a sign-in from until then counts, in any company
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,7 @@ class Invite:
     sender_session: int = 0  # the session version of `created_by` when it was stored; 0 lets nobody in
     sender_signed_in: int = 0  # when `created_by` had signed in (`auth_time`)
     suspension_seq: Optional[int] = None  # the tenant's when it was stored: any suspension since ends it for good
+    right_lost_at: Optional[int] = None  # when a try found that `created_by` may not invite any more: ended for good
 
 
 @dataclass(frozen=True)

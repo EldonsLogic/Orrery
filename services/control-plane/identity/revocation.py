@@ -54,13 +54,14 @@ class Revocation:
 
     def _end_person_sessions(self, person_id, reason: str = "mfa_change", ended: list | None = None) -> None:
         """Every session of the person in every tenant ends, one tenant after the other, and a step that fails spares
-        nothing else: the first error is raised at the end. For "logout" the time is marked on the person before anything
-        else, one row for all tenants, so the invites end also where the sessions do not and where the tenants cannot be
-        listed. `ended` gets each tenant whose sessions have ended.
+        nothing else: the first error is raised at the end. The time is marked on the person before anything else, one
+        row for all tenants, so the invites they sent end also where the sessions do not and where the tenants cannot be
+        listed. Only for "logout" it counts as signing out everywhere too. `ended` gets each tenant whose sessions have ended.
         No caller check: only for `end_own_sessions` and for `MfaService` after a factor change (SEC-005)."""
         with self.decision("session.revoke_all", Realm.CUSTOMER, person_id, None, reason):
             invites_left = ()
-            if reason == "logout" and self._failure(lambda: self.repo.mark_signed_out(person_id, self.now)):
+            mark = self.repo.mark_signed_out if reason == "logout" else self.repo.end_invites
+            if self._failure(lambda: mark(person_id, self.now)):
                 invites_left = ("invites",)  # each row below ends them as well; they are left where that fails too
             failed = [self._end_sessions_in(m, reason, invites_left, [] if ended is None else ended)
                       for m in self.repo.memberships_for_person(person_id)]
@@ -79,10 +80,10 @@ class Revocation:
         """The write on the membership ends access and refresh tokens; the refresh families from before are tombstoned
         as well. If the write fails, the log of this tenant says what is left there: its owners can end it. No line where
         the person is paused or the tenant suspended: no session works there, and the line would only say that they are
-        signed in to another tenant. The answer: the first error."""
+        signed in to another tenant. None for a success either, for the same reason: the platform log has it. The answer: the first error."""
         families = []  # listed before the write, so that a sign-in right after it keeps its own
         unlisted = self._failure(lambda: families.extend(self.repo.families_for(m.person_id, m.tenant_id)))
-        kept = self._failure(lambda: self._bump(m, end_invites=reason == "logout"))
+        kept = self._failure(lambda: self._bump(m, end_invites=True))
         not_ended = [self._failure(lambda: self.repo.revoke_family(f)) for f in families]
         refresh = next(filter(None, (unlisted, *not_ended)), None)
         if kept is None:
@@ -180,7 +181,7 @@ class Revocation:
     def suspend_membership(self, caller, person_id, tenant_id, step_up_ticket=None) -> None:
         with self._ending(MEMBER_SUSPEND, caller, person_id):
             owners = self._pay_to_end(MEMBER_SUSPEND, caller, person_id, tenant_id, step_up_ticket)
-            if not self.repo.bump_membership_session(person_id, tenant_id, caller, owners,
+            if not self.repo.bump_membership_session(person_id, tenant_id, caller, owners, end_invites=True,
                                                      status=MembershipStatus.SUSPENDED):
                 raise IdentityError("IDN-083")
 
@@ -259,7 +260,8 @@ class Revocation:
 
     def check_role_removal(self, caller, person_id, tenant_id, role: RoleInfo, step_up_ticket=None) -> None:
         """An owner or admin takes a role somebody else holds; an owner role of the whole company only while another
-        such owner who can sign in stays. The person's sessions in this tenant end. The role store is written after
+        such owner who can sign in stays. The person's sessions in this tenant end, and the open invites they sent: which
+        role gives the right to invite, identity cannot see, so it ends them with every role. The role store is written after
         this, so the same write notes the role on their row (`owner_roles_ending`): from now on it makes them no
         owner who stays, for anyone, until it is given again; another such role of theirs still does. An owner role
         for a part of the company never did, so it is neither noted nor cleared. The orders of acts that the note
@@ -277,7 +279,7 @@ class Revocation:
             owners = self._pay(check, caller, step_up_ticket, ROLE_REMOVE, person_id,
                                role_change_digest(ROLE_REMOVE, tenant_id, person_id, role))
             ending = {"owner_roles_ending": lambda names: names | {role.name}} if owners is not None else {}
-            if not self.repo.bump_membership_session(person_id, tenant_id, caller, owners, **ending):
+            if not self.repo.bump_membership_session(person_id, tenant_id, caller, owners, end_invites=True, **ending):
                 raise IdentityError("IDN-083")
 
     @contextmanager

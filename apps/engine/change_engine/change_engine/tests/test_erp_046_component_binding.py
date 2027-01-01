@@ -2049,7 +2049,7 @@ def test_the_document_types_that_post_are_the_ones_the_mapping_contract_says_pos
     assert engine_mod.POSTING_ENTITY_IDS == frozenset(posting)
 
 
-@pytest.mark.parametrize("op", OPS)
+@pytest.mark.parametrize("op", ["plan", "preview", "apply"])  # a rollback runs the inverse: the test below
 @pytest.mark.parametrize("entity_id", POSTING)
 def test_on_a_production_site_a_document_type_that_posts_needs_a_binding_that_names_its_component(entity_id, op):
     a = ChangeEngineAdapter(test_hooks=True)
@@ -2136,3 +2136,43 @@ def test_a_finished_run_sent_again_gets_its_stored_outcome(monkeypatch):
     again = a.call("apply", ctx(version="0.3.0"), inp)
     assert again["ok"] and again["result"] == first["result"], again
     refused_without_effect(a, "plan", _entity_change("purchase_invoice"), pointer="/steps/0")
+
+
+# ------------------------------------------------------------------ fix round 1: a rollback judges the part that runs
+@pytest.mark.parametrize("entity_id", POSTING)
+def test_on_a_rollback_the_check_judges_the_inverse_the_part_that_runs(entity_id):
+    """The forward's `entity.add` of a type that posts with no binding does not run on a rollback (its inverse, the
+    quarantine, does), so the binding check does not refuse it there; plan, preview and apply still judge both parts."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    r = call(a, "rollback", _entity_change(entity_id))
+    assert not (r.get("ok") is False and r["error"]["code"] == "component_not_eligible"), r
+    for op in ("plan", "preview", "apply"):
+        refused_without_effect(a, op, _entity_change(entity_id), pointer="/steps/0")
+
+
+@pytest.mark.parametrize("entity_id", POSTING)
+def test_a_rollback_whose_inverse_adds_a_type_that_posts_with_no_binding_is_still_refused(entity_id):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    refused_without_effect(a, "rollback", _entity_change(entity_id, where="inverse"), pointer="/inverse/steps/0")
+
+
+def test_a_rollback_with_no_usable_inverse_is_refused_before_the_check():
+    """The schema refuses an empty or missing inverse first; the check's own guard (as `_run` picks the part) stays."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    for inverse in ({}, None):
+        art = copy.deepcopy(_entity_change())
+        art["inverse"] = inverse
+        refused_without_effect(a, "rollback", art, code="invalid_request", fields=["/input/forwardArtifact/inverse"])
+
+
+def test_a_step_where_only_the_subject_s_id_posts_is_judged():
+    """Pointer and definition name a type that does not post; the subject names one: fail closed (`any` of the three)."""
+    art = copy.deepcopy(_entity_change("sales_invoice"))
+    step = art["steps"][0]
+    step["pointer"], step["params"]["definition"]["id"] = "/entities/supplier", "supplier"
+    assert engine_mod._unbound_posting_steps(art["steps"]) == [0]
+    step["subject"]["id"] = "supplier"
+    assert engine_mod._unbound_posting_steps(art["steps"]) == []

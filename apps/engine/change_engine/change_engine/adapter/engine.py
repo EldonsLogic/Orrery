@@ -1244,7 +1244,7 @@ class ChangeEngineAdapter:
             try:
                 self._check_integrity(artifact)
                 self._check_target(artifact, site)
-                self._check_eligibility(artifact, site, lambda: self._answered_before(tenant, op, inp))
+                self._check_eligibility(artifact, site, lambda: self._answered_before(tenant, op, inp), op)
             except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
                 # a malformed artifact (only possible without the schema validator) is invalid, never retryable
                 raise AdapterError("invalid_request", {"fields": [f"/input/{key}"]}) from exc
@@ -1338,11 +1338,12 @@ class ChangeEngineAdapter:
                 raise AdapterError("unsupported_engine_target")
 
     def _check_eligibility(self, artifact: dict[str, Any], site: SiteRecord | None,
-                           answered: Callable[[], bool] = lambda: False) -> None:
+                           answered: Callable[[], bool] = lambda: False, op: str | None = None) -> None:
         """Contract 4.4: the levels (`_check_levels`), then, on a production site or a production adapter, every
         `entity.add` of a document type that posts names its component in a binding (`_unbound_posting_steps`), in the
-        artifact and its inverse, else `component_not_eligible` with the step's pointer. A finished run sent again keeps
-        its stored outcome (ADR-0041)."""
+        artifact and its inverse, else `component_not_eligible` with the step's pointer. On a rollback with an inverse
+        (as `_run` picks it) only the inverse, the part that runs, is judged for bindings; both keep the `/steps`
+        check. A finished run sent again keeps its stored outcome (ADR-0041)."""
         if site is None:
             return
         self._check_levels(artifact, site, answered)
@@ -1350,10 +1351,13 @@ class ChangeEngineAdapter:
             return
         inverse = artifact.get("inverse")
         parts = [("", artifact)] + ([("/inverse", inverse)] if inverse is not None else [])
+        runs_inverse = op == "rollback" and isinstance(inverse, dict) and bool(inverse)
         for prefix, part in parts:
             steps = part.get("steps") if isinstance(part, dict) else None
             if not isinstance(steps, list):
                 raise AdapterError("invalid_request", {"fields": [prefix + "/steps"]})
+            if runs_inverse and not prefix:
+                continue  # fix round 1: a rollback runs only the inverse (`_run`)
             unbound = _unbound_posting_steps(steps)
             if unbound and not answered():
                 raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/steps/{unbound[0]}"})

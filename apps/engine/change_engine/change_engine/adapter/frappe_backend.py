@@ -408,18 +408,18 @@ FIELD_ORDER_DEPLOYMENT_PREFIX = "dep_fo_"
 FIELD_ORDER_SEQ_KEY = "fieldOrderSeq"  # #985 H1: the place of an `APPLIED` field order write among ours on that type
 PROPERTY_DEPLOYMENT_PREFIX = "dep_ps_"
 OPTION_SEQ_KEY = "optionSeq"  # BPL-050: the place of an `APPLIED` options write among ours on that select field
+OPTION_OWN_KEY = "optionOwn"  # fix round 1: the select field's own row as that write found it under the locks
 
 
-def read_options(f: Any, doctype: str, fieldname: str, for_update: bool = False) -> str:
-    """BPL-050: a select field's options as the engine shows them: its `options` property setter when there is one, else
-    the value of its own row (its Custom Field, or the DocField of a type this adapter made). With `for_update`, locking
-    reads. A failed read raises; two setters refuse."""
+def read_option_rows(f: Any, doctype: str, fieldname: str, for_update: bool = False) -> tuple[str, str]:
+    """BPL-050: (the select field's options as the engine shows them, the options its own row holds). Shown: its `options`
+    property setter when there is one, else its own row. The own row is its Custom Field, or the DocField of a type this
+    adapter made; the engine's own form saves a custom field's options there, not in a property setter (fix round 1).
+    With `for_update`, locking reads. A failed read raises; two setters, or not exactly one own row, refuse."""
     rows = list(f.db.get_values("Property Setter", {"doc_type": doctype, "field_name": fieldname, "property": "options"},
                                 ["name", "value"], for_update=for_update) or [])
     if len(rows) > 1:
         raise DurableEvidenceError("more than one options row")
-    if rows:
-        return "" if rows[0][1] is None else str(rows[0][1])
     own = list(f.db.get_values("Custom Field", {"dt": doctype, "fieldname": fieldname}, ["name", "options"],
                                for_update=for_update) or [])
     if not own:  # a field of a type this adapter made: its own DocField row (as `_created_value` reads it)
@@ -427,7 +427,19 @@ def read_options(f: Any, doctype: str, fieldname: str, for_update: bool = False)
                                                    (doctype, fieldname)) or []]
     if len(own) != 1:
         raise DurableEvidenceError("the select field's own row could not be read")
-    return "" if own[0][1] is None else str(own[0][1])
+    held = "" if own[0][1] is None else str(own[0][1])
+    return ("" if rows[0][1] is None else str(rows[0][1])) if rows else held, held
+
+
+def options_row_creation(f: Any, doctype: str, fieldname: str) -> str | None:
+    """BPL-050 fix round 1: the `creation` of the select field's own row (`field_creation` of its Custom Field, else that
+    of the DocField of a type this adapter made), in `_CREATION_FORMAT`; None when none can be read."""
+    created = field_creation(f, doctype, fieldname)
+    if created is None:
+        rows = f.db.sql("SELECT `creation` FROM `tabDocField` WHERE parent = %s AND fieldname = %s", (doctype, fieldname))
+        when = _as_datetime(rows[0][0]) if rows and len(rows) == 1 else None
+        created = when.strftime(_CREATION_FORMAT) if when is not None else None
+    return created
 
 
 def with_engine_order(engine_order: list[str], wanted: list[str], native: set[str]) -> list[str]:
@@ -641,7 +653,11 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
             # BPL-050: the stored value is our witness of the select field's options (`_option_last`)
             if not isinstance(self.option_seq, int):
                 raise DurableEvidenceError("no place for the options stamp")
-            outcome_record = {**outcome_record, "outcome": {**outcome, OPTION_SEQ_KEY: self.option_seq}}
+            if not isinstance(self.option_own, str):
+                raise DurableEvidenceError("no own row for the options stamp")
+            outcome_record = {**outcome_record, "outcome": {**outcome, OPTION_SEQ_KEY: self.option_seq,
+                                                            OPTION_OWN_KEY: self.option_own,
+                                                            FIELD_CREATION_KEY: self.option_creation}}
         super().persist_final_outcome_and_audit(deployment_id, outcome_record)
 
     def _unswitched_outcome(self, outcome: dict[str, Any]) -> dict[str, Any]:
@@ -675,15 +691,17 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     # BPL-050: set by `_apply_property_setter` for every `options` write: the witness check (under the writer's locks),
     # the options read first (compared again as a locking read just before the write) and the place of the stamp
     options_check: Callable[[Any], None] | None = None
-    option_base: str | None = None
+    option_base: tuple[str, str] | None = None
     option_seq: int | None = None
+    option_creation: str | None = None  # fix round 1: the own row's `creation`, stored with the stamp (`_option_last`)
+    option_own: str | None = None  # fix round 1: the own row found under the locks, stored with the stamp
 
     def apply_property_setter(self, doctype: str, fieldname: str | None, property_name: str, value: Any,
                               property_type: str = "Data") -> None:
         if (not self.in_memory and property_name == "options" and fieldname is not None
                 and self.options_check is not None):
             self._require_guarded_write()
-            if read_options(self._frappe, doctype, fieldname, for_update=True) != self.option_base:
+            if read_option_rows(self._frappe, doctype, fieldname, for_update=True) != self.option_base:
                 raise RefusedBeforeWrite("the options changed after they were checked")
             return super().apply_property_setter(doctype, fieldname, property_name, value, property_type)
         if self.in_memory or property_name != FIELD_ORDER_PROPERTY or fieldname is not None:
@@ -3219,9 +3237,10 @@ class FrappeRuntimeBackend:
         current = list(projected) if projected is not None else (str(raw).split("\n") if raw else [])
         if projected is None:
             # BPL-050: an order or a list a person set by hand is never written over: the engine's options must be the
-            # ones this adapter wrote last (no write of ours with a place yet: not judged, as on an older site)
-            last, _ = self._option_last(f, tenant_id, doctype, fieldname)
-            if last is not None and last != (str(raw) if raw else ""):
+            # ones this adapter wrote last, and the field's own row one it knows (`_options_touched`; no write of ours
+            # with a place yet: not judged, as on an older site)
+            if self._options_touched(f, tenant_id, doctype, fieldname,
+                                     (str(raw) if raw else "", read_option_rows(f, doctype, fieldname)[1]))[0]:
                 raise self._refuse("definition_conflict")
         if len(set(current)) != len(current) or not all(_OPTION_VALUE_RE.fullmatch(v) for v in current):
             raise self._refuse("definition_conflict")  # not a list this adapter wrote: never rewrite it
@@ -4305,6 +4324,7 @@ class FrappeRuntimeBackend:
                 return self._apply_options(dep, tenant_id, doctype, fieldname, value, property_type, dep_id)
             finally:
                 dep.options_check, dep.option_base, dep.option_seq = None, None, None  # type: ignore[attr-defined]
+                dep.option_creation, dep.option_own = None, None  # type: ignore[attr-defined]
         outcome = execute_property_setter_deployment(
             db=dep,
             deployment_id=dep_id,
@@ -4327,21 +4347,22 @@ class FrappeRuntimeBackend:
     def _apply_options(self, dep: Any, tenant_id: str, doctype: str, fieldname: str, value: Any, property_type: str,
                        dep_id: str) -> None:
         """BPL-050: an `options` write of a select field, with the witness of the options this adapter wrote last
-        (`_option_last`): the options the engine shows must be that witness (none yet: not judged), read now, again
-        under the writer's locks (where the stamp's place is taken) and once more as a locking read just before the
-        write; else `definition_conflict` with nothing written. The `APPLIED` outcome stores its place (`OPTION_SEQ_KEY`)."""
+        (`_options_touched`: the options the engine shows must be that witness and the field's own row one the adapter
+        knows; no witness yet: not judged), read now, again under the writer's locks (where the stamp's place is taken)
+        and once more as a locking read just before the write; else `definition_conflict` with nothing written. The
+        `APPLIED` outcome stores its place (`OPTION_SEQ_KEY`), the own row it found (`OPTION_OWN_KEY`) and that row's
+        `creation` (`FIELD_CREATION_KEY`)."""
         f = dep._frappe
-        held = read_options(f, doctype, fieldname)
-        last, _ = self._option_last(f, tenant_id, doctype, fieldname)
-        if last is not None and last != held:
+        held = read_option_rows(f, doctype, fieldname)
+        if self._options_touched(f, tenant_id, doctype, fieldname, held)[0]:
             raise self._refuse("definition_conflict")
 
         def check(_baseline: Any) -> None:
-            now = read_options(f, doctype, fieldname)
-            last_now, place = self._option_last(f, tenant_id, doctype, fieldname)  # under the writer's locks
-            if now != held or (last_now is not None and last_now != now):
+            now = read_option_rows(f, doctype, fieldname)
+            touched, place, created = self._options_touched(f, tenant_id, doctype, fieldname, now)  # under the locks
+            if now != held or touched:
                 raise self._refuse("definition_conflict")
-            dep.option_seq = place
+            dep.option_seq, dep.option_creation, dep.option_own = place, created, now[1]
 
         dep.options_check, dep.option_base, dep.option_seq = check, held, None
         outcome = execute_property_setter_deployment(
@@ -4351,39 +4372,58 @@ class FrappeRuntimeBackend:
         status = outcome.get("status")
         if status == "RECOVERY_REQUIRED":
             raise FrappeBackendError("recovery_required", stage="execute")
-        if status == "FAILED_CLEAN" and read_options(f, doctype, fieldname) != held:
+        if status == "FAILED_CLEAN" and read_option_rows(f, doctype, fieldname) != held:
             raise self._refuse("definition_conflict")  # a person's save stopped the write before it wrote: theirs stays
         if status not in ("APPLIED", "ALREADY_APPLIED"):
             raise self._clean_refusal(outcome, "PROPERTY_SETTER_APPLY_FAILED")
         dep.wrote = True
 
-    def _option_last(self, f: Any, tenant_id: str, doctype: str, fieldname: str) -> tuple[str | None, int]:
+    def _options_touched(self, f: Any, tenant_id: str, doctype: str, fieldname: str,
+                         rows: tuple[str, str]) -> tuple[bool, int, str | None]:
+        """BPL-050: (someone other than this adapter changed the select field's options, the place of our next write, the
+        own row's `creation`). `rows` is (shown, own row) as `read_option_rows` reads them. Changed: a witness exists
+        (`_option_last`) and the options shown are not it, or the own row holds neither what our last write found there nor
+        its value (fix round 1: the engine's form saves a custom field's options in its own row, where our setter hides them).
+        Before the first write with a place nothing is judged: the options a field was created with are not stored."""
+        last, place, known, created = self._option_last(f, tenant_id, doctype, fieldname)
+        return last is not None and (last != rows[0] or rows[1] not in known), place, created
+
+    def _option_last(self, f: Any, tenant_id: str, doctype: str,
+                     fieldname: str) -> tuple[str | None, int, frozenset[str], str | None]:
         """BPL-050: (the options this adapter wrote LAST on the select field for this site, None when no write of ours has
-        a place; the place of the next write). A row of ours with no place (written before this witness) is no witness,
-        so an older site is not blocked. Two stamps at the top place with different values refuse. A failed read raises."""
+        a place; the place of the next write; the own-row values it knows; the own row's `creation`). A row of ours with
+        no place (written before this witness) is no witness, so an older site is not blocked; fix round 1: neither is
+        a stamp whose stored `creation` is not the own row's now (the field was deleted and added again). Known: of the
+        stamp at the top place, the own row it found (`OPTION_OWN_KEY`, untouched since) and its value (the engine's form
+        copies the options shown into the own row on any save); nothing older. Two stamps at the top place with
+        different values refuse. A failed read raises."""
+        created = options_row_creation(f, doctype, fieldname)
         if not f.db.table_exists(self._AUDIT_TABLE):
-            return None, 1
+            return None, 1, frozenset(), created
         read_ids = _read_site_ids(tenant_id, f, self.site_resolver)
         rows = f.db.sql(self._PLACED_AUDIT_SQL.format(table=self._AUDIT_TABLE, ids=", ".join(["%s"] * len(read_ids))),
                         (*read_ids, doctype, fieldname))
-        stamps: list[tuple[int, str]] = []
+        stamps: list[tuple[int, str, Any]] = []
         for deployment_id, status, outcome_json, site_id, row_doctype, row_fieldname in rows or []:
             if not (isinstance(deployment_id, str) and deployment_id.startswith(PROPERTY_DEPLOYMENT_PREFIX)
                     and status == "APPLIED" and site_id in read_ids and row_doctype == doctype
                     and row_fieldname == fieldname):
                 continue
             outcome = json.loads(outcome_json) if isinstance(outcome_json, str) else {}
-            place = outcome.get(OPTION_SEQ_KEY) if isinstance(outcome, dict) else None
-            if (outcome.get("property_name") == "options" and isinstance(place, int) and not isinstance(place, bool)
-                    and place > 0 and isinstance(outcome.get("value"), str)):
-                stamps.append((place, outcome["value"]))
+            if not isinstance(outcome, dict) or outcome.get("property_name") != "options":
+                continue
+            value, place = outcome.get("value"), outcome.get(OPTION_SEQ_KEY)
+            if (isinstance(place, int) and not isinstance(place, bool) and place > 0 and isinstance(value, str)
+                    and outcome.get(FIELD_CREATION_KEY) == created):
+                stamps.append((place, value, outcome.get(OPTION_OWN_KEY)))
         if not stamps:
-            return None, 1
-        top = max(p for p, _ in stamps)
-        values = {v for p, v in stamps if p == top}
+            return None, 1, frozenset(), created
+        top = max(p for p, _, _ in stamps)
+        values = {v for p, v, _ in stamps if p == top}
         if len(values) != 1:
             raise self._refuse("definition_conflict")
-        return values.pop(), top + 1
+        known = values | {o for p, _, o in stamps if p == top and isinstance(o, str)}
+        return next(iter(values)), top + 1, frozenset(known), created
 
     @staticmethod
     def _clean_refusal(outcome: dict[str, Any], *dispositions: str) -> FrappeBackendError:

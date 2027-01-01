@@ -74,3 +74,31 @@ Unknown.
 ## Next step
 BPL-050 closes on our side with this pull request (the real bench runs on it). In Eldon's lane: the three old 0.1.0 sample copies and their name test removed;
 contract 0.6.0 as planned, with a sentence for the binding rule and the field removal's reorder.
+
+## Fix round 1 (first read of the pull request, round 1 of 2; Claude Opus 5.5)
+- The field's own row (Medium): the engine's own form saves a custom select field's options in the field's own row,
+  not in a property setter (frappe 15.131.0, `customize_form.py` `update_in_custom_field`, read at the pinned commit
+  2027-01-01, not run on the bench), and any save of that form copies the options shown into that row. Once the adapter
+  has a stamped options write on the field, the own row is judged too: it must hold what our last stamped write found
+  there (`optionOwn`, stored with the stamp) or that write's value, at plan, before the write, under the locks and in
+  the locking read; else `definition_conflict` with nothing written. Before the first stamped write nothing is judged:
+  the options a field was created with are stored only inside a hash, so an order set by hand before then is taken as
+  the list (README, Known limits). A form save that only copied our options is not refused, and an older site whose
+  writes have no place is not blocked.
+- On a rollback the binding check judges the inverse, the part that runs (Medium); plan, preview and apply judge both.
+- A stamp stores its field's `creation`; a stamp of an earlier field of that name is no witness (Low).
+- A stored outcome that is not an object is skipped (Low).
+- A crash between the options write and its stamp: a test pins it (held, the next write of that list refused until the
+  stamped list is shown again), and the run book says what a person does (Low).
+- `field.set_property` of `/options` with no value (Low): no compiler emits it; on a field whose own row holds no
+  options it still removes our setter unjudged (on any other field it writes the empty list through the witness), and
+  the README now says so instead of "every write". Refusing it would change a documented path of
+  `test_bpl_033_slice2_phantom_steps`, which this pull request does not own.
+- Tests for the guards no test noticed: a stamp landing between the first read and the locks, a hand-set list before the
+  write (calling `_apply_property_setter` directly, as `field.set_property` with a value does), a place of 0 or less, a
+  step where only the subject's id posts (Low).
+- Each new check was switched off alone in a copy and turned tests red, except three: the "non-empty inverse" condition
+  of the rollback's binding check (the schema refuses an empty or missing inverse first; kept to match how a rollback
+  picks the part it runs), the pair compare in the check under the locks (the witness check there also sees an own-row
+  change), and the refusal to finish a stamp with no own row (the check always sets it).
+- README: the unlocked read on a type the adapter made, with its consequence (Low).

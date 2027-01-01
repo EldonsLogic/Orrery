@@ -439,9 +439,14 @@ def test_on_the_engine_a_document_type_that_posts_needs_a_binding_that_names_its
     that names its component the check lets the plan go on."""
     a = _production_site(monkeypatch)
     before = snapshot(a)
-    for op in ("plan", "apply", "rollback"):
+    for op in ("plan", "apply"):
         refused(call(a, op, _entity_change()), pointer="/steps/0")
         assert snapshot(a) == before
+    # fix round 1: a rollback runs only the inverse, so the check judges the inverse, the part that runs
+    refused(call(a, "rollback", _entity_change(where="inverse")), pointer="/inverse/steps/0")
+    back = call(a, "rollback", _entity_change())
+    assert not (back.get("ok") is False and back["error"]["code"] == "component_not_eligible"), back
+    assert snapshot(a) == before
     assert call(a, "plan", _entity_change(components=[{"component": "core.sales_invoice", "mode": "implements"}]))["ok"]
 
 

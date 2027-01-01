@@ -807,7 +807,8 @@ A bound document type names its component (BPL-050): on a production site, and o
 an `entity.add` of a document type that posts to the ledger or to stock needs a binding in its
 definition that names a component (an entry of `components` with a non-empty string `component`), in the artifact and in
 its stored inverse; else the request is refused before any handler with `component_not_eligible` and the step's pointer
-(`/steps/<i>` or `/inverse/steps/<i>`), on plan, preview, apply and rollback alike. A step whose entity cannot be read
+(`/steps/<i>` or `/inverse/steps/<i>`), on plan, preview and apply alike; on a rollback the check judges the inverse,
+the part that runs. A step whose entity cannot be read
 is refused the same way. A finished run sent again keeps its stored outcome (ADR-0041). An id is judged by the engine
 type it resolves to (`_posting_type`): the types of the entities whose `ledgerEffect` is not `none` in the engine mapping
 contract (`POSTING_ENTITY_IDS`, pinned to its examples by a test) and the engine's other posting types
@@ -861,12 +862,27 @@ Known limits:
   change of an option list, and that shape applies and rolls back on the bench (`test_9`);
 - a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
   is refused until a person picks one of the offered values (seen on the bench).
-- a choice order set by hand on the engine is kept: every write of a select field's options by this adapter (option
-  steps, `field.set_property` of `/options`, their rollback and compensation) goes through the guarded writer with a
-  witness of the options it wrote last on that field for this site (`_option_last`: its `APPLIED` property setter
-  deployments of `options`, each storing its place among ours, `optionSeq`, taken under the writer's locks). The options
-  the engine shows must be that witness: read at plan for each list an option step names, before each write, again under the writer's locks
-  and once more as a locking read just before the write; else `definition_conflict` with nothing of ours written (a save
-  that lands at the last read ends the write `FAILED_CLEAN`). A field with no stamped write of ours yet (an older site)
-  has no witness and is not judged; the first write stamps it. Two stamps at the top place with different values refuse.
-  On a type this adapter made, a field with no options setter yet is read from its own row without a lock.
+- a choice order set by hand on the engine is kept once the adapter has written that list: every write of a select
+  field's options by this adapter (option steps, `field.set_property` of `/options` with a value, their rollback and
+  compensation) goes through the guarded writer with a witness of the options it wrote last on that field for this site
+  (`_option_last`: its `APPLIED` property setter deployments of `options`, each storing its place among ours,
+  `optionSeq`, taken under the writer's locks, the field's own row as it found it, `optionOwn`, and that row's
+  `creation`; a stamp of an earlier field of that name, deleted and added again, is no witness). Two places hold a
+  hand-set list: a property setter (what the adapter writes, and what the engine shows) and the field's own row (its
+  Custom Field, or the DocField of a type this adapter made), where the engine's own form saves a custom field's options
+  and where our setter hides them. Judged (`_options_touched`): the options shown must be the witness, and the own row
+  must hold what our last stamped write found there or that write's value (any save of that form copies the options
+  shown into the row, even one that changes only a label). Read at plan for each list an option step names, before each write, again
+  under the writer's locks and once more as a locking read just before the write; else `definition_conflict` with
+  nothing of ours written (a save that lands at the last read ends the write `FAILED_CLEAN`). Not judged: a field with
+  no stamped write of ours yet (an older site, or any new select field before its first change of options): the
+  options it was created with are not stored, so an order a person set in either place before then is taken as the list
+  and our first write shows the Blueprint's order over it; the first write stamps it. A person who picks in the form
+  exactly the list the own row already holds leaves no trace (the engine writes nothing). Not judged either: a
+  `field.set_property` of `/options` with no value (no compiler emits one) on a field whose own row holds no options,
+  which removes our setter unjudged and unstamped (on any other field it writes the empty list through the witness);
+  after it the next write of that list refuses until the stamped list is shown again. Two stamps at the top place with
+  different values refuse. On a type this adapter made, the field's own row is read without a lock: a save of that row
+  by a person at that moment is hidden by the setter we then write, and the next write of that list refuses. There a
+  new DocField row takes its type's `creation` (the engine's `set_user_and_timestamp`), so a field deleted and added
+  again on such a type keeps its old stamp, and the next write of that list may refuse (it fails closed).

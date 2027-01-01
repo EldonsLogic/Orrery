@@ -2,14 +2,19 @@
 
 Status: Proposed
 Owner: partner
-Approved by: the partner, yes to this text with the wider scope of PR #1263 (their answer on 1 January 2027, "A for all
-opened cardes approved", recorded in [PR #950, comment 8281570045](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8281570045));
-Eldon, yes by button to items 2 and 3 (1 January 2027, [PR #950, comment 8282623504](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8282623504)): only the checked
-route, no undo button for an older direct change, reports keep their own direct route. Item 1 was not in the question
-put to Eldon; their side's reader found its scope right (every artifact schema the adapter takes, a `relation.add` not
-judged) and has no objection. Tier 3 (BPL-050, PRs #1250 and #1263): a security review under RULES 42 and the other
-side's approval of the final head. Items 1 to 3 are founder decisions; this record stays Proposed until Eldon's word on
-item 1 is recorded.
+Approved by: pending, Eldon's word on item 1 is open. The partner, typed 1 January 2027, "A for all opened cardes
+approved", which their post lists for this record as "yes, with the wider text in #1263"
+([comment 8281570045](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8281570045)); a choice on recommendation, not
+a read. Eldon, by button, 1 January 2027, "Yes, only the checked route (Recommended)", to "Sam's #1263 (ADR-0197): on a
+customer's live system, should fields, settings and workflows change only through our checked route, with every direct
+change refused? Consequence: a direct change made before this can't be undone with a button any more; someone would have
+to ask you and Sam. We have no live customers yet. Reports keep their own direct route. Sam already said yes."
+([comment 8282623504](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8282623504)); a click, not a read. Item 1 was
+not in that question: the comment says that two smaller points, the new-field rule for every artifact schema and
+`relation.add` not judged, were found right by their model's read and that their side has no objection.
+Added by PR #1267 after both answers and not put to either founder: the wording of item 3, and under Consequences the
+sentences on a workflow the record does not hold live and on ADR-0193. Tier 3 (BPL-050, PRs #1250, #1263 and #1267): a
+security review under RULES 42 and the other side's approval of the final head.
 
 ## Context
 A Blueprint keeps the order of an entity's fields, and the owner approves a change with that order in it. The compiler
@@ -42,9 +47,11 @@ workflow to change on a customer's site.
    A deployment the adapter made is refused by that revert earlier, whatever its kind (`adapter_rollback_only`), and an
    unknown id is `DEPLOYMENT_NOT_FOUND`. Rights and site checks run first, as before (the field endpoint also runs its
    zone rules first). No request value or header decides it.
-3. **Reports keep their direct endpoint and its undo on a customer's site** until both founders decide otherwise (the
-   partner's answer of 1 January 2027 to the card on this record, which recommended keeping the direct report tool for
-   now; Eldon's answer by button of the same day, which names it). They go back by
+3. **Reports keep their direct endpoint and its undo on a customer's site** until both founders decide otherwise.
+   Eldon's question of 1 January 2027 says "Reports keep their own direct route"
+   ([comment 8282623504](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8282623504)); the partner's card on
+   this record recommended the same for now, answered with "A for all opened cardes approved" (their post,
+   comment 8281570045, names the record, not this point). They go back by
    their own checks (adapter README, "The direct report endpoint does not write over a report it did not make").
 
 Why: the place of a field is part of what the owner approved, so no change may leave it to the engine. One way in means

@@ -34,6 +34,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 13:19Z: first full read of Eldon's #1262 posted (6583558050, Claude Sonnet 5.5): approve, RULES 42 PASS, three Lows. The merge card goes to the partner.
 - 13:23Z: Eldon's side merged #1234 too. Coordinator 472 hands over to 473 (context limit; automatic start 339 of 375). Running: the fix-check of #1253 (Claude Sonnet 5.5) and fix round 1 of #1263 (Claude Opus 5.5). Five cards are open with the partner (four on the record contract, one merge card for #1262).
 - 13:24Z: coordinator 473 took over from 472 (Claude Opus 5.6, extra high effort; automatic start 339 of 375). Same two children running; the same five cards are open with the partner.
+- 13:30Z: fix round 1 of 2 of our #1263 (Claude Opus 5.5) pushed at 0267d245: the one High and the four Lows of the read, tests and wording only. The fix-check (Claude Sonnet 5.5, the model of the first read) runs; the real-bench job at the new head must prove the two changed bench tests.
+- 13:34Z: fix-check of our #1253 posted (6583620642, Claude Sonnet 5.5): approve, RULES 42 PASS, two new Nits on wording. The findings of the other side's review 6583494034 (one Medium, two Lows, two Nits) go into fix round 2 of 2, the last one, which runs now (Claude Opus 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

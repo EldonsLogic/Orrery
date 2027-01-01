@@ -1,0 +1,142 @@
+{
+  "artifactSchema": "0.1.0",
+  "artifactId": "art_0c0598d2fbf4eb46d0aea89fdaafbc6e",
+  "kind": "forward",
+  "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
+  "blueprint": {
+    "id": "example-trading-001",
+    "base": {"hash": "sha256:c0f0bbbffa29d82e4511bcd50178725510a37d6a0b6a7f6e36ab880abb732111", "revision": 1},
+    "target": {"hash": "sha256:c088da70a163451aa97fb33f338394f6aa5491479850515c1ce821866855f4a7", "revision": 2},
+    "diffHash": "sha256:680329ad770788520a52d8d0ac6f4c9d9f20c99d6349014655188feea72b5098"
+  },
+  "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
+  "components": [
+    {"id": "compliance.zatca_sa", "version": "0.1.0"},
+    {"id": "core.customer", "version": "0.1.0"},
+    {"id": "core.item", "version": "0.1.0"},
+    {"id": "core.sales_invoice", "version": "0.1.0"},
+    {"id": "core.sales_order", "version": "0.1.0"}
+  ],
+  "steps": [
+    {
+      "seq": 1,
+      "phase": 5,
+      "kind": "field.add",
+      "subject": {"kind": "field", "id": "payment_terms_days", "parents": [{"kind": "entity", "id": "customer"}]},
+      "pointer": "/entities/customer/fields/payment_terms_days",
+      "impact": "data_shape",
+      "ddlImpact": "additive",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "payment_terms_days",
+          "type": "integer",
+          "min": 0,
+          "max": 365,
+          "labels": {"ar": "مدة السداد بالأيام", "en": "Payment terms (days)"}
+        }
+      },
+      "sourceOps": ["/entities/customer/fields/payment_terms_days"]
+    }
+  ],
+  "skippedOps": [{"pointer": "/meta/revision", "reason": "meta"}],
+  "postConditions": [
+    {"id": "pc_001", "check": "exists", "pointer": "/entities/customer/fields/payment_terms_days"},
+    {
+      "id": "pc_002",
+      "check": "property_equals",
+      "pointer": "/entities/customer/fields/payment_terms_days",
+      "property": "/type",
+      "expected": "integer"
+    },
+    {"id": "pc_003", "check": "count_equals", "pointer": "/entities/customer/fields", "expected": 5}
+  ],
+  "risk": {
+    "counts": {"cosmetic": 1, "config": 0, "data_shape": 1, "destructive": 0, "compliance": 0, "access": 0, "branding": 0},
+    "total": 2,
+    "maxImpact": "data_shape",
+    "needsDdlPlanGate": true,
+    "touchesCompliance": false,
+    "touchesAccess": false,
+    "touchesLedgerOrTax": false,
+    "requiresTeamReview": false,
+    "irreversibleSteps": 0
+  },
+  "inverse": {
+    "artifactSchema": "0.1.0",
+    "artifactId": "art_bb9ff21d6d094201d6c42ec0c1e30fdb",
+    "kind": "inverse",
+    "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
+    "blueprint": {
+      "id": "example-trading-001",
+      "base": {"hash": "sha256:c088da70a163451aa97fb33f338394f6aa5491479850515c1ce821866855f4a7", "revision": 2},
+      "target": {"hash": "sha256:c0f0bbbffa29d82e4511bcd50178725510a37d6a0b6a7f6e36ab880abb732111", "revision": 1},
+      "diffHash": "sha256:fc2d0d9f508afc621b478aebffeed38f16064774a29cd4e5d7a5ad2b55011b97"
+    },
+    "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
+    "components": [
+      {"id": "compliance.zatca_sa", "version": "0.1.0"},
+      {"id": "core.customer", "version": "0.1.0"},
+      {"id": "core.item", "version": "0.1.0"},
+      {"id": "core.sales_invoice", "version": "0.1.0"},
+      {"id": "core.sales_order", "version": "0.1.0"}
+    ],
+    "steps": [
+      {
+        "seq": 1,
+        "phase": 15,
+        "kind": "field.quarantine",
+        "subject": {"kind": "field", "id": "payment_terms_days", "parents": [{"kind": "entity", "id": "customer"}]},
+        "pointer": "/entities/customer/fields/payment_terms_days",
+        "impact": "destructive",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "payment_terms_days",
+            "type": "integer",
+            "min": 0,
+            "max": 365,
+            "labels": {"ar": "مدة السداد بالأيام", "en": "Payment terms (days)"}
+          }
+        },
+        "sourceOps": ["/entities/customer/fields/payment_terms_days"]
+      }
+    ],
+    "skippedOps": [{"pointer": "/meta/revision", "reason": "meta"}],
+    "postConditions": [
+      {"id": "pc_001", "check": "quarantined", "pointer": "/entities/customer/fields/payment_terms_days"},
+      {"id": "pc_002", "check": "count_equals", "pointer": "/entities/customer/fields", "expected": 4}
+    ],
+    "risk": {
+      "counts": {
+        "cosmetic": 1,
+        "config": 0,
+        "data_shape": 0,
+        "destructive": 1,
+        "compliance": 0,
+        "access": 0,
+        "branding": 0
+      },
+      "total": 2,
+      "maxImpact": "destructive",
+      "needsDdlPlanGate": true,
+      "touchesCompliance": false,
+      "touchesAccess": false,
+      "touchesLedgerOrTax": false,
+      "requiresTeamReview": false,
+      "irreversibleSteps": 0
+    },
+    "inverse": null,
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:bb9ff21d6d094201d6c42ec0c1e30fdb2b8dfa199b53bcdc42ec262456cd99aa",
+      "signature": null
+    }
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:0c0598d2fbf4eb46d0aea89fdaafbc6ea6a7f8ac9e2808caa3960a97e6c28bae",
+    "signature": null
+  }
+}

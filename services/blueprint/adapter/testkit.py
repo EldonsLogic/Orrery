@@ -48,6 +48,8 @@ def seal(artifact: dict) -> dict:
 
 
 def sample(name: str) -> dict:
+    """A sample artifact by its file name; a name without a version is the 0.1.0 one, from before certification levels."""
+    name = name if name.startswith("v0-") else "v0-1-" + name
     return json.loads((EXAMPLES / f"compiled-artifact-{name}.json").read_text(encoding="utf-8"))
 
 

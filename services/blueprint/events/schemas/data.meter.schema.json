@@ -48,6 +48,29 @@
         },
         "cache_hit": {
           "type": "boolean"
+        },
+        "estimate": {
+          "description": "true: the cost is the held amount, because no usage came back from the provider; absent on every other event",
+          "const": true
+        },
+        "hold_id": {
+          "description": "the budget hold of this charge; of several events that name the same one, one counts",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "dependentSchemas": {
+        "estimate": {
+          "properties": {
+            "cached_tokens": {
+              "const": 0
+            },
+            "cache_hit": false
+          },
+          "required": [
+            "hold_id"
+          ]
         }
       },
       "required": [

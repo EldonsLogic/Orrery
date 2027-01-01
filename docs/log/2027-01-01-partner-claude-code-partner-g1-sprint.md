@@ -50,6 +50,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 14:36Z: #1264 merged (Tier 1, records only: the founders' answers of 31 December and 1 January on Q-796, Q-975, Q-1042 to Q-1047 and four plan rows) at head f00f6958, all required checks green. One cancelled duplicate run of `off-until-checked` was run again first.
 - 14:36Z: PLT-011: builder of part 6 started (Claude Opus 5.5): the usage event of a crash charge with the `estimate` mark, and `hold_id` on every usage event of a charge that had a hold (events.md 0.13.0). It stands on the head of #1253; its pull request opens after #1253 is on main. Part 7 then takes Q-1042, Q-1043, Q-1044 and Q-1046.
 - 15:00Z: PLT-011: fix-check of #1253's last fix round posted (review 6584083472, Claude Sonnet 5.5, effort high, 1 advisor call): approve, RULES 42 PASS, every point fixed; one new Low open (a release can stay out of the count when a tenant reserves between the sweeps), given to the builder of part 6. The head 202269ef is named to Eldon's side.
+- 15:04Z: Eldon's button answer on the judges' demo (8283633222: fix the sample button's text if it can be tested again in time) passed on to the DevOps thread, which answered on #950 (8283875424).
+- 15:33Z: first full reads with RULES 42 (round 1 of 2) started, each by Claude Sonnet 5.5, effort high; author Claude Opus 5.6: #1265 (SEC-026, who may invite) at 4403bfb8 and #1266 (WEB-011 part 2, the screens ask the one table of pages) at 908bc49f.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

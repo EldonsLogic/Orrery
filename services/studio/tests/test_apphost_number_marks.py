@@ -2,11 +2,13 @@
 it and while it is down, in both languages. A limit with a fraction never leaves a looser one in the plan."""
 from __future__ import annotations
 
+import json
 import threading
 
 import pytest
 
 from services.studio import apphost, currency
+from studio_testlib import REPO
 from test_apphost import TOKEN, draft, say
 from test_apphost_decide import body_for, decide, enrolled, fresh, serve, view
 from test_apphost_free_text import ScriptedAI, session
@@ -258,12 +260,8 @@ EVERYDAY = [  # what an owner writes beside a limit, with the short words that l
     "فوق 50,000 ش.م.م فقط", "فوق 50,000 م. أحمد يوافق", "Above 50,000 Mr. Ali signs", "PR above 50,000 needs me", "Above 50,000 RFQ first",
     "Above 50,000 B2B only", "Above 50,000 KSA team", "Above 50,000 GCC customers", "50,000 VIP orders", "Above 50,000 ASAP to me",
     "LC above 50,000 needs the CEO", "Above 50,000 CIF", "أي أمر شراء فوق 50,000 يعتمده المدير العام"]
-SAMPLE = {  # the sample company of the demo, as its button types it
-    "en": "We're Al Noor Trading in Dubai, a wholesale company with two branches and 40 people. Any sales order above 75,000 needs my approval, "
-          "I'm the owner. Customers pay within 45 days. We keep a minimum stock for each item and want a warning when one runs short. "
-          "We are registered for VAT.",
-    "ar": "نحن شركة النور للتجارة في دبي، نبيع بالجملة ولدينا فرعان و40 موظفًا. أي طلب بيع فوق 75,000 يحتاج موافقتي، فأنا المالك. "
-          "ويدفع العملاء خلال 45 يومًا. لكل صنف لدينا حد أدنى للمخزون، ونريد تنبيهًا عندما ينخفض مخزونه. نحن مسجلون في ضريبة القيمة المضافة."}
+SAMPLE = {lang: json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["demo"]["chat"]["exampleText"]
+          for lang in ("en", "ar")}  # the sample company of the demo, as its button types it
 
 
 @pytest.mark.parametrize("country,own", currency.MARKET_CURRENCY.items())

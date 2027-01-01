@@ -29,7 +29,14 @@ def told(make, monkeypatch, request):  # noqa: F811
 def test_both_languages_tell_the_same_facts():
     for q, (_, en, ar) in FACTS.items():
         assert en in STORY["en"] and ar in STORY["ar"], q
-    assert "40 people" in STORY["en"] and "40 موظفًا" in STORY["ar"]
+
+
+@pytest.mark.parametrize("lang,joining", [("en", "We're with and"), ("ar", "نحن شركة و و")])
+def test_the_example_says_its_facts_and_asks_for_nothing_else(lang, joining):
+    """A wish beside the facts is noted for a person, and the first line a judge reads would be that it is outside the chat's job."""
+    story, said = STORY[lang], [w[lang == "ar"] for _, *w in FACTS.values()]  # two facts may share words
+    told = {i for words in said for i in range(story.index(words), story.index(words) + len(words))}
+    assert "".join(" " if i in told or c in ".,،" else c for i, c in enumerate(story)).split() == joining.split()
 
 
 @pytest.mark.parametrize("told", ["en", "ar"], indirect=True)

@@ -20,6 +20,7 @@ FACTS = {  # question: the value, and the words of the example story that say it
     "q_country": ("ae", "in Dubai", "في دبي"),
     "q_sector": ("trading_distribution", "a wholesale company", "نبيع بالجملة"),
     "q_branches": ("2", "two branches", "لدينا فرعان"),
+    "q_size_band": ("25-49", "40 people", "40 موظفًا"),
     "q_vat_registered": ("true", "We are registered for VAT", "نحن مسجلون في ضريبة القيمة المضافة"),
     "q_sales_order_threshold": ("75000", "Any sales order above 75,000 needs my approval", "أي طلب بيع فوق 75,000 يحتاج موافقتي"),
     "q_sales_approver": ("owner", "needs my approval, I'm the owner", "يحتاج موافقتي، فأنا المالك"),

@@ -147,7 +147,7 @@ openssl rand -hex 32 | tr -d '\n' > "$WORK/secrets/DEMO_SECRET"
 printf 'https://alert.example.test/hook/%s' "$(openssl rand -hex 16)" > "$WORK/secrets/DEMO_ALERT_URL"
 printf 'a real key would stand here %s' "$(openssl rand -hex 16)" > "$WORK/secrets/ANTHROPIC_API_KEY"  # the load run must never ask for it
 for s in "$WORK"/secrets/*; do cat "$s"; echo; done > "$WORK/secret-values"
-{ cat "$WORK/secret-values"; echo "$WORDS"; echo "Al Noor"; echo "a wrong one, on purpose"; echo "proxy check, not a passcode"
+{ cat "$WORK/secret-values"; echo "$WORDS"; echo "Strictly Business"; echo "a wrong one, on purpose"; echo "proxy check, not a passcode"
   for n in 7 8 $(seq 20 39) 50 51 $(seq 60 135); do echo "203.0.113.$n"; done; } > "$WORK/needles"
 cat > /usr/local/bin/gcloud <<'STAND_IN'
 #!/bin/sh
@@ -665,7 +665,7 @@ proof "  this search can fail: it finds a word that was put into the log" search
 commands() {
   echo "$(wc -l < "$WORK/ps") different command lines"
   grep -q 'docker run --rm --name demo ' "$WORK/ps" || { echo "the start of the demo was missed"; return 1; }
-  ! grep -naF -f "$WORK/secret-values" -e 'Al Noor' -e "$WORDS" "$WORK/ps"
+  ! grep -naF -f "$WORK/secret-values" -e 'Strictly Business' -e "$WORDS" "$WORK/ps"
 }
 proof "no secret and no word of a judge in any command line that ran" commands
 google_folder() {  # the runbook's look into the folder of Google's program (C9); gcloud is a stand-in here, so the file is ours

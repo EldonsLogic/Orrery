@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 KEY = "made-up"  # the only key the service takes together with another address than the provider's (online.py, `create_app`)
 MOST_BYTES = 200_000  # the service's own requests are far smaller
 FACTS = {  # question: the value, and the words of the example story that say it, in English and in Arabic
-    "q_company_name": ("Al Noor Trading", "Al Noor Trading", "النور للتجارة"),
+    "q_company_name": ("Strictly Business Trading", "Strictly Business Trading", "Strictly Business Trading"),
     "q_country": ("ae", "in Dubai", "في دبي"),
     "q_sector": ("trading_distribution", "a wholesale company", "نبيع بالجملة"),
     "q_branches": ("2", "two branches", "لدينا فرعان"),
@@ -33,7 +33,7 @@ def reply_to(sent: dict) -> str:
     user = json.loads(sent["messages"][0]["content"])
     if "message" not in user:
         return json.dumps({"id": "none"})
-    found = [(q, value if q != "q_company_name" else words, words) for q, (value, *both) in FACTS.items() for words in both if words in user["message"]]
+    found = [(q, value if q != "q_company_name" else words, words) for q, (value, *both) in FACTS.items() for words in dict.fromkeys(both) if words in user["message"]]
     return json.dumps({"facts": [{"question": q, "value": value, "value_ar": "", "quote": words} for q, value, words in found], "other_requests": []},
                       ensure_ascii=False)
 

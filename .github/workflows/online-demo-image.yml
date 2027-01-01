@@ -90,7 +90,7 @@ jobs:
           for _ in $(seq 60); do curl -fsS "$ORIGIN/healthz" && break; sleep 1; done
           signed_in
           docker logs demo > "$RUNNER_TEMP/log" 2>&1
-          if grep -qF -e "$passcode" -e "Al Noor" "$RUNNER_TEMP/log"; then echo "the log holds the passcode or a judge's words"; exit 1; fi
+          if grep -qF -e "$passcode" -e "Strictly Business" "$RUNNER_TEMP/log"; then echo "the log holds the passcode or a judge's words"; exit 1; fi
 
       - name: The log of the service, when something went wrong
         if: failure()

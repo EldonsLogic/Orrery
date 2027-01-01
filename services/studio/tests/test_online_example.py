@@ -19,7 +19,7 @@ STORY = {lang: json.loads((REPO / f"web/app/messages/{lang}.json").read_text(enc
 def told(make, monkeypatch, request):  # noqa: F811
     """A judge who sent the example, checked what was understood and took the usual settings for the rest."""
     lang = request.param
-    monkeypatch.setattr(test_online, "FACTS", [(q, v if v != "Al Noor Trading" else w[lang == "ar"], w[lang == "ar"]) for q, (v, *w) in FACTS.items()])
+    monkeypatch.setattr(test_online, "FACTS", [(q, v if v != "Strictly Business Trading" else w[lang == "ar"], w[lang == "ar"]) for q, (v, *w) in FACTS.items()])
     b = Browser(make(Provider())).sign_in()
     for message in (STORY[lang], *(("yes", "usual settings") if lang == "en" else ("نعم", "الإعدادات المعتادة"))):
         assert b.send(message, HTTP_ACCEPT_LANGUAGE=lang).status == 200
@@ -59,7 +59,7 @@ def test_the_company_of_the_example_is_registered_for_vat_everywhere(told):
 @pytest.mark.parametrize("told", ["en", "ar"], indirect=True)
 def test_the_example_shows_what_runs_low_until_the_order_to_the_supplier_is_approved(told):
     """Three pages say it with the same numbers: the Inventory page, Ask and, for the order that waits, Approvals."""
-    b, lang = told, "en" if "Al Noor Trading" in told.conversation()["turns"][0]["text"] else "ar"
+    b, lang = told, "en" if "in Dubai" in told.conversation()["turns"][0]["text"] else "ar"
     assert b.approve().status == 200
     low = lambda: [r for t in b.call("GET", "/v1/demo/figures").json["departments"]["tables"].get("inventory", []) for r in t["rows"]]  # noqa: E731
     asked = lambda: b.call("POST", "/v1/demo/ask", {"question": "low_stock", "lang": lang}).json  # noqa: E731
@@ -97,7 +97,7 @@ def test_an_approved_plan_is_found_again_and_its_company_opens(told, after_a_res
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "approved"
     assert b.call("GET", "/v1/discovery/draft").json["buildState"] == "owner_approved"
     assert b.call("GET", "/v1/demo/next").json["next"][0] == "practice"
-    assert b.call("GET", "/v1/demo/practice").status == 200 and b.call("GET", "/v1/demo/company").json["company"]["en"] == "Al Noor Trading"
+    assert b.call("GET", "/v1/demo/practice").status == 200 and b.call("GET", "/v1/demo/company").json["company"]["en"] == "Strictly Business Trading"
 
 
 @pytest.mark.parametrize("after_a_restart", [False, True])

@@ -139,6 +139,63 @@ def test_a_write_counts_whichever_rule_found_the_other_record(source, tmp_path, 
     assert _problems(more, full | {"Button"} | codes.keys(), by_hand={"Button": "why"}) == []
 
 
+CODE = {"fieldname": "rule", "fieldtype": "Code"}
+TEXT = {"fieldname": "rule", "fieldtype": "Small Text"}
+
+
+def _hit(src, **tables):
+    return _found(src, exceptions=C.Exceptions({}, {}, {}, **tables))[0]
+
+
+@pytest.mark.parametrize("options", [None, "HTML", "PythonExpression", "a new kind"])
+def test_a_field_made_for_code_counts_whatever_its_option(source, tmp_path, options):
+    _record(tmp_path, "erpnext", "Held Row", fields=[{**CODE, "options": options}])
+    _record(tmp_path, "erpnext", "Holder", fields=[_table("Held Row")])
+    _record(tmp_path, "erpnext", "Mailing", fields=[{**CODE, "options": "Email"}])
+    src = C.Source(tmp_path, C.SHIPPED)
+    assert {"Held Row", "Holder"} <= _hit(src).keys() and "Mailing" not in _hit(src)
+    data = {"plain numbers as the engine writes them": "Held Row.rule"}
+    assert not {"Held Row", "Holder"} & _hit(src, data=data).keys()
+    bad = _problems(src, EXPECTED | {"Mail Row"}, exceptions=C.Exceptions({}, {}, {}, data={**data, "gone": "Holder.rule"}))
+    assert bad == ["exception Holder.rule: no such field needs a reason"]
+
+
+@pytest.mark.parametrize("lines", [
+    ["def work(name):", "    doc = frappe.get_doc('Plain Text', name)", "    return frappe.safe_eval(doc.rule)"],
+    ["def work(name):", "    for d in frappe.get_all('Plain Text', fields=['*']):", "        frappe.render_template(d.get('rule'), {})"],
+    ["def work(row):", "    rule, other = row.rule, 1", "    return check(rule)", "def check(text):", "    return eval(text.strip())"],
+    ["def work(row):", "    for text in (row.rule, row.other):", "        frappe.render_template(text, {})"],
+])
+def test_a_text_field_that_any_function_evaluates_counts(source, tmp_path, lines):
+    """The function is in another file than the record, and no save or job calls it."""
+    _record(tmp_path, "erpnext", "Plain Text", fields=[TEXT])
+    (tmp_path / "erpnext/erpnext/far.py").write_text("import frappe\n" + "\n".join(lines) + "\n")
+    src = C.Source(tmp_path, C.SHIPPED)
+    assert "Plain Text" in _hit(src)
+    (tmp_path / "erpnext/erpnext/far.py").write_text("import frappe\ndef work(name):\n    return frappe.render_template('a/file.html', {})\n")
+    assert "Plain Text" not in _hit(C.Source(tmp_path, C.SHIPPED))
+
+
+def test_a_text_that_cannot_be_followed_needs_a_reason(source, tmp_path):
+    (tmp_path / "erpnext/erpnext/far.py").write_text("import frappe\ndef work():\n    frappe.safe_eval(frappe.cache().anything())\n")
+    src, names = C.Source(tmp_path, C.SHIPPED), EXPECTED | {"Mail Row"}
+
+    def bad(src, **digests):
+        why = {"why": " ".join(f"{p.replace('_', '.')}={d}" for p, d in digests.items())}
+        return _problems(src, names, exceptions=C.Exceptions({}, {}, {}, untraced=why))
+    digest = src.digest("erpnext.far.work")
+    assert "TEXT_NOT_TRACED" in bad(src)[0] and bad(src, erpnext_far_work=digest) == []
+    assert "the function changed" in bad(src, erpnext_far_work="0000000000")[0]
+    assert "its text is followed now" in bad(src, erpnext_far_work=digest, erpnext_helper_quiet=src.digest("erpnext.helper.quiet"))[0]
+
+
+def test_an_exception_that_only_a_listed_record_uses_is_reported(source, tmp_path):
+    more = _more(source, tmp_path, Mailer2=_method("validate", "frappe.sendmail()", "self.unheard_of.go()"))
+    path = "erpnext.mod.doctype.mailer2.mailer2.Mailer2.validate"
+    opened = C.Exceptions({}, {}, {"why": f"{path} | self.unheard_of.go | {more.digest(path)}"})
+    assert any("no record needs it" in b for b in _problems(more, EXPECTED | {"Mail Row", "Mailer2"}, exceptions=opened))
+
+
 def test_a_record_that_is_left_out_or_a_ledger_record_is_no_reason(source, tmp_path):
     more = _more(source, tmp_path, Case=_method("on_update", "frappe.get_doc('Rota', self.ref).save()"))
     assert "Case" in _found(more)[0] and "Case" not in _found(more, left_out=["Rota"])[0]
@@ -149,7 +206,9 @@ def _adds_nothing(src, ledger, left_out, by_hand, exceptions):
     """Every rule once more over the full result: no name is new."""
     saved, other, rows, *_ = C.found(src, ledger, left_out, by_hand, exceptions)
     full = ({*saved, *rows, *by_hand} | (other.keys() - left_out.keys())) - ledger
-    again, more, _ = C.one_pass(src, C.Walk(src, tuple(exceptions.cuts)), ledger, frozenset(full) - C.EVERYDAY, exceptions)
+    walk = C.Walk(src, tuple(exceptions.cuts))
+    held = {n for n, f in C.evaluated(src, C.Evaluated(src, walk)) if f"{n}.{f}" not in exceptions.data}
+    again, more, _ = C.one_pass(src, walk, held, ledger, frozenset(full) - C.EVERYDAY, exceptions)
     return ({*again, *more, *C.rows_of(src, full | ledger)} - full - ledger) - left_out.keys()
 
 
@@ -275,7 +334,7 @@ def test_a_guard_that_an_installation_sets_up_needs_a_word_on_what_runs_then(sou
 
 def test_every_exception_has_a_reason():
     tables = C.engine_rigid_exceptions
-    assert all(len(why.split()) > 5 for why in (*tables.NOT_FOLLOWED, *tables.OPEN, *tables.INSTALLED.values()))
+    assert all(len(why.split()) > 5 for why in (*tables.NOT_FOLLOWED, *tables.OPEN, *tables.INSTALLED.values(), *tables.TEXT_IS_DATA, *tables.TEXT_NOT_TRACED))
     for path, digest in (*C.EXCEPTIONS.cuts.items(), *C.EXCEPTIONS.digests.items()):
         assert path.endswith(".") and not digest or re.fullmatch(r"[0-9a-f]{10}", digest)
 

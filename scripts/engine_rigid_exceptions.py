@@ -13,6 +13,8 @@ The limits of the search are the entries below and these:
   its own name.
 - Ledger records are no reason to list the record that writes them: rule 10 refuses them by themselves, and every voucher writes them.
   A record of LEFT_OUT, which a mapping may name itself, is no reason either.
+- A text that the engine evaluates is followed back from the functions of erpnext and hrms (engine_rigid_text.py). A function of the
+  framework that evaluates a field of a record of these two apps is not searched; a field made for code counts in any case.
 - Code in the browser and the buttons of a form are no part of what happens when a record is written.
 """
 
@@ -89,6 +91,33 @@ NOT_FOLLOWED = {
         "frappe.desk.form.assign_to.set_status=89fc3f0016",
 }
 
+# Fields that are made for code, or that share their name with an evaluated one, and hold plain data. Anything else counts.
+TEXT_IS_DATA = {
+    "tax rates and amounts per item, which the engine writes and reads as JSON":
+        """Purchase Invoice Item.item_tax_rate; Purchase Order Item.item_tax_rate; Purchase Receipt Item.item_tax_rate;
+        Quotation Item.item_tax_rate; Sales Order Item.item_tax_rate; Supplier Quotation Item.item_tax_rate;
+        Purchase Taxes and Charges.item_wise_tax_detail; Sales Taxes and Charges.item_wise_tax_detail""",
+    "the names of the tasks that a task waits for, which its own save writes, with commas between them": "Task.depends_on_tasks",
+    "the text of a message or a note. The evaluated field of this name is the one of a Letter Head, which is on the list":
+        "Communication.content; Note.content",
+    "the plain text of a received mail, which the engine shows and searches": "Communication.text_content",
+}
+
+# Functions that evaluate a text which the search cannot follow back to a field, with where the text comes from.
+TEXT_NOT_TRACED = {
+    "the template of an Address Template, which is on the list":
+        """erpnext.accounts.custom.address.get_shipping_address=84a74069e7""",
+    "a template file of the apps, or a Print Format, which is on the list. The letter head in the same function is followed":
+        """erpnext.accounts.doctype.process_statement_of_accounts.process_statement_of_accounts.get_html=1bcec1f723""",
+    "the conditions that the source itself holds for each status":
+        """erpnext.controllers.status_updater.StatusUpdater.set_status=88d591b58c""",
+    "a card that the same function put into the cache before":
+        """erpnext.setup.doctype.email_digest.email_digest.EmailDigest._set_accounting_cards=8403d52e88""",
+    "an item and a warehouse that the engine wrote as the key of its own reposting data":
+        """erpnext.stock.stock_ledger.get_item_wh_reposted_till_from_reposting_data=9fd9a302ce
+        erpnext.stock.stock_ledger.update_entries_after.get_item_wh_wise_last_posted_sle=16fa900850""",
+}
+
 # Calls that cannot be resolved, or that change a setting, and that leave the record usable. One line: function | calls | digest.
 OPEN = {
     (
@@ -98,7 +127,6 @@ OPEN = {
     ): """
         erpnext.stock.stock_ledger.update_entries_after.update_outgoing_rate_on_transaction | frappe.get_doc(sle.voucher_type, sle.voucher_no).update_stock_item_rate | b6f9717876
         erpnext.controllers.subcontracting_controller.SubcontractingController.__update_consumed_qty_in_subcontract_order | frappe.db.bulk_update | 7b37754915
-        erpnext.accounts.doctype.gl_entry.gl_entry.update_outstanding_amt | frappe.db.set_value | 801fe68294
         erpnext.accounts.utils.update_voucher_outstanding | frappe.db.set_value | e5d98442a6
         erpnext.accounts.utils.sync_payment_schedule_outstanding | term.db_set | b0b68cf8c0
         erpnext.controllers.sales_and_purchase_return.get_rate_for_return | frappe.db.set_value | d2df966489
@@ -110,9 +138,7 @@ OPEN = {
         erpnext.stock.doctype.packed_item.packed_item.set_incoming_rate_from_bundle | row.db_set | 73781afe2a
         erpnext.stock.doctype.stock_entry.stock_entry.StockEntry.update_subcontract_order_supplied_items | frappe.db.set_value | 8227418119
         erpnext.stock.doctype.stock_entry.stock_entry.StockEntry.update_work_order | pro_doc.run_method | 386ab5ff90
-        erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.StockReservationEntry.update_reserved_qty_in_voucher | frappe.db.set_value | 9838d9b7d7
         erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.SerialandBatchBundle.delink_refernce_from_voucher | frappe.db.set_value | 5a4096a9bd
-        erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.RepostItemValuation._recalculate_valuation_rate | item.db_set | 97e0d949be
         erpnext.stock.serial_batch_bundle.SerialBatchCreation.make_serial_and_batch_bundle | self.sle.db_set | 9265490072
         erpnext.stock.stock_ledger.update_entries_after.get_incoming_outgoing_rate_from_transaction | frappe.db.set_value | 75ba83315a
         erpnext.stock.stock_ledger.update_entries_after.update_rate_on_delivery_and_sales_return | frappe.db.set_value | 4430a3c8fd
@@ -120,7 +146,6 @@ OPEN = {
         erpnext.accounts.doctype.sales_invoice.sales_invoice.SalesInvoice.update_asset | asset.db_set | ce70f04abe
         erpnext.accounts.doctype.purchase_invoice.purchase_invoice.PurchaseInvoice.update_advance_tax_references | frappe.qb.update | f54ce584ab
         erpnext.stock.doctype.item.item.set_item_default | frappe.db.set_value | f49db4bcfb
-        hrms.hr.doctype.full_and_final_statement.full_and_final_statement.FullandFinalStatement.update_reference_document_payment_status | doc.db_set | 42448aa084
         erpnext.accounts.doctype.bank_transaction.bank_transaction.BankTransaction.clear_linked_payment_entry | frappe.db.set_value | 68a0ecc042""",
     (
         "it posts entries of the ledger, or posts them again: the record is a GL Entry, a Payment Ledger Entry, a Stock Ledger Entry or "
@@ -132,13 +157,6 @@ OPEN = {
         erpnext.stock.stock_ledger.make_entry | sle.db_set; sle.submit | abc295956e
         erpnext.stock.stock_ledger.update_args_in_repost_item_valuation | doc.db_set | 02cce004f4
         erpnext.stock.stock_ledger.update_entries_after.update_data_in_repost | self.repost_doc.db_set | 6d05fb4b1b
-        erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger._enqueue_repost | frappe.enqueue | 9b7b1de2d5
-        erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger._repost_allowed_hook_doctypes | repost_doc.make_gl_entries | 2bca4753b3
-        erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger._repost_invoices | invoice_doc.make_gl_entries | 9676444904
-        erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger._repost_pe_je | entry_doc.make_gl_entries | 5bfd8637fb
-        erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger._repost_purchase_receipt | receipt_doc.make_gl_entries | 75a888a5fb
-        erpnext.accounts.utils.repost_gle_for_stock_vouchers | voucher_obj.get_gl_entries; voucher_obj.make_gl_entries | b546c1c8ff
-        erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.RepostItemValuation.recreate_stock_ledger_entries | doc.db_set; doc.update_stock_ledger | cebfd68384
         erpnext.controllers.accounts_controller.AccountsController._remove_references_in_repost_doctypes | repost_doc.save | 32aad603e8""",
     (
         "it makes the next document of the same trade from this one, with get_mapped_doc or a function of the same app that names the "
@@ -160,8 +178,7 @@ OPEN = {
     ): """
         erpnext.accounts.utils.QueryPaymentLedger.query_for_outstanding | self.cte_query_voucher_amount_and_outstanding.run | 32ec5eaf22
         erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.get_reserved_batches_for_pos | pos_invoices.run | 6158fa5b0c
-        erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry._get_stock_reservation_entries_for_voucher | query.run | 61673a2fe9
-        erpnext.stock.utils.get_stock_value_on | query.run | 46184e5cf6""",
+        erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry._get_stock_reservation_entries_for_voucher | query.run | 61673a2fe9""",
     (
         "it calls a function that its caller or the lines above it name: a function of the same file, a method of its own class, or the "
         "rate of a stock queue. The hook that get_item_taxable_base reads is set by none of the three apps"
@@ -215,16 +232,11 @@ OPEN = {
         erpnext.accounts.doctype.sales_taxes_and_charges_template.sales_taxes_and_charges_template.valdiate_taxes_and_charges_template | SQL on a computed table | 6f77bea989""",
     (
         "it writes a status, a date, a link, a quantity or an amount on a listed record that belongs to this document, field by field: the "
-        "asset, the request, the plan, the reservation, the claim or the pay record that it settles, or the company's sales total. Of that "
+        "asset, the request, the pick list, the reservation or the claim that it settles, or the company's sales total. Of that "
         "record's own methods only the one that works out its status or its paid amount runs"
     ): """
         erpnext.accounts.doctype.dunning.dunning.set_dunning_status | Dunning | b90b0d18f0
         erpnext.accounts.doctype.invoice_discounting.invoice_discounting.InvoiceDiscounting.set_status | Invoice Discounting | 44dc1b90df
-        erpnext.accounts.doctype.journal_entry.journal_entry.JournalEntry.unlink_asset_adjustment_entry | Asset Value Adjustment | 7073f28f8a
-        erpnext.accounts.doctype.journal_entry.journal_entry.JournalEntry.unlink_asset_reference | Asset | 4660cae129
-        erpnext.accounts.doctype.journal_entry.journal_entry.JournalEntry.update_asset_value | Asset | c82e2619e5
-        erpnext.accounts.doctype.payment_order.payment_order.clear_payment_reference | Payment Order Reference | 9b22065cb6
-        erpnext.accounts.doctype.payment_order.payment_order.set_payment_requests_as_ordered | Payment Request | 65c1ce1560
         erpnext.accounts.doctype.payment_request.payment_request.update_payment_requests_as_per_pe_references | Payment Request | d03d8a5d5b
         erpnext.accounts.doctype.purchase_invoice.purchase_invoice.PurchaseInvoice.update_gross_purchase_amount_for_linked_assets | Asset | 719e022438
         erpnext.accounts.doctype.sales_invoice.sales_invoice.SalesInvoice.update_asset | asset.set_status | ce70f04abe
@@ -234,9 +246,6 @@ OPEN = {
         erpnext.buying.doctype.supplier_quotation.supplier_quotation.SupplierQuotation.update_rfq_supplier_status | Request for Quotation Supplier | cd63d5e232
         erpnext.controllers.status_updater.StatusUpdater._update_percent_field | target.set_status | e22d9e8720
         erpnext.controllers.status_updater.StatusUpdater.set_status | Pick List | 88d591b58c
-        erpnext.manufacturing.doctype.production_plan.production_plan.ProductionPlan.set_status | Production Plan | 6d6b139c0d
-        erpnext.manufacturing.doctype.production_plan.production_plan.ProductionPlan.update_status_and_bin_qty | Production Plan | 52a4891801
-        erpnext.manufacturing.doctype.work_order.work_order.WorkOrder.update_ordered_qty | Production Plan Item; Production Plan Sub Assembly Item | 0089198fa4
         erpnext.setup.doctype.company.company.update_company_current_month_sales | Company | 7e1b7f9947
         erpnext.stock.doctype.material_request.material_request.MaterialRequest.update_completed_qty | Material Request Item | 611e096f1d
         erpnext.stock.doctype.pick_list.pick_list.PickList._set_delivery_status_from_items | Pick List | 49679c0c3d
@@ -250,12 +259,7 @@ OPEN = {
         hrms.hr.doctype.attendance.attendance.Attendance.unlink_attendance_from_checkins | Employee Checkin | f7462607c4
         hrms.hr.doctype.expense_claim.expense_claim.ExpenseClaim.set_status | Expense Claim | 8f8d516344
         hrms.hr.doctype.expense_claim.expense_claim.update_reimbursed_amount | Expense Claim | 64d674cb25
-        hrms.hr.doctype.full_and_final_statement.full_and_final_statement.FullandFinalStatement.update_reference_document_payment_status | doc.set_status | 42448aa084
-        hrms.hr.doctype.full_and_final_statement.full_and_final_statement.update_full_and_final_statement_status | Full and Final Statement | 733e869b96
-        hrms.payroll.doctype.salary_slip.salary_slip.unlink_ref_doc_from_salary_slip | Salary Slip | 4db0bce1d2
-        hrms.payroll.doctype.salary_withholding.salary_withholding.SalaryWithholding.set_status | Salary Withholding | 060fe3291f
-        hrms.payroll.doctype.salary_withholding.salary_withholding._update_payment_status_in_payroll | Payroll Employee Detail; Salary Slip | 05c0d0484b
-        hrms.payroll.doctype.salary_withholding.salary_withholding._update_salary_withholdings | Salary Withholding Cycle | 10b6c4fff3""",
+        hrms.payroll.doctype.salary_withholding.salary_withholding.SalaryWithholding.set_status | Salary Withholding | 060fe3291f""",
     (
         "a purchase, a sale or a return of a fixed asset makes, changes, depreciates or removes that asset and its schedule. It does so for an "
         "item that is marked as a fixed asset, and for the assets of that same document"
@@ -274,4 +278,22 @@ OPEN = {
         erpnext.controllers.selling_controller.give_back_stock_reservations | Stock Reservation Entry | c2eb79fcb7
         erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.cancel_stock_reservation_entries | Stock Reservation Entry | 3d2e28718f
         erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.create_stock_reservation_entries_for_so_items | Stock Reservation Entry | 13268af551""",
+    (
+        "the engine makes, submits, cancels, deletes or unlinks the Journal Entry that belongs to this voucher: an exchange difference, an advance, or "
+        "the depreciation of an asset that it sells. What is in the entry comes from the engine"
+    ): """
+        erpnext.accounts.doctype.journal_entry.journal_entry.JournalEntry.cancel | Journal Entry | a043b790a0
+        erpnext.accounts.doctype.journal_entry.journal_entry.JournalEntry.submit | Journal Entry | 95e59e288c
+        erpnext.accounts.utils.create_gain_loss_journal | Journal Entry | a43703910b
+        erpnext.accounts.utils.delete_exchange_gain_loss_journal | Journal Entry | 3a74dfc1ee
+        erpnext.accounts.utils.remove_ref_doc_link_from_jv | Journal Entry Account | cdb5586ce2
+        erpnext.assets.doctype.asset.depreciation._make_journal_entry_for_depreciation | Journal Entry | 4a0a443478
+        erpnext.controllers.accounts_controller.AccountsController.create_advance_and_reconcile | Journal Entry | 816e00ef73""",
+    (
+        "a Work Order tells the Production Plan it comes from how much is ordered. The plan then works out its status again, and the quantity "
+        "that it reserves of each raw material"
+    ): """
+        erpnext.manufacturing.doctype.production_plan.production_plan.ProductionPlan.set_status | Production Plan | 6d6b139c0d
+        erpnext.manufacturing.doctype.production_plan.production_plan.ProductionPlan.update_status_and_bin_qty | Production Plan | 52a4891801
+        erpnext.manufacturing.doctype.work_order.work_order.WorkOrder.update_ordered_qty | Production Plan Item; Production Plan Sub Assembly Item | 0089198fa4""",
 }

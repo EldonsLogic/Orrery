@@ -464,11 +464,13 @@ class Reach:
         return why, seen, used
 
     def each(self) -> dict[str, set[str]]:
-        """What each root runs (`ran`), which exceptions all of them use (`used`), and why a root counts."""
+        """What each root runs (`ran`), which exceptions they use (`used`), and why a root counts. A record that is on the list
+        anyway needs no exception."""
         risky, out = self.risky(), {}
         self.used, self.ran = set(), {}
         for name in self.roots:
             out[name], self.ran[name], used = self.of(name, risky)
-            self.used |= used
+            if name not in self.given:
+                self.used |= used
         self.hit = risky
         return out

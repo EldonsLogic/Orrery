@@ -124,7 +124,13 @@ Pricing Rule Brand; Pricing Rule Item Code; Pricing Rule Item Group; Promotional
 Price Discount; Promotional Scheme Product Discount; Sales Partner Item; Skill Assessment; Stock Reservation
 Entry; Supplier Group Item; Supplier Item; Territory Item; Training Feedback
 """)
-NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *UNFOLLOWED, *ROWS, *WRITERS]
+# Records that hold a text the engine evaluates or may evaluate, Journal Entry, and what follows from both.
+HOLDERS = _split("""
+Code List; Common Code; Dunning; Homepage Section; Homepage Section Card; Income Tax Slab; Income Tax Slab
+Other Charges; Journal Entry; Journal Entry Account; Overdue Payment; SMS Log; Share Balance; Share Transfer;
+Shareholder; Taxable Salary Slab; Salary Withholding; Salary Withholding Cycle
+""")
+NEW = [*FRAMEWORK, *SENDERS, *SCHEDULED, *CONFIGURES, *BULK, *EVALUATED, *UNFOLLOWED, *ROWS, *WRITERS, *HOLDERS]
 SWITCHES = {"Bank": ["plaid_access_token"], "Bank Account": ["integration_id"],
             "Contact": ["google_contacts", "sync_with_google_contacts"],
             "Customer": ["portal_users"], "Event": ["google_calendar", "send_reminder", "sync_with_google_calendar"],

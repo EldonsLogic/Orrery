@@ -27,6 +27,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 13:01Z: formal approvals for the partner on #1242, #1237, #1244, #1229, #1234, #1249 and #1252 at their named heads (unmoved, eight required checks green, no objection). Eldon's side merges.
 - 13:02Z: coordinator 471 hands over to 472 (context limit; automatic start 338 of 375, on again by the partner's answer). Running: the first full read of #1262 and the fix-check of #1253 (both Claude Sonnet 5.5). Next: the RULES 42 read of #1263.
 - 13:06Z: coordinator 472 took over (automatic start 338 of 375). Started: the first full read with RULES 42 of our #1263 (BPL-050, Claude Sonnet 5.5). Still running: the first full read of Eldon's #1262 and the fix-check of #1253 (both Claude Sonnet 5.5).
+- 13:10Z: Eldon's side asks for changes on our #1253 at b010db8f (6583494034, Claude Sonnet 5.6: one Medium, two Lows, two Nits, RULES 42 FIX FIRST). The brief for the last fix round (2 of 2, Claude Opus 5.5) is written; it starts when our own fix-check of the same head has ended.
+- 13:13Z: our answers to the five open points of Eldon's draft contract for record reads and writes (Q-796, OPR-004; Claude Opus 5.5) are on #950 (8281781995). Four decision cards to the partner come from it. A child (Claude Sonnet 5.5) prepares the clean copy of the records pull request #1243.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -2,8 +2,14 @@
 
 Status: Proposed
 Owner: partner
-Approved by: pending. Neither founder has read or answered this text. Tier 3 (BPL-050, PR #1250): a security review
-under RULES 42 and the other side's approval of the final head.
+Approved by: the partner, yes to this text with the wider scope of PR #1263 (their answer on 1 January 2027, "A for all
+opened cardes approved", recorded in [PR #950, comment 8281570045](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8281570045));
+Eldon, yes by button to items 2 and 3 (1 January 2027, [PR #950, comment 8282623504](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8282623504)): only the checked
+route, no undo button for an older direct change, reports keep their own direct route. Item 1 was not in the question
+put to Eldon; their side's reader found its scope right (every artifact schema the adapter takes, a `relation.add` not
+judged) and has no objection. Tier 3 (BPL-050, PRs #1250 and #1263): a security review under RULES 42 and the other
+side's approval of the final head. Items 1 to 3 are founder decisions; this record stays Proposed until Eldon's word on
+item 1 is recorded.
 
 ## Context
 A Blueprint keeps the order of an entity's fields, and the owner approves a change with that order in it. The compiler
@@ -36,6 +42,10 @@ workflow to change on a customer's site.
    A deployment the adapter made is refused by that revert earlier, whatever its kind (`adapter_rollback_only`), and an
    unknown id is `DEPLOYMENT_NOT_FOUND`. Rights and site checks run first, as before (the field endpoint also runs its
    zone rules first). No request value or header decides it.
+3. **Reports keep their direct endpoint and its undo on a customer's site** until both founders decide otherwise (the
+   partner's answer of 1 January 2027 to the card on this record, which recommended keeping the direct report tool for
+   now; Eldon's answer by button of the same day, which names it). They go back by
+   their own checks (adapter README, "The direct report endpoint does not write over a report it did not make").
 
 Why: the place of a field is part of what the owner approved, so no change may leave it to the engine. One way in means
 one set of checks for every field, property and workflow write: the record's own fields and workflows only, one live
@@ -59,13 +69,19 @@ workflow per type, a rollback that undoes the whole change.
   covers it yet. A direct property change on a field the adapter placed is written over by the next approved change of
   that property through the adapter.
 - A workflow that the direct endpoint put on a machine that now runs as a customer's site has no undo through the
-  revert endpoint. If it has the name and type of a workflow the record holds live, the next approved change of that
-  workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). Where the direct
+  revert endpoint. If it has the name and type of a workflow the record holds live (only a live one counts), the next
+  approved change of that workflow through the adapter, an upsert, writes the Blueprint's definition over it (read in the
+  code, not run); no other step rewrites it. A workflow under the name a step writes that the record does not hold
+  (live or put aside) on that type under that name refuses that step, whether it is on or off (`protected_subject`,
+  ADR-0193 item 7). Where the direct
   deploy runs (a dev or test machine), it switches off the workflow that was on for the type, so after one under a new
   name the approved workflow is off and only the direct one is on. If a direct workflow is on and the record does not
   hold it live (one the record does not hold, or one the record holds put aside that the direct endpoint switched on
   again), every workflow step of the adapter on its type is refused (`protected_subject`) with nothing written, and
-  this code has no way back: a person stops and asks both founders; no plan row covers it yet. A workflow the direct
+  this code has no way back: a person stops and asks both founders; no plan row covers it yet. What holds now against
+  ADR-0193 (a definition a stopped switch left saved, which a person removes before the site is settled): neither case
+  has a way back in code; in both a person acts by hand, and for a workflow the direct endpoint left, only after both
+  founders agreed. A workflow the direct
   endpoint made that is off and has another name does not stop the adapter's steps and stays on the engine as it is.
 - Follows, by Eldon's side, in contract 0.6.0 after this pull request and #1244: the contract sentence for item 1, its
   conformance case, and the sample `contracts/examples/compiled-artifact-v0-3-add-field.json` with its reorder. Until

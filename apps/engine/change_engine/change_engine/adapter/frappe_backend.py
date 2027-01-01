@@ -3145,9 +3145,9 @@ class FrappeRuntimeBackend:
         never by position or an engine id) and writes the whole list back as one property setter. Only a select field
         this adapter added is changed, never a native one. Every refusal comes before the write. The engine has no
         quarantine: a quarantined value leaves the list (the adapter keeps the retained copy) and a restore lands last,
-        and the reorder `check_ready` requires puts it back in place. The compiler derives that reorder for a forward
-        add only, not for the restore in the inverse of a single removal, so the engine adapter refuses such a forward
-        at plan (Eldon H1 on #837) until the compiler derives it both ways."""
+        and the reorder `check_ready` requires puts it back in place. The compiler derives that reorder both ways for
+        every change of an option list since ADR-0196; an older artifact whose inverse restores without it is refused
+        at plan (Eldon H1 on #837)."""
         doctype, fieldname, current, new = self._option_plan(f, tenant_id, kind, segs, params)
         if new != current:
             self._apply_property_setter(dep, tenant_id, doctype, fieldname, "options", "\n".join(new), "Text")
@@ -3467,8 +3467,9 @@ class FrappeRuntimeBackend:
         """BPL-050 slice 2a: the engine cannot put a restored option back at its former index (the retained copy and its
         index live in the adapter), so every `option.add` must be followed in the same artifact by an `option.reorder`
         of its list. The compiler emits that reorder for a forward add since artifact schema 0.2.0 (contract 9.3,
-        derived reorder), but not for the restore in the inverse of a single removal: the engine adapter refuses such
-        a forward at plan (Eldon H1 on #837), and this check stays the second line. Else refused before the first step."""
+        derived reorder), and for the restore in the inverse of a single removal since ADR-0196; an older artifact
+        without it is refused at plan (Eldon H1 on #837), and this check stays the second line. Else refused before the
+        first step."""
         if option_lists_without_reorder(steps) != set():
             raise FrappeRuntimeBackend._refuse("definition_conflict")
 

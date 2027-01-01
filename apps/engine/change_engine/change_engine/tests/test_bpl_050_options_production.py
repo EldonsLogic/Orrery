@@ -108,7 +108,8 @@ def test_a_production_adapter_still_refuses_every_no_write_kind_and_an_unknown_k
     assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("unsupported", "unsupported_step_kind"), plan
 
 
-def test_on_a_production_site_the_single_removal_is_still_refused_at_plan(engine_env, monkeypatch):
+def test_on_a_production_site_an_older_single_removal_is_still_refused_at_plan(engine_env, monkeypatch):
+    """Forward quarantine, inverse add with no reorder (the compiler before ADR-0196)."""
     a = _production_site(monkeypatch)
     art = _t_art([_t_quarantine("silver")], inverse=[_t_add("silver")])
     plan = call(a, "plan", art)["result"]

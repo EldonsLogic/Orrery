@@ -59,7 +59,7 @@ def _make_initial_build() -> dict:
     customer = copy.deepcopy(next(e for e in bp["entities"] if e["id"] == "customer"))
     sales_order = copy.deepcopy(next(e for e in bp["entities"] if e["id"] == "sales_order"))
     role_sales = copy.deepcopy(next(r for r in bp["roles"] if r["id"] == "sales_rep"))
-    add_field = _load_example("compiled-artifact-add-field.json")
+    add_field = _load_example("compiled-artifact-v0-1-add-field.json")
     return _seal(
         {
             "artifactSchema": "0.1.0",
@@ -243,7 +243,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
         adapter = make_old_sample_adapter(frappe_backend=backend)
         _provision_and_build(adapter, "t_alpha")
 
-        add_field = _load_example("compiled-artifact-add-field.json")
+        add_field = _load_example("compiled-artifact-v0-1-add-field.json")
         p1 = adapter.call("plan", _ctx("t_alpha"), {"artifact": add_field})
         self.assertTrue(p1["ok"])
         self.assertEqual(p1["result"]["verdict"], "auto_approved")
@@ -272,7 +272,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
         self.assertEqual(adapter.data_probe("t_alpha", ptr), 45)
 
         # Quarantine field (remove-field artifact) -> non-destructive Property Setter hidden=1, reqd=0; data stays!
-        rem_field = _load_example("compiled-artifact-remove-field.json")
+        rem_field = _load_example("compiled-artifact-v0-1-remove-field.json")
         p2 = adapter.call("plan", _ctx("t_alpha"), {"artifact": rem_field})
         a2 = adapter.call(
             "apply",
@@ -320,8 +320,8 @@ class TestErp012FrappeAdapter(unittest.TestCase):
         adapter = make_old_sample_adapter(frappe_backend=backend)
         init_art = _provision_and_build(adapter, "t_alpha")
 
-        # Deploy workflow artifact (compiled-artifact-add-workflow-state.json)
-        wf_art = _load_example("compiled-artifact-add-workflow-state.json")
+        # Deploy workflow artifact (compiled-artifact-v0-1-add-workflow-state.json)
+        wf_art = _load_example("compiled-artifact-v0-1-add-workflow-state.json")
         pwf = adapter.call("plan", _ctx("t_alpha"), {"artifact": wf_art})
         self.assertTrue(pwf["ok"], pwf)
         self.assertEqual(pwf["result"]["verdict"], "auto_approved")
@@ -590,7 +590,7 @@ class TestErp012FrappeAdapter(unittest.TestCase):
         self.assertEqual(sim.sites["beta.localhost"].singles["System Settings"]["country"], "United Arab Emirates")
 
         # Apply field to t_alpha only; t_beta must remain untouched
-        add_field = _load_example("compiled-artifact-add-field.json")
+        add_field = _load_example("compiled-artifact-v0-1-add-field.json")
         p1 = adapter.call("plan", _ctx("t_alpha"), {"artifact": add_field})
         a1 = adapter.call(
             "apply",

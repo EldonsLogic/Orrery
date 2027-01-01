@@ -181,7 +181,7 @@ class TestBpl008BlueprintRollback(unittest.TestCase):
         role_sales = copy.deepcopy(next(r for r in bp["roles"] if r["id"] == "sales_rep"))
         wf_init = copy.deepcopy(bp["workflows"][0])
         wf_init["entity"] = "sales_order"
-        add_field_ex = _load_example("compiled-artifact-add-field.json")
+        add_field_ex = _load_example("compiled-artifact-v0-1-add-field.json")
         rev1 = copy.deepcopy(add_field_ex["blueprint"]["base"])
 
         v1_steps = [
@@ -527,7 +527,7 @@ class TestBpl008BlueprintRollback(unittest.TestCase):
         pre_hash = adapter.call("export_config", _ctx("t_alpha"), {})["result"]["exportHash"]
         pre_transitions = len(site_db.rows["tabWorkflow"]["sales_order_flow"]["transitions"])
 
-        wf_art = _load_example("compiled-artifact-add-workflow-state.json")
+        wf_art = _load_example("compiled-artifact-v0-1-add-workflow-state.json")
         res = _apply(
             adapter,
             "t_alpha",
@@ -562,7 +562,7 @@ class TestBpl008BlueprintRollback(unittest.TestCase):
         sim, backend, adapter1, v1, rev1 = self._provision_v1("t_alpha")
         v1_hash = adapter1.call("export_config", _ctx("t_alpha"), {})["result"]["exportHash"]
 
-        add_field = _load_example("compiled-artifact-add-field.json")
+        add_field = _load_example("compiled-artifact-v0-1-add-field.json")
         res = _apply(adapter1, "t_alpha", add_field, "apply_add_before_restart")
         self.assertTrue(res["ok"] and res["result"]["status"] == "applied", res)
         v2_hash = res["result"]["exportHash"]

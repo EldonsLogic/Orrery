@@ -88,7 +88,7 @@ def snapshot(a, tenant="t_alpha"):
 
 
 def pre_binding(name="add-field"):
-    return _load_example(f"compiled-artifact-{name}.json")
+    return _load_example(f"compiled-artifact-v0-1-{name}.json")
 
 
 def bound(level="certified", name="add-field"):
@@ -2012,3 +2012,127 @@ def test_only_a_finished_apply_or_rollback_counts_as_answered(op):
     inp = {"idempotencyKey": key(), "artifact": _change()}
     a.store.idem_put("t_alpha", op, inp["idempotencyKey"], engine_mod.sha(inp), {"ok": True})
     assert a._answered_before("t_alpha", op, inp) is (op in ("apply", "rollback"))
+
+
+# ------------------------------------------------------------------ a bound document type names its component (4.4)
+def _posting_definition(entity_id, components):
+    """A minimal definition of `entity_id`; `components` is put as its binding list unless it is `...` (no key)."""
+    defn = {"id": entity_id, "labels": {"ar": "v", "en": entity_id},
+            "fields": [{"id": "note_text", "type": "string", "labels": {"ar": "n", "en": "Note"}}]}
+    if components is not ...:
+        defn["components"] = components
+    return defn
+
+
+def _entity_change(entity_id="sales_invoice", components=..., where="forward"):
+    """The bound sample with one `entity.add` of `entity_id` in place of its field step (and the entity's quarantine as
+    its undo); `where="inverse"` swaps them, so the stored inverse carries the `entity.add`."""
+    art = copy.deepcopy(bound())
+    add = {"seq": 1, "phase": 4, "kind": "entity.add", "subject": {"kind": "entity", "id": entity_id, "parents": []},
+           "pointer": f"/entities/{entity_id}", "impact": "data_shape", "ddlImpact": "additive", "reversible": True,
+           "params": {"definition": _posting_definition(entity_id, components)}, "sourceOps": [f"/entities/{entity_id}"]}
+    drop = dict(copy.deepcopy(add), phase=16, kind="entity.quarantine", impact="destructive", ddlImpact="none")
+    art["steps"], art["inverse"]["steps"] = ([add], [drop]) if where == "forward" else ([drop], [add])
+    art["postConditions"], art["inverse"]["postConditions"] = [], []
+    return _seal(art)
+
+
+POSTING = ["sales_invoice", "purchase_invoice", "delivery_note", "purchase_receipt"]
+
+
+def test_the_document_types_that_post_are_the_ones_the_mapping_contract_says_post():
+    posting = set()
+    for path in sorted((REPO_ROOT / "contracts" / "examples").glob("engine-mapping-*.json")):
+        mapping = json.loads(path.read_text(encoding="utf-8"))
+        posting |= {e["blueprintEntity"] for e in mapping.get("entities", []) if e.get("ledgerEffect", "none") != "none"}
+    assert posting >= set(POSTING)
+    assert engine_mod.POSTING_ENTITY_IDS == frozenset(posting)
+
+
+@pytest.mark.parametrize("op", OPS)
+@pytest.mark.parametrize("entity_id", POSTING)
+def test_on_a_production_site_a_document_type_that_posts_needs_a_binding_that_names_its_component(entity_id, op):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    refused_without_effect(a, op, _entity_change(entity_id), pointer="/steps/0")
+
+
+@pytest.mark.parametrize("entity_id", ["sales__invoice", "sales_invoice_", "stock_entry", "payment_entry",
+                                       "stock_reconciliation", "journal_entry"])
+def test_an_id_is_judged_by_the_engine_type_it_resolves_to(entity_id):
+    """Another spelling of a type that posts, and engine types that post which no mapping example names yet."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    refused_without_effect(a, "plan", _entity_change(entity_id), pointer="/steps/0")
+
+
+@pytest.mark.parametrize("components", [[], None, "core.sales_invoice", [{"mode": "implements"}],
+                                        [{"component": "", "mode": "implements"}], [{"component": 7}], ["core.sales_invoice"]])
+def test_a_binding_list_that_names_no_component_is_refused_as_none(components):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    refused_without_effect(a, "plan", _entity_change(components=components), pointer="/steps/0")
+
+
+def test_the_stored_inverse_is_judged_too():
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    for op in OPS:
+        refused_without_effect(a, op, _entity_change(where="inverse"), pointer="/inverse/steps/0")
+
+
+def test_a_binding_that_names_its_component_passes_the_check():
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    art = _entity_change(components=[{"component": "core.sales_invoice", "mode": "implements"}])
+    r = call(a, "plan", art)
+    assert r["ok"], r
+
+
+@pytest.mark.parametrize("entity_id", ["supplier", "widget"])
+def test_a_document_type_that_does_not_post_needs_no_binding(entity_id):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    r = call(a, "plan", _entity_change(entity_id))
+    assert r["ok"], r
+
+
+def test_a_sandbox_site_on_a_test_adapter_is_not_judged():
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a, site_class="sandbox", initial=bound_initial())
+    r = call(a, "plan", _entity_change())
+    assert r["ok"], r
+
+
+def test_a_production_adapter_judges_every_site_class():
+    a = ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"))
+    at_rev1(a, site_class="sandbox", initial=bound_initial())
+    refused_without_effect(a, "plan", _entity_change(), pointer="/steps/0")
+
+
+def test_an_entity_id_that_cannot_be_read_is_refused():
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    art = copy.deepcopy(_entity_change())
+    art["steps"][0]["subject"]["id"] = 7
+    assert engine_mod._unbound_posting_steps(art["steps"]) == [0]
+    art["steps"][0]["subject"]["id"], art["steps"][0]["pointer"] = "sales_invoice", None
+    assert engine_mod._unbound_posting_steps(art["steps"]) == [0]
+    art["steps"][0]["pointer"], art["steps"][0]["params"] = "/entities/sales_invoice", []
+    assert engine_mod._unbound_posting_steps(art["steps"]) == [0]
+
+
+def test_a_finished_run_sent_again_gets_its_stored_outcome(monkeypatch):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    art = _entity_change()
+    monkeypatch.setattr(engine_mod, "POSTING_ENTITY_IDS", frozenset())  # as a run finished before the check
+    plan = call(a, "plan", art)["result"]
+    inp = {"idempotencyKey": key(), "artifact": art, "planToken": plan["planToken"],
+           "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}}
+    first = a.call("apply", ctx(version="0.3.0"), inp)
+    assert first["ok"], first
+    monkeypatch.undo()
+    again = a.call("apply", ctx(version="0.3.0"), inp)
+    assert again["ok"] and again["result"] == first["result"], again
+    refused_without_effect(a, "plan", _entity_change("purchase_invoice"), pointer="/steps/0")

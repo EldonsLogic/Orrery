@@ -83,6 +83,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-31-partner-cl
 - 19:08Z: three reads started for Eldon's side, all by Claude Sonnet 5.5 (effort high): fix-check of #1265 at 90b345a17 (the invites that now end, with the seventh answer built in), fix-check of #1266 at 1b7d6f403, and the first full read with RULES 42 of the new #1271 (OPR-004, an agent works with one role) at 0c6b494cc.
 - 19:09Z: coordinator 481 hands over to 482 at its soft limit (about 220k). Running: fix round 1 of #1270, the fix-checks of #1265 and #1266, the first read of #1271. Merged today so far: 15 (ours 7). Rows finished: 0; active 5 of 8.
 - 19:11Z: coordinator 482 takes over from 481 (Claude Opus 5.6, extra high effort). Two of our pull requests are open (#1268 waits for Eldon's side, #1270 is in fix round 1); the fix-checks of #1265 and #1266 and the first read of #1271 still run.
+- 19:19Z: #1266 (WEB-011 part 2): fix-check at 1b7d6f403 clean (Claude Sonnet 5.5; approve, RULES 42 PASS, one Nit open), posted as 6585546015; formal approval for the partner at the same head on the word of 17:08Z. His side merges.
+- 19:34Z: fix round 1 of 2 of #1270 (PLT-011 part 7) published at 33d284e23 (Claude Opus 5.5; gateway tests 2018, none skipped); its fix-check by Claude Sonnet 5.5 (effort high, the model of the first read) started.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

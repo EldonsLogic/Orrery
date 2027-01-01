@@ -52,17 +52,18 @@ class Revocation:
         if failed is not None:
             raise failed
 
-    def _end_person_sessions(self, person_id, reason: str = "mfa_change") -> None:
+    def _end_person_sessions(self, person_id, reason: str = "mfa_change", ended: list | None = None) -> None:
         """Every session of the person in every tenant ends, one tenant after the other, and a step that fails spares
-        nothing else: the first error is raised at the end. For "logout" the time is marked on the person first, one row
-        for all tenants, so the invites end also where the sessions do not.
+        nothing else: the first error is raised at the end. For "logout" the time is marked on the person before anything
+        else, one row for all tenants, so the invites end also where the sessions do not and where the tenants cannot be
+        listed. `ended` gets each tenant whose sessions have ended.
         No caller check: only for `end_own_sessions` and for `MfaService` after a factor change (SEC-005)."""
         with self.decision("session.revoke_all", Realm.CUSTOMER, person_id, None, reason):
-            members = self.repo.memberships_for_person(person_id)
             invites_left = ()
             if reason == "logout" and self._failure(lambda: self.repo.mark_signed_out(person_id, self.now)):
                 invites_left = ("invites",)  # each row below ends them as well; they are left where that fails too
-            failed = [self._end_sessions_in(m, reason, invites_left) for m in members]
+            failed = [self._end_sessions_in(m, reason, invites_left, [] if ended is None else ended)
+                      for m in self.repo.memberships_for_person(person_id)]
             for err in filter(None, failed):
                 raise err
 
@@ -74,16 +75,19 @@ class Revocation:
             return err
         return None
 
-    def _end_sessions_in(self, m, reason, invites_left) -> Exception | None:
+    def _end_sessions_in(self, m, reason, invites_left, ended) -> Exception | None:
         """The write on the membership ends access and refresh tokens; the refresh families from before are tombstoned
-        as well. If the write fails, the log of this tenant says what is left there: its owners can end it. The answer:
-        the first error."""
+        as well. If the write fails, the log of this tenant says what is left there: its owners can end it. No line where
+        the person is paused or the tenant suspended: no session works there, and the line would only say that they are
+        signed in to another tenant. The answer: the first error."""
         families = []  # listed before the write, so that a sign-in right after it keeps its own
         unlisted = self._failure(lambda: families.extend(self.repo.families_for(m.person_id, m.tenant_id)))
         kept = self._failure(lambda: self._bump(m, end_invites=reason == "logout"))
         not_ended = [self._failure(lambda: self.repo.revoke_family(f)) for f in families]
         refresh = next(filter(None, (unlisted, *not_ended)), None)
-        if kept is not None:
+        if kept is None:
+            ended.append(m.tenant_id)
+        elif not isinstance(self._failure(lambda: self.active_membership(m.person_id, m.tenant_id)), IdentityError):
             left = ",".join(("access", *(("refresh",) if refresh else ()), *invites_left))
             self._failure(lambda: self.audit.record(
                 at=self.clock(), action="session.revoke_all", decision=DENY, realm=Realm.CUSTOMER.value,
@@ -93,14 +97,24 @@ class Revocation:
 
     def end_own_sessions(self, caller) -> None:
         """Sign out everywhere: every session of the caller in every tenant, this one too. The invites they sent
-        end with it. IDN-094 if it did not succeed everywhere, with what is left to do; `left=` in the log of the tenant
-        where it failed."""
+        end with it. A session from before the last time, which could not be ended then, does not do it again (IDN-009).
+        IDN-094 if it did not succeed everywhere, with what is left to do; `left=` in the log of the tenant where it
+        failed. That answer goes to the platform log: the log of the caller's own tenant says what happened there, and
+        nothing about another one."""
         with self.decision("session.revoke_own", Realm.CUSTOMER, getattr(caller, "subject", None),
-                           own_tenant(caller)):
+                           own_tenant(caller)) as ctx:
             self.require_human(caller)
             self._live_member(caller, caller.tenant)
-            failed = self._failure(lambda: self._end_person_sessions(caller.subject, "logout"))
+            if self.repo.signed_out_since(self.repo.get_person(caller.subject), caller.auth_time):
+                raise IdentityError("IDN-009", "signed_out_everywhere")
+            ended = []
+            failed = self._failure(lambda: self._end_person_sessions(caller.subject, "logout", ended))
             if failed is not None:
+                ctx["tenant"] = None
+                if caller.tenant in ended:  # the line that it gets when nothing fails
+                    self._failure(lambda: self.audit.record(
+                        at=self.clock(), action="session.revoke_own", decision=ALLOW, realm=Realm.CUSTOMER.value,
+                        code="OK", subject=caller.subject, tenant=caller.tenant))
                 raise IdentityError("IDN-094", failed.code if isinstance(failed, IdentityError) else "ERROR")
 
     def _may_act_on(self, caller, person_id, tenant_id, *, leaving=False, giving=()):

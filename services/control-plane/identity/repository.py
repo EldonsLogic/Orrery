@@ -553,7 +553,7 @@ class Repository(ABC):
         same atomic step, with nothing written, unless `still_signed_in(actor, tenant_id)`."""
 
     @staticmethod
-    def _signed_out_since(person, signed_in) -> bool:
+    def signed_out_since(person, signed_in) -> bool:
         """Did they sign out everywhere at or after this sign-in? In the same second: yes, not known which came first."""
         return person.signed_out_at is not None and (type(signed_in) is not int or signed_in <= person.signed_out_at)
 
@@ -570,7 +570,7 @@ class Repository(ABC):
             return "sender_gone"
         sent = invite.sender_session
         if type(sent) is not int or not max(1, m.invites_from_session) <= sent <= m.session_version \
-                or self._signed_out_since(p, invite.sender_signed_in):
+                or self.signed_out_since(p, invite.sender_signed_in):
             return "sender_signed_out"
         return None
 
@@ -846,7 +846,7 @@ class InMemoryRepository(Repository):
     def put_invite(self, invite, actor):
         with self._staff_lock:
             self._refuse_if_gone(actor, invite.tenant_id)
-            if self._signed_out_since(self.get_person(actor.subject), actor.auth_time):
+            if self.signed_out_since(self.get_person(actor.subject), actor.auth_time):
                 raise IdentityError("IDN-009", "signed_out_everywhere")
             self._invites[invite.invite_hash] = invite
 

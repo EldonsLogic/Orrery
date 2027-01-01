@@ -11,7 +11,7 @@ from test_sec026_caller_checks import LOST, alone, pay, run, s  # noqa: F401  (s
 from test_sec026_reasons_and_roles import change
 from test_sec026_role_scope import hold
 
-from identity import Channel, IdentityError, Membership, MembershipStatus
+from identity import Channel, IdentityError, Membership, MembershipStatus, TenantStatus
 from identity.bindings import ROLE_GRANT, ROLE_REMOVE, SESSION_REVOKE, member_act_digest, role_change_digest
 from identity.errors import MESSAGES, PUBLIC_TEXT, PUBLIC_TEXT_AR
 from identity.repository import InMemoryRepository, Repository
@@ -278,12 +278,95 @@ def test_where_signing_out_everywhere_fails_the_invites_end_all_the_same(two_pla
     w.invites.accept(w.invites.create(w.claims("p-acct"), "t-a", OTHER), "p-other")  # a new sign-in does
 
 
-def test_the_company_where_it_failed_is_told_and_no_other_one(two_places):
+def log_of(w, tenant, before=0):
+    return [(e.action, e.decision, e.code, e.subject, e.detail) for e in w.audit.events()[before:] if e.tenant == tenant]
+
+
+DONE = ("session.revoke_own", "allow", "OK", "p-acct", "")
+LEFT = ("session.revoke_all", "deny", "ERROR", "p-acct", "reason=logout left=access")
+
+
+@pytest.mark.parametrize("fault", ["none", "here", "elsewhere", "both", "the cleanup here", "the cleanup elsewhere"])
+@pytest.mark.parametrize("start", ["t-a", "t-b"])
+def test_the_log_of_a_company_says_only_what_happened_there(two_places, start, fault):
+    """Here is t-a. Its log is the same whatever failed elsewhere, and where it failed also wherever it was started."""
+    w = two_places
+    here, there = fault in ("here", "both"), fault in ("elsewhere", "both")
+    if fault.startswith("the cleanup"):
+        fails(w, "families_for", lambda person, tenant: tenant == ("t-a" if fault.endswith("here") else "t-b"))
+    fails(w, "_cas_membership", lambda expected, new: here if expected.tenant_id == "t-a" else there)
+    before = len(w.audit.events())
+    got = answer(lambda: w.idn.end_own_sessions(w.stolen if start == "t-a" else w.mine))
+    assert got == (None if fault == "none" else "IDN-094")
+    assert log_of(w, "t-a", before) == ([LEFT] if here else [DONE] if start == "t-a" else [])
+    ours = log_of(w, None, before)
+    assert got is None or ("session.revoke_own", "deny", "IDN-094", "p-acct", "reason=ERROR") in ours  # the whole answer
+
+
+@pytest.mark.parametrize("closed", ["paused", "a suspended company"])
+def test_a_company_where_nobody_could_be_signed_in_gets_no_line(two_places, closed):
+    w = two_places
+    if closed == "paused":
+        w.repo.bump_membership_session("p-acct", "t-a", status=MembershipStatus.SUSPENDED)
+    else:
+        w.repo.put_tenant(dataclasses.replace(w.repo.get_tenant("t-a"), status=TenantStatus.SUSPENDED))
+    fails(w, "_cas_membership", in_t_a)
+    before = len(w.audit.events())
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    assert log_of(w, "t-a", before) == []
+
+
+def test_a_company_that_may_be_open_gets_its_line(two_places):
+    w = two_places
+    fails(w, "_cas_membership", lambda *a: in_t_a(*a) and not fails(w, "get_membership"))  # down from there on
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    assert lines(w, "t-a") == [LEFT]
+
+
+def test_a_session_from_before_signing_out_everywhere_cannot_do_it_again(two_places):
     w = two_places
     fails(w, "_cas_membership", in_t_a)
-    code(lambda: w.idn.end_own_sessions(w.mine))
-    assert lines(w, "t-a") == [("session.revoke_all", "deny", "ERROR", "p-acct", "reason=logout left=access")]
-    assert "t-a" not in repr(lines(w, "t-b")) and [x[2] for x in lines(w, "t-b")] == ["IDN-094"]
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    del w.repo.__dict__["_cas_membership"]
+    w.clock.advance(60)
+    new, at = w.claims("p-acct", "t-b"), w.repo.get_person("p-acct").signed_out_at
+    sent, rows = w.invites.create(new, "t-b", OTHER), w.repo.memberships_for_person("p-acct")
+    assert code(lambda: w.idn.end_own_sessions(w.stolen)) == "IDN-009"
+    assert w.repo.get_person("p-acct").signed_out_at == at and w.repo.memberships_for_person("p-acct") == rows
+    e = w.audit.for_tenant("t-a")[-1]
+    assert (e.action, e.decision, e.code, e.detail) == (
+        "session.revoke_own", "deny", "IDN-009", "reason=signed_out_everywhere")
+    w.idn._live_member(new, "t-b")
+    w.invites.accept(sent, "p-other")
+    w.idn.revoke_sessions(w.stolen, "p-acct", "t-a", "logout")  # it can still be ended where it is left
+    assert code(lambda: w.idn._live_member(w.stolen, "t-a")) == "IDN-009"
+    w.idn.end_own_sessions(new)  # and the new sign-in does it again
+    assert code(lambda: w.idn._live_member(new, "t-b")) == "IDN-009"
+
+
+def test_a_sign_in_of_the_same_second_needs_one_more_to_sign_out_everywhere(two_places):
+    w = two_places
+    w.idn.end_own_sessions(w.mine)
+    same = w.claims("p-acct")
+    assert code(lambda: w.idn.end_own_sessions(same)) == "IDN-009"  # not known which came first
+    w.clock.advance(1)
+    w.idn.end_own_sessions(w.claims("p-acct"))
+    assert code(lambda: w.idn._live_member(same, "t-a")) == "IDN-009"
+
+
+def test_where_the_companies_cannot_be_listed_the_invites_end_all_the_same(two_places):
+    w = two_places
+    fails(w, "memberships_for_person")
+    assert code(lambda: w.idn.end_own_sessions(w.mine)) == "IDN-094"
+    for t in ("t-a", "t-b"):
+        assert code(lambda: w.invites.accept(w.sent[t], "p-new")) == "IDN-031"
+    assert code(lambda: w.invites.create(w.stolen, "t-a", OTHER)) == "IDN-009"
+    assert lines(w, "t-a") == lines(w, "t-b") == []  # not known which companies there are, so no log has a line
+    del w.repo.__dict__["memberships_for_person"]
+    w.clock.advance(60)
+    w.idn.end_own_sessions(w.claims("p-acct"))
+    assert (lines(w, "t-a"), lines(w, "t-b")) == ([DONE], [])
+    assert code(lambda: w.idn._live_member(w.stolen, "t-a")) == "IDN-009"
 
 
 def test_what_is_left_is_named_when_more_fails(two_places):
@@ -296,12 +379,13 @@ def test_what_is_left_is_named_when_more_fails(two_places):
     assert code(lambda: w.idn._live_member(w.mine, "t-b")) == "IDN-009"
 
 
-def test_a_log_that_fails_does_not_stop_it(two_places):
+@pytest.mark.parametrize("log", ["t-a", "t-b"], ids=["where it failed", "where it was started"])
+def test_a_log_that_fails_does_not_stop_it(two_places, log):
     w = two_places
     record = w.audit.record
 
     def down(**k):
-        if k["tenant"] == "t-a":
+        if k["tenant"] == log:
             raise ConnectionError
         return record(**k)
     w.audit.record = down

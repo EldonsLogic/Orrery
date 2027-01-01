@@ -67,3 +67,22 @@ built without a release journal behaves as before and says so once at its start.
   process still running, room that came back, a link or bad fields in a record, a big file, a second copy) and fail
   when their check is switched off. Each new guard switched off once in a copy: 35 of 37 caught; the 2 others are a
   second closed check with the same effect as the first, and the read bound, which only bounds memory.
+
+## Fix round 2 (fix-check of fix round 1, five Lows)
+- The line about records left in place is now one line per owner, with that owner's own counts and its id; the line
+  about records left for room names its owner too. An owner is named once per process in each line, so an owner
+  named for room is still named when a record of it is later left in place.
+- A take-up returns what it registered on any error, not only a disk error, and says it once until a take-up finishes
+  again. A record whose body cannot be parsed, for any reason, is torn like any other: set aside, and the take-up goes
+  on, also at the start.
+- README: what a failed take-up did not read, or could not read now, is not protected meanwhile.
+- Removals the disk refuses are said in one error line per sweep, and at `close`, with the count and the first 20
+  operation ids, not one line per file. A folder sync that fails after a take-up registered records, for any reason,
+  no longer loses what it registered.
+- The branch "a write that finds its file already on disk is done" is taken out: a release is written once (the
+  store queues each release at most once, and a write is owed only when it failed, before it counts as on disk), so it
+  protected nothing that can happen.
+- Tests: 13 new (11 without a database, 2 on PostgreSQL) and 3 changed; 7 of the new and the 3 changed fail on the
+  code before this round, the other 6 guard checks that were already right (the retry limit of 256 in the journal and
+  in the sweep, the fork check at the start of a take-up, and the three lock-file clean-ups) and fail when their check
+  is switched off. Each new or changed check switched off once in a copy: 21 of 21 caught by a named test.

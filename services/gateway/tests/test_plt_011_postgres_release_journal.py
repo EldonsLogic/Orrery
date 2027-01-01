@@ -494,6 +494,32 @@ class ReleaseOnDiskTests(JournalCase):
         other.sweep()  # room again: taken up and written down
         self.assertEqual(self.hold_state(hold), [("released",)])
 
+    def test_a_record_whose_body_cannot_be_parsed_is_set_aside_and_the_start_goes_on(self) -> None:
+        store = self.store()
+        holds = [self.sent_hold(store), self.sent_hold(store)]
+        for hold in holds:
+            self.fail_release(store, hold)
+        bad, good = sorted(store._releases, key=lambda op: store._releases[op][1] != holds[0].hold_id)
+        self.stop(store)
+        real = rj.parse_body
+
+        def parse(body: bytes):
+            if f'"op":"{bad}"'.encode() in body:
+                raise RecursionError("maximum recursion depth exceeded")
+            return real(body)
+        with mock.patch.object(rj, "parse_body", parse), self.assertLogs("gateway.release_journal", logging.ERROR):
+            other = self.store()
+        self.assertEqual(other._releases, {good: ("t_a", holds[1].hold_id)})
+        self.assertEqual(len(self.files(rj.ASIDE_SUFFIX)), 1)
+
+    def test_a_sweep_queues_at_most_256_owed_writes_and_removals(self) -> None:
+        store = self.store()
+        for n in range(300):  # removals owed of files already gone: each is done at once by the writer
+            store._journal._owed[f"op_owed{n}"] = ("forget", f"op_owed{n}")
+        store.sweep()
+        self.assertEqual(len(store._journal._owed), 300 - 256)
+        self.assertEqual(budget_postgres._JOURNAL_RETRY, 256)
+
     def test_without_a_journal_it_behaves_as_before_and_says_so_once(self) -> None:
         with self.assertLogs("gateway.budget_postgres", logging.WARNING) as logs:
             store = self.open()

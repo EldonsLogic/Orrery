@@ -27,9 +27,12 @@ For the person, an owner or admin of the company, and whoever of us helps them. 
 2. The person signs in again and signs out everywhere. That ends their sessions and the invites they sent, in every company. A new second factor ends the sessions and leaves the invites, so this step is needed after it too.
 3. If the answer is IDN-094, something failed. Our own log has the refusal `session.revoke_own`. Look in the log of each company the person names:
    - A refusal `session.revoke_all` with `left=` says what is left in that company. `access`: that session works until its token ends, 10 minutes by default. `refresh`: it can be renewed. `invites`: the invites sent from there still let somebody in, for up to seven days.
-   - No company has such a line: perhaps only the cleanup of old refresh tokens failed, and then nothing is left. Perhaps the companies could not be listed or a log could not be written, and then sessions may be left. The logs do not tell the two apart, so go on with step 4.
+   - No company has such a line. That has one of these reasons, and the logs do not tell them apart, so go on with step 4 in every case:
+     - Only the cleanup of old refresh tokens failed. Nothing is left.
+     - It failed in a company where the person is paused, or which is suspended; such a company gets no line. No session or invite of theirs works there. Those from before do not come back when the company is reopened.
+     - The companies could not be listed, or a log could not be written. Sessions may be left, and so may open invites that the person sent.
    - Tell no company that the person belongs to another one. The logs of the companies do not say it.
-4. The person signs in again and signs out everywhere once more, until the answer is a plain yes. Or an owner or admin of a company with a `left=` line ends the person's sessions there with the reason `compromise`, which ends the invites too. For an owner's account another owner does it; a sole owner repeats step 2.
+4. The person signs in again and signs out everywhere once more, until the answer is a plain yes. Only that answer says that their sessions and the invites they sent have ended in every company, so this step is needed after each IDN-094, also when no company has a line. Or, for one company, an owner or admin of the company with a `left=` line ends the person's sessions there with the reason `compromise`, which ends the invites too. For an owner's account another owner does it; a sole owner repeats step 2.
 5. If a removal is refused or fails, nothing has changed for that person. End their sessions with `compromise` first, then remove them again.
 6. In the log of each company, look at what the account did since the first sign of it: people who joined, invites, changes of roles, exports.
 

@@ -27,7 +27,7 @@ from change_engine.adapter.harness import make_frappe_adapter
 from change_engine.tests.erp_046_harness import DurableStandIn
 from change_engine.tests.test_bpl_012_engine_adapter import _seal
 from change_engine.tests.test_bpl_050_value_keys import (
-    _TIER, _backend, _engine_site, _engine_values, _t_add, _t_art, _t_quarantine, _t_reorder, _tier_values,
+    _FIELD, _TIER, _backend, _engine_site, _engine_values, _t_add, _t_art, _t_quarantine, _t_reorder, _tier_values,
 )
 from change_engine.tests.test_erp_046_component_binding import (
     _at_rev1_with_options, _no_write_artifact, _option_add, _option_reorder, _option_variant, _seed_widgets, apply, at_rev1,
@@ -108,7 +108,8 @@ def test_a_production_adapter_still_refuses_every_no_write_kind_and_an_unknown_k
     assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("unsupported", "unsupported_step_kind"), plan
 
 
-def test_on_a_production_site_the_single_removal_is_still_refused_at_plan(engine_env, monkeypatch):
+def test_on_a_production_site_an_older_single_removal_is_still_refused_at_plan(engine_env, monkeypatch):
+    """Forward quarantine, inverse add with no reorder (the compiler before ADR-0196)."""
     a = _production_site(monkeypatch)
     art = _t_art([_t_quarantine("silver")], inverse=[_t_add("silver")])
     plan = call(a, "plan", art)["result"]
@@ -553,3 +554,350 @@ def test_the_adapter_s_phase_table_is_the_contract_s_for_every_artifact_schema_i
         table.update({k: phase for k in ([kind["const"]] if "const" in kind else kind["enum"])})
     assert STEP_PHASES_V1 == table
     assert set(ARTIFACT_SCHEMA_VERSIONS) <= {"0.1.0", "0.2.0", "0.3.0"}  # the schemas phasesV1 applies to
+
+
+# ------------------------------------------------------------------ the hand-set choice order: a witness of our last write
+def _hand_options(a, values):
+    """A person sets the select field's options by hand on the engine (their own property setter, not ours)."""
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        f.make_property_setter({"doctype": "Customer", "doctype_or_field": "DocField", "fieldname": "custom_tier",
+                                "property": "options", "value": "\n".join(values), "property_type": "Text"},
+                               is_system_generated=0)
+        f.db.commit()
+
+
+def _reorder_change(order, previous):
+    return _t_art([dict(_t_reorder(order), params={"order": list(order), "previousOrder": list(previous)})],
+                  inverse=[dict(_t_reorder(previous), params={"order": list(previous), "previousOrder": list(order)})])
+
+
+def _next(a, art):
+    """`art` moved to start at the site's applied revision."""
+    art = copy.deepcopy(art)
+    base = copy.deepcopy(a.call("site_status", ctx(), {})["result"]["applied"]["revision"])
+    art["blueprint"]["base"], art["blueprint"]["target"] = base, {**base, "revision": base["revision"] + 1}
+    art["inverse"]["blueprint"] = {**art["inverse"]["blueprint"], "base": art["blueprint"]["target"], "target": base}
+    return _seal(art)
+
+
+def _stamps(a):
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        return a.frappe_backend._option_last(f, "t_alpha", "Customer", "custom_tier")[:2]
+
+
+BSG = ["bronze", "silver", "gold"]
+
+
+def test_each_options_write_of_ours_is_stamped_with_its_place(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert _stamps(a) == (None, 1)
+    art = _reorder_change(BSG, GSB)
+    assert apply(a, art)["result"]["status"] == "applied"
+    assert _stamps(a) == ("\n".join(BSG), 2)
+    assert call(a, "rollback", art)["result"]["status"] == "applied"
+    assert _stamps(a) == ("\n".join(GSB), 3) and _engine_values(a) == GSB
+    assert apply(a, art)["result"]["status"] == "applied" and _stamps(a) == ("\n".join(BSG), 4)
+
+
+def test_an_order_a_person_set_after_our_write_is_never_written_over(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    _hand_options(a, ["silver", "bronze", "gold"])
+    before = snapshot(a)
+    plan = call(a, "plan", _next(a, _reorder_change(GSB, BSG)))["result"]
+    assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("blocked", "definition_conflict"), plan
+    assert snapshot(a) == before and _engine_values(a) == ["silver", "bronze", "gold"]
+
+
+def test_an_order_a_person_set_between_plan_and_apply_stops_the_apply_with_nothing_written(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    art = _next(a, _reorder_change(GSB, BSG))
+    plan = call(a, "plan", art)["result"]
+    assert plan["verdict"] != "rejected", plan
+    _hand_options(a, ["silver", "bronze", "gold"])
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] in ("rejected", "failed_clean"), out
+    assert _engine_values(a) == ["silver", "bronze", "gold"] and _tier_values(a) == BSG
+
+
+def test_an_order_a_person_set_between_apply_and_rollback_refuses_the_rollback(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    art = _reorder_change(BSG, GSB)
+    assert apply(a, art)["result"]["status"] == "applied"
+    _hand_options(a, ["silver", "bronze", "gold"])
+    before = snapshot(a)
+    back = call(a, "rollback", art)["result"]
+    assert back["status"] == "rejected", back
+    assert snapshot(a) == before and _engine_values(a) == ["silver", "bronze", "gold"]
+
+
+def test_an_older_site_with_no_stamp_is_not_blocked(engine_env, monkeypatch):
+    """A list set by hand before any stamped write of ours is not judged (no witness): the first write is ours."""
+    a = _production_site(monkeypatch)
+    _hand_options(a, ["silver", "gold", "bronze"])
+    art = _reorder_change(BSG, ["silver", "gold", "bronze"])
+    assert apply(a, art)["result"]["status"] == "applied"
+    assert _engine_values(a) == BSG and _stamps(a) == ("\n".join(BSG), 2)
+
+
+def test_two_option_steps_in_one_change_each_stamp_and_chain(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    art = _t_art([_t_add("platinum"), _t_reorder(["platinum", *GSB], ["platinum"])],
+                 inverse=[_t_reorder([*GSB, "platinum"], ["platinum"]), _t_quarantine("platinum")])
+    assert apply(a, art)["result"]["status"] == "applied"
+    assert _engine_values(a) == ["platinum", *GSB] and _stamps(a) == ("\n".join(["platinum", *GSB]), 3)
+    assert call(a, "rollback", art)["result"]["status"] == "applied"
+    assert _engine_values(a) == GSB
+
+
+@pytest.mark.parametrize("own_row", [False, True], ids=["setter", "own_row"])
+@pytest.mark.parametrize("at", [1, 2, 3, 4, 5], ids=["the_step_s_first_read", "the_step_s_second_read", "before_the_write",
+                                                  "under_the_locks", "locking_read_before_the_write"])
+def test_a_person_s_save_at_each_later_read_of_the_write_stops_it_with_nothing_of_ours_written(at, own_row, engine_env,
+                                                                                               monkeypatch):
+    """The options write reads the engine again before the write, under the writer's locks and as a locking read just
+    before it writes; a person's save that lands at any of them stops the write, and their list stays."""
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    art = _next(a, _reorder_change(GSB, BSG))
+    plan = call(a, "plan", art)["result"]
+    real, reads = engine_backend.read_option_rows, []
+
+    def read(f, doctype, fieldname, for_update=False):
+        reads.append(for_update)
+        if len(reads) == at:  # fix round 1: or in the field's own row, as the engine's form saves it
+            _set_engine_options(a, "\n".join(SBG)) if own_row else _hand_options(a, SBG)
+        return real(f, doctype, fieldname, for_update)
+
+    monkeypatch.setattr(engine_backend, "read_option_rows", read)
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] in ("rejected", "failed_clean", "compensated"), out
+    monkeypatch.setattr(engine_backend, "read_option_rows", real)
+    assert _rows_now(a) == (("\n".join(BSG), "\n".join(SBG)) if own_row else ("\n".join(SBG), "\n".join(GSB)))
+    assert _tier_values(a) == BSG
+    assert reads[:at] == [False, False, False, False, True][:at]  # the save landed at that read, and the write stopped there
+
+
+# ------------------------------------------------------------------ fix round 1: the field's own row, and the stamp's field
+SBG = ["silver", "bronze", "gold"]
+
+
+def _audit_rows(a):
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        return f.current_site_db().rows["tabChange Engine Audit"]
+
+
+def _our_options_rows(a):
+    """The stored `APPLIED` options writes of ours on the field: (row, its outcome)."""
+    out = []
+    for row in _audit_rows(a).values():
+        outcome = engine_backend.json.loads(row["outcome_json"]) if isinstance(row.get("outcome_json"), str) else None
+        if (str(row.get("deployment_id")).startswith("dep_ps_") and row.get("status") == "APPLIED"
+                and isinstance(outcome, dict) and outcome.get("property_name") == "options"):
+            out.append((row, outcome))
+    return out
+
+
+def _restamp(a, **keys):
+    """Rewrite the stored outcome of each options write of ours (None removes the key)."""
+    for row, outcome in _our_options_rows(a):
+        for k, v in keys.items():
+            outcome.pop(k, None) if v is None else outcome.__setitem__(k, v)
+        row["outcome_json"] = engine_backend.json.dumps(outcome)
+
+
+def _rows_now(a):
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        return engine_backend.read_option_rows(f, "Customer", "custom_tier")
+
+
+def _touched(a):
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        rows = engine_backend.read_option_rows(f, "Customer", "custom_tier")
+        return a.frappe_backend._options_touched(f, "t_alpha", "Customer", "custom_tier", rows)[0]
+
+
+def test_an_order_a_person_saved_in_the_field_s_own_row_after_our_first_write_is_never_written_over(engine_env, monkeypatch):
+    """The engine's own form saves a custom field's options in the field's own row; our setter hides them there. After
+    our first stamped write that row is judged too: plan, apply and rollback refuse with nothing written."""
+    a = _production_site(monkeypatch)
+    art = _reorder_change(BSG, GSB)
+    assert apply(a, art)["result"]["status"] == "applied"
+    nxt = _next(a, _reorder_change(GSB, BSG))
+    token = call(a, "plan", nxt)["result"]["planToken"]
+    _set_engine_options(a, "\n".join(SBG))
+    before = snapshot(a)
+    plan = call(a, "plan", nxt)["result"]
+    assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("blocked", "definition_conflict"), plan
+    out = call(a, "apply", nxt, token=token)
+    assert out["ok"] and out["result"]["status"] in ("rejected", "failed_clean"), out
+    back = call(a, "rollback", art)["result"]
+    assert back["status"] == "rejected", back
+    assert snapshot(a) == before and _rows_now(a) == ("\n".join(BSG), "\n".join(SBG))
+
+
+def test_a_form_save_that_copies_the_options_shown_into_the_own_row_is_not_refused(engine_env, monkeypatch):
+    """Any save of the engine's form writes the options it shows (ours) into the own row, even when only a label
+    changed: a value one of our writes wrote is no change by a person."""
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    _set_engine_options(a, "\n".join(BSG))
+    assert not _touched(a)
+    assert apply(a, _next(a, _reorder_change(GSB, BSG)))["result"]["status"] == "applied"
+    assert apply(a, _next(a, _reorder_change(SBG, GSB)))["result"]["status"] == "applied"
+    assert _engine_values(a) == SBG and _stamps(a) == ("\n".join(SBG), 4)
+
+
+def test_an_order_in_the_own_row_before_our_first_stamped_write_is_not_judged(engine_env, monkeypatch):
+    """The limit: the options a field was created with are not stored, so before our first stamped write an order a
+    person saved in the own row is taken as the list (as on an older site); our write then shows the Blueprint's."""
+    a = _production_site(monkeypatch)
+    _set_engine_options(a, "\n".join(SBG))
+    assert apply(a, _reorder_change(BSG, SBG))["result"]["status"] == "applied"
+    assert _rows_now(a) == ("\n".join(BSG), "\n".join(SBG)) and _stamps(a) == ("\n".join(BSG), 2)
+    assert apply(a, _next(a, _reorder_change(GSB, BSG)))["result"]["status"] == "applied"  # its own row was found
+
+
+def test_an_older_site_whose_writes_have_no_place_is_not_blocked_by_the_own_row(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    _restamp(a, optionSeq=None, optionOwn=None, fieldCreation=None)  # as written before the witness
+    _set_engine_options(a, "\n".join(BSG))  # a form save copied our older value into the own row
+    assert _stamps(a) == (None, 1) and not _touched(a)
+    assert apply(a, _next(a, _reorder_change(GSB, BSG)))["result"]["status"] == "applied"
+    assert apply(a, _next(a, _reorder_change(SBG, GSB)))["result"]["status"] == "applied"
+    assert _stamps(a) == ("\n".join(SBG), 3)
+
+
+def test_a_stamp_of_a_field_deleted_and_added_again_is_no_witness(engine_env, monkeypatch):
+    """L3 of the first read: the field was deleted (the engine then drops its setters) and added again through the
+    adapter with the options in another order; the old stamp stores the old field's `creation`, so it is ignored."""
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    new = "2031-01-02 03:04:05.000006"
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        db = f.current_site_db()
+        cf = next(r for r in db.rows["tabCustom Field"].values() if r.get("fieldname") == "custom_tier")
+        cf["creation"], cf["options"] = new, "\n".join(SBG)
+        for k in [k for k, r in db.rows["tabProperty Setter"].items()
+                  if r.get("field_name") == "custom_tier" and r.get("property") == "options"]:
+            del db.rows["tabProperty Setter"][k]
+        for row in db.rows["tabChange Engine Audit"].values():  # the new field.add stores the new creation
+            if (str(row.get("deployment_id")).startswith("dep_cf_") and row.get("fieldname") == "custom_tier"
+                    and isinstance(row.get("outcome_json"), str)):
+                out = engine_backend.json.loads(row["outcome_json"])
+                row["outcome_json"] = engine_backend.json.dumps({**out, "fieldCreation": new})
+    assert _stamps(a) == (None, 1) and not _touched(a)
+    plan = call(a, "plan", _next(a, _reorder_change(GSB, BSG)))["result"]
+    assert plan["verdict"] != "rejected", plan
+
+
+def test_a_stored_outcome_that_is_not_an_object_is_skipped(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    row, _ = _our_options_rows(a)[0]
+    for i, text in enumerate(["[1]", "7", "\"options\"", "null"]):
+        _audit_rows(a)[f"dep_ps_odd{i}"] = {**row, "name": f"dep_ps_odd{i}", "deployment_id": f"dep_ps_odd{i}",
+                                             "outcome_json": text}
+    assert _stamps(a) == ("\n".join(BSG), 2)
+
+
+def test_a_crash_between_the_options_write_and_its_stamp_holds_and_the_next_write_waits_for_the_stamped_list(
+        engine_env, monkeypatch):
+    """The write is done but its `APPLIED` row (with the stamp) is not: the run is held for recovery. Until a person puts
+    the options shown back to the last stamped list, the next options write refuses (`definition_conflict`)."""
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    real = engine_backend._FieldDeploymentAdapter.persist_final_outcome_and_audit
+
+    def crash(self, deployment_id, record):
+        outcome = record.get("outcome") or {}
+        if str(deployment_id).startswith("dep_ps_") and outcome.get("status") == "APPLIED":
+            raise RuntimeError("the process stopped")
+        return real(self, deployment_id, record)
+
+    monkeypatch.setattr(engine_backend._FieldDeploymentAdapter, "persist_final_outcome_and_audit", crash)
+    out = apply(a, _next(a, _reorder_change(GSB, BSG)))
+    monkeypatch.setattr(engine_backend._FieldDeploymentAdapter, "persist_final_outcome_and_audit", real)
+    assert out["result"]["status"] != "applied", out
+    assert _engine_values(a) == GSB and _stamps(a) == ("\n".join(BSG), 2)  # written, not stamped
+    assert _touched(a)  # the next options write refuses
+    _hand_options(a, BSG)  # a person puts the last stamped list back (run book)
+    assert not _touched(a)
+
+
+def _direct_options_write(a, value, monkeypatch):
+    """An options write through `_apply_property_setter` (as `field.set_property /options` with an `after` does, with no
+    option step read before it); the calls of the guarded writer are counted."""
+    calls = []
+    real = engine_backend.execute_property_setter_deployment
+    monkeypatch.setattr(engine_backend, "execute_property_setter_deployment",
+                        lambda **kw: calls.append(kw) or real(**kw))
+    backend = a.frappe_backend
+    with backend._site_session("t_alpha") as (f, _):
+        dep = backend._deployment_adapter(f)
+        try:
+            backend._apply_property_setter(dep, "t_alpha", "Customer", "custom_tier", "options", "\n".join(value), "Text")
+            return None, calls
+        except engine_backend.FrappeBackendError as exc:
+            return (exc.details or {}).get("reasonCode", exc.code), calls
+
+
+def test_a_hand_set_list_refuses_the_write_before_the_guarded_writer_is_called(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    _hand_options(a, SBG)
+    code, calls = _direct_options_write(a, GSB, monkeypatch)
+    assert code == "definition_conflict" and calls == [] and _engine_values(a) == SBG
+
+
+def test_a_stamp_that_lands_between_the_first_read_and_the_locks_stops_the_write(engine_env, monkeypatch):
+    """The options shown stay as they were read; another write of ours took a place meanwhile: the check under the
+    writer's locks sees the new witness and refuses, nothing written."""
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    row, outcome = _our_options_rows(a)[0]
+    real, reads = engine_backend.read_option_rows, []
+
+    def read(f, doctype, fieldname, for_update=False):
+        reads.append(for_update)
+        if len(reads) == 2:  # the check under the locks
+            _audit_rows(a)["dep_ps_later"] = {**row, "name": "dep_ps_later", "deployment_id": "dep_ps_later",
+                                              "outcome_json": engine_backend.json.dumps(
+                                                  {**outcome, "value": "\n".join(SBG), "optionSeq": 2})}
+        return real(f, doctype, fieldname, for_update)
+
+    monkeypatch.setattr(engine_backend, "read_option_rows", read)
+    code, calls = _direct_options_write(a, GSB, monkeypatch)
+    monkeypatch.setattr(engine_backend, "read_option_rows", real)
+    assert code == "definition_conflict" and len(calls) == 1 and reads == [False, False]
+    assert _rows_now(a)[0] == "\n".join(BSG)
+
+
+def test_a_stamp_with_no_place_above_zero_is_no_witness(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    assert apply(a, _reorder_change(BSG, GSB))["result"]["status"] == "applied"
+    for place in (0, -1):
+        _restamp(a, optionSeq=place)
+        assert _stamps(a) == (None, 1)
+
+
+def test_an_own_row_order_that_only_an_earlier_write_of_ours_held_is_still_a_person_s(engine_env, monkeypatch):
+    """Only the last stamp counts: its value and the own row it found. After BSG and then GSB, a person who saves BSG in
+    the own row is refused at plan, apply and rollback, although an earlier write of ours once wrote BSG."""
+    a = _production_site(monkeypatch)
+    first = _reorder_change(BSG, GSB)
+    assert apply(a, first)["result"]["status"] == "applied"
+    back = _next(a, _reorder_change(GSB, BSG))
+    assert apply(a, back)["result"]["status"] == "applied"
+    nxt = _next(a, _reorder_change(SBG, GSB))
+    token = call(a, "plan", nxt)["result"]["planToken"]
+    _set_engine_options(a, "\n".join(BSG))
+    before = snapshot(a)
+    plan = call(a, "plan", nxt)["result"]
+    assert plan["verdict"] == "rejected" and _reasons(plan)[0] == ("blocked", "definition_conflict"), plan
+    out = call(a, "apply", nxt, token=token)
+    assert out["ok"] and out["result"]["status"] in ("rejected", "failed_clean"), out
+    assert call(a, "rollback", back)["result"]["status"] == "rejected"
+    assert snapshot(a) == before and _rows_now(a) == ("\n".join(GSB), "\n".join(BSG))

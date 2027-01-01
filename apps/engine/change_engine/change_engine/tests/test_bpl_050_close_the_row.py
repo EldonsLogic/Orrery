@@ -22,7 +22,7 @@ from change_engine.tests.erp_046_harness import DurableStandIn
 from change_engine.tests.test_bpl_050_options_production import GSB, _production_site, _reasons, _tier_initial
 from change_engine.tests.test_bpl_050_value_keys import _backend, _engine_site, _t_add, _t_art, _t_quarantine, _t_reorder
 from change_engine.tests.test_erp_046_component_binding import (
-    _at_rev1_with_options, _one_step_each, _option_variant, at_rev1, bound, call, ctx, snapshot,
+    _at_rev1_with_options, _entity_change, _one_step_each, _option_variant, at_rev1, bound, call, ctx, refused, snapshot,
 )
 
 CUSTOMER = "/entities/customer/fields"
@@ -289,6 +289,165 @@ def test_at_rollback_the_stored_inverse_is_judged_too(engine_env, monkeypatch):
     assert back["status"] == "rejected", back
     assert (back["error"]["code"], back["error"]["details"]["reasonCode"]) == ("plan_rejected", "definition_conflict"), back
     assert snapshot(a) == before
+
+
+# ------------------------------------------------------------------ a removed field goes back to its old place
+def _held_definition(a, field_id):
+    export = a.call("export_config", ctx(), {})["result"]["export"]["sections"]
+    fields = next(e for e in export["entities"] if e["id"] == "customer")["fields"]
+    return copy.deepcopy(next(f for f in fields if f["id"] == field_id))
+
+
+def _next_change(a, art):
+    """`art` moved to start at the site's applied revision."""
+    art = copy.deepcopy(art)
+    base = copy.deepcopy(a.call("site_status", ctx(), {})["result"]["applied"]["revision"])
+    art["blueprint"]["base"], art["blueprint"]["target"] = base, {**base, "revision": base["revision"] + 1}
+    art["inverse"]["blueprint"] = {**art["inverse"]["blueprint"], "base": art["blueprint"]["target"], "target": base}
+    return _seal(art)
+
+
+def _field_removal(a, field_id, with_reorder=True):
+    """One field removed. With the reorder derived both ways (contract 9.3: a `field.reorder` whose `derivedFrom` names
+    the removal): forward reorder (the rest, then the removed field) then the quarantine; inverse the restore, then the
+    reorder back to the old order. Without it: forward quarantine, inverse restore (the shape compiled today)."""
+    held, definition = _record_fields(a), _held_definition(a, field_id)
+    rest = [k for k in held if k != field_id]
+    restore = dict(_field_add(field_id), params={"definition": definition})
+    quarantine = _field_quarantine(field_id, definition)
+    if not with_reorder:
+        return _next_change(a, _art([quarantine], [restore]))
+    return _next_change(a, _art([_field_reorder([*rest, field_id], held, [field_id]), quarantine],
+                                [restore, _field_reorder(held, [*rest, field_id], [field_id])]))
+
+
+def _hand_layout(a, order):
+    """A person's form layout save on the engine: a field order row the adapter did not write."""
+    import json
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        f.make_property_setter({"doctype": "Customer", "doctype_or_field": "DocType", "property": "field_order",
+                                "value": json.dumps(order), "property_type": "Data"}, is_system_generated=0)
+        f.db.commit()
+
+
+@pytest.mark.parametrize("field_id", ["vat_number", "tier"])
+def test_a_field_removal_with_its_reorder_both_ways_puts_the_field_back_in_its_old_place_on_the_engine(field_id, engine_env, monkeypatch):
+    """The undo restores the field and its reorder puts it back where it stood, in the record and on the engine; a middle
+    field and the last one."""
+    a = _production_site(monkeypatch)
+    held = _record_fields(a)
+    art = _field_removal(a, field_id)
+    plan = call(a, "plan", art)["result"]
+    assert plan["verdict"] != "rejected", plan
+    assert call(a, "apply", art, token=plan["planToken"])["result"]["status"] == "applied"
+    rest = [k for k in held if k != field_id]
+    assert _record_fields(a) == rest and _engine_fields(a, held) == [*rest, field_id]
+    back = call(a, "rollback", art)
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert _record_fields(a) == held and _engine_fields(a, held) == held
+
+
+def test_a_field_removal_with_its_reorder_both_ways_puts_the_field_back_in_the_record_without_an_engine(engine_env):
+    a = ChangeEngineAdapter(test_hooks=True)
+    _at_rev1_with_options(a)
+    held = _record_fields(a)
+    field_id = held[1]
+    art = _field_removal(a, field_id)
+    plan = call(a, "plan", art)["result"]
+    assert plan["verdict"] != "rejected", plan
+    assert call(a, "apply", art, token=plan["planToken"])["result"]["status"] == "applied"
+    assert _record_fields(a) == [k for k in held if k != field_id]
+    assert call(a, "rollback", art)["result"]["status"] == "applied"
+    assert _record_fields(a) == held
+
+
+def test_a_field_removal_without_its_reorder_still_applies_and_rolls_back(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    held = _record_fields(a)
+    art = _field_removal(a, "vat_number", with_reorder=False)
+    assert call(a, "apply", art, token=call(a, "plan", art)["result"]["planToken"])["result"]["status"] == "applied"
+    assert call(a, "rollback", art)["result"]["status"] == "applied"
+    assert _record_fields(a) == held
+
+
+def test_a_layout_a_person_saved_refuses_the_removal_with_its_reorder_and_not_the_one_without(engine_env, monkeypatch):
+    """The adapter never writes over a form layout a person saved: the removal that carries a reorder is refused at plan
+    with nothing written, while the removal without one, which writes no order, still plans."""
+    a = _production_site(monkeypatch)
+    _hand_layout(a, list(reversed(_record_fields(a))))
+    before = snapshot(a)
+    plan = call(a, "plan", _field_removal(a, "vat_number"))["result"]
+    assert plan["verdict"] == "rejected" and ("blocked", "definition_conflict") in _reasons(plan), plan
+    assert snapshot(a) == before
+    held, plain = _record_fields(a), _field_removal(a, "vat_number", with_reorder=False)
+    plan = call(a, "plan", plain)["result"]
+    assert plan["verdict"] != "rejected", plan
+    assert call(a, "apply", plain, token=plan["planToken"])["result"]["status"] == "applied"
+    assert call(a, "rollback", plain)["result"]["status"] == "applied"
+    assert _record_fields(a) == held
+
+
+def test_a_layout_a_person_saved_after_the_removal_refuses_its_rollback_with_nothing_written(engine_env, monkeypatch):
+    a = _production_site(monkeypatch)
+    art = _field_removal(a, "vat_number")
+    assert call(a, "apply", art, token=call(a, "plan", art)["result"]["planToken"])["result"]["status"] == "applied"
+    _hand_layout(a, list(reversed(_record_fields(a))))
+    before = snapshot(a)
+    back = call(a, "rollback", art)["result"]
+    assert back["status"] == "rejected" and back["error"]["details"]["reasonCode"] == "definition_conflict", back
+    assert snapshot(a) == before
+
+
+# ------------------------------------------------------------------ a fault between the new field and its reorder
+@pytest.mark.parametrize("fault,status", [("refusal", "compensated"), ("error", "recovery_required")])
+def test_a_fault_at_the_reorder_after_the_new_field_compensates_or_stops_for_a_person(fault, status, engine_env, monkeypatch):
+    """Under the new-field rule the field is added, then its type's reorder fails once. A clean refusal (nothing
+    written) is compensated: the record and the engine are as before. An unexpected error may have written, so the run
+    stops as `recovery_required` for a person (ADR-0028), never a blind undo. The compensation puts the new field aside
+    on the engine (hidden, kept with its data), as the undo of any new field does."""
+    a = _production_site(monkeypatch)
+    art = _add_with_reorder()
+    plan = call(a, "plan", art)["result"]
+    engine_before = _engine_fields(a, HELD)
+    write = engine_backend.FrappeRuntimeBackend._write_field_order
+    calls = []
+
+    def once(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            if fault == "refusal":
+                raise engine_backend.FrappeRuntimeBackend._refuse("definition_conflict")
+            raise RuntimeError("engine fault")
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(engine_backend.FrappeRuntimeBackend, "_write_field_order", once)
+    out = call(a, "apply", art, token=plan["planToken"])
+    assert out["ok"] and out["result"]["status"] == status, out
+    assert [s["status"] for s in out["result"]["steps"]] == [("compensated" if status == "compensated" else "applied"),
+                                                             "failed"], out
+    if status == "compensated":
+        assert _record_fields(a) == HELD and _engine_fields(a, HELD) == engine_before
+        with a.frappe_backend._site_session("t_alpha") as (f, _):  # the new field is put aside on the engine, not shown
+            assert int(f.get_meta("Customer").get_field("custom_payment_terms_days").hidden) == 1
+    else:
+        assert a.call("site_status", ctx(), {})["result"]["state"] == "recovery_required"
+
+
+# ------------------------------------------------------------------ a bound document type names its component
+def test_on_the_engine_a_document_type_that_posts_needs_a_binding_that_names_its_component(engine_env, monkeypatch):
+    """The production adapter over the engine: refused before the engine is read, with nothing written; with a binding
+    that names its component the check lets the plan go on."""
+    a = _production_site(monkeypatch)
+    before = snapshot(a)
+    for op in ("plan", "apply"):
+        refused(call(a, op, _entity_change()), pointer="/steps/0")
+        assert snapshot(a) == before
+    # fix round 1: a rollback runs only the inverse, so the check judges the inverse, the part that runs
+    refused(call(a, "rollback", _entity_change(where="inverse")), pointer="/inverse/steps/0")
+    back = call(a, "rollback", _entity_change())
+    assert not (back.get("ok") is False and back["error"]["code"] == "component_not_eligible"), back
+    assert snapshot(a) == before
+    assert call(a, "plan", _entity_change(components=[{"component": "core.sales_invoice", "mode": "implements"}]))["ok"]
 
 
 # ------------------------------------------------------------------ the phase order: the two remaining checks

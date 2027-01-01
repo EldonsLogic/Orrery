@@ -287,8 +287,13 @@ cannot be told apart there: the plan's step entry has no other slot, contract 5.
 A setter equal to our last stamp is not compared with `previousOrder` (#985 H2). A person's move changes the setter, so
 that comparison only weighed our own last write against the compiler's list, and the two differ after our own chains: the
 compiler lists the fields a change adds, restores or removes at the end of `order` and `previousOrder` in two different
-orders, and the undo of a removal has no reorder, so the restored field stands out of the Blueprint order until the next
-order write (the fix removes the refusal, not that). Before, an undo, a compensation, a re-add, or a later add after a
+orders, and the undo of a removal without a reorder leaves the restored field out of the Blueprint order until the next
+order write (the fix removes the refusal, not that). A field removal that carries a `field.reorder` both ways (contract
+9.3 allows one whose `derivedFrom` names the removal: forward the rest then the removed field, inverse the old order
+after the restore) applies and rolls back on both adapters, and its undo puts the field back at its old place in the
+record and on the engine (`test_bpl_050_close_the_row`). Its reorder is judged like any other: after a person saved a
+form layout on the type, such a removal, or its rollback, is refused with nothing written (`definition_conflict`),
+while a removal without a reorder still applies (it writes no order). Before, an undo, a compensation, a re-add, or a later add after a
 chain of our own changes and undos was refused with no person involved. A move and a move back, or a person saving our
 exact value, leaves the layout we wrote; nothing of theirs is overwritten. On a type we made with no setter yet there is no
 stamp, so there every field counts and the step is judged only when it writes. So, on such a type, these are refused
@@ -542,13 +547,17 @@ through the adapter there is never a moment with no workflow on its type:
   any workflow write (`adapter_only`), the revert before its hold (`direct_workflow_revert_closed`; a workflow deployment
   the adapter made is refused earlier, `adapter_rollback_only`) (BPL-050, ADR-0197). On such a site a workflow changes only
   through the adapter. A workflow that the direct endpoint put on a machine that now runs as such a site has no undo
-  through the revert endpoint. If it has the name and type of a workflow the record holds live, the next approved change
-  of that workflow through the adapter writes the Blueprint's definition over it (read in the code, not run). Where the
+  through the revert endpoint. If it has the name and type of a workflow the record holds live (only a live one counts),
+  the next approved change of that workflow through the adapter, an upsert, writes the Blueprint's definition over it
+  (read in the code, not run); no other step rewrites it. A workflow under the name a step writes that the record does
+  not hold (live or put aside) on that type under that name refuses that step, whether it is on or off
+  (`protected_subject`, ADR-0193 item 7). Where the
   direct deploy runs (a dev or test machine), it switches off the workflow that was on for the type, so after one under a
   new name the approved workflow is off and only the direct one is on. If a direct workflow is on and the record does not
   hold it live (one the record does not hold, or one the record holds put aside that the direct endpoint switched on
   again), every workflow step of the adapter on its type is refused (`protected_subject`, below) with nothing written,
-  and this code has no way back: a person stops and asks both founders; no plan row covers it yet. A workflow the direct
+  and this code has no way back: a person stops and asks both founders; no plan row covers it yet (as for a definition a
+  stopped switch left saved, ADR-0193: a person acts by hand, here only after both founders agreed). A workflow the direct
   endpoint made that is off and has another name does not stop the adapter's steps and stays on the engine as it is.
 - A stop between the two steps (a later refusal, a fault): the undo of the new one is its disable. When the record still
   holds one other workflow live on the type and the engine has the disabled one on, that other one is written back first
@@ -794,13 +803,23 @@ off, and only in a build with test hooks, which an environment set to production
 sample to a production site says so by name: `harness.make_old_sample_adapter`, or `make_harness` and
 `make_frappe_harness`, the test builds that run the whole shared suite (ADP-C-075 run (1)). On a production site each
 part lists every component a step puts to work and every component the site already runs (`component_not_eligible`).
+A bound document type names its component (BPL-050): on a production site, and on every site of a production adapter,
+an `entity.add` of a document type that posts to the ledger or to stock needs a binding in its
+definition that names a component (an entry of `components` with a non-empty string `component`), in the artifact and in
+its stored inverse; else the request is refused before any handler with `component_not_eligible` and the step's pointer
+(`/steps/<i>` or `/inverse/steps/<i>`), on plan, preview and apply alike; on a rollback the check judges the inverse,
+the part that runs. A step whose entity cannot be read
+is refused the same way. A finished run sent again keeps its stored outcome (ADR-0041). An id is judged by the engine
+type it resolves to (`_posting_type`): the types of the entities whose `ledgerEffect` is not `none` in the engine mapping
+contract (`POSTING_ENTITY_IDS`, pinned to its examples by a test) and the engine's other posting types
+(`POSTING_ENGINE_TYPES`).
 The level is the sender's claim until artifacts are signed (ERP-054).
 
 ## Option steps on the engine (BPL-050)
 
 `option.add`, `option.quarantine` and `option.reorder` write a select field's options on the engine in every environment,
 proven on the pinned bench (`test_bpl_050_options_real_bench`, run by `run_real_bench_ci.py` with the backend in
-production): a reorder of the options and of the fields, a removal of two options as the compiler emits it, a removal
+production): a reorder of the options and of the fields, a removal of one and of two options as the compiler emits it, a removal
 with its reorder, a re-add after quarantine (back in its former place), the rollback of each, and a compensation after
 a fault, each read on the engine itself. Before any write:
 
@@ -837,12 +856,33 @@ a fault, each read on the engine itself. Before any write:
 
 Known limits:
 
-- a single option removal cannot be applied: the compiler gives a forward quarantine and an inverse add with no reorder,
-  and the engine cannot put the restored option back in its former place, so the plan refuses it (`definition_conflict`).
-  It lifts when the compiler derives the option reorder in both directions for every change of an option list;
+- an older artifact of a single option removal (a forward quarantine and an inverse add with no reorder, as the compiler
+  emitted before ADR-0196) cannot be applied: the engine cannot put the restored option back in its former place, so the
+  plan refuses it (`definition_conflict`). The compiler now derives the option reorder in both directions for every
+  change of an option list, and that shape applies and rolls back on the bench (`test_9`);
 - a record that holds a quarantined option keeps its stored value, but saving it again through the engine's own checks
   is refused until a person picks one of the offered values (seen on the bench).
-- a choice order set by hand on the engine is not noticed: a reorder checks which values the engine holds, not their order,
-  so an apply writes its own order over it and a rollback writes the earlier Blueprint order. The field order is refused in
-  that case because the adapter keeps a witness of the order it wrote last (`_field_order_last`); option lists have no such
-  witness yet, and adding one (a stored stamp, a locking re-read before the write, a plan read) is a change of its own.
+- a choice order set by hand on the engine is kept once the adapter has written that list: every write of a select
+  field's options by this adapter (option steps, `field.set_property` of `/options` with a value, their rollback and
+  compensation) goes through the guarded writer with a witness of the options it wrote last on that field for this site
+  (`_option_last`: its `APPLIED` property setter deployments of `options`, each storing its place among ours,
+  `optionSeq`, taken under the writer's locks, the field's own row as it found it, `optionOwn`, and that row's
+  `creation`; a stamp of an earlier field of that name, deleted and added again, is no witness). Two places hold a
+  hand-set list: a property setter (what the adapter writes, and what the engine shows) and the field's own row (its
+  Custom Field, or the DocField of a type this adapter made), where the engine's own form saves a custom field's options
+  and where our setter hides them. Judged (`_options_touched`): the options shown must be the witness, and the own row
+  must hold what our last stamped write found there or that write's value (any save of that form copies the options
+  shown into the row, even one that changes only a label). Read at plan for each list an option step names, before each write, again
+  under the writer's locks and once more as a locking read just before the write; else `definition_conflict` with
+  nothing of ours written (a save that lands at the last read ends the write `FAILED_CLEAN`). Not judged: a field with
+  no stamped write of ours yet (an older site, or any new select field before its first change of options): the
+  options it was created with are not stored, so an order a person set in either place before then is taken as the list
+  and our first write shows the Blueprint's order over it; the first write stamps it. A person who picks in the form
+  exactly the list the own row already holds leaves no trace (the engine writes nothing). Not judged either: a
+  `field.set_property` of `/options` with no value (no compiler emits one) on a field whose own row holds no options,
+  which removes our setter unjudged and unstamped (on any other field it writes the empty list through the witness);
+  after it the next write of that list refuses until the stamped list is shown again. Two stamps at the top place with
+  different values refuse. On a type this adapter made, the field's own row is read without a lock: a save of that row
+  by a person at that moment is hidden by the setter we then write, and the next write of that list refuses. There a
+  new DocField row takes its type's `creation` (the engine's `set_user_and_timestamp`), so a field deleted and added
+  again on such a type keeps its old stamp, and the next write of that list may refuse (it fails closed).

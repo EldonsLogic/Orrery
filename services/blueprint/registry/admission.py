@@ -13,12 +13,15 @@ from validator.schema_step import _formats  # same date / date-time checks the v
 
 from . import issues as codes
 from .issues import Issue, sort_issues
-from .store import RawManifest
+from .store import ID_RE, RawManifest
 
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "contracts" / "component.manifest.schema.json"
 MAX_SCHEMA_ERRORS = 20
 _NO_LICENCE = {"", "NOASSERTION", "NONE", "UNKNOWN"}
 _LOGIN = re.compile(r"[A-Za-z0-9-]{1,39}")  # GitHub login charset (component.manifest.schema.json)
+# The contract's patterns for a capability and a version, with the digits written out. Always `fullmatch`, here and for ID_RE.
+_CAPABILITY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,4}")
+_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
 
 
 @lru_cache(maxsize=2)
@@ -48,6 +51,20 @@ def _schema_issues(raw: RawManifest, schema_path: str) -> list[Issue]:
     if len(errs) > MAX_SCHEMA_ERRORS:
         out.append(Issue(codes.SCHEMA, codes.ERROR, raw.name, f"{len(errs) - MAX_SCHEMA_ERRORS} more schema errors not shown"))
     return out
+
+
+def _exact_issues(m: dict, name: str) -> list[Issue]:
+    """The id, version and capabilities of a schema-valid manifest, each matched as a whole string: refused, never trimmed.
+    The findings name the place and not the value, and carry the stored item's name, as the schema's own do."""
+    found = [("/id", "component id", ID_RE, m["id"]), ("/version", "version", _VERSION, m["version"])]
+    found += [(f"/provides/{i}/capability", "capability", _CAPABILITY, p["capability"]) for i, p in enumerate(m["provides"])]
+    for i, req in enumerate(m["requires"]):
+        key, what, form = ("component", "component id", ID_RE) if "component" in req else ("capability", "capability", _CAPABILITY)
+        found.append((f"/requires/{i}/{key}", what, form, req[key]))
+    if "replacedBy" in m.get("lifecycle", {}):
+        found.append(("/lifecycle/replacedBy", "component id", ID_RE, m["lifecycle"]["replacedBy"]))
+    bad = [(where, what) for where, what, form, value in found if not form.fullmatch(value)]
+    return [Issue(codes.SCHEMA, codes.ERROR, name, f"{where}: not a {what} in its exact form") for where, what in bad[:MAX_SCHEMA_ERRORS]]
 
 
 def _single_checks(m: dict, raw: RawManifest, subj: str) -> list[Issue]:
@@ -144,7 +161,7 @@ def admit(raws: list[RawManifest], strict: bool = False, schema_path: str | Path
         if raw.data is None:
             continue
         try:
-            errs = _schema_issues(raw, sp)
+            errs = _schema_issues(raw, sp) or _exact_issues(raw.data, raw.name)
         except Exception as exc:  # fail closed on anything unexpected
             errs = [Issue(codes.SCHEMA, codes.ERROR, raw.name, f"schema check could not run ({type(exc).__name__})")]
         if errs:

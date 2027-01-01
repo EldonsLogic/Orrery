@@ -88,6 +88,22 @@ COMPONENT_FREE_KINDS = frozenset({
     "role.upsert", "role.disable", "workflow.upsert", "workflow.disable", "approval.upsert", "approval.disable",
     "report.upsert", "report.disable"})
 _E_INVOICING_COMPONENT = ("compliance", "eInvoicing", "componentId")
+# Contract 4.4 (BPL-050): the Blueprint entities whose engine document type posts to the ledger or to stock
+# (`ledgerEffect` other than `none` in the engine mapping contract; a test pins this set to every
+# contracts/examples/engine-mapping-*.json). A bound document type names its component (`_unbound_posting_steps`).
+POSTING_ENTITY_IDS = frozenset({"delivery_note", "purchase_invoice", "purchase_receipt", "sales_invoice",
+                                "subcontracting_receipt"})
+# Engine document types that post and that no mapping example names yet; an id is judged by the type it resolves to.
+POSTING_ENGINE_TYPES = frozenset({"journal entry", "payment entry", "pos invoice", "stock entry", "stock reconciliation",
+                                  "landed cost voucher", "asset", "expense claim"})
+
+
+def _posting_type(entity_id: str) -> bool:
+    """True when `entity_id` resolves (`entity_to_doctype`, compared case-folded with spaces collapsed) to the engine type
+    of a `POSTING_ENTITY_IDS` entity or to one of `POSTING_ENGINE_TYPES`, so `sales__invoice` counts as `sales_invoice`."""
+    def norm(name: str) -> str:
+        return " ".join(str(name).split()).casefold()
+    return norm(entity_to_doctype(entity_id)) in {norm(entity_to_doctype(e)) for e in POSTING_ENTITY_IDS} | POSTING_ENGINE_TYPES
 
 
 _NOTHING = object()  # a step that puts no new value in the record
@@ -523,6 +539,29 @@ class _Early(Exception):
 
 def _segs(pointer: str) -> list[str]:
     return [s.replace("~1", "/").replace("~0", "~") for s in pointer.split("/")[1:]]
+
+
+def _unbound_posting_steps(steps: list[Any]) -> list[int]:
+    """The indices of the `entity.add` steps that put a document type that posts (`_posting_type`) in place with no
+    binding that names a component: no entry of its definition's `components` has a non-empty string `component`. A step
+    whose entity cannot be read (pointer, subject or definition id) counts too: fail closed."""
+    out = []
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict) or step.get("kind") != "entity.add":
+            continue
+        pointer, subject, params = step.get("pointer"), step.get("subject"), step.get("params")
+        defn = params.get("definition") if isinstance(params, dict) else None
+        segs = _segs(pointer) if isinstance(pointer, str) else []
+        ids = [segs[1] if len(segs) == 2 and segs[0] == "entities" else None,
+               subject.get("id") if isinstance(subject, dict) else None, defn.get("id") if isinstance(defn, dict) else None]
+        if not all(isinstance(x, str) for x in ids):
+            out.append(i)
+        elif any(_posting_type(x) for x in ids):
+            comps = defn.get("components") if isinstance(defn, dict) else None
+            if not (isinstance(comps, list) and any(
+                    isinstance(c, dict) and isinstance(c.get("component"), str) and c["component"] for c in comps)):
+                out.append(i)
+    return out
 
 
 def min_pointer_segments(kind: str) -> int:
@@ -1205,7 +1244,7 @@ class ChangeEngineAdapter:
             try:
                 self._check_integrity(artifact)
                 self._check_target(artifact, site)
-                self._check_eligibility(artifact, site, lambda: self._answered_before(tenant, op, inp))
+                self._check_eligibility(artifact, site, lambda: self._answered_before(tenant, op, inp), op)
             except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
                 # a malformed artifact (only possible without the schema validator) is invalid, never retryable
                 raise AdapterError("invalid_request", {"fields": [f"/input/{key}"]}) from exc
@@ -1299,7 +1338,32 @@ class ChangeEngineAdapter:
                 raise AdapterError("unsupported_engine_target")
 
     def _check_eligibility(self, artifact: dict[str, Any], site: SiteRecord | None,
-                           answered: Callable[[], bool] = lambda: False) -> None:
+                           answered: Callable[[], bool] = lambda: False, op: str | None = None) -> None:
+        """Contract 4.4: the levels (`_check_levels`), then, on a production site or a production adapter, every
+        `entity.add` of a document type that posts names its component in a binding (`_unbound_posting_steps`), in the
+        artifact and its inverse, else `component_not_eligible` with the step's pointer. On a rollback with an inverse
+        (as `_run` picks it) only the inverse, the part that runs, is judged for bindings; both keep the `/steps`
+        check. A finished run sent again keeps its stored outcome (ADR-0041)."""
+        if site is None:
+            return
+        self._check_levels(artifact, site, answered)
+        if site.site_class != "production" and not self._production:
+            return
+        inverse = artifact.get("inverse")
+        parts = [("", artifact)] + ([("/inverse", inverse)] if inverse is not None else [])
+        runs_inverse = op == "rollback" and isinstance(inverse, dict) and bool(inverse)
+        for prefix, part in parts:
+            steps = part.get("steps") if isinstance(part, dict) else None
+            if not isinstance(steps, list):
+                raise AdapterError("invalid_request", {"fields": [prefix + "/steps"]})
+            if runs_inverse and not prefix:
+                continue  # fix round 1: a rollback runs only the inverse (`_run`)
+            unbound = _unbound_posting_steps(steps)
+            if unbound and not answered():
+                raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/steps/{unbound[0]}"})
+
+    def _check_levels(self, artifact: dict[str, Any], site: SiteRecord,
+                      answered: Callable[[], bool] = lambda: False) -> None:
         """Contract 4.4 (ADP-C-074 to ADP-C-076): after the integrity and target checks, before anything touches the
         site. The class decides first (one not listed allows nothing), then the component ids of the artifact and its
         inverse, then every level and digest. Details carry the pointer only, never a level or a digest. Without a
@@ -1630,9 +1694,9 @@ class ChangeEngineAdapter:
 
             no_write = ENGINE_NO_WRITE_KINDS
         # Eldon H1 on #837 (option b): the engine cannot put a restored option back at its former index without a later
-        # reorder of its list, and the compiler derives none for the restore in the inverse of a single removal. On the
-        # engine such a forward would apply and then never roll back, so it never plans. Fails closed: an inverse whose
-        # steps cannot be read blocks too. Lifted when the compiler derives the reorder both ways (Eldon's option a).
+        # reorder of its list; the compiler derives one for the restore in the inverse of a single removal since ADR-0196
+        # (Eldon's option a), and an older artifact without it would apply on the engine and then never roll back, so it
+        # never plans. Fails closed: an inverse whose steps cannot be read blocks too.
         unrollable: set[str] = set()
         inverse = artifact.get("inverse")
         if self.frappe_backend is not None and isinstance(inverse, dict) and inverse:

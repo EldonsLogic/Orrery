@@ -514,8 +514,9 @@ class Revocation:
 
     def _log_tenant_change(self, change, late="") -> None:
         """The result: the platform log with both staff ids and the reason, the tenant's own log with the
-        role only (Q-455) and, for a suspension, that its open invites have ended. One that fails does not stop the other, and stays noted on the change until it is
-        written: a record may be there twice, but is not lost. IDN-087 while one is missing."""
+        role only (Q-455) and, for a suspension, that its open invites have ended. One that fails does not stop
+        the other, and stays noted on the change until it is written: a record may be there twice, but is not
+        lost. IDN-087 while one is missing."""
         act, who = self._tenant_act(change, change.approved_by)
         records = {"platform": (change.approved_by, None, who + late, change.reason),
                    "tenant": (RESTRICTED_STAFF_ROLE, change.tenant_id,

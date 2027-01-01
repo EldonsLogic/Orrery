@@ -36,10 +36,13 @@ export type SwitchWorkspaceHandler = (current: SessionClaims, tenantId: string) 
 export type SignOutHandler = () => Promise<void>;
 
 // Synthetic fixture: invented names and ids; roles exist in the records fixture Blueprint.
+/** This company has no applied plan yet, and the sample person signed it up (access/sample.ts). */
+export const NEW_COMPANY = 'tenant-fixture-new';
 const FIXTURE_MEMBERSHIPS: ReadonlyArray<WorkspaceMembership> = [
   { tenantId: 'tenant-fixture-a', name: 'Sample Trading Co', status: 'active', buildState: 'live' },
   { tenantId: 'tenant-fixture-b', name: 'Example Foods', status: 'active', buildState: 'built_in_sandbox' },
   { tenantId: 'tenant-fixture-c', name: 'Demo Stores', status: 'suspended', buildState: 'draft' },
+  { tenantId: NEW_COMPANY, name: 'Sample New Company', status: 'active', buildState: 'draft' },
 ];
 const FIXTURE_ROLES: Readonly<Record<string, ReadonlyArray<string>>> = {
   'tenant-fixture-a': ['owner'],

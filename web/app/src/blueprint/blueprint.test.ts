@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canViewBlueprint, scopeOf } from './access';
+import { readerOf, scopeOf } from './access';
 import { layoutFlow } from './flows';
 import { fixtureBlueprint as bp, fixturePending } from './fixture';
 import { classOf, summarisePending } from './pending';
@@ -17,7 +17,10 @@ describe('access, deny by default', () => {
   it('shows nothing to unknown or empty roles', () => {
     expect(view([]).sections).toEqual([]);
     expect(view(['nobody']).sections).toEqual([]);
-    expect(canViewBlueprint(bp, { roleIds: ['nobody'] })).toBe(false);
+  });
+  it('reads as the owner for the first owner before a plan is applied, whatever the roles, and only then', () => {
+    expect(readerOf(bp, [], true)).toEqual({ roleIds: ['owner'] });
+    expect(readerOf(bp, ['sales_rep'], false)).toEqual({ roleIds: ['sales_rep'] });
   });
   it('lets the owner and the general manager see every section', () => {
     for (const r of ['owner', 'general_manager']) {

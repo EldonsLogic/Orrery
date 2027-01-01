@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import ApprovalPage from '../app/(app)/approval/page';
+import { SessionProvider } from '../components/shell/SessionProvider';
 import { fixtureBlockedReview, fixtureReview } from './fixture';
 import { fetchReview, livePort } from './live';
 import type { DecisionRequest } from './types';
@@ -34,7 +35,7 @@ async function mount(locale: 'ar' | 'en' = 'en') {
   await act(async () => {
     root!.render(
       <NextIntlClientProvider locale={locale} messages={messages[locale]}>
-        <ApprovalPage />
+        <SessionProvider><ApprovalPage /></SessionProvider>
       </NextIntlClientProvider>,
     );
   });

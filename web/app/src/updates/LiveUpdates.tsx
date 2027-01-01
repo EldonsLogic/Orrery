@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
+import { sampleNotices } from '../access/pages';
 import { useSession } from '../components/shell/SessionProvider';
 import type { Locale } from '../i18n';
 import { formatNumber } from '../lib/format';
@@ -45,15 +46,18 @@ const UpdatesContext = createContext<Feed | null>(null);
  * `liveUpdatesEnabled` switches to the stream port. `enabled={false}` opens nothing.
  */
 export function UpdatesProvider({ port, enabled = true, children }: { port?: UpdatesPort; enabled?: boolean; children: ReactNode }) {
-  const { session } = useSession();
+  const { session, access } = useSession();
   const locale = useLocale();
   const claims = enabled && session.status === 'ready' ? session.claims : null;
   const identity = claims ? JSON.stringify([claims.tenantId, claims.personId, [...claims.roles].sort(), claims.sessionVersion]) : null;
   const client = useMemo(
-    () => createUpdatesClient(port ?? (liveUpdatesEnabled() ? createSsePort({ locale: () => locale }) : createFixturePort()), [...SURFACES]),
+    () => {
+      const real = port ?? (liveUpdatesEnabled() ? createSsePort({ locale: () => locale }) : null);
+      return real ? createUpdatesClient(real, [...SURFACES]) : createUpdatesClient(createFixturePort(), sampleNotices(access.plan, claims?.roles ?? []));
+    },
     // identity is the reset key: a new tenant, person, role set or session gets a new client with nothing in it.
     // A language change also starts a new client: items shown and the stream restart, intended so text matches the page language.
-    [port, identity, locale],
+    [port, identity, locale, access.plan],
   );
   const state = useSyncExternalStore(client.subscribe, client.getState, client.getState);
   // Kept by object, not id: a repeated id is a new object and counts as unread again.

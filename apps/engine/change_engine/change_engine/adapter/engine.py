@@ -1678,6 +1678,11 @@ class ChangeEngineAdapter:
             else {}
         )
         unpaired = self._unpaired_reorders(artifact) if forward else set()
+        # BPL-050: on the engine, for a production adapter, a new field on a type the record holds comes with the reorder
+        # of that type (the compiler derives it since schema 0.2.0); older and pre-binding artifacts are not judged here
+        unplaced = (self._unplaced_field_adds(site, artifact["steps"])
+                    if self.frappe_backend is not None and self._production
+                    and artifact.get("artifactSchema") not in PRE_BINDING_SCHEMAS else set())
         # BPL-050 fix round 2 (contract 9.4 items 1, 2 and 6): in an artifact with an order step (a field reorder or an
         # option step, forward or inverse), steps out of the contract's phase order never plan, the forward's nor (on
         # apply) the stored inverse's: a reorder runs after the additions and before the removals
@@ -1692,7 +1697,7 @@ class ChangeEngineAdapter:
                 disp, reason = "blocked", "unsupported_value_type"
             if index in bad_options and disp in ("ok", "gated"):
                 disp, reason = "blocked", bad_options[index]
-            if (index in unpaired or index in out_of_order) and disp in ("ok", "gated"):
+            if (index in unpaired or index in out_of_order or index in unplaced) and disp in ("ok", "gated"):
                 disp, reason = "blocked", "definition_conflict"
             if index in bad_orders and disp in ("ok", "gated"):
                 # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict;
@@ -1792,6 +1797,26 @@ class ChangeEngineAdapter:
             if step.get("phase") != phase or phase < highest:
                 bad.add(i)
             highest = max(highest, phase)
+        return bad
+
+    @staticmethod
+    def _unplaced_field_adds(site: SiteRecord, steps: Any) -> set[int]:
+        """BPL-050: the indices of the `field.add` steps that add a new field to a type the record already holds without a
+        `field.reorder` of that type in the same steps (the compiler derives one for every add since schema 0.2.0). A
+        restore (the record retains the field) and a field of a type this artifact adds are not judged here."""
+        if not isinstance(steps, list):
+            return set()
+        held = {e.get("id") for e in site.config.get("entities", []) if isinstance(e, dict)}
+        placed = {_segs(s["pointer"])[1] for s in steps if isinstance(s, dict) and s.get("kind") == "field.reorder"
+                  and isinstance(s.get("pointer"), str) and _segs(s["pointer"])[0::2] == ["entities", "fields"]}
+        bad = set()
+        for i, step in enumerate(steps):
+            if not isinstance(step, dict) or step.get("kind") != "field.add" or not isinstance(step.get("pointer"), str):
+                continue
+            segs = _segs(step["pointer"])
+            if (len(segs) == 4 and segs[0] == "entities" and segs[1] in held and segs[1] not in placed
+                    and step["pointer"] not in site.retained):
+                bad.add(i)
         return bad
 
     def _unpaired_reorders(self, artifact: dict[str, Any]) -> set[int]:
